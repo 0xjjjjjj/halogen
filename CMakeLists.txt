@@ -152,3 +152,32 @@ if(HALOGEN_HAVE_PARALLEL_GS)
         target_compile_options(halogen-gui PRIVATE /Z7)
     endif()
 endif()
+
+
+# --- Halogen render executable (GS rendering + null platform EGL) ---
+# Like headless but with real GS command processing. Uses latchHostPresentationFrame()
+# to extract the framebuffer every frame and blit it via the Platform API.
+# On Linux: uses EGL surfaceless configless context (no display server needed).
+# On Windows/macOS: would use native window platform via platform_raylib.cpp.
+add_executable(halogen-render
+    src/main_headless_render.cpp
+    src/platform_null.cpp
+)
+target_include_directories(halogen-render PRIVATE
+    ${CMAKE_SOURCE_DIR}/vendor/PS2Recomp/ps2xRuntime/include
+    ${CMAKE_SOURCE_DIR}/vendor/PS2Recomp/ps2xRuntime/src/lib/Kernel
+    ${CMAKE_SOURCE_DIR}/vendor/PS2Recomp/ps2xIOP/include
+    ${RECOMP_DIR}
+)
+target_link_libraries(halogen-render PRIVATE
+    -Wl,--start-group
+    recompiled_game
+    ps2_runtime
+    -Wl,--end-group
+    EGL
+    GL
+    dl
+)
+if(MSVC)
+    target_compile_options(halogen-render PRIVATE /Z7)
+endif()
