@@ -19,6 +19,15 @@ For project history, architecture, and past decisions, read `CLAUDE.md` before a
   Flags: `--cd-root`, `--dump-frames`, `--max-calls`, `--help`.
 - **Python tests:** `python3 -m pytest tests -q` (88 tests). The `TestRealData` tests read `output/champions-of-norrath/`.
 
+## PS2Recomp (vendor/PS2Recomp)
+
+- Branch `halogen-upstream-2026-12`: upstream ran-j/PS2Recomp `main` as of 2026-11-24 merged in (EE scheduler,
+  GS/VU1 refactors, IOP emulator #244, boot-hang fix #359). Prefer upstream APIs over re-adding old halogen hacks.
+- Halogen's pre-merge vendor patches are in `docs/ps2recomp-upgrade/`. Re-apply one only when a test or boot run
+  shows it is still needed, and note why.
+- Network access is available: let CMake FetchContent download raylib/imgui. Do not create offline stubs.
+- You cannot commit (`.git` is read-only in the sandbox). Leave work in the tree; the user or Claude commits it.
+
 ## Building: keep the machine usable
 
 - **Always build with `make -j8`, never `-j$(nproc)`.** This machine has 28 threads; a full-parallel build of the
