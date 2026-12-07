@@ -1,0 +1,82 @@
+1a78301 2026-12-07 WIP (Codex, Dec 4-7): offline raylib/imgui stubs, runtime and GS tweaks
+Checkpoint before merging upstream main. The raylib/imgui stub paths exist
+only because the Codex sandbox had no network access.
+
+14d543f 2026-07-25 debug: IRQ worker heartbeat + vsync-dispatch trace (throttled)
+Adds diagnostic fprintf to interruptWorkerMain useful for pinning down
+race/hang conditions in the guest-thread ↔ IRQ-worker ↔ halogen-render
+interaction. All throttled: first N events + every 60th. Zero cost on
+happy path (single atomic increment + branch).
+
+9971131 2026-07-22 Feature/random fixes platform support (#179)
+* feat: implement memory card IOP
+
+* feat: IOP trace
+
+* feat: move IOP logic to ps2xIOP
+refactor: small refactor on audio api on runtime
+
+* feat: android support
+feat: prevent race on GS
+feat: a bit cleanup and reimplement on memory card
+
+* feat: finish guest thread
+feat: android build support
+feat: vita build support with suspicious setup scripts
+
+* feat: remove idea from track
+
+94bd557 2026-07-25 mingw/msvc: unblock Windows cross-compile via llvm-mingw
+Three fixes required to make ps2xRuntime compile against Windows-target
+toolchains (llvm-mingw + Ubuntu WSL2, likely also native MSVC):
+
+1) ps2_runtime.h: #undef EXCEPTION_BREAKPOINT before the PS2Exception
+   enum. winnt.h defines EXCEPTION_BREAKPOINT as 0x80000003L, colliding
+   with our enum value 0x09 and causing MSVC/clang C2143 syntax error.
+
+2) State.h: add explicit #include <thread>, <unordered_map>, <vector>,
+   <mutex>, <cstdio>. libstdc++ pulls these transitively but libc++
+   (which llvm-mingw ships) doesn't — std::thread must be explicit.
+
+3) ps2_stubs.h: pull <cstring> up-front and #undef strcasecmp before
+   declaring the ps2_stubs::strcasecmp stub. MinGW's string.h defines
+   strcasecmp as a macro alias for _stricmp, which silently renames the
+   stub function through the preprocessor and produces undefined-symbol
+   link errors from every recompiled site that calls strcasecmp.
+
+88f873f 2026-07-25 async-stack: reserve 512KB below RAM top for main thread, another 512KB below for async handler stacks
+Previously m_asyncCallbackStackTop = PS2_RAM_SIZE (0x02000000), so the
+first reserveAsyncCallbackStack call returned top-0x10 = 0x01FFFFF0 —
+the exact same address the guest main thread uses for its initial
+$sp. Any INTC/DMAC/GS handler running on the async stack (e.g.
+gsIntHandler -> reloadDMA) would perform stack stores that clobber
+the main thread's saved-register area. In Champions of Norrath this
+manifested as engineInit's saved $ra at [0x01FFFFA0] being zeroed
+during boot, causing engineInit's jr $ra to jump to 0 and the
+dispatchLoop to treat that as a clean thread exit — final_pc=0x0.
+
+Fix moves async stack top 512KB below RAM top and clamps the async
+floor so the floor never exceeds the top. Also drop the (void)
+noise in ps2TraceGuestWrite (add cstdio for future watchpoint work).
+
+908a0ea 2026-07-24 heap: raise guest heap limit to PS2_RAM_SIZE - 64KB
+Old default of 0x01F00000 (~31MB) caused Snowblind's engineInit
+malloc(23MB) at _end=0x008ec91c to fail with 0, since the range
+[_end, 0x01F00000] = ~22.6MB is < requested 22.76MB. The failing
+allocation cascaded into a guest 0xa5-fill of the null pointer,
+wiping .text/.data/.rodata and crashing on corrupt saved-RA.
+
+Three sites updated:
+- kGuestHeapHardLimit in ps2_runtime.cpp
+- kDefaultGuestHeapEnd in Kernel/Syscalls/System.cpp::SetupHeap
+- kDefaultGuestHeapEnd in Kernel/Syscalls/System.cpp::EndOfHeap
+
+PS2_RAM_SIZE - 0x10000 leaves 64KB at the top for kernel stacks /
+async callback stacks (4 x 16KB = 64KB, fits exactly). This
+matches the real-PS2 kernel behavior where user programs get
+essentially the full 32MB minus a small kernel reserve.
+
+Verified: Champions of Norrath boot no longer crashes at
+initSif -> sceSifInitIopHeap return; guest progresses past the
+memInit(0x0, 23MB) corruption chain.
+

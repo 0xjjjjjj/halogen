@@ -1,0 +1,1527 @@
+diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
+index 91a23c2..fc5009b 100644
+--- a/ps2xRuntime/CMakeLists.txt
++++ b/ps2xRuntime/CMakeLists.txt
+@@ -6,7 +6,8 @@ set(CMAKE_CXX_STANDARD 20)
+ set(CMAKE_CXX_STANDARD_REQUIRED ON)
+ 
+ option(PS2X_ENABLE_RUNNER_UNITY_BUILD "Build ps2EntryRunner with CMake unity build" ON)
+-set(PS2X_RUNNER_UNITY_BUILD_BATCH_SIZE 8 CACHE STRING "Unity build batch size for ps2EntryRunner")
++set(PS2X_RUNNER_UNITY_BUILD_BATCH_SIZE 32 CACHE STRING "Unity build batch size for ps2EntryRunner")
++option(PS2X_ENABLE_RUNNER_PCH "Precompile the heavy runtime headers for ps2EntryRunner" ON)
+ option(PS2X_ENABLE_SCCACHE "Use sccache as compiler launcher when available" ON)
+ 
+ option(PS2X_ENABLE_RUNTIME_LOGS "Enable PS2 runtime logs" OFF)
+@@ -39,6 +40,12 @@ if((CMAKE_C_COMPILER MATCHES "arm-vita-eabi") OR
+     set(PS2X_IS_VITA ON)
+ endif()
+ 
++set(PS2X_IS_ANDROID OFF)
++
++if(ANDROID)
++    set(PS2X_IS_ANDROID ON)
++endif()
++
+ option(PS2X_VITA_CREATE_PACKAGE "Create Vita eboot/vpk targets" ON)
+ set(PS2X_VITA_APP_NAME "PS2 Retro X" CACHE STRING "Display name for the Vita bubble")
+ set(PS2X_VITA_TITLEID "RANJ00001" CACHE STRING "9-character Vita title id")
+@@ -63,56 +70,94 @@ else()
+     set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+     set(BUILD_GAMES OFF CACHE BOOL "" FORCE)
+ 
+-    FetchContent_Declare(
+-        raylib
+-        GIT_REPOSITORY "https://github.com/raysan5/raylib.git"
+-        GIT_TAG "5.5" # we will migrate to 4.2.0 later, trust me it will be better
+-        GIT_PROGRESS TRUE
+-    )
+-    FetchContent_MakeAvailable(raylib)
+-
+-    FetchContent_Declare(
+-        imgui
+-        GIT_REPOSITORY https://github.com/ocornut/imgui.git
+-        GIT_TAG "docking"
+-        GIT_SHALLOW TRUE
+-    )
+-    FetchContent_GetProperties(imgui)
++    if(PS2X_IS_ANDROID)
++        set(PLATFORM "Android" CACHE STRING "" FORCE)
++    endif()
+ 
+-    if(NOT imgui_POPULATED)
+-        FetchContent_Populate(imgui)
++    # Use pre-built raylib stub if available, otherwise fetch from GitHub
++    if(EXISTS "${CMAKE_SOURCE_DIR}/build-render/raylib-stub/libraylib.a")
++        add_library(raylib STATIC IMPORTED GLOBAL)
++        set_target_properties(raylib PROPERTIES
++            IMPORTED_LOCATION "${CMAKE_SOURCE_DIR}/build-render/raylib-stub/libraylib.a"
++            INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/build-render/raylib-stub/include"
++        )
++        message(STATUS "Using raylib stub from ${CMAKE_SOURCE_DIR}/build-render/raylib-stub")
++    else()
++        FetchContent_Declare(
++            raylib
++            GIT_REPOSITORY "https://github.com/raysan5/raylib.git"
++            GIT_TAG "5.5" # we will migrate to 4.2.0 later, trust me it will be better
++            GIT_PROGRESS TRUE
++        )
++        FetchContent_MakeAvailable(raylib)
+     endif()
+ 
+-    set(PS2X_IMGUI_SOURCE_DIR "${imgui_SOURCE_DIR}")
++    if(NOT PS2X_IS_ANDROID)
++    # Use pre-built stubs if available (for offline/headless builds), otherwise fetch from GitHub
++    if(EXISTS "${CMAKE_SOURCE_DIR}/build-render/imgui-stub" AND EXISTS "${CMAKE_SOURCE_DIR}/build-render/rlimgui-stub")
++        set(PS2X_IMGUI_SOURCE_DIR "${CMAKE_SOURCE_DIR}/build-render/imgui-stub")
++        set(PS2X_RLIMGUI_SOURCE_DIR "${CMAKE_SOURCE_DIR}/build-render/rlimgui-stub")
++        message(STATUS "Using imgui + rlImGui stubs (offline mode)")
++
++        add_library(imgui STATIC
++            "${PS2X_IMGUI_SOURCE_DIR}/imgui.cpp"
++            "${PS2X_IMGUI_SOURCE_DIR}/imgui_draw.cpp"
++            "${PS2X_IMGUI_SOURCE_DIR}/imgui_tables.cpp"
++            "${PS2X_IMGUI_SOURCE_DIR}/imgui_widgets.cpp"
++            "${PS2X_IMGUI_SOURCE_DIR}/imgui_demo.cpp"
++        )
++        target_include_directories(imgui PUBLIC "${PS2X_IMGUI_SOURCE_DIR}")
+ 
+-    add_library(imgui STATIC
+-        "${PS2X_IMGUI_SOURCE_DIR}/imgui.cpp"
+-        "${PS2X_IMGUI_SOURCE_DIR}/imgui_draw.cpp"
+-        "${PS2X_IMGUI_SOURCE_DIR}/imgui_tables.cpp"
+-        "${PS2X_IMGUI_SOURCE_DIR}/imgui_widgets.cpp"
+-        "${PS2X_IMGUI_SOURCE_DIR}/imgui_demo.cpp"
+-    )
+-    target_include_directories(imgui PUBLIC "${PS2X_IMGUI_SOURCE_DIR}")
++        add_library(rlImGui STATIC
++            "${PS2X_RLIMGUI_SOURCE_DIR}/rlImGui.cpp"
++        )
++        target_include_directories(rlImGui PUBLIC "${PS2X_RLIMGUI_SOURCE_DIR}")
++        target_link_libraries(rlImGui PUBLIC raylib imgui)
++    else()
++        FetchContent_Declare(
++            imgui
++            GIT_REPOSITORY https://github.com/ocornut/imgui.git
++            GIT_TAG "docking"
++            GIT_SHALLOW TRUE
++        )
++        FetchContent_GetProperties(imgui)
+ 
+-    FetchContent_Declare(
+-        rlImGui
+-        GIT_REPOSITORY https://github.com/raylib-extras/rlImGui.git
+-        GIT_TAG "Raylib_5_5"
+-        GIT_SHALLOW TRUE
+-    )
+-    FetchContent_GetProperties(rlImGui)
++        if(NOT imgui_POPULATED)
++            FetchContent_Populate(imgui)
++        endif()
+ 
+-    if(NOT rlimgui_POPULATED)
+-        FetchContent_Populate(rlImGui)
+-    endif()
++        set(PS2X_IMGUI_SOURCE_DIR "${imgui_SOURCE_DIR}")
+ 
+-    set(PS2X_RLIMGUI_SOURCE_DIR "${rlimgui_SOURCE_DIR}")
++        add_library(imgui STATIC
++            "${PS2X_IMGUI_SOURCE_DIR}/imgui.cpp"
++            "${PS2X_IMGUI_SOURCE_DIR}/imgui_draw.cpp"
++            "${PS2X_IMGUI_SOURCE_DIR}/imgui_tables.cpp"
++            "${PS2X_IMGUI_SOURCE_DIR}/imgui_widgets.cpp"
++            "${PS2X_IMGUI_SOURCE_DIR}/imgui_demo.cpp"
++        )
++        target_include_directories(imgui PUBLIC "${PS2X_IMGUI_SOURCE_DIR}")
+ 
+-    add_library(rlImGui STATIC
+-        "${PS2X_RLIMGUI_SOURCE_DIR}/rlImGui.cpp"
+-    )
+-    target_include_directories(rlImGui PUBLIC "${PS2X_RLIMGUI_SOURCE_DIR}")
+-    target_link_libraries(rlImGui PUBLIC raylib imgui)
++        FetchContent_Declare(
++            rlImGui
++            GIT_REPOSITORY https://github.com/raylib-extras/rlImGui.git
++            GIT_TAG "Raylib_5_5"
++            GIT_SHALLOW TRUE
++        )
++        FetchContent_GetProperties(rlImGui)
++
++        if(NOT rlimgui_POPULATED)
++            FetchContent_Populate(rlImGui)
++        endif()
++
++        set(PS2X_RLIMGUI_SOURCE_DIR "${rlimgui_SOURCE_DIR}")
++
++        add_library(rlImGui STATIC
++            "${PS2X_RLIMGUI_SOURCE_DIR}/rlImGui.cpp"
++        )
++        target_include_directories(rlImGui PUBLIC "${PS2X_RLIMGUI_SOURCE_DIR}")
++        target_link_libraries(rlImGui PUBLIC raylib imgui)
++    endif()
++    endif() # NOT PS2X_IS_ANDROID
+ endif()
+ 
+ add_library(ps2_host_backend INTERFACE)
+@@ -156,6 +201,8 @@ if(PS2X_IS_VITA)
+         libIMGEGL_stub_weak
+         libgpu_es4_ext_stub_weak
+         libGLESv2_stub_weak
++        libGL_stub_weak
++        libGLESv1_CM_stub_weak
+     )
+ 
+     set(PS2X_VITA_INCLUDE_DIRS
+@@ -186,19 +233,21 @@ if(PS2X_IS_VITA)
+ 
+     function(ps2x_find_vita_library out_var library_name)
+         string(MAKE_C_IDENTIFIER "${library_name}" library_id)
+-        find_library(${out_var}
++        set(cache_var "PS2X_VITA_LIB_${library_id}")
++
++        find_library(${cache_var}
+             NAMES "${library_name}" "${library_name}.a" "lib${library_name}.a"
+             PATHS "${PS2X_VITA_LIBRARY_DIR}"
+             NO_DEFAULT_PATH
+         )
+ 
+-        if(NOT ${out_var})
++        if(NOT ${cache_var})
+             message(FATAL_ERROR
+                 "Could not find Vita library '${library_name}' under ${PS2X_VITA_LIBRARY_DIR}. "
+                 "Install Quenom/raylib-5.5-vita and its SDL2/PVR dependencies into VitaSDK first.")
+         endif()
+ 
+-        set(${out_var} "${${out_var}}" PARENT_SCOPE)
++        set(${out_var} "${${cache_var}}" PARENT_SCOPE)
+     endfunction()
+ 
+     set(PS2X_VITA_RESOLVED_LIBRARIES "")
+@@ -218,9 +267,24 @@ if(PS2X_IS_VITA)
+     )
+ else()
+     target_link_libraries(ps2_host_backend INTERFACE raylib)
++
++    if(PS2X_IS_ANDROID)
++        target_link_libraries(ps2_host_backend INTERFACE log android)
++    endif()
++endif()
++
++if(PS2X_IS_ANDROID)
++    set(PS2X_ENABLE_FFMPEG_DEFAULT OFF)
++else()
++    set(PS2X_ENABLE_FFMPEG_DEFAULT ON)
+ endif()
+ 
+-if(WIN32)
++option(PS2X_ENABLE_FFMPEG "Enable FFmpeg-backed MPEG video decoding" ${PS2X_ENABLE_FFMPEG_DEFAULT})
++
++if(NOT PS2X_ENABLE_FFMPEG)
++    message(STATUS "FFmpeg disabled; MPEG video decode falls back to stub frames")
++    add_library(ffmpeg INTERFACE)
++elseif(WIN32)
+     include(ExternalProject)
+ 
+     set(FFMPEG_PREBUILT_TAG "n7.1-241205")
+@@ -390,6 +454,10 @@ if(PS2X_STRICT_RETURN_DIAGNOSTICS)
+     )
+ endif()
+ 
++target_compile_definitions(ps2_runtime PRIVATE
++    PS2X_HAS_FFMPEG=$<BOOL:${PS2X_ENABLE_FFMPEG}>
++)
++
+ file(GLOB_RECURSE KERNEL_SRC_FILES CONFIGURE_DEPENDS
+     "${CMAKE_CURRENT_SOURCE_DIR}/src/lib/Kernel/*.cpp"
+ )
+@@ -411,9 +479,17 @@ elseif(EXISTS "${ROOT_MAIN_CPP}")
+     list(APPEND RUNNER_SRC_FILES "${ROOT_MAIN_CPP}")
+ endif()
+ 
+-add_executable(ps2EntryRunner
+-    ${RUNNER_SRC_FILES}
+-)
++if(PS2X_IS_ANDROID)
++    add_library(ps2EntryRunner SHARED
++        ${RUNNER_SRC_FILES}
++    )
++
++    target_link_options(ps2EntryRunner PRIVATE "-Wl,--undefined=ANativeActivity_onCreate")
++else()
++    add_executable(ps2EntryRunner
++        ${RUNNER_SRC_FILES}
++    )
++endif()
+ 
+ if(PS2X_ENABLE_RUNNER_UNITY_BUILD)
+     set_target_properties(ps2EntryRunner PROPERTIES
+@@ -422,6 +498,28 @@ if(PS2X_ENABLE_RUNNER_UNITY_BUILD)
+     )
+ endif()
+ 
++if(PS2X_ENABLE_RUNNER_PCH)
++    set(PS2X_RUNNER_PCH_HEADERS
++        "${CMAKE_CURRENT_SOURCE_DIR}/include/ps2_runtime_macros.h"
++        "${CMAKE_CURRENT_SOURCE_DIR}/include/ps2_runtime.h"
++    )
++
++    foreach(PS2X_RUNNER_GENERATED_HEADER IN ITEMS
++        "${CMAKE_CURRENT_SOURCE_DIR}/include/ps2_recompiled_functions.h"
++        "${CMAKE_CURRENT_SOURCE_DIR}/include/ps2_recompiled_stubs.h")
++        if(EXISTS "${PS2X_RUNNER_GENERATED_HEADER}")
++            list(APPEND PS2X_RUNNER_PCH_HEADERS "${PS2X_RUNNER_GENERATED_HEADER}")
++        endif()
++    endforeach()
++
++    list(APPEND PS2X_RUNNER_PCH_HEADERS
++        "${CMAKE_CURRENT_SOURCE_DIR}/include/ps2_syscalls.h"
++        "${CMAKE_CURRENT_SOURCE_DIR}/include/ps2_stubs.h"
++    )
++
++    target_precompile_headers(ps2EntryRunner PRIVATE ${PS2X_RUNNER_PCH_HEADERS})
++endif()
++
+ if(PS2X_DEFAULT_BOOT_ELF_DEFINE)
+     target_compile_definitions(ps2EntryRunner PRIVATE
+         PS2X_DEFAULT_BOOT_ELF="${PS2X_DEFAULT_BOOT_ELF_DEFINE}"
+@@ -443,7 +541,7 @@ target_link_libraries(ps2EntryRunner
+     ps2_runtime
+ )
+ 
+-if(NOT PS2X_IS_VITA)
++if(NOT PS2X_IS_VITA AND NOT PS2X_IS_ANDROID)
+     target_sources(ps2EntryRunner PRIVATE
+         src/lib/ps2_debug_panel.cpp
+     )
+@@ -454,13 +552,33 @@ endif()
+ ps2x_stage_ffmpeg_runtime_dlls(ps2EntryRunner)
+ 
+ if(PS2X_IS_VITA)
+-    set(VITA_MKSFOEX_FLAGS "${VITA_MKSFOEX_FLAGS} -d PARENTAL_LEVEL=1")
++    set(VITA_MKSFOEX_FLAGS "${VITA_MKSFOEX_FLAGS} -d PARENTAL_LEVEL=1") 
++    set(VITA_MKSFOEX_FLAGS "${VITA_MKSFOEX_FLAGS} -d ATTRIBUTE2=12")
+ 
+     if(PS2X_VITA_CREATE_PACKAGE)
++        set(PS2X_VITA_VPK_FILES "")
++
++        foreach(PS2X_VITA_MODULE IN ITEMS
++            libgpu_es4_ext.suprx
++            libIMGEGL.suprx
++            libGLESv2.suprx
++            libpvrPSP2_WSEGL.suprx
++            libGL.suprx)
++            set(PS2X_VITA_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/vita/module/${PS2X_VITA_MODULE}")
++
++            if(EXISTS "${PS2X_VITA_MODULE_PATH}")
++                list(APPEND PS2X_VITA_VPK_FILES FILE "${PS2X_VITA_MODULE_PATH}" "module/${PS2X_VITA_MODULE}")
++            else()
++                message(WARNING
++                    "Missing ${PS2X_VITA_MODULE_PATH}; the vpk will rely on ur0:data/external/ for it")
++            endif()
++        endforeach()
++
+         vita_create_self(eboot.bin ps2EntryRunner UNSAFE)
+         vita_create_vpk(ps2EntryRunner.vpk ${PS2X_VITA_TITLEID} eboot.bin
+             VERSION ${PS2X_VITA_VERSION}
+             NAME ${PS2X_VITA_APP_NAME}
++            ${PS2X_VITA_VPK_FILES}
+         )
+     endif()
+ endif()
+@@ -488,13 +606,27 @@ if(MSVC)
+     target_link_options(ps2EntryRunner PRIVATE "/FORCE:MULTIPLE")
+ endif()
+ 
++# Vita: Work around for GCC 10's LTO plugin
++if(PS2X_IS_VITA)
++    target_link_options(ps2EntryRunner PRIVATE "-Wl,--allow-multiple-definition")
++    target_sources(ps2EntryRunner PRIVATE src/lib/ps2_vita_runtime.cpp)
++    set_source_files_properties(src/lib/ps2_vita_runtime.cpp PROPERTIES
++        SKIP_UNITY_BUILD_INCLUSION TRUE
++        COMPILE_OPTIONS "-fno-lto"
++    )
++endif()
++
++if(PS2X_IS_ANDROID)
++    target_sources(ps2EntryRunner PRIVATE src/lib/ps2_android_runtime.cpp)
++endif()
++
+ install(TARGETS ps2_runtime ps2EntryRunner
+     RUNTIME DESTINATION bin
+     LIBRARY DESTINATION lib
+     ARCHIVE DESTINATION lib
+ )
+ 
+-if(WIN32)
++if(WIN32 AND PS2X_ENABLE_FFMPEG)
+     install(DIRECTORY "${FFMPEG_BIN_DIR}/"
+         DESTINATION bin
+         FILES_MATCHING
+diff --git a/ps2xRuntime/include/ps2_runtime.h b/ps2xRuntime/include/ps2_runtime.h
+index 19c97e2..531da91 100644
+--- a/ps2xRuntime/include/ps2_runtime.h
++++ b/ps2xRuntime/include/ps2_runtime.h
+@@ -15,6 +15,7 @@
+ #include <smmintrin.h> // For SSE4.1 instructions
+ #endif
+ #include <atomic>
++#include <cstdio>
+ #include <array>
+ #include <mutex>
+ #include <condition_variable>
+@@ -41,16 +42,20 @@ namespace ps2x::iop
+ class PS2IopHostAdapter;
+ class PS2IopTransport;
+ 
++#ifdef _WIN32
++#undef EXCEPTION_BREAKPOINT
++#endif
++
+ enum PS2Exception
+ {
+-    EXCEPTION_TLB_REFILL = 0x02,          // TLB refill/load exception
+-    EXCEPTION_ADDRESS_ERROR_LOAD = 0x04,  // Address error on load
+-    EXCEPTION_ADDRESS_ERROR_STORE = 0x05, // Address error on store
+-    EXCEPTION_SYSCALL = 0x08,             // SYSCALL instruction
+-    EXCEPTION_BREAKPOINT = 0x09,          // BREAK instruction
++    EXCEPTION_TLB_REFILL = 0x02,
++    EXCEPTION_ADDRESS_ERROR_LOAD = 0x04,
++    EXCEPTION_ADDRESS_ERROR_STORE = 0x05,
++    EXCEPTION_SYSCALL = 0x08,
++    EXCEPTION_BREAKPOINT = 0x09,
+     EXCEPTION_RESERVED_INSTRUCTION = 0x0A,
+-    EXCEPTION_INTEGER_OVERFLOW = 0x0C, // From MIPS spec
+-    EXCEPTION_TRAP = 0x0D,             // Trap instruction condition met
++    EXCEPTION_INTEGER_OVERFLOW = 0x0C,
++    EXCEPTION_TRAP = 0x0D,
+ };
+ 
+ // PS2 CPU context (R5900)
+@@ -248,7 +253,6 @@ inline void ps2TraceGuestWrite(uint8_t *rdram,
+     (void)valueHi;
+     (void)op;
+     (void)ctx;
+-    // TODO we dont need this anymore so on next release it will be deleted
+ }
+ 
+ inline void ps2TraceGuestRangeWrite(uint8_t *rdram,
+@@ -348,8 +352,22 @@ public:
+         uint32_t m_depth = 0u;
+     };
+ 
++    class DeferredGuestYieldScope
++    {
++    public:
++        explicit DeferredGuestYieldScope(bool &pendingOut) noexcept;
++        ~DeferredGuestYieldScope();
++
++        DeferredGuestYieldScope(const DeferredGuestYieldScope &) = delete;
++        DeferredGuestYieldScope &operator=(const DeferredGuestYieldScope &) = delete;
++
++    private:
++        bool &m_pendingOut;
++    };
++
+     bool replaceFunction(uint32_t address, RecompiledFunction func);
+     // TODO remove this later need to update all tests
++    bool replaceFunctionRange(uint32_t startAddress, uint32_t endAddress, RecompiledFunction func);
+     bool registerFunction(uint32_t address, RecompiledFunction func);
+     RecompiledFunction lookupFunction(uint32_t address);
+     bool hasFunction(uint32_t address) const;
+@@ -399,17 +417,35 @@ public:
+     uint32_t guestHeapEnd() const;
+     uint32_t guestHeapLimit() const;
+     uint32_t reserveAsyncCallbackStack(uint32_t size, uint32_t alignment = 16u);
++
+     void dispatchLoop(uint8_t *rdram, R5900Context *ctx);
++
+     void drainCompletedDmacHandlers(uint8_t *rdram);
++
+     bool shouldPreemptGuestExecution();
+     void yieldGuestExecutionAfterWake();
++    void waitForGuestExecutionHandoff();
++    void waitForGuestExecutionHandoff(uint64_t baselineEpoch);
++    uint64_t guestExecutionHandoffEpochSnapshot() const
++    {
++        return m_guestExecutionHandoffEpoch.load(std::memory_order_acquire);
++    }
++
+     void requestStop();
+     bool isStopRequested() const;
++    void setHeadlessNoBlockSema(bool enabled);
++    bool isHeadlessNoBlockSema() const;
++
+     uint32_t guestExecutionWaiterCountForTesting() const
+     {
+         return m_guestExecutionWaiters.load(std::memory_order_acquire);
+     }
+ 
++    uint64_t guestExecutionHandoffTimeouts() const
++    {
++        return m_guestExecutionHandoffTimeouts.load(std::memory_order_relaxed);
++    }
++
+     uint8_t Load8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr);
+     uint16_t Load16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr);
+     uint32_t Load32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr);
+@@ -506,6 +542,7 @@ private:
+     mutable std::mutex m_guestExecutionHandoffMutex;
+     mutable std::condition_variable m_guestExecutionHandoffCv;
+     std::atomic<uint64_t> m_guestExecutionHandoffEpoch{0u};
++    std::atomic<uint64_t> m_guestExecutionHandoffTimeouts{0u};
+     mutable std::mutex m_guestHeapMutex;
+     mutable std::mutex m_asyncCallbackStackMutex;
+     std::vector<GuestHeapBlock> m_guestHeapBlocks;
+@@ -520,6 +557,7 @@ private:
+     std::atomic<uint32_t> m_missingFunctionPolicy{static_cast<uint32_t>(MissingFunctionPolicy::ContinueToTarget)};
+     std::atomic<bool> m_missingFunctionReported{false};
+     std::atomic<bool> m_stopRequested{false};
++    bool m_headlessNoBlockSema = false;
+     DebugUiCallback m_debugUiInitCallback = nullptr;
+     DebugUiCallback m_debugUiDrawCallback = nullptr;
+     DebugUiCallback m_debugUiShutdownCallback = nullptr;
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp
+index bd68b71..0fd6565 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp
+@@ -706,30 +706,42 @@ namespace ps2_stubs
+             }
+ 
+             uint32_t steps = 0u;
+-            while (callbackCtx.pc != 0u && !runtime->isStopRequested() && steps < 1024u)
++            bool reschedulePending = false;
++            uint64_t handoffBaseline = 0u;
+             {
+-                if (!runtime->hasFunction(callbackCtx.pc))
++                PS2Runtime::GuestExecutionScope guestExecution(runtime);
++                PS2Runtime::DeferredGuestYieldScope deferYield(reschedulePending);
++
++                while (callbackCtx.pc != 0u && !runtime->isStopRequested() && steps < 1024u)
+                 {
+-                    if (g_gs_sync_v_callback_bad_pc_logs < 16u)
++                    if (!runtime->hasFunction(callbackCtx.pc))
+                     {
+-                        std::cerr << "[sceGsSyncVCallback:bad-pc] pc=0x" << std::hex << callbackCtx.pc
+-                                  << " ra=0x" << getRegU32(&callbackCtx, 31)
+-                                  << " sp=0x" << getRegU32(&callbackCtx, 29)
+-                                  << " gp=0x" << getRegU32(&callbackCtx, 28)
+-                                  << std::dec << std::endl;
+-                        ++g_gs_sync_v_callback_bad_pc_logs;
++                        if (g_gs_sync_v_callback_bad_pc_logs < 16u)
++                        {
++                            std::cerr << "[sceGsSyncVCallback:bad-pc] pc=0x" << std::hex << callbackCtx.pc
++                                      << " ra=0x" << getRegU32(&callbackCtx, 31)
++                                      << " sp=0x" << getRegU32(&callbackCtx, 29)
++                                      << " gp=0x" << getRegU32(&callbackCtx, 28)
++                                      << std::dec << std::endl;
++                            ++g_gs_sync_v_callback_bad_pc_logs;
++                        }
++                        callbackCtx.pc = 0u;
++                        break;
+                     }
+-                    callbackCtx.pc = 0u;
+-                    break;
+-                }
+ 
+-                auto step = runtime->lookupFunction(callbackCtx.pc);
+-                if (!step)
+-                {
+-                    break;
++                    auto step = runtime->lookupFunction(callbackCtx.pc);
++                    if (!step)
++                    {
++                        break;
++                    }
++                    ++steps;
++                    step(rdram, &callbackCtx, runtime);
+                 }
+-                ++steps;
+-                step(rdram, &callbackCtx, runtime);
++                handoffBaseline = runtime->guestExecutionHandoffEpochSnapshot();
++            }
++            if (reschedulePending && !runtime->isStopRequested())
++            {
++                runtime->waitForGuestExecutionHandoff(handoffBaseline);
+             }
+ 
+             if (shouldLogDispatch)
+@@ -909,6 +921,7 @@ namespace ps2_stubs
+         mem.writeIORegister(GIF_CHANNEL + 0x00u, CHCR_STR_MODE0);
+         mem.processPendingTransfers();
+ 
++        ps2TraceGuestRangeWrite(rdram, dstAddr, totalImageBytes, "sceGsExecStoreImage", ctx);
+         runtime->gs().consumeLocalToHostBytes(dst, totalImageBytes);
+         runtime->guestFree(pktAddr);
+ 
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp
+index c9f5029..bd161d4 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp
+@@ -1,6 +1,11 @@
+ #include "Common.h"
+ #include "MPEG.h"
+ 
++#if !defined(PS2X_HAS_FFMPEG)
++#define PS2X_HAS_FFMPEG 1
++#endif
++
++#if PS2X_HAS_FFMPEG
+ extern "C"
+ {
+ #include <libavcodec/avcodec.h>
+@@ -8,6 +13,7 @@ extern "C"
+ #include <libavutil/log.h>
+ #include <libswscale/swscale.h>
+ }
++#endif
+ 
+ #include <chrono>
+ #include <condition_variable>
+@@ -27,6 +33,7 @@ namespace ps2_stubs
+             std::vector<uint8_t> rgba;
+         };
+ 
++#if PS2X_HAS_FFMPEG
+         std::string ffmpegErrorString(int err)
+         {
+             std::array<char, AV_ERROR_MAX_STRING_SIZE> buffer{};
+@@ -419,6 +426,30 @@ namespace ps2_stubs
+             bool m_drained = false;
+             bool m_seenKeyframe = false;
+         };
++#else
++        // TODO
++        class MpegFfmpegDecoder
++        {
++        public:
++            bool feed(const uint8_t *, size_t, std::deque<MpegDecodedFrame> &)
++            {
++                static bool s_warnedNoFfmpeg = false;
++                if (!s_warnedNoFfmpeg)
++                {
++                    std::cerr << "[MPEG] runtime built without FFmpeg; MPEG video decode is disabled." << std::endl;
++                    s_warnedNoFfmpeg = true;
++                }
++                return false;
++            }
++
++            bool flush(std::deque<MpegDecodedFrame> &)
++            {
++                return true;
++            }
++
++            void reset() {}
++        };
++#endif
+ 
+         struct MpegRegisteredCallback
+         {
+@@ -1316,33 +1347,42 @@ namespace ps2_stubs
+             callbackCtx.pc = callback.func;
+ 
+             uint32_t steps = 0u;
+-            while (callbackCtx.pc != 0u && !runtime->isStopRequested() && steps < kMpegCallbackMaxSteps)
++            bool reschedulePending = false;
++            uint64_t handoffBaseline = 0u;
+             {
+-                if (!runtime->hasFunction(callbackCtx.pc))
++                PS2Runtime::GuestExecutionScope guestExecution(runtime);
++                PS2Runtime::DeferredGuestYieldScope deferYield(reschedulePending);
++
++                while (callbackCtx.pc != 0u && !runtime->isStopRequested() && steps < kMpegCallbackMaxSteps)
+                 {
+-                    static uint32_t badPcLogCount = 0u;
+-                    if (badPcLogCount < 16u)
++                    if (!runtime->hasFunction(callbackCtx.pc))
+                     {
+-                        std::cerr << "[MPEG:callback:bad-pc] cb=0x" << std::hex << callback.func
+-                                  << " pc=0x" << callbackCtx.pc
+-                                  << " ra=0x" << getRegU32(&callbackCtx, 31)
+-                                  << std::dec << std::endl;
+-                        ++badPcLogCount;
++                        static uint32_t badPcLogCount = 0u;
++                        if (badPcLogCount < 16u)
++                        {
++                            std::cerr << "[MPEG:callback:bad-pc] cb=0x" << std::hex << callback.func
++                                      << " pc=0x" << callbackCtx.pc
++                                      << " ra=0x" << getRegU32(&callbackCtx, 31)
++                                      << std::dec << std::endl;
++                            ++badPcLogCount;
++                        }
++                        break;
+                     }
+-                    break;
+-                }
+ 
+-                PS2Runtime::RecompiledFunction step = runtime->lookupFunction(callbackCtx.pc);
+-                if (!step)
+-                {
+-                    break;
+-                }
++                    PS2Runtime::RecompiledFunction step = runtime->lookupFunction(callbackCtx.pc);
++                    if (!step)
++                    {
++                        break;
++                    }
+ 
+-                {
+-                    PS2Runtime::GuestExecutionScope guestExecution(runtime);
+                     step(rdram, &callbackCtx, runtime);
++                    ++steps;
+                 }
+-                ++steps;
++                handoffBaseline = runtime->guestExecutionHandoffEpochSnapshot();
++            }
++            if (reschedulePending && !runtime->isStopRequested())
++            {
++                runtime->waitForGuestExecutionHandoff(handoffBaseline);
+             }
+ 
+             if (steps >= kMpegCallbackMaxSteps)
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/SIF.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/SIF.cpp
+index 8d3818a..b48633b 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/SIF.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/SIF.cpp
+@@ -256,6 +256,8 @@ namespace ps2_stubs
+                 return true;
+             }
+ 
++            ps2TraceGuestRangeWrite(rdram, dstAddr, sizeBytes, "sifCopyGuestByteRange", nullptr);
++
+             const uint64_t srcBegin = srcAddr;
+             const uint64_t srcEnd = srcBegin + static_cast<uint64_t>(sizeBytes);
+             const uint64_t dstBegin = dstAddr;
+diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/FileIO.cpp b/ps2xRuntime/src/lib/Kernel/Syscalls/FileIO.cpp
+index 172965f..60c68c0 100644
+--- a/ps2xRuntime/src/lib/Kernel/Syscalls/FileIO.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Syscalls/FileIO.cpp
+@@ -196,6 +196,10 @@ namespace ps2_syscalls
+             std::lock_guard<std::mutex> lock(g_sys_fd_mutex);
+             bytesRead = fread(hostBuf, 1, size, fp);
+         }
++        if (bytesRead > 0)
++        {
++            ps2TraceGuestRangeWrite(rdram, bufAddr, static_cast<uint32_t>(bytesRead), "fioRead", ctx);
++        }
+ 
+         if (bytesRead < size && ferror(fp))
+         {
+diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/Interrupt.cpp b/ps2xRuntime/src/lib/Kernel/Syscalls/Interrupt.cpp
+index 220eadf..30fb5c9 100644
+--- a/ps2xRuntime/src/lib/Kernel/Syscalls/Interrupt.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Syscalls/Interrupt.cpp
+@@ -11,6 +11,7 @@ namespace ps2_syscalls
+         constexpr uint32_t kIntcVblankEnd = 3u;
+         constexpr auto kVblankPeriod = std::chrono::microseconds(16667);
+         constexpr int kMaxCatchupTicks = 4;
++        constexpr uint32_t kMaxIrqHandlerSteps = 4096u;
+ 
+         std::mutex g_irq_handler_mutex;
+         std::mutex g_irq_worker_mutex;
+@@ -168,16 +169,37 @@ namespace ps2_syscalls
+                 SET_GPR_U32(&irqCtx, 7, 0u);
+                 irqCtx.pc = info.handler;
+ 
+-                while (irqCtx.pc != 0u && runtime && !runtime->isStopRequested())
++                bool reschedulePending = false;
++                uint64_t handoffBaseline = 0u;
++                uint32_t steps = 0u;
+                 {
+-                    PS2Runtime::RecompiledFunction step = runtime->lookupFunction(irqCtx.pc);
+-                    if (!step)
++                    PS2Runtime::GuestExecutionScope guestExecution(runtime);
++                    PS2Runtime::DeferredGuestYieldScope deferYield(reschedulePending);
++
++                    while (irqCtx.pc != 0u && runtime && !runtime->isStopRequested() && steps < kMaxIrqHandlerSteps)
++                    {
++                        PS2Runtime::RecompiledFunction step = runtime->lookupFunction(irqCtx.pc);
++                        if (!step)
++                        {
++                            break;
++                        }
++                        step(rdram, &irqCtx, runtime);
++                        ++steps;
++                    }
++                    handoffBaseline = runtime->guestExecutionHandoffEpochSnapshot();
++                }
++                if (steps >= kMaxIrqHandlerSteps)
++                {
++                    static uint32_t s_stepLimitLogCount = 0u;
++                    if (s_stepLimitLogCount < 16u)
+                     {
+-                        break;
++                        std::cerr << "[INTC:step-limit] handler=0x" << std::hex << info.handler << " pc=0x" << irqCtx.pc << std::dec << std::endl;
++                        ++s_stepLimitLogCount;
+                     }
+-                    // Interrupt handlers must be able to preempt a guest thread that is
+-                    // spinning on interrupt-produced state, such as a vblank counter.
+-                    step(rdram, &irqCtx, runtime);
++                }
++                if (reschedulePending && !runtime->isStopRequested())
++                {
++                    runtime->waitForGuestExecutionHandoff(handoffBaseline);
+                 }
+             }
+             catch (const ThreadExitException &)
+@@ -252,14 +274,39 @@ namespace ps2_syscalls
+                 SET_GPR_U32(&irqCtx, 7, 0u);
+                 irqCtx.pc = info.handler;
+ 
+-                while (irqCtx.pc != 0u && runtime && !runtime->isStopRequested())
++                bool reschedulePending = false;
++                uint64_t handoffBaseline = 0u;
++                uint32_t steps = 0u;
+                 {
+-                    PS2Runtime::RecompiledFunction step = runtime->lookupFunction(irqCtx.pc);
+-                    if (!step)
++                    PS2Runtime::GuestExecutionScope guestExecution(runtime);
++                    PS2Runtime::DeferredGuestYieldScope deferYield(reschedulePending);
++
++                    while (irqCtx.pc != 0u && runtime && !runtime->isStopRequested() &&
++                           steps < kMaxIrqHandlerSteps)
+                     {
+-                        break;
++                        PS2Runtime::RecompiledFunction step = runtime->lookupFunction(irqCtx.pc);
++                        if (!step)
++                        {
++                            break;
++                        }
++                        step(rdram, &irqCtx, runtime);
++                        ++steps;
+                     }
+-                    step(rdram, &irqCtx, runtime);
++                    handoffBaseline = runtime->guestExecutionHandoffEpochSnapshot();
++                }
++                if (steps >= kMaxIrqHandlerSteps)
++                {
++                    static uint32_t s_stepLimitLogCount = 0u;
++                    if (s_stepLimitLogCount < 16u)
++                    {
++                        std::cerr << "[DMAC:step-limit] handler=0x" << std::hex << info.handler
++                                  << " pc=0x" << irqCtx.pc << std::dec << std::endl;
++                        ++s_stepLimitLogCount;
++                    }
++                }
++                if (reschedulePending && !runtime->isStopRequested())
++                {
++                    runtime->waitForGuestExecutionHandoff(handoffBaseline);
+                 }
+             }
+             catch (const ThreadExitException &)
+@@ -304,6 +351,7 @@ namespace ps2_syscalls
+         {
+             std::lock_guard<std::mutex> lock(g_vsync_flag_mutex);
+             reg = g_vsync_registration;
++            g_vsync_registration = {};
+             tickValue = ++g_vsync_tick_counter;
+         }
+ 
+@@ -327,9 +375,17 @@ namespace ps2_syscalls
+ 
+         using clock = std::chrono::steady_clock;
+         auto nextTick = clock::now() + kVblankPeriod;
++        std::fprintf(stderr, "[IRQ-WORKER] started rdram=%p runtime=%p\n", (void*)rdram, (void*)runtime); std::fflush(stderr);
++        uint64_t heartbeat_ticks = 0;
++        auto heartbeat_next = clock::now() + std::chrono::seconds(1);
+ 
+         while (runtime != nullptr && !runtime->isStopRequested())
+         {
++            if (clock::now() >= heartbeat_next) {
++                std::fprintf(stderr, "[IRQ-WORKER] heartbeat ticks=%llu stopReq=%d\n", (unsigned long long)heartbeat_ticks, runtime->isStopRequested()?1:0); std::fflush(stderr);
++                heartbeat_next = clock::now() + std::chrono::seconds(1);
++            }
++            ++heartbeat_ticks;
+             {
+                 std::unique_lock<std::mutex> lock(g_irq_worker_mutex);
+                 if (g_irq_worker_cv.wait_until(lock, nextTick, []()
+@@ -346,6 +402,19 @@ namespace ps2_syscalls
+                 ++ticksToProcess;
+                 nextTick += kVblankPeriod;
+             }
++            {
++                static std::atomic<int> _zc{0}; static std::atomic<int> _tc{0};
++                if (ticksToProcess == 0) {
++                    int z = ++_zc;
++                    if (z <= 3 || z % 60 == 0) {
++                        auto delta_us = std::chrono::duration_cast<std::chrono::microseconds>(nextTick - now).count();
++                        std::fprintf(stderr, "[IRQ-EARLY] wait_until returned early, now-nextTick=-%lldus (z=%d)\n", (long long)delta_us, z);
++                        std::fflush(stderr);
++                    }
++                } else {
++                    ++_tc;
++                }
++            }
+             if (ticksToProcess == 0)
+             {
+                 continue;
+@@ -353,9 +422,22 @@ namespace ps2_syscalls
+ 
+             for (int i = 0; i < ticksToProcess; ++i)
+             {
+-                const uint64_t tickValue = signalVSyncFlag(rdram, runtime);
+-                ps2_stubs::dispatchGsSyncVCallback(rdram, runtime, tickValue);
+-                dispatchIntcHandlersForCause(rdram, runtime, kIntcVblankStart);
++                bool reschedulePending = false;
++                uint64_t handoffBaseline = 0u;
++                {
++                    static std::atomic<uint64_t> _sc{0}; uint64_t nc = ++_sc; if (nc<=3 || nc%60==0) { std::fprintf(stderr, "[IRQ-VS] entering scope for tick #%llu\n", (unsigned long long)nc); std::fflush(stderr); }
++                    PS2Runtime::GuestExecutionScope guestExecution(runtime);
++                    PS2Runtime::DeferredGuestYieldScope deferYield(reschedulePending);
++                    const uint64_t tickValue = signalVSyncFlag(rdram, runtime);
++                    if (nc<=3 || nc%60==0) { std::fprintf(stderr, "[IRQ-VS] tick=%llu signalled\n", (unsigned long long)tickValue); std::fflush(stderr); }
++                    ps2_stubs::dispatchGsSyncVCallback(rdram, runtime, tickValue);
++                    dispatchIntcHandlersForCause(rdram, runtime, kIntcVblankStart);
++                    handoffBaseline = runtime->guestExecutionHandoffEpochSnapshot();
++                }
++                if (reschedulePending && !runtime->isStopRequested())
++                {
++                    runtime->waitForGuestExecutionHandoff(handoffBaseline);
++                }
+                 std::this_thread::sleep_for(std::chrono::microseconds(500));
+                 dispatchIntcHandlersForCause(rdram, runtime, kIntcVblankEnd);
+             }
+diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/Sync.cpp b/ps2xRuntime/src/lib/Kernel/Syscalls/Sync.cpp
+index 8243c48..93db213 100644
+--- a/ps2xRuntime/src/lib/Kernel/Syscalls/Sync.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Syscalls/Sync.cpp
+@@ -284,13 +284,30 @@ namespace ps2_syscalls
+     void WaitSema(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
+         int sid = static_cast<int>(getRegU32(ctx, 4));
++
++        // In headless mode, don't block on semaphores — just return success immediately.
++        // Check BEFORE lookup so even unknown semaphore IDs are handled gracefully.
++        if (runtime && runtime->isHeadlessNoBlockSema())
++        {
++            auto _sema = lookupSemaInfo(sid);
++            static std::atomic<int> _wc{0}; int _n = ++_wc;
++            if (_n <= 5 || _n % 20 == 0) {
++                std::cerr << "[WaitSema:headless] sid=" << sid << std::endl;
++            }
++            // Auto-signal so polling loops make progress
++            if (_sema) {
++                _sema->count = 1;
++            }
++            setReturnS32(ctx, sid);
++            return;
++        }
++
+         auto sema = lookupSemaInfo(sid);
+         if (!sema)
+         {
+             setReturnS32(ctx, KE_UNKNOWN_SEMID);
+             return;
+         }
+-
+         auto info = ensureCurrentThreadInfo(ctx);
+         throwIfTerminated(info);
+ 
+diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/Thread.cpp b/ps2xRuntime/src/lib/Kernel/Syscalls/Thread.cpp
+index 7807fc7..39511a9 100644
+--- a/ps2xRuntime/src/lib/Kernel/Syscalls/Thread.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Syscalls/Thread.cpp
+@@ -460,10 +460,13 @@ namespace ps2_syscalls
+                                   << std::hex << pc << std::dec << std::endl;
+                         throw ThreadExitException();
+                     }
++                    uint64_t handoffBaseline = 0u;
+                     {
+                         PS2Runtime::GuestExecutionScope guestExecution(runtime);
+                         step(rdram, threadCtx, runtime);
++                        handoffBaseline = runtime->guestExecutionHandoffEpochSnapshot();
+                     }
++                    runtime->waitForGuestExecutionHandoff(handoffBaseline);
+                 }
+             }
+             catch (const ThreadExitException &)
+diff --git a/ps2xRuntime/src/lib/ps2_gs_gpu.cpp b/ps2xRuntime/src/lib/ps2_gs_gpu.cpp
+index f1f2bde..d0dcb2c 100644
+--- a/ps2xRuntime/src/lib/ps2_gs_gpu.cpp
++++ b/ps2xRuntime/src/lib/ps2_gs_gpu.cpp
+@@ -1285,11 +1285,17 @@ bool GS::copyLatchedHostPresentationFrame(std::vector<uint8_t> &outPixels,
+     return true;
+ }
+ 
++static std::atomic<uint32_t> s_gs_pkt_count{0};
+ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
+ {
+     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+     if (!data || sizeBytes < 16 || !m_vram)
+         return;
++    
++    uint32_t pktIdx = s_gs_pkt_count.fetch_add(1, std::memory_order_relaxed);
++    if (pktIdx == 0 || pktIdx % 500 == 0) {
++        std::cerr << "[GS] GIF packet #" << pktIdx << " size=" << sizeBytes << std::endl;
++    }
+ 
+     if (tryProcessNativeImageUploadPacket(data, sizeBytes))
+         return;
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index a2cc20c..5dd14a3 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -14,6 +14,7 @@
+ #include "ps2x/iop/iop_subsystem.h"
+ 
+ #include <iostream>
++#include <csignal>
+ #include <fstream>
+ #include <algorithm>
+ #include <array>
+@@ -89,7 +90,7 @@ namespace
+     constexpr uint32_t kGuestHeapDefaultBase = 0x00100000u;
+     constexpr uint32_t kGuestHeapDefaultAlignment = 16u;
+     constexpr uint32_t kGuestHeapSafetyPad = 0x1000u;
+-    constexpr uint32_t kGuestHeapHardLimit = 0x01F00000u;
++    constexpr uint32_t kGuestHeapHardLimit = PS2_RAM_SIZE;
+ 
+     constexpr uint32_t COP0_CAUSE_EXCCODE_MASK = 0x0000007Cu;
+     constexpr uint32_t COP0_CAUSE_BD = 0x80000000u;
+@@ -108,6 +109,8 @@ namespace
+ 
+     thread_local DispatchHistory g_dispatchHistory;
+     thread_local std::unordered_map<PS2Runtime *, uint32_t> g_guestExecutionDepths;
++    thread_local uint32_t g_deferredGuestYieldDepth = 0u;
++    thread_local bool g_deferredGuestYieldPending = false;
+ 
+     bool computeFileCrc32(const std::string &path, uint32_t &crcOut)
+     {
+@@ -531,8 +534,9 @@ PS2Runtime::PS2Runtime()
+     m_guestHeapLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+     m_guestHeapSuggestedBase = kGuestHeapDefaultBase;
+     m_guestHeapConfigured = false;
+-    m_asyncCallbackStackFloor = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+-    m_asyncCallbackStackTop = PS2_RAM_SIZE;
++    // halogen: 512KB async stack region below main thread top, 512KB above heap ceiling
++    m_asyncCallbackStackTop = (PS2_RAM_SIZE > 0x80000u) ? (PS2_RAM_SIZE - 0x80000u) : PS2_RAM_SIZE;
++    m_asyncCallbackStackFloor = std::min({kGuestHeapHardLimit, PS2_RAM_SIZE, m_asyncCallbackStackTop > 0x80000u ? m_asyncCallbackStackTop - 0x80000u : 0u});
+ }
+ 
+ void PS2Runtime::setDebugUiCallbacks(DebugUiCallback initCallback,
+@@ -928,9 +932,11 @@ bool PS2Runtime::loadELF(const std::string &elfPath)
+     }
+     {
+         std::lock_guard<std::mutex> lock(m_asyncCallbackStackMutex);
++        // halogen: 512KB below RAM top for main thread, 512KB below that for async stacks
++        m_asyncCallbackStackTop = (PS2_RAM_SIZE > 0x80000u) ? (PS2_RAM_SIZE - 0x80000u) : PS2_RAM_SIZE;
+         const uint32_t hardLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+-        m_asyncCallbackStackFloor = std::min(std::max(hardLimit, suggestedHeapBase), PS2_RAM_SIZE);
+-        m_asyncCallbackStackTop = PS2_RAM_SIZE;
++        const uint32_t asyncCap = m_asyncCallbackStackTop > 0x80000u ? m_asyncCallbackStackTop - 0x80000u : 0u;
++        m_asyncCallbackStackFloor = std::min({std::max(hardLimit, suggestedHeapBase), PS2_RAM_SIZE, asyncCap});
+     }
+ 
+     LoadedModule module;
+@@ -1059,6 +1065,38 @@ bool PS2Runtime::replaceFunction(uint32_t address, RecompiledFunction func)
+     return true;
+ }
+ 
++
++bool PS2Runtime::replaceFunctionRange(uint32_t startAddress, uint32_t endAddress, RecompiledFunction func)
++{
++    uint32_t startSlot = 0u, endSlot = 0u;
++    if (!generatedFunctionTableSlot(startAddress, startSlot))
++    {
++        std::cerr << "[function-table] cannot replace range: start address 0x" << std::hex << startAddress
++                  << " outside generated dense table [0x" << g_ps2RecompiledFunctionTableBase
++                  << ", 0x" << g_ps2RecompiledFunctionTableEnd << ")"
++                  << std::dec << std::endl;
++        return false;
++    }
++    if (!generatedFunctionTableSlot(endAddress, endSlot))
++    {
++        std::cerr << "[function-table] cannot replace range: end address 0x" << std::hex << endAddress
++                  << " outside generated dense table [0x" << g_ps2RecompiledFunctionTableBase
++                  << ", 0x" << g_ps2RecompiledFunctionTableEnd << ")"
++                  << std::dec << std::endl;
++        return false;
++    }
++    if (endSlot < startSlot)
++    {
++        std::cerr << "[function-table] replaceFunctionRange: end slot < start slot for 0x"
++                  << std::hex << startAddress << " - 0x" << endAddress << std::dec << std::endl;
++        return false;
++    }
++    for (uint32_t s = startSlot; s <= endSlot; ++s)
++    {
++        g_ps2RecompiledFunctionTable[s] = func;
++    }
++    return true;
++}
+ bool PS2Runtime::registerFunction(uint32_t address, RecompiledFunction func)
+ {
+     return replaceFunction(address, func);
+@@ -1926,11 +1964,32 @@ uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment
+     return top - 0x10u;
+ }
+ 
++// Per-thread signal handler to catch segfaults in the dispatch thread
++static void dispatch_thread_signal_handler(int sig)
++{
++    (void)sig;
++    std::cerr << "[dispatch] FATAL: signal caught in dispatch thread — process aborting" << std::endl;
++    _exit(128 + sig);
++}
++
+ void PS2Runtime::dispatchLoop(uint8_t *rdram, R5900Context *ctx)
+ {
++    std::cerr << "[dispatch] ENTERING dispatchLoop" << std::endl;
++    // Install signal handler for this thread to catch crashes gracefully
++    struct sigaction sa;
++    memset(&sa, 0, sizeof(sa));
++    sa.sa_handler = dispatch_thread_signal_handler;
++    sigemptyset(&sa.sa_mask);
++    sa.sa_flags = 0;
++    sigaction(SIGSEGV, &sa, nullptr);
++    sigaction(SIGBUS, &sa, nullptr);
++    sigaction(SIGABRT, &sa, nullptr);
++    sigaction(SIGFPE, &sa, nullptr);
++
+     uint32_t lastPc = std::numeric_limits<uint32_t>::max();
+     uint32_t samePcCount = 0;
+     constexpr uint32_t kSamePcYieldInterval = 0x4000u;
++    uint64_t callCount = 0;
+ 
+     while (!isStopRequested())
+     {
+@@ -1959,14 +2018,44 @@ void PS2Runtime::dispatchLoop(uint8_t *rdram, R5900Context *ctx)
+         m_debugGp.store(static_cast<uint32_t>(_mm_extract_epi32(ctx->r[28], 0)), std::memory_order_relaxed);
+ 
+         RecompiledFunction fn = lookupFunction(pc);
++        if (!fn) {
++            static std::atomic<int> _nl{0}; int _n = ++_nl;
++            if (_n <= 5) {
++                std::cerr << "[dispatch] NO FUNCTION at PC=0x" << std::hex << pc << std::dec << std::endl;
++            }
++        }
+         const uint32_t dispatchedPc = pc;
+         const uint32_t dispatchedRa = static_cast<uint32_t>(_mm_extract_epi32(ctx->r[31], 0));
+ 
++        callCount++;
++        if (callCount % 50 == 0) {
++            static uint32_t last_log_pc = 0xFFFFFFFF;
++            static int same_pc_count = 0;
++            if (pc != last_log_pc) {
++                if (same_pc_count > 1000) {
++                    std::cerr << "[dispatch] PC changed from 0x" << std::hex << last_log_pc 
++                              << " to 0x" << pc << std::dec << " (was stuck " << same_pc_count << " calls)" << std::endl;
++                }
++                last_log_pc = pc;
++                same_pc_count = 0;
++            } else {
++                same_pc_count++;
++            }
++            if (same_pc_count <= 3 || same_pc_count % 50 == 0) {
++                std::cerr << "[dispatch] call#" << callCount << " PC=0x" << std::hex << pc 
++                          << " (stuck=" << same_pc_count << ")" << std::dec << std::endl;
++            }
++        }
++
++        uint64_t handoffBaseline = 0u;
+         {
+             GuestExecutionScope guestExecution(this);
+             fn(rdram, ctx, this);
++            handoffBaseline = guestExecutionHandoffEpochSnapshot();
+         }
+ 
++        waitForGuestExecutionHandoff(handoffBaseline);
++
+         if (ctx->pc == 0u)
+         {
+             const uint32_t ra = static_cast<uint32_t>(_mm_extract_epi32(ctx->r[31], 0));
+@@ -1991,10 +2080,19 @@ void PS2Runtime::dispatchLoop(uint8_t *rdram, R5900Context *ctx)
+ 
+ void PS2Runtime::enterGuestExecution()
+ {
++    uint32_t &depth = g_guestExecutionDepths[this];
++
++    if (depth != 0u)
++    {
++        m_guestExecutionMutex.lock();
++        ++depth;
++        return;
++    }
++
+     m_guestExecutionWaiters.fetch_add(1u, std::memory_order_acq_rel);
+     m_guestExecutionMutex.lock();
+     m_guestExecutionWaiters.fetch_sub(1u, std::memory_order_acq_rel);
+-    ++g_guestExecutionDepths[this];
++    depth = 1u;
+     markGuestExecutionAcquired();
+ }
+ 
+@@ -2039,13 +2137,22 @@ void PS2Runtime::reacquireGuestExecution(uint32_t depth)
+     }
+ 
+     uint32_t &heldDepth = g_guestExecutionDepths[this];
+-    for (uint32_t i = 0; i < depth; ++i)
++    uint32_t remaining = depth;
++
++    if (heldDepth == 0u)
+     {
+         m_guestExecutionWaiters.fetch_add(1u, std::memory_order_acq_rel);
+         m_guestExecutionMutex.lock();
+         m_guestExecutionWaiters.fetch_sub(1u, std::memory_order_acq_rel);
+-        ++heldDepth;
++        heldDepth = 1u;
+         markGuestExecutionAcquired();
++        --remaining;
++    }
++
++    for (uint32_t i = 0; i < remaining; ++i)
++    {
++        m_guestExecutionMutex.lock();
++        ++heldDepth;
+     }
+ }
+ 
+@@ -2058,8 +2165,65 @@ void PS2Runtime::markGuestExecutionAcquired()
+     m_guestExecutionHandoffCv.notify_all();
+ }
+ 
++void PS2Runtime::waitForGuestExecutionHandoff()
++{
++    waitForGuestExecutionHandoff(guestExecutionHandoffEpochSnapshot());
++}
++
++void PS2Runtime::waitForGuestExecutionHandoff(uint64_t baselineEpoch)
++{
++    // Lock-free fast path
++    if (m_guestExecutionWaiters.load(std::memory_order_acquire) == 0u)
++    {
++        return;
++    }
++
++    std::unique_lock<std::mutex> lock(m_guestExecutionHandoffMutex);
++
++    if (m_guestExecutionWaiters.load(std::memory_order_acquire) == 0u)
++    {
++        return;
++    }
++
++    const bool handedOff = m_guestExecutionHandoffCv.wait_for(
++        lock,
++        std::chrono::milliseconds(2),
++        [&]()
++        {
++            return m_guestExecutionWaiters.load(std::memory_order_acquire) == 0u ||
++                   m_guestExecutionHandoffEpoch.load(std::memory_order_relaxed) != baselineEpoch ||
++                   isStopRequested();
++        });
++
++    if (!handedOff)
++    {
++        m_guestExecutionHandoffTimeouts.fetch_add(1u, std::memory_order_relaxed);
++    }
++}
++
++PS2Runtime::DeferredGuestYieldScope::DeferredGuestYieldScope(bool &pendingOut) noexcept
++    : m_pendingOut(pendingOut)
++{
++    ++g_deferredGuestYieldDepth;
++}
++
++PS2Runtime::DeferredGuestYieldScope::~DeferredGuestYieldScope()
++{
++    if (--g_deferredGuestYieldDepth == 0u && g_deferredGuestYieldPending)
++    {
++        g_deferredGuestYieldPending = false;
++        m_pendingOut = true;
++    }
++}
++
+ void PS2Runtime::yieldGuestExecutionAfterWake()
+ {
++    if (g_deferredGuestYieldDepth != 0u)
++    {
++        g_deferredGuestYieldPending = true;
++        return;
++    }
++
+     auto it = g_guestExecutionDepths.find(this);
+     if (it == g_guestExecutionDepths.end() || it->second == 0u)
+     {
+@@ -2268,6 +2432,15 @@ bool PS2Runtime::isStopRequested() const
+     return m_stopRequested.load(std::memory_order_relaxed);
+ }
+ 
++
++void PS2Runtime::setHeadlessNoBlockSema(bool enabled)
++{
++    m_headlessNoBlockSema = enabled;
++}
++bool PS2Runtime::isHeadlessNoBlockSema() const
++{
++    return m_headlessNoBlockSema;
++}
+ void PS2Runtime::HandleIntegerOverflow(R5900Context *ctx)
+ {
+     raiseCop0Exception(ctx, EXCEPTION_INTEGER_OVERFLOW);
+diff --git a/ps2xRuntime/src/main.cpp b/ps2xRuntime/src/main.cpp
+index 40b0303..e2c08b5 100644
+--- a/ps2xRuntime/src/main.cpp
++++ b/ps2xRuntime/src/main.cpp
+@@ -15,8 +15,52 @@
+ #include <algorithm>
+ #include <cstdlib>
+ 
++#if defined(__ANDROID__)
++#include <android/log.h>
++#include <unistd.h>
++#include <thread>
++#include <cstdio>
++#include <cstring>
++#endif
++
+ namespace
+ {
++#if defined(__ANDROID__)
++    void redirectStdioToLogcat()
++    {
++        static int pipeFds[2];
++        if (pipe(pipeFds) != 0)
++        {
++            return;
++        }
++
++        setvbuf(stdout, nullptr, _IOLBF, 0);
++        setvbuf(stderr, nullptr, _IONBF, 0);
++        dup2(pipeFds[1], STDOUT_FILENO);
++        dup2(pipeFds[1], STDERR_FILENO);
++
++        std::thread([]()
++                    {
++                        FILE *reader = fdopen(pipeFds[0], "r");
++                        if (!reader)
++                        {
++                            return;
++                        }
++                        char line[1024];
++                        while (fgets(line, sizeof(line), reader))
++                        {
++                            size_t len = std::strlen(line);
++                            if (len > 0 && line[len - 1] == '\n')
++                            {
++                                line[len - 1] = '\0';
++                            }
++                            __android_log_write(ANDROID_LOG_INFO, "ps2x", line);
++                        }
++                    })
++            .detach();
++    }
++#endif
++
+     void setupTerminateLogger() // to help on release build crashs
+     {
+         std::set_terminate([]()
+@@ -91,6 +135,9 @@ namespace
+ 
+ int main(int argc, char *argv[])
+ {
++#if defined(__ANDROID__)
++    redirectStdioToLogcat();
++#endif
+     setupTerminateLogger();
+ 
+     try
+diff --git a/ps2xTest/src/ps2_runtime_expansion_tests.cpp b/ps2xTest/src/ps2_runtime_expansion_tests.cpp
+index 165ffbb..c31b4d4 100644
+--- a/ps2xTest/src/ps2_runtime_expansion_tests.cpp
++++ b/ps2xTest/src/ps2_runtime_expansion_tests.cpp
+@@ -238,7 +238,7 @@ namespace
+ 
+     constexpr uint32_t kAsyncCounterAddr = 0x2400u;
+ 
+-    void testWaitForAsyncCounter(uint8_t *rdram, R5900Context *ctx, PS2Runtime *)
++    void testWaitForAsyncCounter(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
+         if (!rdram || !ctx)
+         {
+@@ -251,6 +251,10 @@ namespace
+             std::memcpy(&counter, rdram + kAsyncCounterAddr, sizeof(counter));
+             if (counter == 0u)
+             {
++                if (runtime != nullptr)
++                {
++                    runtime->yieldGuestExecutionAfterWake();
++                }
+                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
+             }
+         } while (counter == 0u);
+@@ -437,6 +441,136 @@ void register_ps2_runtime_expansion_tests()
+             t.IsTrue(peerRanAfterHandoff, "wake handoff should let the peer acquire guest execution before returning");
+         });
+ 
++        tc.Run("recursive guest execution acquisition does not advance the handoff epoch", [](TestCase &t)
++        {
++            PS2Runtime runtime;
++            const uint64_t initial = runtime.guestExecutionHandoffEpochSnapshot();
++
++            PS2Runtime::GuestExecutionScope outer(&runtime);
++            const uint64_t afterOuter = runtime.guestExecutionHandoffEpochSnapshot();
++            t.Equals(afterOuter, initial + 1u, "outer acquisition should advance the epoch exactly once");
++
++            {
++                PS2Runtime::GuestExecutionScope inner(&runtime);
++                t.Equals(runtime.guestExecutionHandoffEpochSnapshot(), afterOuter,
++                         "recursive acquisition must not advance the epoch");
++
++                PS2Runtime::GuestExecutionScope innermost(&runtime);
++                t.Equals(runtime.guestExecutionHandoffEpochSnapshot(), afterOuter,
++                         "deeper recursive acquisitions must not advance the epoch either");
++            }
++
++            t.Equals(runtime.guestExecutionHandoffEpochSnapshot(), afterOuter,
++                     "releasing recursive acquisitions must not advance the epoch");
++        });
++
++        tc.Run("reacquiring a depth-4 release advances the handoff epoch exactly once", [](TestCase &t)
++        {
++            PS2Runtime runtime;
++
++            PS2Runtime::GuestExecutionScope s1(&runtime);
++            PS2Runtime::GuestExecutionScope s2(&runtime);
++            PS2Runtime::GuestExecutionScope s3(&runtime);
++            PS2Runtime::GuestExecutionScope s4(&runtime);
++
++            const uint64_t before = runtime.guestExecutionHandoffEpochSnapshot();
++            {
++                PS2Runtime::GuestExecutionReleaseScope release(&runtime);
++                t.Equals(runtime.guestExecutionHandoffEpochSnapshot(), before,
++                         "releasing guest execution must not advance the epoch");
++            }
++
++            t.Equals(runtime.guestExecutionHandoffEpochSnapshot(), before + 1u,
++                     "reacquiring a depth-4 release should advance the epoch exactly once");
++        });
++
++        tc.Run("handoff completed before the wait does not count as a timeout", [](TestCase &t)
++        {
++            PS2Runtime runtime;
++            const uint64_t timeoutsBefore = runtime.guestExecutionHandoffTimeouts();
++
++            std::atomic<bool> holderAcquired{false};
++            std::atomic<bool> releaseHolder{false};
++            uint64_t baseline = 0u;
++            std::thread holder;
++
++            {
++                PS2Runtime::GuestExecutionScope mainScope(&runtime);
++
++                holder = std::thread([&]()
++                {
++                    PS2Runtime::GuestExecutionScope scope(&runtime);
++                    holderAcquired.store(true, std::memory_order_release);
++                    while (!releaseHolder.load(std::memory_order_acquire))
++                    {
++                        std::this_thread::sleep_for(std::chrono::microseconds(100));
++                    }
++                });
++
++                const bool holderContending = waitUntil([&]()
++                {
++                    return runtime.guestExecutionWaiterCountForTesting() > 0u;
++                }, std::chrono::milliseconds(250));
++                t.IsTrue(holderContending, "holder thread should be queued before the release");
++
++                // Token captured BEFORE releasing guest execution, like the dispatchers do
++                baseline = runtime.guestExecutionHandoffEpochSnapshot();
++            }
++
++            const bool acquired = waitUntil([&]()
++            {
++                return holderAcquired.load(std::memory_order_acquire);
++            }, std::chrono::milliseconds(250));
++            t.IsTrue(acquired, "holder should acquire guest execution after the release");
++
++            // Second waiter keeps waiters > 0 so the wait below cannot take the
++            // no-waiters fast path: it must recognize the epoch advance instead.
++            std::thread secondWaiter([&]()
++            {
++                PS2Runtime::GuestExecutionScope scope(&runtime);
++            });
++            const bool secondContending = waitUntil([&]()
++            {
++                return runtime.guestExecutionWaiterCountForTesting() > 0u;
++            }, std::chrono::milliseconds(250));
++            t.IsTrue(secondContending, "second waiter should be queued while the holder owns guest execution");
++
++            runtime.waitForGuestExecutionHandoff(baseline);
++
++            t.Equals(runtime.guestExecutionHandoffTimeouts(), timeoutsBefore,
++                     "a handoff that completed before the wait must not count as a timeout");
++
++            releaseHolder.store(true, std::memory_order_release);
++            if (holder.joinable())
++            {
++                holder.join();
++            }
++            if (secondWaiter.joinable())
++            {
++                secondWaiter.join();
++            }
++        });
++
++        tc.Run("nested DeferredGuestYieldScope delivers pending only to the outermost scope", [](TestCase &t)
++        {
++            PS2Runtime runtime;
++            bool outerPending = false;
++            bool innerPending = false;
++
++            {
++                PS2Runtime::DeferredGuestYieldScope outer(outerPending);
++                {
++                    PS2Runtime::DeferredGuestYieldScope inner(innerPending);
++                    runtime.yieldGuestExecutionAfterWake(); // must defer instead of yielding
++                }
++                t.IsFalse(innerPending, "inner scope must not consume the deferred yield");
++                t.IsFalse(outerPending, "pending must only be delivered when the outermost scope closes");
++            }
++
++            t.IsTrue(outerPending, "outermost scope should deliver the deferred yield");
++            t.IsFalse(innerPending, "inner scope must stay untouched");
++        });
++
+         tc.Run("guest preemption policy requests a dispatcher handoff when another guest thread contends", [](TestCase &t)
+         {
+             PS2Runtime runtime;
+diff --git a/ps2xTest/src/ps2_runtime_interrupt_tests.cpp b/ps2xTest/src/ps2_runtime_interrupt_tests.cpp
+index 3204e66..b91b9d9 100644
+--- a/ps2xTest/src/ps2_runtime_interrupt_tests.cpp
++++ b/ps2xTest/src/ps2_runtime_interrupt_tests.cpp
+@@ -183,7 +183,7 @@ void register_ps2_runtime_interrupt_tests()
+ {
+     MiniTest::Case("PS2RuntimeInterrupt", [](TestCase &tc)
+     {
+-        tc.Run("SetVSyncFlag updates guest flag and monotonic tick", [](TestCase &t)
++        tc.Run("SetVSyncFlag arms a one-shot vblank notification", [](TestCase &t)
+         {
+             notifyRuntimeStop();
+             TestEnv env;
+@@ -211,12 +211,23 @@ void register_ps2_runtime_interrupt_tests()
+             const uint64_t firstTick = readGuestU64(env.rdram.data(), kTickAddr);
+             t.IsTrue(firstTick > 0u, "First observed VSync tick should be positive");
+             t.Equals(readGuestU32(env.rdram.data(), kFlagAddr), 1u, "VSync worker should set flag to one");
+-
+-            const bool secondTickSeen = waitUntil([&]() {
++ 
++            const bool tickRewritten = waitUntil([&]() {
++                return readGuestU64(env.rdram.data(), kTickAddr) != firstTick;
++            }, std::chrono::milliseconds(100));
++            t.IsTrue(!tickRewritten, "consumed registration should not be written again");
++
++            // Re-arming registers a fresh one-shot notification.
++            writeGuestU32(env.rdram.data(), kFlagAddr, 0u);
++            R5900Context rearmCtx{};
++            setRegU32(rearmCtx, 4, kFlagAddr);
++            setRegU32(rearmCtx, 5, kTickAddr);
++            t.IsTrue(callSyscall(0x73u, env.rdram.data(), &rearmCtx, &env.runtime), "SetVSyncFlag re-arm should dispatch");
++            const bool rearmedTickSeen = waitUntil([&]() {
+                 return readGuestU64(env.rdram.data(), kTickAddr) > firstTick;
+             }, std::chrono::milliseconds(300));
+-            t.IsTrue(secondTickSeen, "VSync tick should continue to advance");
+-            t.IsTrue(readGuestU64(env.rdram.data(), kTickAddr) > firstTick, "tick should be monotonic");
++            t.IsTrue(rearmedTickSeen, "re-armed registration should observe a later tick");
++            t.Equals(readGuestU32(env.rdram.data(), kFlagAddr), 1u, "re-armed registration should set flag to one");
+ 
+             cleanupRuntime(env);
+         });
