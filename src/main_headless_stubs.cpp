@@ -23,12 +23,6 @@ static void worldClipCubeToFrustum_internal_noop(uint8_t *rdram, R5900Context *c
 // ---------------------------------------------------------------------------
 // Stub: sceSifCallRpc — IOP RPC communication
 // ---------------------------------------------------------------------------
-static void sceSifCallRpc_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
-{
-    (void)rdram; (void)runtime;
-    ctx->r[2] = _mm_setzero_si128();
-}
-
 // ---------------------------------------------------------------------------
 // Stub: lgAudInit — audio initialization
 // ---------------------------------------------------------------------------
@@ -108,7 +102,6 @@ static void sceSifQueryTotalFreeMemSize_noop(uint8_t *rdram, R5900Context *ctx, 
     ctx->r[2] = _mm_setzero_si128();
 }
 
-// Forward declarations
 static void engineInit_stub(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
 static void start_skip_init(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
 static void ps2_main_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
@@ -143,7 +136,6 @@ static void applyHeadlessStubs(PS2Runtime &runtime)
     replace_range(0x190a48u, 0x190ce8u, engineFrameEnd_noop, "engineFrameEnd@0x190a48");
 
     // IOP/communication
-    replace_range(0x2d8270u, 0x2d8430u, sceSifCallRpc_noop, "sceSifCallRpc@0x2d8270");
     replace_range(0x2e03d0u, 0x2e03d0u, sceSdTransToIOP_noop, "sceSdTransToIOP@0x2e03d0");
 
     // IOP memory queries
@@ -160,7 +152,7 @@ static void applyHeadlessStubs(PS2Runtime &runtime)
     replace_range(0x100008u, 0x100244u, start_skip_init, "_start@0x100008");
 
     // engineInit — do GS init then jump to gameInit (skip semaphore polling)
-    replace_range(0x1902b0u, 0x190a48u, engineInit_stub, "engineInit@0x1902b0");
+    replace_range(0x1902b0u, 0x190a44u, engineInit_stub, "engineInit@0x1902b0");
 
     // ps2_main — jump to engineInit for subsystem setup
     replace_range(0x2d0818u, 0x2d0c8cu, ps2_main_noop, "ps2_main@0x2d0818");
@@ -188,10 +180,6 @@ static void start_skip_init(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runti
 // ---------------------------------------------------------------------------
 static void ps2_main_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
-    (void)rdram;
-    if (runtime) {
-        std::cerr << "[ps2_main:stub] headlessNoBlockSema=" << runtime->isHeadlessNoBlockSema() << std::endl;
-    }
     ctx->pc = 0x1902B0u;  // jump to engineInit
 }
 
@@ -221,8 +209,7 @@ static void objectClear_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runt
 // Does minimal GS setup (reset graph, set display environment) then jumps
 // directly to gameInit, skipping all semaphore polling loops.
 // ---------------------------------------------------------------------------
-static void engineInit_stub(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
-{
+static void engineInit_stub(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime) {
     (void)rdram;
     if (!runtime) { ctx->pc = 0x1CCF08u; return; }
 

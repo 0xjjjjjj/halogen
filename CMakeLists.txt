@@ -31,7 +31,7 @@ endif()
 # All 9,395 PS2Recomp-generated .cpp files
 # RECOMP_DIR: override for short paths on Windows (e.g. -DRECOMP_DIR=C:/CoN)
 if(NOT RECOMP_DIR)
-    set(RECOMP_DIR "${CMAKE_SOURCE_DIR}/output/champions-of-norrath")
+    set(RECOMP_DIR "${CMAKE_SOURCE_DIR}/output/champions-of-norrath-upstream")
 endif()
 file(GLOB RECOMP_SOURCES CONFIGURE_DEPENDS "${RECOMP_DIR}/*.cpp")
 

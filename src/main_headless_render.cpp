@@ -4,6 +4,7 @@
 // Usage: halogen-render [--max-calls N] <elf_file> [--cd-root DIR] [--dump-frames DIR]
 
 #include "ps2_runtime.h"
+#include "runtime/ee_scheduler.h"
 #include "ps2_syscalls.h"
 #include "main_headless_stubs.cpp"  // non-render stubs (audio, CD, IOP, engine)
 #include "platform.h"
@@ -318,12 +319,11 @@ int main(int argc, char* argv[])
     replace_range(0x191310u, 0x19136cu, _engineCheckStack_noop, "_engineCheckStack");
     replace_range(0x194158u, 0x1942b8u, _listCheckAllIntegrity_noop, "_listCheckAllIntegrity");
     replace_range(0x190a48u, 0x190ce8u, engineFrameEnd_noop, "engineFrameEnd");
-    replace_range(0x2d8270u, 0x2d8430u, sceSifCallRpc_noop, "sceSifCallRpc");
     replace_range(0x2e03d0u, 0x2e03d0u, sceSdTransToIOP_noop, "sceSdTransToIOP");
     replace_range(0x2e9098u, 0x2e9548u, lgAudInit_noop, "lgAudInit");
     replace_range(0x2d4fe0u, 0x2d4fe0u, ReferThreadStatus_alive, "ReferThreadStatus");
     replace_range(0x100008u, 0x100244u, start_skip_init, "_start");
-    replace_range(0x1902b0u, 0x190a48u, engineInit_stub, "engineInit");
+    replace_range(0x1902b0u, 0x190a44u, engineInit_stub, "engineInit");
     replace_range(0x2d0818u, 0x2d0c8cu, ps2_main_noop, "ps2_main");
     replace_range(0x170f88u, 0x171134u, textureClear_noop, "textureClear");
     replace_range(0x140b68u, 0x140e10u, objectClear_noop, "objectClear");
@@ -364,10 +364,11 @@ int main(int argc, char* argv[])
     int exitCode = 0;
 
     try {
-        // Run dispatch in a thread so we can extract frames on the main thread
+        // Run EE scheduler in a thread so we can extract frames on the main thread
         std::thread dispatchThread([&]() {
             try {
-                runtime.dispatchLoop(rdram, &ctx);
+                runtime.eeScheduler().reset(rdram, ctx);
+                runtime.eeScheduler().run();
             } catch (const std::exception& e) {
                 std::cerr << "[render] EXCEPTION in dispatch: " << e.what() << std::endl;
                 dumpCPUState(ctx, e.what());
@@ -393,8 +394,7 @@ int main(int argc, char* argv[])
                 uint32_t ds = runtime.m_debugSp.load(std::memory_order_relaxed);
                 if (dp != 0xFFFFFFFF) {
                     std::cerr << "[render] dispatch: PC=0x" << std::hex << std::setfill('0') << std::setw(8) << dp 
-                              << " RA=0x" << dr << " SP=0x" << ds << std::dec
-                              << " lastFrameExtract=" << (hasFrame ? "yes" : "no") << std::endl;
+                              << " RA=0x" << dr << " SP=0x" << ds << std::dec << std::endl;
                 }
             }
 

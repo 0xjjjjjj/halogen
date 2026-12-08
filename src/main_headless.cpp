@@ -3,6 +3,7 @@
 // Usage: halogen-headless [--trace] [--max-calls N] <elf_file>
 
 #include "ps2_runtime.h"
+#include "runtime/ee_scheduler.h"
 #include "ps2_syscalls.h"
 #include "register_functions.h"
 #include <iostream>
@@ -268,19 +269,29 @@ int main(int argc, char* argv[])
 
     auto startTime = std::chrono::steady_clock::now();
 
-    // Register this as the main dispatch thread — only the main thread
-    // polls VBlank in cooperative WaitSema (worker threads just yield).
-    ps2_syscalls::setMainThread();
-
-    // -----------------------------------------------------------------------
-    // Manual dispatch loop (instead of runtime.dispatchLoop) for trace/limit
-    // -----------------------------------------------------------------------
     uint8_t* rdram = runtime.memory().getRDRAM();
     int exitCode = 0;
 
     try
     {
-        while (!runtime.isStopRequested())
+        // The EE scheduler handles thread creation, VBlank timing, preemption,
+        // and worker dispatch internally. We run it in a thread so we can still
+        // observe progress via the debug state.
+        std::thread gameThread([&]() {
+            try {
+                runtime.eeScheduler().reset(rdram, ctx);
+                runtime.eeScheduler().run();
+            } catch (const std::exception& e) {
+                std::cerr << "[headless] EXCEPTION in scheduler: " << e.what() << std::endl;
+                dumpCPUState(ctx, e.what());
+            } catch (...) {
+                std::cerr << "[headless] UNKNOWN EXCEPTION in scheduler" << std::endl;
+                dumpCPUState(ctx, "unknown exception");
+            }
+        });
+
+        // Monitor progress and enforce call limit
+        while (!runtime.isStopRequested() && gameThread.joinable())
         {
             uint32_t pc = ctx.pc;
             g_prevPC = g_lastPC;
@@ -293,80 +304,28 @@ int main(int argc, char* argv[])
                 break;
             }
 
-            // Call limit
-            if (g_maxCalls > 0 && g_callCount >= g_maxCalls)
+            // Periodic heartbeat so we know it's alive
+            if (g_callCount > 0 && (g_callCount % 100000) == 0)
             {
-                std::cout << "[headless] Reached --max-calls limit (" << g_maxCalls << ")" << std::endl;
-                break;
-            }
-
-            // Look up the recompiled function
-            auto fn = runtime.lookupFunction(pc);
-
-            // Trace output
-            if (g_traceEnabled)
-            {
-                uint32_t ra = static_cast<uint32_t>(_mm_extract_epi32(ctx.r[31], 0));
-                uint32_t sp = static_cast<uint32_t>(_mm_extract_epi32(ctx.r[29], 0));
-                std::cout << "[trace] #" << std::dec << g_callCount
-                          << " pc=0x" << std::hex << std::setfill('0') << std::setw(8) << pc
-                          << " ra=0x" << std::setw(8) << ra
-                          << " sp=0x" << std::setw(8) << sp
-                          << std::dec << std::endl;
-            }
-            else if (g_callCount > 0 && (g_callCount % 100000) == 0)
-            {
-                // Periodic heartbeat so we know it's alive
                 auto now = std::chrono::steady_clock::now();
                 auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - startTime).count();
                 std::cout << "[headless] " << g_callCount << " calls, "
                           << elapsed << "ms, pc=0x" << std::hex << pc << std::dec << std::endl;
             }
 
-            // Dispatch — hold guest exec mutex to serialize with worker threads
-            ++g_callCount;
-            static std::atomic<uint32_t> g_dispatchPC{0};
-            static std::atomic<uint64_t> g_dispatchCallNum{0};
-            g_dispatchPC.store(pc, std::memory_order_relaxed);
-            g_dispatchCallNum.store(g_callCount, std::memory_order_relaxed);
+            // Call limit — check debug PC from scheduler periodically
+            if (g_maxCalls > 0 && g_callCount >= g_maxCalls)
+            {
+                std::cout << "[headless] Reached --max-calls limit (" << g_maxCalls << ")" << std::endl;
+                break;
+            }
 
-            // Watchdog: sample ctx.pc (updated per-instruction) to find the inner tight loop.
-            static std::once_flag watchdogOnce;
-            std::call_once(watchdogOnce, [&]() {
-                std::thread([&]() {
-                    uint32_t lastInner = 0;
-                    int sameCount = 0;
-                    while (!runtime.isStopRequested()) {
-                        std::this_thread::sleep_for(std::chrono::seconds(2));
-                        uint32_t stuckDispatchPC = g_dispatchPC.load(std::memory_order_relaxed);
-                        uint64_t stuckCall = g_dispatchCallNum.load(std::memory_order_relaxed);
-                        uint32_t innerPC = ctx.pc;
-                        uint32_t innerRA = static_cast<uint32_t>(_mm_extract_epi32(ctx.r[31], 0));
-                        uint32_t innerSP = static_cast<uint32_t>(_mm_extract_epi32(ctx.r[29], 0));
-                        if (innerPC == lastInner) ++sameCount; else { sameCount = 0; lastInner = innerPC; }
-                        std::cerr << "[watchdog] call#" << stuckCall
-                                  << " dispPC=0x" << std::hex << stuckDispatchPC
-                                  << " innerPC=0x" << innerPC
-                                  << " ra=0x" << innerRA
-                                  << " sp=0x" << innerSP
-                                  << std::dec << " sameCount=" << sameCount << std::endl;
-                        auto workers = ps2_syscalls::snapshotWorkerCtxs();
-                        for (auto &w : workers) {
-                            std::cerr << "[watchdog]   worker tid=" << w.tid
-                                      << " pc=0x" << std::hex << w.pc
-                                      << " ra=0x" << w.ra << std::dec << std::endl;
-                        }
-                    }
-                }).detach();
-            });
+            // Brief sleep to avoid busy-waiting while monitoring
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
 
-            ps2_syscalls::getGuestExecMutex().lock();
-            fn(rdram, &ctx, &runtime);
-            // Cooperative VBlank: drain pending ticks and dispatch INTC
-            // handlers on the main thread while still holding the mutex,
-            // matching real PS2 where interrupts fire on the same core.
-            ps2_syscalls::pollVBlank(rdram, &runtime);
-            ps2_syscalls::getGuestExecMutex().unlock();
+        if (gameThread.joinable()) {
+            gameThread.join();
         }
     }
     catch (const std::exception& e)
