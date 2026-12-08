@@ -32,7 +32,14 @@ For project history, architecture, and past decisions, read `CLAUDE.md` before a
 - Never hand-patch generated code. If the recompiler output is wrong, fix `ps2xRecomp` and regenerate with
   `configs/champions-of-norrath-upstream.toml`.
 - Stub ranges passed to `replace_range` are inclusive at both ends. Never let one stub's end address equal another
-  function's start (this caused the gameLoop recursion bug).
+  function's start (this caused the gameLoop recursion bug). Check ends against `nm bin/disc/SLUS_205.65`.
+- **halogen-render's stub table is the `replace_range` list in `src/main_headless_render.cpp`.**
+  `applyHeadlessStubs()` in `src/main_headless_stubs.cpp` is never called; editing its table changes nothing.
+  The stub *functions* in `main_headless_stubs.cpp` are used (the render file includes it).
+- After a fix, verify with numbers from a run (`grep -c GsSetCrt`, SP values on `dispatch:` lines), and compare
+  with the previous run. Do not explain away a metric that did not change.
+- `!!!!!!lump not found` (about 134 per run) also appears in runs where the game loop is healthy. It is a real
+  open problem (likely related to the black frames), but it is not the cause of boot loops.
 - Network access is available: let CMake FetchContent download raylib/imgui. Do not create offline stubs.
 - You cannot commit (`.git` is read-only in the sandbox). Leave work in the tree; the user or Claude commits it.
 

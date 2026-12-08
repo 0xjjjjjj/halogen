@@ -159,7 +159,7 @@ static void applyHeadlessStubs(PS2Runtime &runtime)
 
     // Buffer clearing — skip tight loops
     replace_range(0x170f88u, 0x171134u, textureClear_noop, "textureClear@0x170f88");
-    replace_range(0x140b68u, 0x140e10u, objectClear_noop, "objectClear@0x140b68");
+    replace_range(0x140b68u, 0x140e0cu, objectClear_noop, "objectClear@0x140b68");  // not 0x140e10 (removeTag entry)
 
     log << "[stubs] All stubs applied." << std::endl;
 }

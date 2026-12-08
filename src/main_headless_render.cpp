@@ -326,7 +326,8 @@ int main(int argc, char* argv[])
     replace_range(0x1902b0u, 0x190a44u, engineInit_stub, "engineInit");
     replace_range(0x2d0818u, 0x2d0c8cu, ps2_main_noop, "ps2_main");
     replace_range(0x170f88u, 0x171134u, textureClear_noop, "textureClear");
-    replace_range(0x140b68u, 0x140e10u, objectClear_noop, "objectClear");
+    // End 0x140e0c, not 0x140e10: ranges are end-inclusive and 0x140e10 is removeTag__10GameObjectPc.
+    replace_range(0x140b68u, 0x140e0cu, objectClear_noop, "objectClear");
     replace_range(0x13fa64u, 0x13fa64u, drawObjectsTask_internal_noop, "drawObjectsTask_internal");
     replace_range(0x177ef8u, 0x177ef8u, worldClipCubeToFrustum_internal_noop, "worldClipCubeToFrustum_internal");
 
