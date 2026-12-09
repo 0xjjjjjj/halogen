@@ -183,3 +183,162 @@ The old build dispatches through slightly fewer code paths and uses the legacy `
 
 - `main_gui.cpp` still has `sceSifCallRpc` stub (only built when HALOGEN_HAVE_PARALLEL_GS is set; not blocking halogen-render)
 - All-black frames suggest the GS is receiving display commands but the game hasn't rendered visible content yet. Could indicate: (a) normal title screen delay, (b) missing VIF/VU microprogram uploads, or (c) GS display list not being processed correctly.
+
+## 2026-12-09: Lump-Load / Black-Frame Checkpoint
+
+Status at checkpoint: boot is healthy (SP stable, GsSetCrt once, ~700 frames/25s) but every
+frame is still black and two lumps still fail at boot. This section is the handoff: root
+cause, the cdvdman RPC protocol decoded earlier, the SifBindRpc problem, ISO parsing state,
+run numbers, vendor change inventory, and dead ends.
+
+### Root cause (current, run-proven chain)
+
+Halogen's `engineInit_stub` (src/main_headless_stubs.cpp) replaces real `engineInit`
+(0x1902b0). The real function calls `initSif__Fv` (jal at 0x190768) and `cdInit__Fv`
+(jal at 0x19079c) — verified with `llvm-objdump -d --triple=mipsel`. The stub now dispatches
+both explicitly via `runtime->dispatchGuestBranch(..., GuestBranchKind::DirectCall)` and then
+jumps to gameInit (0x1CCF08, ra = gameLoop 0x2CF048).
+
+The bug: `PS2Runtime::dispatchGuestBranch` (ps2xRuntime/src/lib/ps2_runtime.cpp, ~line 1467)
+has a **silent early return**: if `m_eeScheduler->checkpointDue(kGuestDispatchCycles)` is
+true, it sets `ctx->pc = targetPc` and returns `false` WITHOUT executing the target function
+and WITHOUT logging anything. The stub ignores the return value, and each following call
+overwrites `ctx->pc`, so both the initSif and cdInit calls are silently dropped. The first
+scheduler `dispatch:` line in the run is PC=0x2cf868 (inside gameLoop): boot continued with
+the CD subsystem never initialized.
+
+Consequences (all consistent with the observed run):
+- `sceCdSearchFile` — an unconditional `jal 0x2e2cb0` inside cdInit (at 0x164ea0, right
+  after `sceCdReadDvdDualInfo`; the only branch in between just skips an argument setup) —
+  never executes.
+- `loadDirectory__FP9directoryii` (0x164c70) never executes, so the game's CD directory
+  (LMP file list + LBNs) is never loaded.
+- `cdDirectoryLookup__FPcPiT1i` (0x164f00) / `lumpLoad__FPc` (0x165b30) find nothing and
+  print `!!!!!!lump not found` (twice, during gameInit; the game then idles in gameLoop).
+- With no assets, there is nothing to draw: all GS frames black.
+
+Evidence (25s run, /tmp/after.log, current tree):
+- 0 lines from `ps2_stubs::sceCdSearchFile` (CD.cpp logs every call; build-render has
+  PS2X_ENABLE_RUNTIME_LOGS=ON).
+- 0 `[cdvd:search]` / `[cdvd:read]` lines from the IOP instrumentation.
+- 0 `[guest-branch:missing-target]` lines → both 0x18E6A0 and 0x164E58 exist in the
+  recompiled function table (first N missing reports are always logged), so the checkpoint
+  early return is the only remaining silent path.
+- The stub completed (frames keep extracting, 178 `still running` heartbeats) → not a hang
+  inside cdInit.
+
+Key architectural fact: the EE-side `sceCd*` functions are **host-side stubs**
+(`ps2_stubs::` in ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp, resolving through
+`registerCdFile` in Stubs/Helpers/Support.h). They read the host disc folder directly and
+**never go through the IOP emulator** — the cdvdman RPC path in iop_cdvd.cpp is dead on
+this code path.
+
+### cdvdman RPC protocol (decoded in earlier session; correct but unused)
+
+- cdvdman SIF RPC server sid: 0x447C00 (standard PS2; referenced in the stub comment).
+- IOP side (ps2xIOP/src/emulator/services/iop_rpc.cpp):
+  - Servers register via IOP `sceSifRegisterRpc` (case 17): serverData=$s4, sid=$s5,
+    function=$s6, buffer=$s7, callback/cbuf/queue read from stack+16/20/24. sid/function/
+    buffer are written back into serverData+0x20/0x28/0x2C.
+  - EE `SifCallRpc` sends a SIF command packet (commandId + sizes) via DMA
+    (`sendSifCommand`); IOP dispatches on (sid, function); completion goes through the SIF
+    callback. Unregistered sid → empty result (temp `[halogen-ioprpc:noserver]` log added;
+    0 lines in the current run — the EE never issued any IOP RPC).
+- cdvdman import table (ps2xIOP/src/emulator/imports/iop_cdvd.cpp): 4=sceCdInit,
+  5=sceCdStandby, 6=sceCdRead (a0=lsn, a1=sectors, a2=dest; on success →
+  signalCommandComplete + callback), 7=sceCdSeek, 8=sceCdGetError, 10=sceCdSearchFile
+  (a1=path, returns 1/0), 11=sceCdSync, 12=sceCdGetDiskType, 13=sceCdDiskReady,
+  24=sceCdReadClock, 28=sceCdStatus, 37=sceCdCallback, 50=sceCdSC (dual-layer LSN
+  translation sub-cases -23/-18/-17/-15/-11/-9/-2/-1/0/1/2; version 0x0226), 75=sceCdMmode.
+
+### The "SifBindRpc returns 0" problem
+
+- EE `SifBindRpc` (ps2xRuntime/src/lib/Kernel/Syscalls/RPC.cpp) unconditionally does
+  `setReturnS32(ctx, 0)` — success even when the guest passes a NULL server (then
+  client->server=0, buf=cbuf=0, and the client's later calls no-op).
+- Current run: exactly one bind — `sid=0x80000593 mode=0x0 server=0x0`, immediately after
+  the LgKbM "reader thread" init (keyboard/network library, not CD). No 0x447C00 bind.
+- Verdict: real wart (bind "succeeds" with a NULL server), but **not** the CD blocker — the
+  CD path does not use SIF RPC in this build.
+
+### ISO9660 parsing state (functional work, UNVERIFIED)
+
+- ~230 lines added in ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h: `readIsoExtent`,
+  `parseIsoDirectoryPage`, `pageLooksLikeIsoRoot`, `findIsoRootDirectoryLbn` (scans LBN
+  17..1024 for the root-directory signature because the PVD in these disc dumps is template
+  garbage), `isoEntryNameMatches`, `resolveIsoPath`; `CdFileEntry` gained a `fromImage`
+  flag; `registerCdFile` prefers the ISO image when `paths.cdImage` is set (host-tree
+  fallback otherwise).
+- halogen-render gained a `--cd-image FILE` flag (src/main_headless_render.cpp). Raw ISO
+  lives at `./bin/Champions of Norrath (USA).iso` (bin/disc is a directory tree, not an
+  image).
+- Why it exists: a host file tree cannot supply the real LBNs the game feeds to sceCdRead
+  after a directory search (comment in Support.h).
+- State: never exercised. Gated on `paths.cdImage` (plain boot passes no flag) AND its only
+  boot caller (cdInit) is currently dropped before it runs (root cause above). Whether the
+  root scan finds the real root and `\BG\DATA\*.LMP` resolves is open.
+
+### 25-second run numbers (before vs after)
+
+| Metric | /tmp/before.log (Dec 8 20:21) | /tmp/after.log (Dec 9, current tree) |
+|---|---|---|
+| `!!!!!!lump not found` | 2 | 2 |
+| frames extracted | 689 | 703 |
+| non-black pixels (every frame) | 0/327680 | 0/327680 |
+| `ps2_stubs::sceCdSearchFile` lines | n/a | 0 |
+| `[cdvd:search]` / `[cdvd:read]` (IOP) | n/a (log added later) | 0 / 0 |
+| `[fio:open]` (EE fioOpen) | n/a | 0 |
+| `[halogen-rpc:bind]` | n/a | 1 (sid=0x80000593, server=0x0) |
+| `[halogen-ioprpc:noserver]` | n/a | 0 |
+| `still running` heartbeats | present | 178 |
+
+Command for both: `cd build-render && timeout 25 ./halogen-render ../bin/disc/SLUS_205.65
+--max-calls 100000` (no --cd-root/--cd-image). **Nothing changed**, which is expected: the
+stub's initSif/cdInit calls are dropped before executing, so guest behavior is identical to
+before.log.
+
+### Vendor change inventory (vendor/PS2Recomp, uncommitted)
+
+| File | Change | Keep / temporary |
+|---|---|---|
+| ps2xIOP/src/emulator/imports/iop_cdvd.cpp | `[cdvd:read]` / `[cdvd:search]` stderr logs | temporary — remove when done |
+| ps2xIOP/src/emulator/services/iop_rpc.cpp | `[halogen-ioprpc:noserver]` log | temporary — remove when done |
+| ps2xRuntime/src/lib/Kernel/Syscalls/FileIO.cpp | `[fio:open]` log | temporary — remove when done |
+| ps2xRuntime/src/lib/Kernel/Syscalls/RPC.cpp | `[halogen-rpc:bind]` log | temporary — remove when done |
+| ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h | ISO9660 image resolution (~230 lines) + `fromImage` | keep (functional, unverified) |
+| build-recomp/ | untracked build dir | ignore |
+
+Halogen side (not vendor): `src/main_headless_render.cpp` (--cd-image flag; keep),
+`src/main_headless_stubs.cpp` (engineInit_stub initSif+cdInit dispatch; keep in intent but
+currently ineffective — see root cause), `AGENTS.md` (known facts + traps; keep).
+
+### Dead ends (do not re-litigate)
+
+1. **EE fioOpen is the load path** — disproved: 0 `[fio:open]` lines in a full run.
+2. **IOP CDVD calls (iop_cdvd.cpp) are the load path** — disproved: the EE sceCd* are host
+   stubs (CD.cpp); 0 IOP search/read and 0 SIF RPC requests in a full run. The cdvdman
+   decode above is correct but unused on this path.
+3. **LOAD-segment address-mapping bug** (memory vs file offset, 0xFF000) — disproved: every
+   LOAD segment maps memory = file offset + 0xFF000 (`readelf -lW`); recompiler and loader
+   agree (0x165b30 − 0x66b30 = 0xFF000). Do hex math with `python3 -c`, not by hand.
+4. **Missing CDVDMAN.IRX on the disc** — not an issue: cdvdman is ROM-resident; it is in
+   the IOP built-in module list (iop_module_manager.cpp), and the host CD path needs no IRX.
+5. **SifBindRpc always-return-0 is the CD blocker** — no: the only observed bind is a
+   NULL-server bind from the keyboard/network library (0x80000593); CD does not use SIF RPC.
+
+### Next steps (ordered)
+
+1. Make initSif/cdInit actually execute from engineInit_stub. `dispatchGuestBranch` can
+   silently drop a DirectCall when `checkpointDue` is true and the stub ignores the return
+   value. Simplest robust fix: call the recompiled functions directly —
+   `runtime->lookupFunction(0x18E6A0)` / `(0x164E58)` are public (set $ra to the next hop
+   before each call; note a direct call bypasses the scheduler's cycle accounting, fine for
+   one-shot boot calls). Re-run and confirm `[sceCdSearchFile]` trace lines with real LSNs
+   for `\BG\DATA` appear.
+2. When searches happen, check `registerCdFile` resolves them. If the host tree cannot
+   supply real LBNs, rerun with `--cd-image "./bin/Champions of Norrath (USA).iso"` and
+   verify the ISO root scan + `resolveIsoPath` (first exercise of that code).
+3. Verify with numbers: lump-not-found < 2 AND non-black pixels > 0. Not fixed until both
+   change.
+4. Then remove the four temporary vendor logging hunks and re-run once to confirm the clean
+   build behaves the same.

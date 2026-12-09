@@ -6,6 +6,12 @@ For project history, architecture, and past decisions, read `CLAUDE.md` before a
 ## Known facts (do not search for these again)
 
 - **Game ELF:** `bin/disc/SLUS_205.65`. 32-bit MIPS ELF, not stripped. The rest of the disc is under `bin/disc/`.
+  `bin/SLUS_205.65` (used by the recompiler configs) is the same file.
+  Every LOAD segment maps **memory address = file offset + 0xFF000** (`readelf -lW`). Example: `lumpLoad__FPc` at
+  0x165b30 is file offset 0x66b30. Do all hex arithmetic with `python3 -c`, never by hand.
+- **Tools:** `nm bin/disc/SLUS_205.65` gives real names for `func_XXXXXX` addresses (e.g. 0x164f00 is
+  `cdDirectoryLookup__FPcPiT1i`). Disassemble with `llvm-objdump -d --triple=mipsel --start-address=0x... --stop-address=0x... bin/disc/SLUS_205.65`.
+  Do not write your own MIPS decoder.
 - **Recompiled game code:** `output/champions-of-norrath-upstream/` (~16,150 generated `.cpp` files, from the
   upgraded recompiler). This is what CMake builds by default. Generated data: read it, never edit it.
   `output/champions-of-norrath/` is the old July output, kept for comparison only.
@@ -17,6 +23,11 @@ For project history, architecture, and past decisions, read `CLAUDE.md` before a
   | `build-headless` | `halogen-headless` | RelWithDebInfo |
   | `build-gui` | `halogen-gui` | default |
   | `build-mingw` | `halogen-gui.exe` (Windows cross-build) | Release |
+- **Runtime logs:** PS2Recomp's `RUNTIME_LOG` output (ELF loading lines, `Kernel/Stubs/CD.cpp` traces, DMA stub
+  logs) only exists if the build was configured with
+  `-DPS2X_ENABLE_RUNTIME_LOGS=ON`. Check `grep PS2X_ENABLE_RUNTIME_LOGS <builddir>/CMakeCache.txt` before
+  concluding that something "never happens". Different build dirs may differ. The game's own debug text goes
+  through `scePrintf` (`Kernel/Stubs/TTY.cpp`) and only prints with `-DPS2X_ENABLE_AGRESSIVE_LOGS=ON` (sic).
 - **Run:** `cd build-render && ./halogen-render ../bin/disc/SLUS_205.65 --max-calls 100000`.
   Flags: `--cd-root`, `--dump-frames`, `--max-calls`, `--help`.
 - **Python tests:** `python3 -m pytest tests -q` (88 tests). The `TestRealData` tests read `output/champions-of-norrath-upstream/`.
@@ -38,10 +49,34 @@ For project history, architecture, and past decisions, read `CLAUDE.md` before a
   The stub *functions* in `main_headless_stubs.cpp` are used (the render file includes it).
 - After a fix, verify with numbers from a run (`grep -c GsSetCrt`, SP values on `dispatch:` lines), and compare
   with the previous run. Do not explain away a metric that did not change.
-- `!!!!!!lump not found` (about 134 per run) also appears in runs where the game loop is healthy. It is a real
-  open problem (likely related to the black frames), but it is not the cause of boot loops.
+- Game file access: `sceCd*` calls in the generated code go to `ps2_stubs::` in
+  `vendor/PS2Recomp/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp` (reads the host disc folder directly),
+  not to the IOP emulator's `iop_cdvd.cpp`.
+- `!!!!!!lump not found` prints about twice at boot in a healthy build (the 134 per run seen earlier came from the
+  gameLoop re-init bug re-running init). It is a real open problem (likely related to the black frames), but it is
+  not the cause of boot loops.
 - Network access is available: let CMake FetchContent download raylib/imgui. Do not create offline stubs.
 - You cannot commit (`.git` is read-only in the sandbox). Leave work in the tree; the user or Claude commits it.
+
+## Traps (each of these has already cost a session time)
+
+- **Finding code:** one generated function per file, `<symbol>_0x<addr>.cpp` (e.g. `ls output/champions-of-norrath-upstream | grep _0x165b30`).
+  An address inside a function is a `label_<addr>` in the containing function's file.
+- **Not game code:** calls to `ps2_stubs::` or `ps2_syscalls::` in generated code are PS2Recomp C++ in `vendor/`.
+- **Strings:** the game builds string addresses at runtime ($gp-relative or split `lui`/`addiu`), so grepping
+  generated code or the ELF for a string's address finds nothing. To find who prints a message, log `$ra` in the
+  print stub (`scePrintf` in `Kernel/Stubs/TTY.cpp`) during a run.
+- **Capped logs are not counts:** DMA stub logs stop after 64 lines, `scePrintf` after 200 ("suppressed").
+- **Run logs are large** (MBs with logs on). Always `> /tmp/run_<name>.log 2>&1`, then `grep -c` / `head`. Keep
+  the previous run's log for before/after comparison. Two threads write stderr, so lines can interleave: match by prefix.
+- **Before chasing an error message,** check whether it also appears in a known-good run.
+- **Stale premises:** if a run contradicts the prompt or this file, say so with the numbers and follow the evidence.
+- **No lead without a run:** if a theory has not been confirmed by a run within about five steps, write down what
+  would confirm it, and run that.
+- **Temporary instrumentation in `vendor/`:** tag it `// [tmp]`, and before finishing confirm that
+  `git -C vendor/PS2Recomp diff --stat` shows only intended changes.
+- **zsh:** never pass `-r` to `rg` (it means *replace*; `rg` is already recursive). Quote tokens that start with `=`
+  (`echo ===` fails). If the sandbox rejects a command, do not retry variants; write to a new filename instead.
 
 ## Building: keep the machine usable
 
