@@ -290,8 +290,8 @@ int main(int argc, char* argv[])
     if (!cdRoot.empty()) {
         auto paths = PS2Runtime::getIoPaths();
         paths.cdRoot = cdRoot;
-        PS2Runtime::setIoPaths(paths);
         std::cout << "[render] CD root: " << cdRoot << std::endl;
+        PS2Runtime::setIoPaths(paths);
     }
 
     // Set initial CPU state
@@ -318,18 +318,19 @@ int main(int argc, char* argv[])
 
     replace_range(0x191310u, 0x19136cu, _engineCheckStack_noop, "_engineCheckStack");
     replace_range(0x194158u, 0x1942b8u, _listCheckAllIntegrity_noop, "_listCheckAllIntegrity");
-    replace_range(0x190a48u, 0x190ce8u, engineFrameEnd_noop, "engineFrameEnd");
     replace_range(0x2e03d0u, 0x2e03d0u, sceSdTransToIOP_noop, "sceSdTransToIOP");
     replace_range(0x2e9098u, 0x2e9548u, lgAudInit_noop, "lgAudInit");
     replace_range(0x2d4fe0u, 0x2d4fe0u, ReferThreadStatus_alive, "ReferThreadStatus");
+    // No power-off thread in headless: its busy loop would starve the
+    // main thread before cdInit (see main_headless_stubs.cpp).
+    replace_range(0x2cc230u, 0x2cc230u, preparePowerOff_noop, "PreparePowerOff");
+    replace_range(0x2cc2c0u, 0x2cc2c0u, unpreparePowerOff_noop, "UnpreparePowerOff");
+    replace_range(0x2e8898u, 0x2e8898u, initialiseIopDriver_noop, "InitialiseIopDriver");
+    replace_range(0x2e6ed0u, 0x2e6ed0u, lgKbMInit_noop, "lgKbMInit");
+    replace_range(0x2e3d90u, 0x2e3d90u, sceCdReadDvdDualInfo_noop, "sceCdReadDvdDualInfo");
     replace_range(0x100008u, 0x100244u, start_skip_init, "_start");
-    replace_range(0x1902b0u, 0x190a44u, engineInit_stub, "engineInit");
+    // The real engineInit runs; its heap needs the CoN game override (progress.md 2026-12-10).
     replace_range(0x2d0818u, 0x2d0c8cu, ps2_main_noop, "ps2_main");
-    replace_range(0x170f88u, 0x171134u, textureClear_noop, "textureClear");
-    // End 0x140e0c, not 0x140e10: ranges are end-inclusive and 0x140e10 is removeTag__10GameObjectPc.
-    replace_range(0x140b68u, 0x140e0cu, objectClear_noop, "objectClear");
-    replace_range(0x13fa64u, 0x13fa64u, drawObjectsTask_internal_noop, "drawObjectsTask_internal");
-    replace_range(0x177ef8u, 0x177ef8u, worldClipCubeToFrustum_internal_noop, "worldClipCubeToFrustum_internal");
 
 
     // Enable non-blocking semaphores for headless mode.
@@ -408,7 +409,7 @@ int main(int argc, char* argv[])
                 std::cerr << "[render] FRAME " << ++frameCount << " extracted: " << fw << "x" << fh 
                           << " (" << pixels.size() << " bytes)" << std::endl;
                 // Debug: check pixel content
-                { int nz=0, tot=pixels.size()/4; for(int i=0;i<tot&&i<1000;++i){uint8_t r=pixels[i*4],g=pixels[i*4+1],b=pixels[i*4+2];if(r||g||b)nz++;} std::cerr<<"[render]   non-black pixels: "<<nz<<"/"<<tot<<std::endl;}
+                { int nz=0, tot=pixels.size()/4; for(int i=0;i<tot;++i){uint8_t r=pixels[i*4],g=pixels[i*4+1],b=pixels[i*4+2];if(r||g||b)nz++;} std::cerr<<"[render]   non-black pixels: "<<nz<<"/"<<tot<<std::endl;}
                 hasFrame = true;
 
                 // Resize texture if resolution changed
@@ -468,7 +469,13 @@ int main(int argc, char* argv[])
                         std::ostringstream fpath;
                         fpath << dirStr << "/frame_" << std::setfill('0') << std::setw(6)
                               << g_frameCount++ << ".ppm";
-                        platform->exportPNG(fpath.str().c_str());
+                        // Null platform GL readback is empty headless; write the extracted frame.
+                        if (FILE* ppm = std::fopen(fpath.str().c_str(), "wb")) {
+                            std::fprintf(ppm, "P6\n%u %u\n255\n", fw, fh);
+                            for (size_t i = 0; i + 3 < pixels.size(); i += 4)
+                                std::fwrite(&pixels[i], 1, 3, ppm);
+                            std::fclose(ppm);
+                        }
                     }
                 }
             } else {

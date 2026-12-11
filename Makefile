@@ -4,7 +4,16 @@ SDL2_DIR  := /tmp/SDL2-2.32.10/x86_64-w64-mingw32
 DEPLOY_TO ?= /mnt/c/halogen-run
 LLVM_MINGW := /tmp/llvm-mingw-20250910-ucrt-ubuntu-22.04-x86_64
 
-.PHONY: win-configure win-build win-package win-deploy win-run win-all clean-win
+.PHONY: win-configure win-build win-package win-deploy win-run win-all clean-win render boot-check
+
+LABEL ?= run
+SECONDS ?= 25
+
+render:
+	$(MAKE) -C build-render -j8 halogen-render 2>&1 | tail -30
+
+boot-check:
+	tools/boot_check.sh $(LABEL) --seconds $(SECONDS)
 
 win-configure:
 	cmake -B $(BUILD_DIR) -G Ninja \
@@ -15,7 +24,7 @@ win-configure:
 		-DSDL2_NO_MWINDOWS=1
 
 win-build:
-	cmake --build $(BUILD_DIR) -j$$(nproc) --target halogen-gui
+	cmake --build $(BUILD_DIR) -j8 --target halogen-gui
 
 win-package:
 	@mkdir -p $(BUILD_DIR)/dist

@@ -184,161 +184,422 @@ The old build dispatches through slightly fewer code paths and uses the legacy `
 - `main_gui.cpp` still has `sceSifCallRpc` stub (only built when HALOGEN_HAVE_PARALLEL_GS is set; not blocking halogen-render)
 - All-black frames suggest the GS is receiving display commands but the game hasn't rendered visible content yet. Could indicate: (a) normal title screen delay, (b) missing VIF/VU microprogram uploads, or (c) GS display list not being processed correctly.
 
-## 2026-12-09: Lump-Load / Black-Frame Checkpoint
+## 2026-12-09: Lump-Load / Black-Frame — Root Cause Found, VirtualDisc Fix In Progress
 
-Status at checkpoint: boot is healthy (SP stable, GsSetCrt once, ~700 frames/25s) but every
-frame is still black and two lumps still fail at boot. This section is the handoff: root
-cause, the cdvdman RPC protocol decoded earlier, the SifBindRpc problem, ISO parsing state,
-run numbers, vendor change inventory, and dead ends.
+Status: boot is healthy (SP stable, GsSetCrt once) and the initSif/cdInit sequencer now
+actually runs (no longer silently dropped). But cdInit still does not complete: it spins in
+`sceCdReadDvdDualInfo` -> `_sceCd_scmd_prechk` *before* it reaches `sceCdSearchFile`, so the
+CD directory (LMP list + LBNs) is never loaded and every frame stays black. Fix in flight:
+make the EE-side `sceCd*` host stubs read from the same virtual-disc code the IOP already
+has, so `sceCdSearchFile` returns real LSNs and `sceCdRead` returns real directory/file
+sectors.
 
-### Root cause (current, run-proven chain)
+### What changed since this morning (each verified against nm / generated code)
 
-Halogen's `engineInit_stub` (src/main_headless_stubs.cpp) replaces real `engineInit`
-(0x1902b0). The real function calls `initSif__Fv` (jal at 0x190768) and `cdInit__Fv`
-(jal at 0x19079c) — verified with `llvm-objdump -d --triple=mipsel`. The stub now dispatches
-both explicitly via `runtime->dispatchGuestBranch(..., GuestBranchKind::DirectCall)` and then
-jumps to gameInit (0x1CCF08, ra = gameLoop 0x2CF048).
+**(A) Local-symbol recompiler guard** — `vendor/PS2Recomp` (KEEP)
+`ps2xRecomp/include/ps2recomp/ps2_recompiler.h` + `ps2xRecomp/src/lib/ps2_recompiler.cpp`.
+The recompiler now records every ELF symbol that is a locally-defined function
+(`isFunction && !isImported && !isExported && size>0`) into `m_localFunctionStarts`, and
+`isStubFunction()` returns **false** for any function whose start is in that set *before*
+falling back to `ps2_runtime_calls::isStubName(name)`.
+Why it was needed: the built-in runtime-call list is a *name* heuristic meant for SDK
+imports (global/undefined symbols). A real game function that merely shares a call-list
+name (e.g. the game's own `_sceFsSemInit`) was being stubbed out by name — its body dropped
+and replaced by an empty runtime stub. The guard makes locally-defined functions always
+recompile for real. Effect: previously name-collided real functions now compile instead of
+becoming no-ops.
 
-The bug: `PS2Runtime::dispatchGuestBranch` (ps2xRuntime/src/lib/ps2_runtime.cpp, ~line 1467)
-has a **silent early return**: if `m_eeScheduler->checkpointDue(kGuestDispatchCycles)` is
-true, it sets `ctx->pc = targetPc` and returns `false` WITHOUT executing the target function
-and WITHOUT logging anything. The stub ignores the return value, and each following call
-overwrites `ctx->pc`, so both the initSif and cdInit calls are silently dropped. The first
-scheduler `dispatch:` line in the run is PC=0x2cf868 (inside gameLoop): boot continued with
-the CD subsystem never initialized.
+**(B) PowerOffThread / kbm starvation stubs** — halogen (KEEP; single-address `replace_range`)
+Table in `src/main_headless_render.cpp`, stub functions in `src/main_headless_stubs.cpp`.
+All four addresses verified as real function starts via `nm bin/disc/SLUS_205.65`:
 
-Consequences (all consistent with the observed run):
-- `sceCdSearchFile` — an unconditional `jal 0x2e2cb0` inside cdInit (at 0x164ea0, right
-  after `sceCdReadDvdDualInfo`; the only branch in between just skips an argument setup) —
-  never executes.
-- `loadDirectory__FP9directoryii` (0x164c70) never executes, so the game's CD directory
-  (LMP file list + LBNs) is never loaded.
-- `cdDirectoryLookup__FPcPiT1i` (0x164f00) / `lumpLoad__FPc` (0x165b30) find nothing and
-  print `!!!!!!lump not found` (twice, during gameInit; the game then idles in gameLoop).
-- With no assets, there is nothing to draw: all GS frames black.
-
-Evidence (25s run, /tmp/after.log, current tree):
-- 0 lines from `ps2_stubs::sceCdSearchFile` (CD.cpp logs every call; build-render has
-  PS2X_ENABLE_RUNTIME_LOGS=ON).
-- 0 `[cdvd:search]` / `[cdvd:read]` lines from the IOP instrumentation.
-- 0 `[guest-branch:missing-target]` lines → both 0x18E6A0 and 0x164E58 exist in the
-  recompiled function table (first N missing reports are always logged), so the checkpoint
-  early return is the only remaining silent path.
-- The stub completed (frames keep extracting, 178 `still running` heartbeats) → not a hang
-  inside cdInit.
-
-Key architectural fact: the EE-side `sceCd*` functions are **host-side stubs**
-(`ps2_stubs::` in ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp, resolving through
-`registerCdFile` in Stubs/Helpers/Support.h). They read the host disc folder directly and
-**never go through the IOP emulator** — the cdvdman RPC path in iop_cdvd.cpp is dead on
-this code path.
-
-### cdvdman RPC protocol (decoded in earlier session; correct but unused)
-
-- cdvdman SIF RPC server sid: 0x447C00 (standard PS2; referenced in the stub comment).
-- IOP side (ps2xIOP/src/emulator/services/iop_rpc.cpp):
-  - Servers register via IOP `sceSifRegisterRpc` (case 17): serverData=$s4, sid=$s5,
-    function=$s6, buffer=$s7, callback/cbuf/queue read from stack+16/20/24. sid/function/
-    buffer are written back into serverData+0x20/0x28/0x2C.
-  - EE `SifCallRpc` sends a SIF command packet (commandId + sizes) via DMA
-    (`sendSifCommand`); IOP dispatches on (sid, function); completion goes through the SIF
-    callback. Unregistered sid → empty result (temp `[halogen-ioprpc:noserver]` log added;
-    0 lines in the current run — the EE never issued any IOP RPC).
-- cdvdman import table (ps2xIOP/src/emulator/imports/iop_cdvd.cpp): 4=sceCdInit,
-  5=sceCdStandby, 6=sceCdRead (a0=lsn, a1=sectors, a2=dest; on success →
-  signalCommandComplete + callback), 7=sceCdSeek, 8=sceCdGetError, 10=sceCdSearchFile
-  (a1=path, returns 1/0), 11=sceCdSync, 12=sceCdGetDiskType, 13=sceCdDiskReady,
-  24=sceCdReadClock, 28=sceCdStatus, 37=sceCdCallback, 50=sceCdSC (dual-layer LSN
-  translation sub-cases -23/-18/-17/-15/-11/-9/-2/-1/0/1/2; version 0x0226), 75=sceCdMmode.
-
-### The "SifBindRpc returns 0" problem
-
-- EE `SifBindRpc` (ps2xRuntime/src/lib/Kernel/Syscalls/RPC.cpp) unconditionally does
-  `setReturnS32(ctx, 0)` — success even when the guest passes a NULL server (then
-  client->server=0, buf=cbuf=0, and the client's later calls no-op).
-- Current run: exactly one bind — `sid=0x80000593 mode=0x0 server=0x0`, immediately after
-  the LgKbM "reader thread" init (keyboard/network library, not CD). No 0x447C00 bind.
-- Verdict: real wart (bind "succeeds" with a NULL server), but **not** the CD blocker — the
-  CD path does not use SIF RPC in this build.
-
-### ISO9660 parsing state (functional work, UNVERIFIED)
-
-- ~230 lines added in ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h: `readIsoExtent`,
-  `parseIsoDirectoryPage`, `pageLooksLikeIsoRoot`, `findIsoRootDirectoryLbn` (scans LBN
-  17..1024 for the root-directory signature because the PVD in these disc dumps is template
-  garbage), `isoEntryNameMatches`, `resolveIsoPath`; `CdFileEntry` gained a `fromImage`
-  flag; `registerCdFile` prefers the ISO image when `paths.cdImage` is set (host-tree
-  fallback otherwise).
-- halogen-render gained a `--cd-image FILE` flag (src/main_headless_render.cpp). Raw ISO
-  lives at `./bin/Champions of Norrath (USA).iso` (bin/disc is a directory tree, not an
-  image).
-- Why it exists: a host file tree cannot supply the real LBNs the game feeds to sceCdRead
-  after a directory search (comment in Support.h).
-- State: never exercised. Gated on `paths.cdImage` (plain boot passes no flag) AND its only
-  boot caller (cdInit) is currently dropped before it runs (root cause above). Whether the
-  root scan finds the real root and `\BG\DATA\*.LMP` resolves is open.
-
-### 25-second run numbers (before vs after)
-
-| Metric | /tmp/before.log (Dec 8 20:21) | /tmp/after.log (Dec 9, current tree) |
+| stub | addr | real symbol |
 |---|---|---|
-| `!!!!!!lump not found` | 2 | 2 |
-| frames extracted | 689 | 703 |
-| non-black pixels (every frame) | 0/327680 | 0/327680 |
-| `ps2_stubs::sceCdSearchFile` lines | n/a | 0 |
-| `[cdvd:search]` / `[cdvd:read]` (IOP) | n/a (log added later) | 0 / 0 |
-| `[fio:open]` (EE fioOpen) | n/a | 0 |
-| `[halogen-rpc:bind]` | n/a | 1 (sid=0x80000593, server=0x0) |
-| `[halogen-ioprpc:noserver]` | n/a | 0 |
-| `still running` heartbeats | present | 178 |
+| `preparePowerOff_noop` | 0x2cc230 | `PreparePowerOff__Fv` |
+| `unpreparePowerOff_noop` | 0x2cc2c0 | `UnpreparePowerOff__Fv` |
+| `initialiseIopDriver_noop` | 0x2e8898 | `InitialiseIopDriver` |
+| `lgKbMInit_noop` | 0x2e6ed0 | `lgKbMInit` |
 
-Command for both: `cd build-render && timeout 25 ./halogen-render ../bin/disc/SLUS_205.65
---max-calls 100000` (no --cd-root/--cd-image). **Nothing changed**, which is expected: the
-stub's initSif/cdInit calls are dropped before executing, so guest behavior is identical to
-before.log.
+Why: (1) `PreparePowerOff` spawns `PowerOffThread`, which busy-loops `sceCdPowerOff` with no
+yields and starves the main thread under the non-preempting EE scheduler. (2)
+`InitialiseIopDriver` issues a kbmman RPC and, on a status mismatch, enters a yield-less
+infinite error loop. (3) `lgKbMInit` connects to IOP kbmman and spawns a `KbmReaderThread`
+at priority 15 that polls `sceSifCallRpc`/`WaitSema`; headless `WaitSema` never blocks, so
+that always-ready higher-prio thread preempts the priority-0 main thread. Stubbing the
+*roots* (not the lower kbm calls) removes both the busy loops and the priority starvation;
+each caller ignores the return value, so each stub just sets `$v0=0` and returns to `$ra`.
+
+**(C) CMakeLists linker group** — halogen (KEEP)
+`CMakeLists.txt`: `target_link_libraries(halogen PRIVATE -Wl,--start-group recompiled_game
+ps2_runtime -Wl,--end-group raylib)`.
+Why: static-library *circular* dependency. `recompiled_game` (~16k generated `.cpp`)
+references `ps2_runtime` symbols (stubs/syscalls/dispatch) **and** `ps2_runtime` references
+`recompiled_game` symbols (generated function pointers, `replace_function` registrations).
+A single linker pass over two static archives resolves one direction and drops the
+back-references; `--start-group/--end-group` makes `ld` rescan until the symbol set is
+stable.
+
+**(D) Root cause of the black screen: cdInit spins in sceCdReadDvdDualInfo**
+`cdInit` (0x164E58) first `jal`s 0x2E3D90 = `sceCdReadDvdDualInfo` (REAL recompiled guest
+code) with `a0=gp-0x39FC, a1=gp-0x39F8`. That calls `_sceCd_scmd_prechk` (0x2E2FE8), which
+does `SifBindRpc(client=0x447C00, sid=0x80000593)`. The host `SifBindRpc` (RPC.cpp) only
+sets `client->server` when a server is present, but there is **no IOP CDVDMAN server**, so
+`client->server` stays 0. `prechk` reads `client->server` (offset 0x24 in
+`t_SifRpcClientData`) and, when 0, loops back into a yield-less delay loop (0x2E30B0, v0
+counting down + NOPs) and rebinds forever. cdInit never reaches `sceCdSearchFile`
+(jal 0x2E2CB0) or `loadDirectory` (0x164C70); the LMP table is never built -> every lookup
+fails -> nothing to draw -> black.
+
+Two compounding facts that shape the fix:
+- Guest sifman delivery is broken: the real `sceSifCallRpc` (0x2D8270) reaches the host
+  `ps2_syscalls::sceSifSendCmd` (RPC.cpp:973), which is a **near-no-op** (copies "extra",
+  `setReturnS32(1)`) and never routes to `IopRpcBridge::handleRpc`. So even a native IOP
+  CDVDMAN server would not deliver the call.
+- cdInit **ignores** the ReadDvdDualInfo return: after the call it does `lw v0,
+  gp-0x39FC` then `beqz v0`. Both the taken branch (skip to 0x164EA0) and the fall-through
+  (`sb zero, 0(s0)` with `s0=gp-0x10CF`, a valid global, then fall to 0x164EA0) reach the
+  same `sceCdSearchFile` jal. So stubbing `sceCdReadDvdDualInfo` to zero the output slot and
+  return 0 is safe and unblocks cdInit.
+
+### The load path that must work (verified in generated code)
+- `cdInit`: `sceCdSearchFile(a0=$sp, a1=0x4633E0="\BG\DATA")` -> on success reads lsn=$sp+0,
+  size=$sp+4 -> `loadDirectory(0x6CC6A0, lsn, ceil(size/2048))` -> `sceSifAllocIopHeap(0x14800)`
+  -> `sceCdStInit(0x28, 3)`.
+- `loadDirectory` reads exactly `ceil(size/2048)` sectors from lsn, one sector at a time
+  (`jal sceCdRead`, a1=1), and parses each record in-guest: `rec[0]`=recordSize (0=end),
+  `+2`=LSN (LE), `+10`=size (LE), `[32]`=nameLen, `+33..`=name. So the search result must
+  carry a real lsn **and** a directory `size` that is a whole number of sectors, and the
+  directory page must contain exactly that many sectors of records.
+- `lumpLoad` (0x165B30) / `cdDirectoryLookup` (0x164F00) build `"name;1"`, uppercase it, and
+  `strcmp` against the loaded table; a miss prints `!!!!!!lump not found`.
+- 376 LMP files live under `bin/disc/BG/DATA/`. The host file tree cannot supply the real
+  directory-page LBNs the game feeds to `sceCdRead`; that is why the old `registerCdFile`
+  host fallback (`is_regular_file`, which fails for a directory) and the pseudo-LBN scheme
+  never worked for a directory search.
+
+### 25-second run numbers (baseline, current tree before the VirtualDisc fix)
+
+Command: `cd build-render && timeout 25 ./halogen-render ../bin/disc/SLUS_205.65 --max-calls
+100000` (no `--cd-root`/`--cd-image`).
+
+| Metric | before.log (Dec 8) | baseline_pre.log (Dec 9, current tree) |
+|---|---|---|
+| `!!!!!!lump not found` | 2 | 0 |
+| frames with a non-black line | 689 | 697 |
+| non-black frames (pixels > 0) | 0 | 0 |
+| `sceCdSearchFile` lines | 0 | 0 |
+| `[cdvd:search]` (IOP) | n/a (log added later) | 0 |
+| `[seq] cdInit` | dropped (no line) | `checkpoint` (spins) |
+
+Note on the "~134 lump-not-found" symptom: the recorded before.log baseline is **2**
+(this table), not 134. With cdInit dropped/idling the game attempts only two gameInit
+lookups then idles. The old ~134 count came from the gameLoop re-init bug (stub range
+overlap, fixed 2026-12-09), not from the baseline state. The definitive "fixed" signal
+is non-black pixels going from 0 to > 0.
 
 ### Vendor change inventory (vendor/PS2Recomp, uncommitted)
 
 | File | Change | Keep / temporary |
 |---|---|---|
-| ps2xIOP/src/emulator/imports/iop_cdvd.cpp | `[cdvd:read]` / `[cdvd:search]` stderr logs | temporary — remove when done |
-| ps2xIOP/src/emulator/services/iop_rpc.cpp | `[halogen-ioprpc:noserver]` log | temporary — remove when done |
-| ps2xRuntime/src/lib/Kernel/Syscalls/FileIO.cpp | `[fio:open]` log | temporary — remove when done |
-| ps2xRuntime/src/lib/Kernel/Syscalls/RPC.cpp | `[halogen-rpc:bind]` log | temporary — remove when done |
-| ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h | ISO9660 image resolution (~230 lines) + `fromImage` | keep (functional, unverified) |
-| build-recomp/ | untracked build dir | ignore |
+| ps2xRecomp/include/ps2recomp/ps2_recompiler.h | `m_localFunctionStarts` + `isLocallyDefinedFunctionStart` decl | keep (fix A) |
+| ps2xRecomp/src/lib/ps2_recompiler.cpp | collect local fn starts; `isStubFunction` guard | keep (fix A) |
+| ps2xIOP/src/emulator/imports/iop_cdvd.cpp | `[cdvd:read]`/`[cdvd:search]` logs + inline VirtualDisc | logs: temporary (remove). VirtualDisc logic: keep, but moved to shared header |
+| ps2xIOP/src/emulator/services/iop_rpc.cpp | `[halogen-ioprpc:noserver]` log | temporary — remove |
+| ps2xRuntime/src/lib/Kernel/Syscalls/FileIO.cpp | `[fio:open]` log | temporary — remove |
+| ps2xRuntime/src/lib/Kernel/Syscalls/RPC.cpp | `[halogen-rpc:bind]` log | temporary — remove |
+| ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h | ISO9660 image parser + `fromImage` | **remove** (replaced by shared VirtualDisc) |
 
-Halogen side (not vendor): `src/main_headless_render.cpp` (--cd-image flag; keep),
-`src/main_headless_stubs.cpp` (engineInit_stub initSif+cdInit dispatch; keep in intent but
-currently ineffective — see root cause), `AGENTS.md` (known facts + traps; keep).
+New (this change): `ps2xIOP/include/ps2x/iop/virtual_disc.h` (shared disc,
+`std::ifstream`-based, no `IopHost`); `iop_cdvd.cpp` and `CD.cpp`/`Support.h` rewired to it.
+
+Halogen side: `src/main_headless_render.cpp` (stub table incl. the four (B) stubs + new
+`sceCdReadDvdDualInfo` stub; `--cd-image` flag removed), `src/main_headless_stubs.cpp`
+(engineInit_stub sequencer — keep; `[seq]` TEMP logs removed), `CMakeLists.txt`
+(`--start-group`, keep).
+
+### Plan (completed 2026-12-10; see the 2026-12-10 section below)
+1. Update progress.md (this section).
+2. Extract the VirtualDisc from iop_cdvd.cpp into `ps2x/iop/virtual_disc.h`
+   (`std::ifstream` + cd-root path; `ensureBuilt`/`search`/`readSector`/`hasLsn`/`volumeSectors`).
+3. Rewire iop_cdvd.cpp to hold a `VirtualDisc` and delegate (one implementation).
+4. Rewire `registerCdFile`/`readCdSectors`/`isResolvableCdLbn` in Support.h to a shared
+   `VirtualDisc` built from `getCdRootPath()`; drop the ISO parser, pseudo-LBN, and image branches.
+5. Add `sceCdReadDvdDualInfo_noop` stub @ 0x2E3D90 (single-address) to unblock cdInit.
+6. Remove the `--cd-image` flag (unused after the switch).
+7. Build (`make -j8`), run 25s, verify: `sceCdSearchFile` traces with real LSNs, lump-not-found < 2,
+   non-black pixels > 0.
+8. Remove temporary logging (vendor instrumentation diff + `[seq]` TEMP logs), rebuild, run once more,
+   update the run table.
 
 ### Dead ends (do not re-litigate)
-
 1. **EE fioOpen is the load path** — disproved: 0 `[fio:open]` lines in a full run.
-2. **IOP CDVD calls (iop_cdvd.cpp) are the load path** — disproved: the EE sceCd* are host
-   stubs (CD.cpp); 0 IOP search/read and 0 SIF RPC requests in a full run. The cdvdman
-   decode above is correct but unused on this path.
-3. **LOAD-segment address-mapping bug** (memory vs file offset, 0xFF000) — disproved: every
-   LOAD segment maps memory = file offset + 0xFF000 (`readelf -lW`); recompiler and loader
-   agree (0x165b30 − 0x66b30 = 0xFF000). Do hex math with `python3 -c`, not by hand.
-4. **Missing CDVDMAN.IRX on the disc** — not an issue: cdvdman is ROM-resident; it is in
-   the IOP built-in module list (iop_module_manager.cpp), and the host CD path needs no IRX.
-5. **SifBindRpc always-return-0 is the CD blocker** — no: the only observed bind is a
-   NULL-server bind from the keyboard/network library (0x80000593); CD does not use SIF RPC.
+2. **IOP CDVD calls (iop_cdvd.cpp) are the EE load path** — the EE `sceCd*` are host stubs
+   (CD.cpp); 0 IOP search/read and 0 SIF RPC requests in a full run. The IOP cdvdman decode is
+   correct but unused on this path (kept only to reuse its VirtualDisc).
+3. **LOAD-segment address-mapping bug** (memory vs file offset, 0xFF000) — disproved: every LOAD
+   segment maps memory = file offset + 0xFF000 (`readelf -lW`); recompiler and loader agree
+   (0x165B30 − 0x66B30 = 0xFF000). Do hex math with `python3 -c`, not by hand.
+4. **Missing CDVDMAN.IRX on the disc** — not an issue: cdvdman is ROM-resident.
+5. **SifBindRpc always-return-0 is the CD blocker** — it is a symptom of the missing IOP server,
+   but the EE CD path is host-side, so the fix is to stub the spin + use the shared disc, not to
+   add an IOP server.
+6. **Root-scan ISO heuristic** — the PVD at sector 16 is valid (CD001, root dir at LBA 261); the
+   heuristic is dropped.
+7. **Stubbing lower kbm fns instead of lgKbMInit** — priority starvation; stub-at-root is the fix.
 
-### Next steps (ordered)
+## 2026-12-10: Heap-layout measurement (option B, step 1) and design proposal (step 2)
 
-1. Make initSif/cdInit actually execute from engineInit_stub. `dispatchGuestBranch` can
-   silently drop a DirectCall when `checkpointDue` is true and the stub ignores the return
-   value. Simplest robust fix: call the recompiled functions directly —
-   `runtime->lookupFunction(0x18E6A0)` / `(0x164E58)` are public (set $ra to the next hop
-   before each call; note a direct call bypasses the scheduler's cycle accounting, fine for
-   one-shot boot calls). Re-run and confirm `[sceCdSearchFile]` trace lines with real LSNs
-   for `\BG\DATA` appear.
-2. When searches happen, check `registerCdFile` resolves them. If the host tree cannot
-   supply real LBNs, rerun with `--cd-image "./bin/Champions of Norrath (USA).iso"` and
-   verify the ISO root scan + `resolveIsoPath` (first exercise of that code).
-3. Verify with numbers: lump-not-found < 2 AND non-black pixels > 0. Not fixed until both
-   change.
-4. Then remove the four temporary vendor logging hunks and re-run once to confirm the clean
-   build behaves the same.
+Run under measurement: `build-render/runs/20261210-152255_memprobe2.log` (25 s, `memprobe2`
+label, probes active). No runtime code was changed this turn; all probes are still in the
+tree (removal listed at the end).
+
+### Boot state of that run (all measured)
+
+The chain in the log: `[SetupHeap] base=0x8ec91c alignedBase=0x8ec920` (line 32) ->
+`[probe:malloc] #0 size=0x16C36E4 ret=0x00000000` (line 102) -> `[probe:memInit] real entry
+a0=0x0 a1=0x016C32E4 ra=0x190750` (line 103). So `SetupHeap` succeeded and the heap was
+usable only `0x1F00000 - 0x8EC920 = 0x16136E0` bytes (python); the game's first malloc wants
+`0x16C36E4` (shortfall `0xB0004`), gets NULL, and `memInit(NULL, 0x16C32E4)` byte-fills
+guest RAM from address 0 (fill loop at `pc=0x144910` = `memInit__FPvi+0x28`, ring tail shows
+it at `0x5028FD` ~ 22 % of the fill at 25 s). It would reach the first LOAD segment at
+0x100000 shortly after the 25 s cutoff. There is no `[probe:cdInit]` line:
+`initSif`/`cdInit`/renderer init never run. Log tail: frame 691 extracted,
+`non-black pixels: 0/1048576`. `lump-not-found = 0` here means "no lookup ever attempted",
+not "lookups succeed".
+
+**Stale premise corrected on the record:** the "472-entry CD directory loaded" claim was
+from a pre-reboot run whose log is gone. In the current tree the boot is stuck in `memInit`
+before `cdInit`; that claim is not true of this tree.
+
+### Instrumentation (temporary, still in tree)
+
+`ps2xRuntime/include/ps2_memprobe_tmp.h` (new file, `[tmp]`) hooks the `READ*`/`WRITE*`
+macros (`ps2_runtime_macros.h`), `ps2TraceGuestRangeWrite` (`ps2_runtime.h`),
+`SetupThread`/`reserveAsyncCallbackStack`/`excludeAsyncCallbackStackRange`
+(`System.cpp`, `ps2_runtime.cpp`). Windows: `fb = 0x1EE8000-0x1FF0000`,
+`async = 0x1F00000-0x1FC0000`, `mainstack = 0x1FC0000-0x2000000`. Note: the fb and
+mainstack windows overlap in `0x1FC0000-0x1FF0000`; the probe checks fb first, so that
+overlap is attributed to fb (mainstack stats cover `0x1FF0000-0x2000000` only). Final dump
+at log line 2397, byte-identical at 2519/2641/2763 -> stable, not still-moving numbers.
+
+### Findings (all measured from the memprobe2 log unless marked)
+
+| Region (measured window) | R | W | Address range touched | Who (symbol of pc, verified via nm) |
+|---|---|---|---|---|
+| fb slot `0x1EE8000-0x1FF0000` | 0 | 0x30000 (196608) | `0x1FC0000-0x1FEFFFF` only | `engineInit__Ff` (0x1902B0), write at +0x98, `ra`=+0x64 - one inline zero-fill loop, every byte from this single pc |
+| - of which the actual slot `0x1EE8000-0x1FC0000` (0xD8000) | 0 | 0 | - | untouched |
+| async zone `0x1F00000-0x1FC0000` | 0 | 0 | - | untouched |
+| mainstack `0x1FF0000-0x2000000` | 7516 | 67944 | `0x1FF0000-0x1FFFFE8` | `setParticleDef__FP11ParticleDef...` (0x180820): top pcs 0x180894/0x180AB0/0x180AAC/0x180838/0x180828/0x180AA8, each x288; early `_InitSys` frames (pcs 0x2DD6B8-0x2DD8C8, log lines 33-57); `cbTimerHandler` (0x2DE4E0) using `0x1FFFF60-0x1FFFFF0` (ring tail, `ra=0`) |
+
+- **`engineInit` zero-fills `0x1FC0000-0x1FF0000` - the bottom 0x30000 of the game's own
+  main thread stack** (stack `0x1FC0000-0x2000000`, SP `0x1FFFFF0`, both measured).
+  Observed deepest stack address is `0x1FF0000`, i.e. max usage `0xFFFF0` ~ 64 KB, so the
+  game never uses the bottom 0x30000 and clears it early in `engineInit`. Measured order:
+  the fill (log line 60+) happens before the big malloc (line 102). The fill is pure
+  stack territory: `0x1FC0000` starts above `.loadScreenSection`'s end `0x1F18200`, so it
+  touches no loaded section.
+- **The async callback stack was reserved at `[0x1FFC000, 0x2000000)`**
+  (`[memprobe:async-reserve] size=0x4000 base=0x1ffc000`, line 48, during `_InitSys`) -
+  **inside the game's live stack region**, overlapping measured game stack usage
+  `0x1FF0000-0x1FFFFE8` and the `cbTimerHandler` scratch at `0x1FFFF60-0x1FFFFF0`. It
+  survives only because no async SIF callback ever fired. Root cause: `SetupThread` never
+  ran (no `[memprobe:setup-thread]`/`[memprobe:async-exclude]` lines) -
+  `start_skip_init` skips it and the EE scheduler sets `$sp` directly, so
+  `excludeAsyncCallbackStackRange` never executed.
+- **Heap/arena numbers (python-verified):** game arena end =
+  `0x8EC91C + 0x16C36E4 = 0x1FB0000`. With the runtime's 16-byte-aligned heap base,
+  `0x8EC920 + 0x16C36E4 = 0x1FB0004` - a limit of exactly `0x1FB0000` would be 4 bytes
+  short. `0x1FF0000 - 0x1EE8000 = 0x108000` (the fb window is 1.03 MB).
+- **ELF layout (readelf, measured):** a LOAD segment `.loadScreenSection` occupies
+  `0x1E00000-0x1F18200` (off 0x6E3000, size 0x118200, RW). The game's requested heap arena
+  fully covers it. On real hardware `SetupHeap(_end, -1)` yields a heap up to the stack
+  base: `0x1FC0000 - 0x8EC91C = 0x16D36E4 >= 0x16C36E4`, so heap-over-loaded-section
+  overlap is real-hardware behavior, not a runtime bug.
+
+### Is the guest-RAM framebuffer used at all?
+
+**No.** Measured: zero accesses to `0x1EE8000-0x1FC0000`; zero vendor code referencing any
+guest-RAM framebuffer (no `0x1EE8000` hit anywhere in `vendor/PS2Recomp`); halogen's frame
+extraction reads the GS's host-side emulated VRAM
+(`runtime.gs().lockDisplaySnapshot()`, `gs_frontend.cpp:213`,
+`src/main_headless_render.cpp:146`), not guest RAM. The only nearby activity is the
+`engineInit` zero-fill at `0x1FC0000-0x1FF0000`, which is stack/section territory, not a
+framebuffer. Caveat: boot is stuck before renderer init, so "unused" is proven up to this
+boot stage, not for a healthy run.
+
+### Design proposal: per-game heap/async layout via `game_overrides` (all values PROPOSED)
+
+Mechanism (measured, existing): `ps2_game_overrides::Descriptor` + `ApplyFn(PS2Runtime&)`,
+registered with `PS2_REGISTER_GAME_OVERRIDE`, applied in `PS2Runtime::loadElf`
+(`ps2_runtime.cpp:1090`) - after the default heap/async init block (~lines 1040-1060;
+ordering confirmed by inspection, re-verify when patching). With no matching descriptor,
+every field stays at today's constants -> **zero behavior change for other games**.
+
+Vendor changes (minimal, listed per file):
+
+1. `ps2xRuntime/include/ps2_runtime.h` + `src/lib/ps2_runtime.cpp` - add a setter
+   `void setGuestMemoryLayout(uint32_t heapHardLimit, uint32_t asyncFloor,
+   uint32_t asyncTop)` plus an "override active" flag; route the hard-limit uses through
+   it. The two spots that must become override-aware are the clamps
+   `clampGuestHeapBase`/`clampGuestHeapLimit` (lines 1747/1753, they always clamp to
+   `kGuestHeapHardLimit`); the constructor/loadElf assignments (582/585/1049/1058) may
+   stay (the setter applied in `loadElf` overwrites them).
+2. `ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp` - `SetupHeap` caps the heap with a
+   local `kDefaultGuestHeapEnd = PS2_RAM_SIZE - 0x10000` (= `0x1FF0000`, measured at
+   ~line 553); a second independent cap (the *binding* one is `kGuestHeapHardLimit`
+   `0x1F00000` in `ps2_runtime.cpp`, item 1 above). Make it use the runtime's effective
+   limit instead.
+3. New file `ps2xRuntime/src/lib/game_overrides_champions_of_norrath.cpp` - descriptor
+   matching elfName `SLUS_205.65`, `ApplyFn` calling the setter with the CoN values below;
+   add the file to the ps2xRuntime CMake source list.
+
+CoN values (PROPOSED):
+
+| Knob | Value | Rationale (measured anchors in parens) |
+|---|---|---|
+| heap hard limit | `0x1FB1000` | `0x1000` above the measured request end `0x1FB0000`; covers the 16-align edge (`0x8EC920 + 0x16C36E4 = 0x1FB0004`) plus up to `0x1000` of allocator overhead |
+| async floor | `0x1FB1000` | adjacent to the heap wall; inside the measured-untouched zone (`async` window had R=0/W=0) |
+| async top | `0x1FC0000` | game stack base (measured); pool = `0xF000` (60 KB) = 15x the single measured 0x4000 reservation; sits above `.loadScreenSection`'s end `0x1F18200` (measured) |
+
+Framebuffer: **no knob proposed.** There is no guest-RAM framebuffer in the runtime to
+relocate (measured above). If a future game needs a guest range carved out of the heap,
+extend `setGuestMemoryLayout` with a reserved-range list rather than adding a dead knob
+now.
+
+Why it is safe: `heap [0x8EC920, 0x1FB1000)`, `async [0x1FB1000, 0x1FC0000)`,
+`stack [0x1FC0000, 0x2000000)` are pairwise disjoint with every boundary measured. The
+async pool moves out of the game's live stack (measured collision at `0x1FFC000`) into a
+zone measured untouched; async SIF callbacks are non-functional in the current tree anyway
+(no IOP RPC delivery - known). Residual risk: the "untouched" evidence is from a stuck
+boot; re-verify on the first run after the fix.
+
+Halogen-side companion fix (PROPOSED): `start_skip_init` (`src/main_headless_stubs.cpp`)
+should call the real `SetupThread` syscall with `_start`'s actual args
+(`a0 = 0x1FC0000`, `a1 = 0x40000`, measured at `_start` 0x1001C4) instead of setting
+`$sp` by hand - reproducing `excludeAsyncCallbackStackRange` and the real boot order
+`SetupThread -> SetupHeap -> _InitSys`. With the CoN override the exclusion of
+`[0x1FC0000, 0x2000000)` is a no-op (base >= pool top); for other games it removes the
+same latent collision. Verify at implementation: `SetupThread`'s
+`scheduler.setupCurrentThread` is idempotent with the scheduler's initial `$sp` setup.
+
+Verify at implementation (not assumed): `applyMatching` ordering in `loadElf`; allocator
+per-block overhead <= `0x1000` (if not, raise the heap limit toward `0x1FC0000`, still
+disjoint from the stack).
+
+### Before finishing (pending, not done this turn)
+
+Remove all TEMP instrumentation (`ps2_memprobe_tmp.h` + the five hook sites + the older
+`[fio:open]`/`[halogen-rpc:bind]`/`[halogen-ioprpc:noserver]`/`[cdvd:...]` log lines),
+rebuild, and `make boot-check LABEL=probes-removed` to confirm the baseline is unchanged
+(expect the same stuck-in-memInit numbers minus probe lines). No runtime code is changed
+yet - the design above awaits sign-off.
+
+### 2026-12-10 (later): TEMP probes removed, baseline re-confirmed
+
+- Removed all TEMP instrumentation: `ps2_memprobe_tmp.h` (deleted), probe hooks in
+  `ps2_runtime.h`, `ps2_runtime_macros.h`, `ps2_runtime.cpp`, `System.cpp`, `iop_rpc.cpp`,
+  `FileIO.cpp`, `RPC.cpp` (the `[cdvd:...]` lines in `iop_cdvd.cpp` were already gone), and the
+  halogen-side probes in `src/main_headless_stubs.cpp` (memInit/calloc/wrap-malloc/cdDirectoryLookup
+  probes, engineInit/cdInit entry markers, their forward decls and now-dead includes) and
+  `src/main_headless_render.cpp` (six `replace_range ... PROBE` entries + frame-loop dump call).
+- Vendor diff is now only the KEEP set: `iop_cdvd.cpp`, `CD.cpp`, `Support.h` (VirtualDisc rewiring)
+  plus new `ps2xIOP/include/ps2x/iop/virtual_disc.h`. No runtime behavior changed.
+- `make boot-check LABEL=probes-removed`: frames 694 (prev 691), frames_with_pixels 0, GsSetCrt 1,
+  GsPutDispList 0, lump_not_found 0, sceCdSearchFile 0, exceptions 0, SP 0x1fffff0, top dispatch PC
+  0x2de4e0 (cbTimerHandler). Same stuck-in-memInit state as `20261210-152255_memprobe2`, zero probe
+  lines in the log. Log: `build-render/runs/20261210-170005_probes-removed.log`.
+- Python re-verified the flagged number: 0x8EC920 + 0x16C36E4 = 0x1FB0004, i.e. a heap limit of
+  exactly 0x1FB0000 is 4 bytes short once the base is 16-byte-aligned - the proposed CoN heap limit
+  of 0x1FB1000 stands.
+- Option B (configurable heap limit / async stack via game_overrides) still awaits sign-off; no
+  runtime code has been changed.
+
+### 2026-12-10 (later 2): real SetupThread from `start_skip_init` (sign-off item 2)
+
+- `start_skip_init` (`src/main_headless_stubs.cpp`) now replicates `_start`'s syscall
+  order before `_InitSys`: SetupThread (0x3C) with `_start`'s measured args
+  (`a0 = 0x4879f0` gp, `a1 = 0x1FC0000` stack, `a2 = 0x40000`, `a3 = 0x5192c0` args,
+  `t0 = 0x100250` root_func), then `move $sp, $v0`, then SetupHeap (0x3D) with
+  `a0 = 0x8EC91C` (_end), `a1 = -1`. `$sp` now comes from the real syscall (0x2000000),
+  not from the EE scheduler.
+- Confirmed with temporary vendor logs (`ps2_runtime.cpp`, tagged `[tmp]`, removed
+  afterwards; vendor diff back to the KEEP set): `excludeAsyncCallbackStackRange` ran
+  with `base=0x1fc0000 end=0x2000000 -> newTop=0x1fc0000`, and the single async
+  reservation during `_InitSys` landed at `base=0x1fbc000 ret=0x1fbfff0
+  floor=0x1f19200` - the pool is now `[0x1FBC000, 0x1FC0000)`, **outside** the game's
+  main stack `[0x1FC0000, 0x2000000)` (the pre-fix collision was at `0x1FFC000`).
+- `make boot-check LABEL=setupthread` (log `build-render/runs/20261210-173010_setupthread.log`,
+  previous `20261210-170005_probes-removed.log`): frames 690 (prev 694), frames_with_pixels 0,
+  GsSetCrt 1, GsPutDispList 0, lump_not_found 0, exceptions 0, SP_min/SP_max
+  0x1fffff0/0x1fbfff0 (prev single value 0x1fffff0), top dispatch PC 0x2de4e0 x23.
+- Still stuck in `memInit` (same NULL `malloc(0x16C36E4)`) - expected: the binding cap
+  `kGuestHeapHardLimit` 0x1F00000 is unchanged. Next: the `game_overrides` layout
+  override (design above).
+
+### 2026-12-10 (later 3): per-game memory layout override implemented — boot reaches game loop (sign-off item 3)
+
+Implemented the override design as signed off. Boot **unsticks**: the game passes
+`memInit`, runs `cdInit`, and cycles `gameLoop`/`engineFrameStart` for the whole 25 s.
+
+Changes (all KEEP, no TEMP; vendor diff = the 3 pre-existing KEEP files plus the three
+new ones; no commit):
+
+- `ps2xRuntime/include/ps2_runtime.h` + `ps2xRuntime/src/lib/ps2_runtime.cpp` (KEEP):
+  `setGuestMemoryLayout(heapHardLimit, asyncFloor, asyncTop)` + `guestHeapHardLimit()` +
+  `hasGuestMemoryLayoutOverride()`. The setter stores the override and re-pins the async
+  pool; `clampGuestHeapBase`/`clampGuestHeapLimit` now use `guestHeapHardLimit()`
+  (override-aware) instead of the constant. Ordering verified as predicted:
+  `applyMatching` (`ps2_runtime.cpp:1090`) runs in `loadElf` after the default
+  heap/async init block (~1040-1060), so the override wins.
+- `ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp` (KEEP): `SetupHeap` caps at the
+  runtime's effective `guestHeapHardLimit()` instead of the local
+  `kDefaultGuestHeapEnd` (unchanged behavior without an override: the old 0x1FF0000
+  candidate was clamped to 0x1F00000 anyway).
+- NEW `ps2xRuntime/src/lib/game_overrides_champions_of_norrath.cpp` (KEEP): descriptor
+  `champions-of-norrath-memory-layout`, elfName `SLUS_205.65`, values
+  heapLimit=0x1FB1000, async=[0x1FB1000, 0x1FC0000).
+- `CMakeLists.txt` (halogen, KEEP): the CoN override is compiled **directly into
+  `halogen-render`** (source of the executable), not into `ps2_runtime`. First attempt
+  put it in the static library (also tried an OBJECT library embedded in it): the linker
+  drops archive members with no referenced symbols, so `AutoRegister` never ran
+  (verified: no `[game_overrides] applying` line, string absent from the executable).
+  Compiling the TU into the executable guarantees registration; other executables
+  booting CoN can add the same source. Vendor CMakeLists is unchanged.
+
+Run: `make boot-check LABEL=heap-override`, log
+`build-render/runs/20261210-175634_heap-override.log` (previous
+`20261210-175337_heap-override.log`, override not yet linked):
+
+| metric | previous | this run |
+|---|---|---|
+| frames | 697 | 689 |
+| frames_with_pixels | 0 | **277** |
+| max_nonblack | 0 | **34813** |
+| GsSetCrt | 1 | 1 (display now 640x447, was 1024x1024) |
+| GsPutDispList | 0 | **0** (see below) |
+| lump_not_found | 0 | 0 |
+| sceCdSearchFile | 0 | **2** |
+| exceptions | 0 | 0 |
+| SP_min/SP_max | 0x1fbfff0/0x1fbfff0 | 0x1fffe80/0x1ffffc0 |
+| top dispatch PCs | 0x2de4e0 x23 (cbTimerHandler) | 0x19123c x16 (engineFrameStart+0x3c), 0x2cf968 x4 (gameLoop+0x920), 0x1448f8 x2 (memInit+0x10, boot-only) |
+
+Log evidence:
+- `[game_overrides] applying 'champions-of-norrath-memory-layout'` ->
+  `[guest-mem-layout] override: heapLimit=0x1fb1000 async=[0x1fb1000, 0x1fc0000)` ->
+  `[game_overrides] applied 1 matching override(s)` (line 10).
+- `[SetupHeap] base=0x8ec91c alignedBase=0x8ec920` (line 26); the game then runs past
+  `memInit` — the two `memInit__FPvi+0x10` dispatch samples (lines 120/211, RA=0x190750
+  = the real `engineInit` call site) are in the function entry region, not the `+0x28`
+  byte-fill loop that previously pinned the boot at 22 % of the fill.
+- `cdInit` runs: `[sceCdSearchFile] ... path="\BG\DATA"` -> `[sceCdSearchFile:ok]
+  lsn=0x17 size=0x5800 sectors=0xb` (lines 375-376) — a real disc file is found.
+- First non-black frame at FRAME 687 (34813 px of 286080), stable through FRAME 689
+  (end of run); frame extraction now 640x447 (GsSetCrt applied the game's mode).
+- `lump not found` = 0, exceptions = 0.
+
+Success criteria: malloc non-NULL (memInit passed, no fill spin), memInit base non-zero
+(implied: boot advanced past it; no direct log — the aggressive SetupHeap line only
+covers the syscall), cdInit runs (search `\BG\DATA` ok). GsPutDispList is still 0 —
+the visible pixels come from the early-screen path; the real display-list pipeline is
+likely blocked by the render-internal stubs (`drawObjectsTask_internal`,
+`textureClear`, `objectClear`, ...). That is the next investigation, not this step.

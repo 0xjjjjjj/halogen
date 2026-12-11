@@ -8,7 +8,9 @@ For project history, architecture, and past decisions, read `CLAUDE.md` before a
 - **Game ELF:** `bin/disc/SLUS_205.65`. 32-bit MIPS ELF, not stripped. The rest of the disc is under `bin/disc/`.
   `bin/SLUS_205.65` (used by the recompiler configs) is the same file.
   Every LOAD segment maps **memory address = file offset + 0xFF000** (`readelf -lW`). Example: `lumpLoad__FPc` at
-  0x165b30 is file offset 0x66b30. Do all hex arithmetic with `python3 -c`, never by hand.
+  0x165b30 is file offset 0x66b30. Do all hex arithmetic with `python3 -c`, never by hand. `addiu`/`lw`/`sw`
+  immediates are sign-extended (`sx16 = lambda i: i - 0x10000 if i & 0x8000 else i`). Prefer logging the real
+  value at runtime over computing it.
 - **Tools:** `nm bin/disc/SLUS_205.65` gives real names for `func_XXXXXX` addresses (e.g. 0x164f00 is
   `cdDirectoryLookup__FPcPiT1i`). Disassemble with `llvm-objdump -d --triple=mipsel --start-address=0x... --stop-address=0x... bin/disc/SLUS_205.65`.
   Do not write your own MIPS decoder.
@@ -28,6 +30,11 @@ For project history, architecture, and past decisions, read `CLAUDE.md` before a
   `-DPS2X_ENABLE_RUNTIME_LOGS=ON`. Check `grep PS2X_ENABLE_RUNTIME_LOGS <builddir>/CMakeCache.txt` before
   concluding that something "never happens". Different build dirs may differ. The game's own debug text goes
   through `scePrintf` (`Kernel/Stubs/TTY.cpp`) and only prints with `-DPS2X_ENABLE_AGRESSIVE_LOGS=ON` (sic).
+- **Boot check (use this for every before/after comparison):** `make boot-check LABEL=<what-changed>`.
+  It builds with `-j8`, runs 25 s, and prints one table (frames, non-black, GsSetCrt, GsPutDispList,
+  lump-not-found, exceptions, SP range, top dispatch PCs) next to the previous run. Logs are kept in
+  `build-render/runs/` (survives reboots; `/tmp` does not). `make render` only builds. Do not write your own
+  grep pipelines for these metrics.
 - **Run:** `cd build-render && ./halogen-render ../bin/disc/SLUS_205.65 --max-calls 100000`.
   Flags: `--cd-root`, `--dump-frames`, `--max-calls`, `--help`.
 - **Python tests:** `python3 -m pytest tests -q` (88 tests). The `TestRealData` tests read `output/champions-of-norrath-upstream/`.
@@ -52,13 +59,29 @@ For project history, architecture, and past decisions, read `CLAUDE.md` before a
 - Game file access: `sceCd*` calls in the generated code go to `ps2_stubs::` in
   `vendor/PS2Recomp/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp` (reads the host disc folder directly),
   not to the IOP emulator's `iop_cdvd.cpp`.
-- `!!!!!!lump not found` prints about twice at boot in a healthy build (the 134 per run seen earlier came from the
-  gameLoop re-init bug re-running init). It is a real open problem (likely related to the black frames), but it is
-  not the cause of boot loops.
+- `!!!!!!lump not found`: 0 once `$gp` is set and `cdInit` runs (it was 2 before that; the old 134 came from the
+  gameLoop re-init bug). If it comes back, check `$gp` and the CD directory table first.
 - Network access is available: let CMake FetchContent download raylib/imgui. Do not create offline stubs.
 - You cannot commit (`.git` is read-only in the sandbox). Leave work in the tree; the user or Claude commits it.
 
-## Traps (each of these has already cost a session time)
+## Halogen's stubs skip parts of the real boot: check that first
+
+Every major bug so far (`$gp`, constructors, renderer setup, the empty heap) was a step of the real boot that a
+halogen stub replaced and never reproduced. **Before patching PS2Recomp runtime code, disassemble what the real
+`_start` (0x100008), `main` (0x2d0818) or `engineInit` (0x1902b0) does at that point** (`llvm-objdump` + `nm`)
+**and make the halogen stub do the same.** Change `vendor/` only for a real PS2Recomp bug that would affect other
+games, and say why in progress.md.
+
+What the real boot does, and how halogen covers it (`start_skip_init`, `ps2_main_noop` in `main_headless_stubs.cpp`):
+
+| Real step | Where | Halogen |
+|---|---|---|
+| `$gp = 0x4879f0` (`_gp`) | `_start` 0x100198 | set by `start_skip_init` |
+| `SetupThread` syscall 0x3c (stack 0x1fc0000, size 0x40000) | `_start` 0x1001c4 | EE scheduler sets `$sp` |
+| `SetupHeap` syscall 0x3d (a0 = `_end` 0x8EC91C, a1 = -1) | `_start` 0x1001d0-0x1001e4 | must be done by the stub (runtime implements it in `System.cpp`) |
+| `_InitSys` | `_start` 0x1001e8 | called by `start_skip_init` |
+| static constructors (`__main` -> `__do_global_ctors`) | `main` 0x2d0854 | called by `ps2_main_noop` (the two calls in `_start` are dead code) |
+| `engineInit`: `memInit` -> `initSif` -> `cdInit`, then renderer init | `main` 0x2d0860 | real `engineInit` runs; keep that order |
 
 - **Finding code:** one generated function per file, `<symbol>_0x<addr>.cpp` (e.g. `ls output/champions-of-norrath-upstream | grep _0x165b30`).
   An address inside a function is a `label_<addr>` in the containing function's file.
@@ -77,6 +100,12 @@ For project history, architecture, and past decisions, read `CLAUDE.md` before a
   `git -C vendor/PS2Recomp diff --stat` shows only intended changes.
 - **zsh:** never pass `-r` to `rg` (it means *replace*; `rg` is already recursive). Quote tokens that start with `=`
   (`echo ===` fails). If the sandbox rejects a command, do not retry variants; write to a new filename instead.
+
+## When compacting
+
+In the handoff, also keep verbatim: every guest address and symbol in play (with what it is), the last two
+`make boot-check` tables and their log paths, each `replace_range` stub added or changed this session, and every
+`vendor/` edit marked keep or TEMP.
 
 ## Building: keep the machine usable
 

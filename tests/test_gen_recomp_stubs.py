@@ -429,9 +429,9 @@ class TestRealData:
         assert len(decls) >= 14000, f"Expected ~14598 declarations, got {len(decls)}"
 
     def test_identifies_real_stubs(self):
-        """Should identify ~355 stub files from the real output."""
+        """Should identify 329 stub files (355 before the local-symbol recompiler fix)."""
         stubs = gen_recomp_stubs.identify_stub_files(REAL_OUTPUT_DIR)
-        assert len(stubs) == 355, f"Expected 355 stubs, got {len(stubs)}"
+        assert len(stubs) == 329, f"Expected 329 stubs, got {len(stubs)}"
 
     def test_generates_real_header(self, tmp_path):
         """Generate the real header and validate counts."""
@@ -443,7 +443,7 @@ class TestRealData:
 
         content = gen_recomp_stubs.generate_header(decls, stub_names)
         void_lines = [l for l in content.splitlines() if l.startswith("void ")]
-        assert len(void_lines) == 355, f"Expected 355 declarations, got {len(void_lines)}"
+        assert len(void_lines) == 329, f"Expected 329 declarations, got {len(void_lines)}"
 
     def test_all_stub_names_in_functions_header(self):
         """Every stub function name should exist in ps2_recompiled_functions.h."""

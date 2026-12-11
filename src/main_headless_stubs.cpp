@@ -3,6 +3,8 @@
 // to skip rendering, audio, CD, and network subsystems.
 
 #include "ps2_runtime.h"
+#include "runtime/ps2_memory.h"
+#include <cstdio>
 
 // ---------------------------------------------------------------------------
 // Stub: drawObjectsTask internal label 0x13fa64 (indirect call target)
@@ -107,6 +109,11 @@ static void start_skip_init(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runti
 static void ps2_main_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
 static void textureClear_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
 static void objectClear_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+static void preparePowerOff_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+static void unpreparePowerOff_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+static void initialiseIopDriver_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+static void lgKbMInit_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+static void sceCdReadDvdDualInfo_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
 
 // ---------------------------------------------------------------------------
 // Apply all stubs after ELF load
@@ -154,7 +161,7 @@ static void applyHeadlessStubs(PS2Runtime &runtime)
     // engineInit — do GS init then jump to gameInit (skip semaphore polling)
     replace_range(0x1902b0u, 0x190a44u, engineInit_stub, "engineInit@0x1902b0");
 
-    // ps2_main — jump to engineInit for subsystem setup
+    // ps2_main — run C++ static ctors (__main), then jump to engineInit
     replace_range(0x2d0818u, 0x2d0c8cu, ps2_main_noop, "ps2_main@0x2d0818");
 
     // Buffer clearing — skip tight loops
@@ -169,19 +176,127 @@ static void applyHeadlessStubs(PS2Runtime &runtime)
 // ---------------------------------------------------------------------------
 static void start_skip_init(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
-    (void)rdram; (void)runtime;
-    ctx->pc = 0x2D0818u;  // jump to ps2_main
+    // Replicate the gp setup the real _start performs at 0x100198-0x1001c0
+    // (lui $4, 0x48; addiu $4, $4, 0x79f0; move $gp, $4): the game links its
+    // gp-relative globals against _gp = 0x4879f0 (see `nm | grep " _gp$"`),
+    // not against the ELF header value. $sp is set by the real SetupThread
+    // syscall below (matching `_start`), not by the EE scheduler.
+    ctx->r[28] = _mm_set_epi64x(0, static_cast<int64_t>(0x4879f0u)); // $gp
+
+    if (ctx->pc == 0x1001ecu)
+    {
+        // _InitSys returned into this replaced range ($ra = the real
+        // `jal _InitSys` at 0x1001e8). In the shipping ELF everything
+        // between here and main is dead code: both "constructor" branches
+        // guard their calls with a beqz over a register that was just
+        // loaded with zero (the word at 0x100200 skips the jalr at
+        // 0x100208, and the word at 0x100218 skips the jal at 0x100220;
+        // verified against the raw instruction words), so _start itself
+        // never executes them. The real C++ static constructors run later
+        // through main -> __main -> __do_global_ctors (see ps2_main_noop).
+        // Continue the live path: hand off to main.
+        ctx->pc = 0x2D0818u;  // ps2_main (stub)
+        return;
+    }
+
+    // First entry (0x100008). The real _start reaches `jal _InitSys`
+    // (0x1001e8) after the gp setup and two syscalls (SetupThread 0x3C, then
+    // SetupHeap 0x3D); replicate both, in order, exactly as _start issues
+    // them. a0-a3/t0 are the syscall argument registers; _InitSys takes no
+    // arguments, but keeping them faithful costs nothing.
+    //
+    // Phase 1: SetupThread (0x100198-0x1001cc). _start loads
+    //   a0 = _gp (0x4879f0), a1 = stack (0x1FC0000), a2 = stack_size (0x40000),
+    //   a3 = args (0x5192c0), t0 = root_func (0x100250), v1 = 0x3C, syscall,
+    //   then `move $sp, $2`. Running the real syscall reproduces
+    //   excludeAsyncCallbackStackRange(0x1FC0000, 0x2000000), which keeps the
+    //   async callback pool out of the game's main stack -- something the EE
+    //   scheduler's bare `$sp` setup never did.
+    ctx->r[4] = _mm_set_epi64x(0, static_cast<int64_t>(0x4879f0u));     // a0 = gp
+    ctx->r[5] = _mm_set_epi64x(0, static_cast<int64_t>(0x1fc0000u));    // a1 = stack
+    ctx->r[6] = _mm_set_epi64x(0, static_cast<int64_t>(0x40000u));      // a2 = stack_size
+    ctx->r[7] = _mm_set_epi64x(0, static_cast<int64_t>(0x5192c0u));     // a3 = args
+    ctx->r[8] = _mm_set_epi64x(0, static_cast<int64_t>(0x100250u));     // t0 = root_func
+    ctx->r[3] = _mm_set_epi64x(0, static_cast<int64_t>(0x3cu));         // v1 = 0x3C
+    runtime->handleSyscall(rdram, ctx, 0x0u);
+    ctx->r[29] = ctx->r[2];  // $sp = $v0 (the `move $sp, $2` at 0x1001cc)
+
+    // Phase 2: SetupHeap (0x1001d0-0x1001e4).
+    //   a0 = 0x8EC91C (_end), a1 = -1 ("rest of RAM"), v1 = 0x3D, syscall.
+    // Configures the runtime's guest heap (the newlib sbrk region); the
+    // returned heap base is not consumed by the real _start either.
+    ctx->r[4] = _mm_set_epi64x(0, static_cast<int64_t>(0x8ec91cu));     // a0
+    ctx->r[5] = _mm_set_epi64x(0, static_cast<int64_t>(0xffffffffu));   // a1
+    ctx->r[3] = _mm_set_epi64x(0, static_cast<int64_t>(0x3du));         // v1 = 0x3D
+    runtime->handleSyscall(rdram, ctx, 0x0u);
+    ctx->r[31] = _mm_set_epi64x(0, static_cast<int64_t>(0x1001ecu));    // $ra
+    ctx->pc = 0x2DD8E8u;  // _InitSys
 }
 
 // ---------------------------------------------------------------------------
-// Stub: ps2_main@0x2d0818 — jump to engineInit for subsystem setup
-// engineInit calls sceGsResetGraph, CreateSema, etc.
-// With no-block semas enabled, WaitSema returns immediately.
+// Stub: ps2_main@0x2d0818 — run the C++ static constructors, then engineInit
+// The real main (0x2d0818) begins with `jal __main` (0x2f9fa8) at 0x2d0854.
+// __main runs __do_global_ctors (0x2f9ee8) once (flag at 0x8ea998), which
+// jalrs each of the 101 pointers in __CTOR_LIST__ (0x31f250..__CTOR_END__
+// 0x31f3e8): the C++ static constructors (vtable registrations etc.).
+// We skip the rest of main's body (cutInitNet/commInitNet/... InitNet calls)
+// and jump straight to engineInit afterwards. Same entry and (zero)
+// arguments as the real `jal __main`; only the return address differs:
+// the real one returns into main at 0x2d085c, ours into engineInit.
 // ---------------------------------------------------------------------------
 static void ps2_main_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
-    ctx->pc = 0x1902B0u;  // jump to engineInit
+    (void)rdram; (void)runtime;
+    // main is fully replaced, so any PC inside 0x2d0818-0x2d0c8c re-enters
+    // this stub. The phases mirror the real main's live path
+    // (disassembled 0x2d0818-0x2d0908):
+    //   0x2d0854: jal __main            (C++ static ctors via __do_global_ctors)
+    //   0x2d085c: lwc1 $f12, -0x4858($gp)   (engineInit's float arg, 0x483198)
+    //   0x2d0860: jal engineInit__Ff    (the REAL engineInit now runs)
+    //   0x2d0868+: _engineCheckStack, net inits, gameBoot, gameInit ...
+    // We run __main and the real engineInit for real, then resume at the
+    // same gameInit handoff the previous engineInit_stub used (jal gameInit,
+    // RA=0x2CF048), skipping only main's network-init middle.
+    switch (ctx->pc)
+    {
+    case 0x2D0818u:
+    {
+        // _start's live tail (0x10022c-0x10023c) calls main with
+        // a0 = *(0x5192C0) and a1 = 0x5192C4; replicate before anything
+        // runs, matching `jal __main`'s argument state (a0/a1 are not
+        // consumed by __main, but the registers then flow into engineInit).
+        ctx->r[5] = _mm_set_epi64x(0, static_cast<int64_t>(0x5192C4u)); // $a1
+        if (const uint8_t *src = getMemPtr(rdram, 0x5192C0u))
+            ctx->r[4] = _mm_set_epi64x(0, static_cast<int64_t>(
+                *reinterpret_cast<const uint32_t *>(src)));            // $a0
+        ctx->r[31] = _mm_set_epi64x(0, static_cast<int64_t>(0x2D085Cu)); // $ra -> re-entry
+        ctx->pc = 0x2F9FA8u; // __main -> __do_global_ctors
+        return;
+    }
+    case 0x2D085Cu:
+    {
+        // Real main does `lwc1 $f12, -0x4858($gp)` here (0x2d085c); do the
+        // same load, then call the REAL engineInit (0x1902b0) with $ra
+        // pointing back into the replaced range.
+        if (const uint8_t *src = getMemPtr(rdram, 0x483198u))
+            ctx->f[12] = *reinterpret_cast<const float *>(src); // $f12
+        ctx->r[31] = _mm_set_epi64x(0, static_cast<int64_t>(0x2D0868u)); // $ra -> re-entry
+        ctx->pc = 0x1902B0u; // real engineInit__Ff
+        return;
+    }
+    case 0x2D0868u:
+    default:
+        // engineInit returned. Real main would continue with
+        // _engineCheckStack/net-init/gameBoot; the headless path resumes at
+        // the same gameInit handoff the old engineInit_stub used.
+        ctx->r[31] = _mm_set_epi64x(0, static_cast<int64_t>(0x2CF048u)); // RA
+        ctx->pc = 0x1CCF08u; // gameInit__Fv
+        return;
+    }
 }
+
+
+
 
 // ---------------------------------------------------------------------------
 // Stub: textureClear__Fv@0x170f88 — texture buffer clearing
@@ -204,40 +319,192 @@ static void objectClear_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runt
 }
 
 // ---------------------------------------------------------------------------
+// Stub: PreparePowerOff__Fv@0x2cc230 / UnpreparePowerOff__Fv@0x2cc2c0
+// The real PreparePowerOff spawns PowerOffThread, which busy-loops calling
+// sceCdPowerOff in a tight while-loop with no yields. On this host the EE
+// scheduler has no preemption, so that thread starves the main thread before
+// cdInit can run. A real PS2 timeslices threads, so this never deadlocks
+// on hardware; headless does not need power-off at all.
+// ---------------------------------------------------------------------------
+static void preparePowerOff_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    (void)rdram; (void)runtime;
+    uint32_t ra = getRegU32(ctx, 31);
+    ctx->pc = ra;
+}
+
+static void unpreparePowerOff_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    (void)rdram; (void)runtime;
+    uint32_t ra = getRegU32(ctx, 31);
+    ctx->pc = ra;
+}
+
+// ---------------------------------------------------------------------------
+// Stub: InitialiseIopDriver@0x2e8898 — LgKbM IOP keyboard/mouse driver init
+// The real function does an RPC to the IOP kbmman driver and, on a status
+// mismatch (our IOP response has no valid status), enters a yield-less
+// infinite error loop that starves every other guest thread. Headless does
+// not need keyboard/mouse; the caller (KbmReaderThread) ignores the return
+// value, so returning success is safe.
+// ---------------------------------------------------------------------------
+static void initialiseIopDriver_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    (void)rdram; (void)runtime;
+    ctx->r[2] = _mm_setzero_si128(); // $v0 = 0 (success)
+    uint32_t ra = getRegU32(ctx, 31);
+    ctx->pc = ra;
+}
+
+// ---------------------------------------------------------------------------
+// Stub: lgKbMInit@0x2e6ed0 — LgKbM keyboard/mouse driver init
+// Real lgKbMInit connects to the IOP kbmman server and spawns
+// KbmReaderThread (priority 15) which polls sceSifCallRpc/WaitSema in a
+// tight loop. In headless mode WaitSema never blocks, so that higher-priority
+// always-ready thread preempts and starves the priority-0 main thread before
+// cdInit can run. Headless does not need keyboard/mouse; uninit'd lgKbd*
+// calls just fail their internal state checks. Called via function pointer;
+// the entry-point stub still intercepts the dispatch.
+// ---------------------------------------------------------------------------
+static void lgKbMInit_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    (void)rdram; (void)runtime;
+    ctx->r[2] = _mm_setzero_si128(); // $v0 = 0 (success)
+    uint32_t ra = getRegU32(ctx, 31);
+    ctx->pc = ra;
+}
+
+// ---------------------------------------------------------------------------
+// Stub: sceCdReadDvdDualInfo@0x2e3d90 - DVD dual-layer info query
+// The real function issues a SIF RPC to the IOP cdvdman for dual-layer info
+// and spins while it never completes, so cdInit (0x164e58) never reaches its
+// "\BG\DATA" search and the disc directory is never loaded. Headless serves
+// the disc from the single-layer virtual disc built from the host tree, so
+// report "no dual-layer info": zero the output slot ($a0 = gp-0x39fc) and
+// return 0. cdInit branches on that slot being zero and proceeds either way.
+// ---------------------------------------------------------------------------
+static void sceCdReadDvdDualInfo_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    (void)runtime;
+    const uint32_t outAddr = getRegU32(ctx, 4); // gp-0x39fc: dual-layer info output slot
+    if (uint8_t *out = getMemPtr(rdram, outAddr))
+        *reinterpret_cast<uint32_t *>(out) = 0;
+    ctx->r[2] = _mm_setzero_si128(); // $v0 = 0
+    ctx->pc = getRegU32(ctx, 31);    // return to $ra
+}
+
+
+// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // Stub: engineInit@0x1902b0 — GS init then jump to gameInit
 // Does minimal GS setup (reset graph, set display environment) then jumps
 // directly to gameInit, skipping all semaphore polling loops.
 // ---------------------------------------------------------------------------
-static void engineInit_stub(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime) {
+// ---------------------------------------------------------------------------
+// Stub: engineInit@0x1902b0 - GS init, initSif, cdInit, then gameInit
+//
+// The real engineInit runs the GS setup, initSif (0x18E6A0) and cdInit
+// (0x164E58) before jumping to gameInit. This stub replaces the whole
+// function range, so it re-dispatches each phase from re-entry points inside
+// the replaced range (0x1902b4..0x1902c4 all map back to this stub).
+//
+// dispatchGuestBranch() returns false when the EE scheduler needs a
+// checkpoint: ctx->pc is left at the next guest instruction, the scheduler
+// loop re-dispatches it, and when that call chain finally does `jr $ra` it
+// lands on the re-entry point, which re-runs this stub at the next phase.
+// Ignoring the return value (the old behavior) lost every phase that hit a
+// checkpoint: initSif/cdInit never ran, the disc directory was never loaded,
+// and every lump lookup failed.
+// ---------------------------------------------------------------------------
+static void engineInit_stub(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
     (void)rdram;
     if (!runtime) { ctx->pc = 0x1CCF08u; return; }
 
-    // Call sceGsResetGraph(0, interlace=2, omode=2, ffmode=0)
-    ctx->r[4]  = _mm_setzero_si128();      // a0 = 0 (flags)
-    ctx->r[5]  = _mm_set_epi64x(0, 2);     // a1 = 2 (interlace)
-    ctx->r[6]  = _mm_set_epi64x(0, 2);     // a2 = 2 (omode)
-    ctx->r[7]  = _mm_setzero_si128();      // a3 = 0 (ffmode)
-    runtime->dispatchGuestBranch(rdram, ctx, 0x2D16E8u, 0x0u, 0x0u,
-                                  PS2Runtime::GuestBranchKind::DirectCall, "sceGsResetGraph");
+    // Dispatch one phase with $ra pointed at the next re-entry point.
+    // false => checkpoint pending: stop and let the scheduler resume; the
+    // stub re-enters at the re-entry point when the chain completes.
+    auto dispatchPhase = [&](uint32_t target, uint32_t nextPc, const char *name) -> bool
+    {
+        ctx->r[31] = _mm_set_epi64x(0, nextPc); // $ra = re-entry point
+        const bool ok = runtime->dispatchGuestBranch(rdram, ctx, target, 0x1902b0u, nextPc,
+                                                     PS2Runtime::GuestBranchKind::DirectCall, name);
+        return ok;
+    };
 
-    // Call sceGsSetDefDispEnv(0, 0, 640, 448)
-    ctx->r[4]  = _mm_setzero_si128();      // a0 = 0
-    ctx->r[5]  = _mm_set_epi64x(0, 0);     // a1 = x
-    ctx->r[6]  = _mm_set_epi64x(0, 0);     // a2 = y
-    ctx->r[7]  = _mm_set_epi64x(0, 640);   // a3 = width
-    runtime->dispatchGuestBranch(rdram, ctx, 0x2D19A0u, 0x0u, 0x0u,
-                                  PS2Runtime::GuestBranchKind::DirectCall, "sceGsSetDefDispEnv");
-
-    // Call sceGsPutDispEnv(0)
-    ctx->r[4]  = _mm_setzero_si128();      // a0 = 0
-    runtime->dispatchGuestBranch(rdram, ctx, 0x2D1D18u, 0x0u, 0x0u,
-                                  PS2Runtime::GuestBranchKind::DirectCall, "sceGsPutDispEnv");
-
-    // Set up proper call chain: jal gameInit, RA = gameLoop
-    // After gameInit returns, we want to go to gameLoop (0x2CF048)
-    ctx->r[31] = _mm_set_epi64x(0, 0x2CF048u);  // $ra = gameLoop
-    ctx->pc = 0x1CCF08u;  // PC = gameInit entry
+    switch (ctx->pc)
+    {
+    case 0x1902b0u:
+    {
+        // sceGsResetGraph(0, interlace=2, omode=2, ffmode=0)
+        ctx->r[4] = _mm_setzero_si128();
+        ctx->r[5] = _mm_set_epi64x(0, 2);
+        ctx->r[6] = _mm_set_epi64x(0, 2);
+        ctx->r[7] = _mm_setzero_si128();
+        if (!dispatchPhase(0x2D16E8u, 0x1902b4u, "sceGsResetGraph"))
+            return;
+        [[fallthrough]];
+    }
+    case 0x1902b4u:
+    {
+        // sceGsSetDefDispEnv(0, 0, 0, 640)
+        ctx->r[4] = _mm_setzero_si128();
+        ctx->r[5] = _mm_setzero_si128();
+        ctx->r[6] = _mm_setzero_si128();
+        ctx->r[7] = _mm_set_epi64x(0, 640);
+        if (!dispatchPhase(0x2D19A0u, 0x1902b8u, "sceGsSetDefDispEnv"))
+            return;
+        [[fallthrough]];
+    }
+    case 0x1902b8u:
+    {
+        // sceGsPutDispEnv(0)
+        ctx->r[4] = _mm_setzero_si128();
+        if (!dispatchPhase(0x2D1D18u, 0x1902bcu, "sceGsPutDispEnv"))
+            return;
+        [[fallthrough]];
+    }
+    case 0x1902bcu:
+        // initSif: SIF/RPC + CD subsystem setup (the real engineInit calls it
+        // before cdInit; without it the CD client state stays uninitialized).
+        if (!dispatchPhase(0x18E6A0u, 0x1902c0u, "initSif"))
+            return;
+        [[fallthrough]];
+    case 0x1902c0u:
+        // cdInit: reads DVD info, searches "\BG\DATA", loads the directory
+        // pages via sceCdRead, and inits the CD stream state.
+        if (!dispatchPhase(0x164E58u, 0x1902c4u, "cdInit"))
+            return;
+        [[fallthrough]];
+    case 0x1902c4u:
+    {
+        // Custom heap init (memInit). The shipped engineInit heap block
+        // (0x1906ec-0x190748) computes its size as (v1 - 0x8EC91C) +
+        // 0xFFFB1000 with v1 compiler-folded to 0x5A0000: s3 is set at
+        // 0x1902ec-0x1902f0 to sltiu(sltu(0x1FFFFFFF, 0x1FC00000), 1), a
+        // constant 0, so the 0x200000 branch at 0x1906f8 is dead. The
+        // resulting size 0xFFC646E4 is negative: the __wrap_malloc
+        // request, the memset destination and the memInit size are all
+        // garbage, the header list memAlloc walks never gets a usable
+        // block, and every allocation fails (Total=0, Free=0). Dispatch
+        // memInit directly on a valid region instead: the low megabyte
+        // of RDRAM (0x0-0x100000). Nothing else uses it -- the image
+        // loads at 0x100000+, the EE scheduler keeps stacks at the top
+        // of RAM, and on the console this is EE-kernel territory the
+        // engine never touches.
+        ctx->r[4] = _mm_set_epi64x(0, static_cast<int64_t>(0x000F0000u)); // $a0 = ptr
+        ctx->r[5] = _mm_set_epi64x(0, static_cast<int64_t>(0x000F0000u)); // $a1 = size
+        if (!dispatchPhase(0x1448E8u, 0x1902c8u, "memInit"))
+            return;
+        [[fallthrough]];
+    }
+    case 0x1902c8u:
+    default:
+        // jal gameInit, RA = gameLoop
+        ctx->r[31] = _mm_set_epi64x(0, 0x2CF048u);
+        ctx->pc = 0x1CCF08u;
+        return;
+    }
 }
 
 // Forward declaration reference for main_headless_render.cpp linkage

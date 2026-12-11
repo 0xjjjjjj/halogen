@@ -78,8 +78,10 @@ target_include_directories(halogen PRIVATE
     ${RECOMP_DIR}
 )
 target_link_libraries(halogen PRIVATE
+    -Wl,--start-group
     recompiled_game
     ps2_runtime
+    -Wl,--end-group
     raylib
 )
 
@@ -162,6 +164,11 @@ endif()
 add_executable(halogen-render
     src/main_headless_render.cpp
     src/platform_null.cpp
+    # Game-specific memory layout override for SLUS_205.65 (game_overrides):
+    # compiled into the executable directly so its static AutoRegister runs;
+    # a static-library member would be dropped at link time (no exported
+    # symbols). Other executables booting CoN can add the same source.
+    vendor/PS2Recomp/ps2xRuntime/src/lib/game_overrides_champions_of_norrath.cpp
 )
 target_include_directories(halogen-render PRIVATE
     ${CMAKE_SOURCE_DIR}/vendor/PS2Recomp/ps2xRuntime/include
