@@ -603,3 +603,118 @@ covers the syscall), cdInit runs (search `\BG\DATA` ok). GsPutDispList is still 
 the visible pixels come from the early-screen path; the real display-list pipeline is
 likely blocked by the render-internal stubs (`drawObjectsTask_internal`,
 `textureClear`, `objectClear`, ...). That is the next investigation, not this step.
+
+### 2026-12-11: EE CD stubs — restored raw-image and loose-file fallbacks (regression fix for 9afc0e8)
+
+`vendor/PS2Recomp` 9afc0e8 moved the EE `sceCd*` stubs onto the shared `VirtualDisc` and dropped
+two upstream features. Restored both, uncommitted (vendor working-tree diff = these two files):
+
+- `ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h` (KEEP):
+  - Back: `kCdPseudoLbnStart`, `g_cdLeafIndex`/`g_cdLoosePathIndex`/`g_cdLeafIndexRoot`/
+    `g_cdLeafIndexBuilt`, `g_nextPseudoLbn`, `g_cdImageSize*`, `getCdImagePath()`,
+    `tryGetCdImageTotalSectors()`, `resolveCaseInsensitivePath()`, `ensureCdLeafIndex()`,
+    `readHostRange()`, and the loose-numeric-key helpers.
+  - `registerCdFile`: VirtualDisc `search` first (real ISO LBN when the cd root folder resolves
+    the path); otherwise the original loose-file chain (direct host path -> case-insensitive ->
+    leaf index -> loose path index) with pseudo LBNs from `g_nextPseudoLbn`.
+  - `readCdSectors`: (1) LSN in the VirtualDisc volume -> `readSector`; (2) registered entries
+    (loose files, pseudo LBNs) -> `readHostRange`; (3) whenever `--cd-image` is configured -> raw
+    image sectors with bounds check; (4) capped "unresolved LBN" error log.
+  - `isResolvableCdLbn`: same three-way order.
+- `ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp` (KEEP): `getCdDebugSnapshot` reports the real globals
+  again (nextPseudoLbn, imageSize*, cdImage, imageSizePath, leafIndex*, loosePathIndexCount).
+
+Champions unaffected: `make boot-check LABEL=cd-fallbacks`
+(`build-render/runs/20261211-142840_cd-fallbacks.log`, previous
+`20261211-115305_pre-commit.log`):
+
+| metric | previous | this run | 2nd run (cd-fallbacks-2) |
+|---|---|---|---|
+| frames | 691 | 657 | 668 |
+| frames_with_pixels | 280 | 265 | 271 |
+| max_nonblack | 34813 | 34813 | 34813 |
+| GsSetCrt | 1 | 1 | 1 |
+| GsPutDispList | 0 | 0 | 0 |
+| lump_not_found | 0 | 0 | 0 |
+| sceCdSearchFile | 2 | 2 | 2 |
+| exceptions | 0 | 0 | 0 |
+| SP_min/SP_max | 0x1fffe80/0x1ffffc0 | same | same |
+
+`cdInit` still finds `\BG\DATA` (lsn=0x17, same as heap-override run); zero "unresolved LBN" lines
+in both new logs. frames_with_pixels 265-271 vs 280 is 25 s-run timing jitter (total frames
+657/668 vs 691; prior runs saw 277/280), not a regression. Not committed.
+
+**Follow-up (same day): raw-image precedence fixed.** `readCdSectors`/`isResolvableCdLbn` were
+originally restored with VirtualDisc checked first, which shadowed the `--cd-image` raw path for
+games that configure an ISO (its LSNs overlap the VirtualDisc volume range). Final order: when
+`getCdImagePath()` is non-empty, reads go to registered loose files first, then raw image sectors
+(upstream behavior); the VirtualDisc is consulted only when no image is configured, followed by
+the loose-file index. Champions unaffected: `make boot-check LABEL=cd-fallbacks-3`
+(`build-render/runs/20261211-153031_cd-fallbacks-3.log`, previous
+`20261211-152817_gif-measure.log`): frames 681 -> 666, frames_with_pixels 275 -> 265, max_nonblack
+34813, GsSetCrt 1, GsPutDispList 0, lump_not_found 0, sceCdSearchFile 2, exceptions 0, zero
+"unresolved LBN" lines. Still uncommitted.
+
+### 2026-12-11 (later): real `main` runs — dropped the `ps2_main` stub
+
+`ps2_main_noop` only replicated `engineInit` + a jump; the real `main` (0x2d0818) does far more
+after it — the *InitNet funcs, picInit, MC_Init/MC_Configure, DLG_Init, gameobjInit, gameBoot,
+gameInit, ~20 lumpLoad/lumpFindResource, `simpleDrawLoop` x3 (splash), initChars, frontEndInit,
+frontEndStartInNetMenu, then gameLoop, and after gameLoop returns netFree + launchSRS. Let the
+real `main` run (per AGENTS.md "halogen's stubs skip parts of the real boot"):
+
+- `src/main_headless_render.cpp` (KEEP): removed
+  `replace_range(0x2d0818u, 0x2d0c8cu, ps2_main_noop, "ps2_main")` from the active stub table.
+  (The `ps2_main_noop` line still in `applyHeadlessStubs()` in main_headless_stubs.cpp is the dead
+  table — never called — and is left as-is.)
+- `src/main_headless_stubs.cpp` (KEEP): `start_skip_init` now hands off to the real `main` the way
+  `_start` does. On the `pc==0x1001ec` re-entry (back from `_InitSys`): `a0 = *0x5192C0`,
+  `a1 = 0x5192C4`, `$ra = 0x10023c`, `pc = 0x2d0818` (the real `_start` sequence at 0x10022c-0x10023c).
+  On `pc >= 0x10023c` (main returned into the replaced range) follow the real `_start` tail: skip
+  the dead a1-addiu and `j 0x2ffb08` (crt0 exit: global destructors, then _exit).
+
+Result: full boot (net inits, splash, front end, gameLoop) now runs. It passes `engineInit` + the
+whole init sequence and reaches the splash-screen `simpleDrawLoop` (0x2cfc68), where it idles
+waiting for input (none in headless). Top dispatch PC 0x2cfca8 (simpleDrawLoop+0x40); display
+alternates two splash frames (~95.6k / ~112.2k non-black px), fbp 280, GsSetCrt 1.
+
+**ASan pass + one real fix (found while chasing a boot crash).**
+- The "wild .bss write in Store64" ASan global-buffer-overflow that fired 100% on the first GS
+  store in `engineInit` was a `[tmp]`-probe artifact: probe-free ASan build the Store64 overflow
+  disappears entirely. (Which probe/mechanism carried it was not bisected.)
+- Real (benign) guest bug: guest `memcpy` (0x301ffc) is called by `initLump__FPv_0x164338` ←
+  `cdProcess__Fv_0x165238` ← `lumpLoad__FPc_0x165b30` with forward overlap (dst 0xf34580, src
+  0xf35300, len 0x10c0, src−dst 0xd80) → ASan `memcpy-param-overlap`. Fixed: `ps2_stubs::memcpy`
+  chunk loop `::memcpy` → `::memmove` (vendor LibC.cpp). KEEP — PS2-SDK-era guest code calls memcpy
+  on overlapping ranges; affects other games. Clean ASan run is fully green (0 ASan errors over
+  120 s; frame 2259 extracted, non-black 112234/286080).
+
+Clean probe-free boot, `make boot-check LABEL=real-main`
+(`build-render/runs/20261211-190507_real-main.log`, previous
+`20261211-185055_real-main-clean-2`):
+
+| metric | previous | this run |
+|---|---|---|
+| frames | 653 | 652 |
+| frames_with_pixels | 564 | 564 |
+| max_nonblack | 844305 | 844305 |
+| GsSetCrt | 1 | 1 |
+| gs_kick_lines | 96 | 96 |
+| display_fbp | 280 | 280 |
+| lump_not_found | 0 | 0 |
+| sceCdSearchFile | 2 | 2 |
+| exceptions | 0 | 0 |
+| top dispatch PC | 0x2cfca8 | 0x2cfca8 |
+
+**OPEN — fps split.** Probe-era runs hit ~60 fps (1492 / 1573 frames per 25 s); every clean run is
+~26 fps (647 / 652 / 653), reproduced exactly on an idle machine (load 0.34) and steady from t+1 s
+over a timestamped 30 s run. Mechanism unknown; the probes' own cost cannot explain a 2.3x gap. Not
+chased further because re-adding the probes contradicts the "then remove them" instruction; left as
+a logged follow-up.
+
+**Dispositions.** KEEP: render.cpp stub-table change, main_headless_stubs.cpp `start_skip_init`
+handoff, vendor LibC.cpp memmove. REMOVED (all TEMP): every `[tmp]` probe (Store64 / dispatch / irq /
+GS / Support.h dispenv-regpair / …) — verified `grep '\[tmp'` in src + vendor runtime = 0 matches;
+full probe diff backed up to `/tmp/vendor_diff_before_probe_strip.txt` (981 lines) if re-needed.
+`build-asan/` scratch dir still on disk (sandbox blocks `rm -rf`); delete manually if wanted.
+Not committed.

@@ -31,7 +31,7 @@ For project history, architecture, and past decisions, read `CLAUDE.md` before a
   concluding that something "never happens". Different build dirs may differ. The game's own debug text goes
   through `scePrintf` (`Kernel/Stubs/TTY.cpp`) and only prints with `-DPS2X_ENABLE_AGRESSIVE_LOGS=ON` (sic).
 - **Boot check (use this for every before/after comparison):** `make boot-check LABEL=<what-changed>`.
-  It builds with `-j8`, runs 25 s, and prints one table (frames, non-black, GsSetCrt, GsPutDispList,
+  It builds with `-j8`, runs 25 s, and prints one table (frames, non-black, GsSetCrt, gs_kick_lines (capped log, a floor), display_fbp,
   lump-not-found, exceptions, SP range, top dispatch PCs) next to the previous run. Logs are kept in
   `build-render/runs/` (survives reboots; `/tmp` does not). `make render` only builds. Do not write your own
   grep pipelines for these metrics.

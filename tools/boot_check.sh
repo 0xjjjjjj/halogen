@@ -34,7 +34,9 @@ metrics() {
   echo "frames_with_pixels $(grep -aoE 'non-black pixels: [0-9]+' "$f" | awk '$3>0' | wc -l)"
   echo "max_nonblack $(grep -aoE 'non-black pixels: [0-9]+' "$f" | awk '{if($3>m)m=$3} END{print m+0}')"
   echo "GsSetCrt $(grep -ac 'GsSetCrt' "$f")"
-  echo "GsPutDispList $(grep -ac 'GsPutDispList' "$f")"
+  echo "gs_kick_lines $(grep -ac '\[gs:kick\]' "$f")"
+  local fbp; fbp=$(grep -aoE 'displayFbp=[0-9]+' "$f" | tail -1 | cut -d= -f2)
+  echo "display_fbp ${fbp:--}"
   echo "lump_not_found $(grep -ac 'lump not found' "$f")"
   echo "sceCdSearchFile $(grep -ac 'sceCdSearchFile' "$f")"
   echo "exceptions $(grep -acE 'EXCEPTION|Unimplemented PS2 stub' "$f")"

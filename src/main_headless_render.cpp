@@ -329,8 +329,11 @@ int main(int argc, char* argv[])
     replace_range(0x2e6ed0u, 0x2e6ed0u, lgKbMInit_noop, "lgKbMInit");
     replace_range(0x2e3d90u, 0x2e3d90u, sceCdReadDvdDualInfo_noop, "sceCdReadDvdDualInfo");
     replace_range(0x100008u, 0x100244u, start_skip_init, "_start");
-    // The real engineInit runs; its heap needs the CoN game override (progress.md 2026-12-10).
-    replace_range(0x2d0818u, 0x2d0c8cu, ps2_main_noop, "ps2_main");
+    // main (0x2d0818) is NOT stubbed: start_skip_init hands off to the real
+    // main the way _start does (a0/a1 from 0x5192C0/0x5192C4, $ra = 0x10023c),
+    // so the full boot (net inits, splash screens, front end, gameLoop) runs.
+    // engineInit's heap needs the CoN game override (progress.md 2026-12-10),
+    // applied via game_overrides in loadElf.
 
 
     // Enable non-blocking semaphores for headless mode.

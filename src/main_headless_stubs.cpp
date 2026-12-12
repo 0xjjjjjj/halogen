@@ -193,9 +193,30 @@ static void start_skip_init(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runti
         // 0x100208, and the word at 0x100218 skips the jal at 0x100220;
         // verified against the raw instruction words), so _start itself
         // never executes them. The real C++ static constructors run later
-        // through main -> __main -> __do_global_ctors (see ps2_main_noop).
-        // Continue the live path: hand off to main.
-        ctx->pc = 0x2D0818u;  // ps2_main (stub)
+        // through main -> __main -> __do_global_ctors.
+        // Continue the live path exactly as _start does (0x10022c-0x10023c):
+        //   lui $2, 0x52; addiu $2, $2, -0x6d40   ($2 = 0x5192C0)
+        //   lw  $4, 0($2)                         (a0 = *0x5192C0)
+        //   jal main (0x2d0818)                   ($ra = 0x10023c)
+        //   addiu $5, $2, 4                       (a1 = 0x5192C4, delay slot)
+        // ...and let the REAL main run in full.
+        if (const uint8_t *src = getMemPtr(rdram, 0x5192C0u))
+            ctx->r[4] = _mm_set_epi64x(0, static_cast<int64_t>(
+                *reinterpret_cast<const uint32_t *>(src)));            // a0
+        ctx->r[5] = _mm_set_epi64x(0, static_cast<int64_t>(0x5192C4u)); // a1
+        ctx->r[31] = _mm_set_epi64x(0, static_cast<int64_t>(0x10023cu)); // $ra
+        ctx->pc = 0x2D0818u;  // real main
+        return;
+    }
+
+    if (ctx->pc >= 0x10023cu)
+    {
+        // main returned into this replaced range ($ra = 0x10023c, the
+        // `jal main` delay slot). The real _start tail would execute that
+        // addiu (its a1 clobber is dead after main) and then
+        // `j 0x2ffb08` (crt0 exit path: global destructors, then _exit).
+        // Skip the dead addiu and follow the jump.
+        ctx->pc = 0x2FFB08u;
         return;
     }
 
