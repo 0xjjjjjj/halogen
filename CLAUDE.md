@@ -6,6 +6,14 @@ Reverse engineer the Snowblind Engine (PS2) to enable native ports and optimizat
 
 ## Current State
 
+**As of 2026-12-11: Phase 3 (native port), rebuilt on a faithful boot.** The boot reproduces the real
+`_start`, `main` and `engineInit` on current upstream PS2Recomp; assets load; `halogen-render` renders the
+SOE splash and memory card screen live and waits at the memory card check. The authoritative state, next
+steps and dead ends are in `docs/ps2recomp-upgrade/progress.md`, and working rules are in `AGENTS.md`.
+Everything below this paragraph describes the Feb and Jul 2026 state and is kept as history; where it
+conflicts with progress.md (e.g. the July "asset system returns garbage" blocker, which was `$gp` = 0),
+progress.md wins.
+
 **Phase 2: Engine Understanding — static analysis complete, need runtime analysis.**
 
 Phase 1 done. Phase 2 static analysis done (2026-02-21). ELF acquired, PS2Recomp run (9,395 C++ files), complete engine architecture mapped from symbol table + recomp output. Every major subsystem traced via ast-grep call graph extraction. Demon Stone prototype provides full struct layouts with byte offsets (1,211 types, 7,595 members).

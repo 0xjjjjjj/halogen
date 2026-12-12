@@ -46,6 +46,28 @@ PS2 Game Disc (ISO)
    Native PC binary (then ARM, wherever)
 ```
 
+## Status (2026-12-11)
+
+**Phase 3, second pass: rebuilt on a faithful boot.** Between 2026-11-24 and 2026-12-11 halogen moved
+to current upstream PS2Recomp (fork branch `halogen-upstream-2026-12`) and replaced the July boot hacks
+with a boot that matches the real game: `_start` (`$gp`, SetupThread, SetupHeap, `_InitSys`), static
+constructors, the real `main` and `engineInit`, and real asset loading from a virtual disc.
+
+- The July blocker ("the asset system returns garbage") was `$gp` never being set plus the CD directory
+  never being loaded. Both are fixed; lumps load from `bin/disc`.
+- `halogen-render` now renders live through PS2Recomp's GS: the SOE splash and the memory card screen.
+  The boot currently waits at the memory card check.
+- PS2Recomp fixes on the fork: local symbols are no longer name-stubbed, per-game guest memory layout
+  (Champions needs a heap up to 0x1FB1000), shared virtual disc for the EE CD stubs, `memcpy` tolerates
+  overlap.
+- Details, measurements and dead ends: `docs/ps2recomp-upgrade/progress.md`. Rules for agents: `AGENTS.md`.
+
+Next, in order: memory card (PS2Recomp has `mcserv` and an `mcRoot` path), the doubled display image and
+26 fps puzzle, the front end with pad input, a visible window (decide between PS2Recomp's GS and
+paraLLEl-GS), then character select, level load, `launchSRS` and VU1 for in-game 3D.
+
+The July state below is kept for history.
+
 ## Status (2026-07-20)
 
 **Phase 1: Reconnaissance — DONE.** Toolchain validated, engine identified, risks mitigated.
