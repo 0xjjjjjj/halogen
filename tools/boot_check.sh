@@ -3,12 +3,13 @@ set -u
 cd "$(dirname "$0")/.." || exit 1
 
 label="${1:-run}"; shift || true
-build=1; secs=25
+build=1; secs=25; extra=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-build) build=0 ;;
     --seconds) secs="$2"; shift ;;
-    *) echo "usage: tools/boot_check.sh <label> [--no-build] [--seconds N]" >&2; exit 2 ;;
+    --extra) extra="$2"; shift ;;
+    *) echo "usage: tools/boot_check.sh <label> [--no-build] [--seconds N] [--extra '<render args>']" >&2; exit 2 ;;
   esac
   shift
 done
@@ -25,7 +26,7 @@ if [ "$build" = 1 ]; then
   fi
 fi
 
-(cd build-render && timeout "$secs" ./halogen-render ../bin/disc/SLUS_205.65 --max-calls 100000 > "../$log" 2>&1)
+(cd build-render && timeout "$secs" ./halogen-render ../bin/disc/SLUS_205.65 --max-calls 100000 $extra > "../$log" 2>&1)
 code=$?
 
 metrics() {

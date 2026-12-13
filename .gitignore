@@ -28,3 +28,7 @@ output/
 build*/
 thoughts/
 .claude/
+
+# Memory card state — writable at runtime; keep the repo card clean
+/mc0/
+/mc1/

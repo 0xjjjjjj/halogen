@@ -5,6 +5,7 @@
 #include "ps2_runtime.h"
 #include "runtime/ps2_memory.h"
 #include <cstdio>
+#include <cstring>
 
 // ---------------------------------------------------------------------------
 // Stub: drawObjectsTask internal label 0x13fa64 (indirect call target)
@@ -185,6 +186,22 @@ static void start_skip_init(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runti
 
     if (ctx->pc == 0x1001ecu)
     {
+        // The PS2 kernel places the boot argument block at _args/_argv
+        // (bss 0x5192C0/0x5192C4; `nm`: _args @ 0x5192c0) before _start runs:
+        // for a disc boot that is argc=1, argv[0]="cdrom0:\SLUS_205.65;1".
+        // PS2Recomp zero-fills bss and never writes the block (measured:
+        // argc=0), so install what the kernel would have. The string goes in
+        // unowned bss just past the argv array (next symbol: dataBlock @ 0x519440).
+        if (uint8_t *args = getMemPtr(rdram, 0x5192C0u))
+        {
+            static const char kDiscArgv0[] = "cdrom0:\\SLUS_205.65;1";
+            const uint32_t strAddr = 0x5192D0u;
+            if (uint8_t *dst = getMemPtr(rdram, strAddr))
+                std::memcpy(dst, kDiscArgv0, sizeof(kDiscArgv0));
+            uint32_t block[2] = {1u, strAddr};
+            std::memcpy(args, block, sizeof(block));
+        }
+
         // _InitSys returned into this replaced range ($ra = the real
         // `jal _InitSys` at 0x1001e8). In the shipping ELF everything
         // between here and main is dead code: both "constructor" branches
@@ -267,7 +284,7 @@ static void start_skip_init(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runti
 // ---------------------------------------------------------------------------
 static void ps2_main_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
-    (void)rdram; (void)runtime;
+    (void)runtime;
     // main is fully replaced, so any PC inside 0x2d0818-0x2d0c8c re-enters
     // this stub. The phases mirror the real main's live path
     // (disassembled 0x2d0818-0x2d0908):

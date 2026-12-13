@@ -8,12 +8,13 @@ LLVM_MINGW := /tmp/llvm-mingw-20250910-ucrt-ubuntu-22.04-x86_64
 
 LABEL ?= run
 SECONDS ?= 25
+EXTRA ?=
 
 render:
 	$(MAKE) -C build-render -j8 halogen-render 2>&1 | tail -30
 
 boot-check:
-	tools/boot_check.sh $(LABEL) --seconds $(SECONDS)
+	tools/boot_check.sh $(LABEL) --seconds $(SECONDS) --extra "$(EXTRA)"
 
 win-configure:
 	cmake -B $(BUILD_DIR) -G Ninja \

@@ -718,3 +718,372 @@ GS / Support.h dispenv-regpair / …) — verified `grep '\[tmp'` in src + vendo
 full probe diff backed up to `/tmp/vendor_diff_before_probe_strip.txt` (981 lines) if re-needed.
 `build-asan/` scratch dir still on disk (sandbox blocks `rm -rf`); delete manually if wanted.
 Not committed.
+
+## 2026-12-12: memory-card check — boot now passes the MC screen (real MC path, no stubbing)
+
+Boot previously sat on the "Searching for memory card (8MB) ... Accessing... Please do NOT remove"
+screen (`mcProcess` 0x2d0ed0). Goal: make the existing MC support work so boot gets past it.
+
+**Measured (which MC path the game uses).** The game's MC layer is the HLE `ps2_stubs::sceMc*`
+family driven by `MCA_Process` (0x25c038) / `serviceResult` (0x25c350); the IOP mcserv/SIO2
+path is NOT involved — `SifSetDma` is never called (count 0 in a run) and 0x2d46e0 is
+`scePadGetSlotMax` (returns 1), not an MC slot-max SIF RPC. No SIF dispatch work was needed.
+
+GetInfo result handler `0x25c488` (serviceResult jump table @0x475660 idx 8), disassembly-verified:
+`Present[idx]=0` first; `type=[0x485C14]`, if `type!=2` jump 0x25c570 (Present stays 0); else
+`slotMax=scePadGetSlotMax()`; if `slot>=slotMax` set `r=[0x485BFC]=-10`; else with
+`a1=r=[0x485BFC]`: `r==-1` → `Formatted[idx]=1`; `r==-2` → `Formatted[idx]=0`; (else untouched);
+if `r<-9` Present stays 0 (absent), else `Present[idx]=1`. So present+formatted needs
+**type==2 AND slot<slotMax AND result==-1** (kMcResultChangedCard).
+
+**Root cause + fix.** The old `sceMcGetInfo` reported *both* slots present (empty dir = "card"),
+which sends `runConfigure` down the two-card path (state 2→3→4→5, stuck; pre-fix log showed
+P0=1 P4=1, F0/F4 = 0xffffffff garbage). Fix in
+`vendor/PS2Recomp/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.cpp` (KEEP): `sceMcGetInfo` now
+models presence per slot — mc0 (port 0) is the PS2 slot: an existing directory is a present,
+formatted 8 MB card (empty = valid card with no saves); mc1 (port 1) is present only when it
+actually holds content. Present → `cardType=2, freeBlocks=0x2000 (kMcFreeClusters), format=1,
+state.formatted=true, result=kMcResultChangedCard (-1)`.
+
+**Wiring (KEEP).** `src/main_headless_render.cpp`: new `--mc-root DIR` option (dir holding
+`mc0/`+`mc1/`); when omitted, auto-detects by walking up from cwd until an `mc0/` folder is
+found (covers `build-render/`), and sets `IoPaths::mcRoot` to the `mc0/` path itself
+(`getMcRootPath()` derives port 1 as the sibling). Prints `[render] MC root: ...`.
+
+**Result.** Boot now moves past the MC screen. Post-fix state sequence: 0xffffffff → 1 → 2 → 7 → 8,
+P0=1 P4=0 F0=1; `[MC] Chdir port=0 '/BASLUS-20565' -> result=-4` (save dir absent — expected on
+the empty card); `PS2 scePrintf: postMC 0k 0k`. State 8 in `runConfigure` (0x252a08) is the steady
+input-wait loop for the **no-save-data screen** (disassembly-verified: draws message keys
+0x474EF0/0x474F08 — ELF rodata strings `Memcard2NoConfigFiles` / `MemcardContinueBack` — then
+re-dispatches to itself, no timeout). Screen (OCR of a frame dump): "Memory card inserted or
+PlayStation(R)2 in MEMORY CARD slot 1: / Champions of Norrath data is not present this [session]
+/ (O) Continue  (X) Back", with a two-frame animated background (~45.8k / ~3.5k bright px,
+steady). Frames: `--dump-frames /tmp/frames_mcfinal` (clean build), e.g.
+`/tmp/mcfinal_hi.png` (converted from `frame_000869.ppm`). The empty-card "no save data /
+create new" flow is exactly where it should be; continuing past it needs PAD input.
+
+**Boot check (before/after).** Before = `build-render/runs/20261212-004940_mc-free512.log`
+(pre-fix tree, LABEL=mc-free512); after = `build-render/runs/20261212-040258_mc-fix.log`
+(LABEL=mc-fix):
+
+| metric | before | after (mc-fix) |
+|---|---|---|
+| frames | 656 | 652 |
+| frames_with_pixels | 566 | 562 |
+| max_nonblack | 844305 | 844305 |
+| GsSetCrt | 1 | 1 |
+| gs_kick_lines | 96 | 96 |
+| display_fbp | 280 | 280 |
+| lump_not_found | 0 | 0 |
+| sceCdSearchFile | 2 | 2 |
+| exceptions | 0 | 0 |
+| top dispatch PC | 0x2cfca8 | 0x2cfca8 |
+
+Top PC 0x2cfca8 is `simpleDrawLoop__FPFv_i`+0x40 — the generic idle draw loop, which is also
+where the pre-fix MC screen idled, so the counters are nearly identical by construction; the
+discriminating evidence is the displayed screen (MC search screen → no-save-data screen) and the
+MC call sequence in the logs, not the dispatch-PC metric.
+
+**Dispositions.** KEEP (vendor, 24+/5- in `git -C vendor/PS2Recomp diff`): the `sceMcGetInfo`
+presence-model hunk in MemoryCard.cpp. KEEP (halogen): `--mc-root` wiring in
+main_headless_render.cpp. REMOVED (all TEMP): the `[MC-STATE]` probe in `sceMcSync` and the
+enhanced `[MC] GetInfo`/`[MC] Sync` RUNTIME_LOG lines — restored to original text, verified the
+vendor diff now contains only the GetInfo hunk. No `replace_range` stubs added or changed.
+Not committed.
+
+### 2026-12-12 (later): GetInfo latch fix, slot naming, and scripted pad input
+
+**Fix 1 — `sceMcGetInfo` "-1 once, then 0".** Real hardware reports `kMcResultChangedCard`
+(-1) once per port after boot, then `kMcResultSucceed` (0). The game's result handler
+(`MCA_Process` helper at 0x25c488) sets the slot's `Formatted` flag **only** on -1 while
+keeping `Present` set on 0, so the first GetInfo per port must be the -1 one. Added a
+`reportedChanged` latch to `McPortState` in MemoryCard.cpp: first GetInfo for a present
+port returns -1, all later ones return 0. Verified by run: log shows
+`[MC] GetInfo port=0 ... result=-1` exactly once, then `result=0` x3; port 1
+(type=0, absent) `result=-4` x3. Champions still reaches the "data is not present /
+Initialize?" no-save screen (frames ~244-500, two-frame ~81.8k/~105.3k anim), screenshot
+`/tmp/pad_mcscreen_nosave.png`.
+
+**Fix 2 — slot naming.** Corrected the "PS2 slot / PC slot" comment: port 0 and port 1
+are memory card **slots 1 and 2**. New presence model (MemoryCard.cpp): slot 1 (mc0/) is
+present whenever its directory exists (an empty dir is a valid formatted 8 MB card with
+no saves); slot 2 (mc1/) is present **only if its directory holds files**, so it reads as
+empty unless mc1/ actually contains files. That is a deliberate default for **all**
+games: reporting both slots present sends the game's `runConfigure` down the two-card
+path where it stalls.
+
+**Vendor Pad.cpp press-mode fix (real PS2Recomp bug).** The game's pad path is
+padInit 0x167538 -> padProcess 0x167e68 -> padGetUnprocessedData 0x167708, which gates
+button data on mode byte 0x79 (analog + press mode, after `scePadEnterPressMode`) at
+0x167820. The stub reported 0x73 (analog only) in press mode and a zero connection byte,
+so the game never saw any presses. Now: `data[0] = 0x01` (connection byte;
+readPadPortData only runs for open ports) and `data[1] = 0x79` when analog + press mode
+(0x73 analog-only, 0x41 digital unchanged).
+
+**halogen: `--pad-script`.** Deterministic scripted pad input in
+src/main_headless_render.cpp, e.g. `--pad-script "600:CROSS,900:START"`. Syntax:
+comma-separated `FRAME:BUTTONS` entries, BUTTONS may combine names with `+` (libpad bit
+names: SELECT L3 R3 START UP RIGHT DOWN LEFT L2 R2 L1 R1 TRIANGLE CIRCLE CROSS SQUARE).
+FRAME is the PPM dump number (the frame first showing the press is `frame_F.ppm`); each
+press is held for 10 frames. Feeds the existing pad path via
+`ps2_stubs::setPadOverrideState` (active-low button mask, sticks centered) before each
+frame's guest work — no stubs bypassed.
+
+**MC-screen walkthrough with `--pad-script "500:CROSS,1400:CROSS"`**
+(fresh card dir /tmp/mcfresh2, log /tmp/run_padcross.log, 2622 frames):
+no-save screen (state 8) -> CROSS@500 -> init burst (Mkdir `/BASLUS-20565`, auto icon
+files, 5 file opens) -> screen C "Data initialization is complete! / (O) Continue"
+(state 25, frames 510-1401) -> CROSS@1400 -> state 29 -> state -1 -> MC config exits
+(`preMainLoop`, `to level intro`), no further MC calls (18 `[MC]` lines total, all
+before frame 500) -> full-screen intro (frames 1405-1815, ~844k bright px, not the SOE
+splash) -> steady post-intro screen (frames 1816+, ~211k, large central panel
+rows 57-350) with the game in the real engine loop (dispatch 0x19123c =
+`engineFrameStart__FUib`+0x3c, 0x2cd900 = `loadThreadMain__FPv`+0x68). Post-intro screen
+name unverified (no image viewer here); it is the first screen after the intro cutscene,
+presumably the main menu. PNGs: `/tmp/pad_after_cross_screenC.png` (screen C),
+`/tmp/pad_level_intro.png` (intro), `/tmp/pad_after_intro_main.png` (post-intro).
+
+Note: on screen C, **CIRCLE is not accepted** — state 25 (0x2537a8) checks only mask A
+(0x484054, the runtime-built button table), while state 8 uses both mask A (-> 12, init)
+and mask B (0x484058, -> 3, back). Empirically CROSS is the "Continue" button on both
+screens despite the "(O)" glyph.
+
+**Boot check.** Before = `build-render/runs/20261212-040258_mc-fix.log` (652 frames /
+562 with_pixels / max_nonblack 844305); after = `build-render/runs/20261212-124426_pad-script.log`
+(629 / 540 / 844305). GsSetCrt 1, gs_kick 96, display_fbp 280, lump 0, searchFile 2,
+exceptions 0, top PC 0x2cfca8 in both — no regression; the frame-count delta is run-to-run
+drift at the idle no-save screen.
+
+**Dispositions.** KEEP (vendor, `git -C vendor/PS2Recomp diff --stat` = MemoryCard.cpp
+33 +, Pad.cpp 4 +-): the GetInfo latch + presence-model hunk and the press-mode hunk,
+both real PS2Recomp gaps that would affect other games. KEEP (halogen): `--mc-root` and
+`--pad-script` in main_headless_render.cpp, slot 1/2 comments. No TEMP instrumentation
+left (`rg "\[tmp\]"` clean), no `replace_range` stubs added or changed. Game-side
+side effects: 0-byte `mc0/BASLUS-20565/{icon.sys,icon.ico}` from runs. Not committed.
+
+## Net-mode flag / boot args (2026-12-12)
+
+**Measurement (before the change).** PS2Recomp zero-fills bss and never writes the
+boot-args block `_args` @ 0x5192c0: measured `argc=0 argv=0x0` (log
+`/tmp/run_printf_ra2.log`, `[tmp-ARGS] pre-install`). Real-hardware disc boot is
+`argc=1, argv[0]="cdrom0:\SLUS_205.65;1"`.
+
+**What main does with the block** (disassembled 0x2d0b10-0x2d0c54, real main runs in
+the render build — no ps2_main/engineInit replaces in `main_headless_render.cpp`):
+scan 1 (0x2d0b10-0x2d0b6c) strcmps `argv[1..argc-1]` (starts at i=1) against
+`"--net"` (string @ 0x4867d8) and only on a match does `sb 1, -0x41c7($gp)` — the
+net-mode flag at **0x483829** (gp = 0x4879f0). Scan 2 (0x2d0bb0-0x2d0c08) strcmps
+argv against `"0"` (0x48b138, a net-play mode arg). The flag gates
+`frontEndStartInNetMenu__Fv` (jal 0x2d0c48, guarded by `lb`+`bnez` at 0x2d0c0c/0x2d0c1c);
+flag=0 takes the offline path: `frontEndInit(0)` (0x2d0c24) then straight to
+`gameLoop` (0x2d0c54).
+
+**Values after the install.** flag(0x483829)=0: pre-scan (CHECKSTACK ra=0x2d0874),
+post-scan (ra=0x2d0ba0, 150 s run), and on every once-per-second sample (24 samples
+in the 25 s run, 45+ in the 150 s run, all `argc=1`). Offline path taken; the boot
+timeline is byte-identical to pre-install (splash ~58k px frames 89-337, MC screen
+~212k frames 339-598, no-save "data is not present / Initialize?" 2-frame
+81.8k/105.3k animation from ~679). Boot check
+`build-render/runs/20261212-190148_netflag-offline.log`: 686 frames, GsSetCrt 1,
+gs_kick 96, display_fbp 280, lump 0, exceptions 0, top PC 0x2d5128 — no regression
+(max_nonblack 627235 vs previous 837984 is one mid-transition frame at the
+splash->MC switch, ~frame 340, sampled at a different instant).
+
+**Change (KEEP, halogen).** `start_skip_init` (src/main_headless_stubs.cpp, at the
+0x1001ec handoff to real main) installs `argc=1, argv=0x5192d0` with the string
+`"cdrom0:\SLUS_205.65;1"` in unowned bss at 0x5192d0 (next symbol dataBlock @
+0x519440), exactly what the PS2 kernel leaves for a disc boot. argv[0] is never
+read by either scan (both start at i=1), so the change is behaviorally neutral
+today but is the faithful state.
+
+**[tmp] instrumentation — remove before commit.** `tmpDumpBootArgs` pre/post-install
+dumps in `start_skip_init`; caller traces in `_engineCheckStack_noop` and
+`sceSifQueryMaxFreeMemSize_noop`; once-per-second `[tmp-NETFLAG]` sampler +
+`[tmp-THREADS]` snapshot in main_headless_render.cpp; and in `ps2_main_noop` the
+one-shot post-scan sample + entry trace (dead in the render build: ps2_main_noop is
+only referenced from the never-called `applyHeadlessStubs()` table).
+
+## Checkpoint review: INTC cause 0, probe cleanup, pad walkthrough (2026-12-12)
+
+### INTC cause 0: comment fix + IMR measurement
+
+The `dispatchIrq(false, 0u);` added at `VBlankStart` in EeScheduler.cpp carried a
+comment with swapped INTC numbers. PS2 INTC causes are 0 = GS, 1 = SBUS,
+2 = VBLANK_START, 3 = VBLANK_END (ps2sdk `INTC_GS=0`, `INTC_VBLANK_S=2`), matching
+the game's own registration: `gsIntHandler__Fi` on cause 0, `vblankHandler__Fi` on
+cause 2. So the dispatch raises a GS interrupt (cause 0) every vblank, not a
+"vblank handler" interrupt. **Comment fixed** in
+`vendor/PS2Recomp/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp` (VBlankStart case);
+no behavior change (KEEP).
+
+**Measurement of what the GS event is.** `gsIntHandler__Fi` @ 0x15fac8
+(disassembled): `addiu $sp,-0x10; sd $ra; jal 0x15ed18 <reloadDMA__Fi>; addiu
+$4,$zero,-0x2; sync; addiu $2,$zero,1; jr $ra`. It checks **no CSR bits** — it just
+reloads DMA unconditionally, so the handler cannot discriminate the event.
+The IMR decides: 20 s run with temporary IMR/SIGNAL/FINISH probes (log
+`/tmp/run_imr_signal.log`, probes since removed): GS IMR @ 0x12001010 =
+**0x7d00 constant** — bits 8 (signal), 10 (hsync), 11 (vsync), 12 (write), 13
+(exhs), 14 (exvs) unmasked, **bit 9 (finish) masked** (bit defs per ps2sdk
+`ee/libgs/include/libgs.h`). Probed GS register writes: **0 SIGNAL writes**
+(0x1008), **128 FINISH writes** (0x1009, capped log, one per vsync tick).
+Conclusion: for Champions the per-frame cause-0 source is the **VSYNC GS event**
+(IMR bit 11); FINISH is masked and SIGNAL is never written.
+
+**Proposal (not implemented):** raise cause 0 from the GS event itself, gated by
+IMR — in `GS::writeRegisterUnlocked`, `GS_REG_SIGNAL` (0x1008) -> cause 0 if IMR
+bit 8, `GS_REG_FINISH` (0x1009) -> cause 0 if IMR bit 9, plus the vsync edge ->
+cause 0 if IMR bit 11; then drop the unconditional `dispatchIrq(false, 0u)` at
+VBlankStart. Keep dispatching cause 2 as today. The current unconditional
+approximation works (dispatching only cause 2 deadlocks games whose VBLANK/draw
+handler sits on cause 0), so treat the refinement as correctness, not a bug fix.
+
+### [tmp] probe cleanup
+
+All `[tmp]` instrumentation removed: `gs_frontend.cpp` (3 probes), `Stubs/TTY.cpp`,
+`ps2_runtime.cpp`, `main_headless_stubs.cpp` (6 sites incl. the boot-args dump),
+`main_headless_render.cpp` (once-per-second net-flag/threads sampler). Cleanup also
+restored an incidental `default: break;` drop in `gs_frontend.cpp`'s register
+switch and a blank line in TTY.cpp that the probe removals had left behind.
+`rg "\[tmp" src vendor/PS2Recomp/ps2xRuntime` clean;
+`git -C vendor/PS2Recomp diff --stat` now = EeScheduler.cpp 14+ (comment),
+MemoryCard.cpp 33+-, Pad.cpp 4+- only. The "[tmp] instrumentation — remove before
+commit" note in the net-mode section above is done.
+
+### Pad script through to the screen after LOADING
+
+`./halogen-render ../bin/disc/SLUS_205.65 --max-calls 100000
+--pad-script 500:CROSS,1400:CROSS,1650:CROSS --dump-frames /tmp/frames_pad4`
+(fresh empty mc fixture, 25 s, 3721 frames). Screen timeline (max non-black px):
+SOE splash 86-311; memory card screen 312-502; CROSS@500 -> no-save "data is not
+present / Initialize?" 506-1407; CROSS@1400 -> "Battery initialization is
+complete! (O) Continue" 1416-1657; CROSS@1650 -> 1658 black, 1659-1662
+transition, 1663-1667 a 752k-px banded screen (identity unverified), 1668-1688
+rising 163k->210k, **1689-3720: constant 210962 px = the main menu, drawn twice
+vertically** (the known double-draw artifact). That is the screen after LOADING:
+PPM `/tmp/frames_pad4/frame_002000.ppm` (PNG `/tmp/g_003000.png`); banded frame
+`/tmp/frames_pad4/frame_001665.ppm` (PNG `/tmp/g_001665.png`).
+
+**Open issues (documented, not fixed now):**
+- The intro movie renders as garbage (IPU decode) — ~15 corrupted frames every
+  ~150 during the "Battery initialization" screen (frames_pad3) and in the
+  1659-1688 transitions.
+- Menu screens are drawn twice vertically (two stacked copies of the same
+  content) from ~frame 1689 onward.
+- **NEW:** ~25 frames into the menu screen (right after frame 1693) the dispatch
+  thread dies: `EXCEPTION in dispatch: EE invocation stack space exhausted`,
+  PC=RA=0x17286c inside `texProcessDecompress__Fv` (0x172838), $sp 0x1ffff60,
+  $gp normal. The display then freezes (frames 1700 and 3720 byte-identical).
+  exceptions 0->1 vs previous runs. The only jal in the function is
+  `WakeupThread` (0x2d5010) at 0x172864; 0x17286c is a `lui`, so no self
+  recursion is visible — why the host EE invocation stack exhausts is
+  unexplained. Top PCs of the run: 0x171760 (in `vqDecompress__FP8_texturei`
+  0x1712f8) x68, 0x2d5128 x22, 0x190c50 x13.
+
+**Boot checks.** Post-cleanup: this =
+`build-render/runs/20261212-220205_post-cleanup.log` vs prev =
+`build-render/runs/20261212-190148_netflag-offline.log`: frames 686->683,
+with_pixels 598->593, max_nonblack 627235, GsSetCrt 1, gs_kick 96, display_fbp 280,
+lump 0, exceptions 0, SP range 0x1fbfff0-0x1ffff60 — no regression.
+Pad walkthrough: this = `build-render/runs/20261212-221039_pad-past-init.log` vs
+prev = `build-render/runs/20261212-220326_pad-through-loading.log`: frames
+2502->3721, with_pixels 2417->3634, max_nonblack 627235->752137, GsSetCrt 1,
+gs_kick 96, display_fbp 280, lump 0, sceCdSearchFile 2, **exceptions 0->1** (the
+new crash), dispatch_lines 83->124. (SP_max 0x6e59e0 in the table is a sampling
+spike; the dump's $sp 0x1ffff60 is normal.)
+
+Not committed.
+
+## 2026-12-13: GS FINISH raises INTC cause 0; invocation-stack crash measured (not fixed)
+
+### Corrections to 2026-12-12 findings
+
+- **GS IMR bits are MASK bits (1 = masked).** The game's IMR is 0x7d00: bit 9
+  (FINISHMSK) clear; bits 8 (SYNCS), 10 (SIGNALMSK), 11 (VSYNCMSK) set. FINISH is
+  the only GS interrupt the game enables — matching its one-FINISH-per-frame
+  write. (The 2026-12-12 session had treated the bits as enable bits.)
+- **The frame called "main menu" (`/tmp/g_003000.png`) is a second LOADING
+  screen** (map background, drawn twice vertically). Boot reaches it, then the
+  dispatch thread dies with `EE invocation stack space exhausted`.
+- **Frame counts are host-extraction speed, not game speed** (~27 frames/s busy
+  loop after the EE blocks). 3721 (old run) vs 679 (new run) in 25 s is not a 5x
+  regression; the old run's tail was a frozen post-crash display.
+
+### What changed (vendor/PS2Recomp, all KEEP, not committed)
+
+- `ps2xRuntime/include/runtime/gs/gs_frontend.h` + `src/lib/gs/gs_frontend.cpp`:
+  `GS::setIntcCauseCallback(std::function<void(uint32_t)>)`; the `GS_REG_FINISH`
+  case sets `csr.fetch_or(0x2)` and, when IMR bit 9 is clear, calls the callback
+  with cause 0.
+- `ps2xRuntime/src/lib/ps2_runtime.cpp`: `syncCoreSubsystems()` installs the
+  callback forwarding to `m_eeScheduler->dispatchIrq(false, cause)`.
+- `ps2xRuntime/src/lib/Kernel/EeScheduler.cpp`: VBlankStart no longer
+  unconditionally dispatches cause 0. It dispatches cause 0 only when IMR bit 11
+  (VSYNCMSK) is clear — an addition beyond the literal ask, inert here (IMR
+  0x7d00 masks it) — then cause 2 as before. The comment block from the
+  2026-12-12 session was rewritten to document the mask semantics.
+
+Measured: FINISH writes reach `GS::writeRegisterUnlocked` with remapped reg
+number `GS_REG_FINISH` 0x61, value 0x200000000 (95+ probe hits pre-change);
+MMIO 0x12001009 and the gs32 path are never used. Post-change: ~1280 FINISH
+writes in 25 s, each raising cause 0 with IMR constant 0x7d00 (bit 9 clear,
+INTC mask enabled). Draw-complete is still signalled: `gsIntHandler__Fi`
+0x15fac8 -> `reloadDMA__Fi` 0x15ed18 appears in dispatch samples, and the 25 s
+boot-check shows 0 exceptions.
+
+### Boot check (final, post-cleanup)
+
+this = `build-render/runs/20261213-142727_gs-finish.log` vs prev =
+`build-render/runs/20261213-135834_gs-finish.log` (instrumented build, same
+behavior): frames 679->684, with_pixels 589->595, GsSetCrt 1, gs_kick 96,
+display_fbp 280, lump 0, sceCdSearchFile 2, exceptions 0->0, dispatch_lines 22,
+SP 0x1fbfff0-0x1ffff90, top PCs 0x2d5128 (WaitSema) x13, 0x15ed18 (reloadDMA) x3.
+No exception in the 25 s window. (max_nonblack 733720->353001 is animation-phase
+sampling, same screen.)
+
+### The crash remains — and the measurement shows it is not recursion
+
+60 s run (`/tmp/run_gsfinish5.log`, pad 400/800/1200/1600): reaches the second
+LOADING screen (frames ~1685, ~210k px) then `EXCEPTION in dispatch: EE
+invocation stack space exhausted`. Temporary instrumentation at the throw site
+(`EeScheduler::invocationStackTop`) measured:
+
+- **Invoking thread 2 (the main game thread), invocation depth = 0,
+  pending = 0** — no nested invocations, no recursion.
+- The failing allocation is the per-(thread, depth) *callback-stack* slot. The
+  scheduler reserves one 0x4000 (16 KiB) slice of the async-callback-stack pool
+  per distinct (guest-thread, invocation-depth) pair and never releases it. The
+  champion-overrides file pins that pool to [0x1FB1000, 0x1FC0000) = 60 KiB =
+  **exactly 3 slots**. Reserved at crash: (thread 3, depth 0), (thread -1,
+  depth 0), (thread 1, depth 0). The 4th request — (thread 2, depth 0), the
+  main game thread's base callback stack — cannot fit; throw.
+- The dump PC/RA is just where the EE happened to be when the exception
+  propagated to the dispatch thread: this run RA=0x17286c (the `jal
+  WakeupThread` inside `texProcessDecompress__Fv` 0x172838), another run
+  PC=RA=0x2cf4fc (inside `gameLoop__Fv` 0x2cf048). Same event, different
+  sampling — the 2026-12-12 "mystery" of the texProcessDecompress crash site is
+  explained.
+- Note (verified against the CPU-dump labels and `SetupThread`): this
+  recompiler's `R5900Context` uses **r[28] = $gp, r[29] = $sp** (off by one
+  from the classic MIPS numbering). `invocationStackTop()` sets $sp for
+  invocations that arrive with $sp == 0 (all IRQ invocations do).
+
+So the crash predates the FINISH change (the 2026-12-12 unconditional per-vblank
+cause 0 crashed the same way at the same LOADING-screen phase) and is not
+caused by it: the 60 KiB pool simply cannot hold 4 threads' worth of callback
+stacks, and the crash fires the first time thread 2 (the game loop) receives an
+IRQ while running.
+
+### Open issue (measured, deliberately not fixed this session)
+
+The pool cannot grow down: the guest heap's first request ends at 0x1FB0004
+(only 0xFFC below the 0x1FB1000 heap cap), and the main EE stack occupies
+[0x1FC0000, 0x2000000). A 4-slot pool (64 KiB) needs 4 more KiB with nowhere to
+take them. Real options, for a later session: (a) run (thread, depth 0)
+invocations on the thread's own guest stack when it has one (real hardware runs
+IRQ handlers on the current thread's stack), or (b) share slots between depths
+of the same thread, or (c) shrink the slot size. Any of these is a scheduler
+design change, not a game-specific patch.
+
+All `[tmp]` instrumentation removed; `git -C vendor/PS2Recomp diff --stat` =
+gs_frontend.h, EeScheduler.cpp, gs_frontend.cpp, ps2_runtime.cpp (this session)
+plus pre-existing MemoryCard.cpp and Pad.cpp from 2026-12-12. Not committed.

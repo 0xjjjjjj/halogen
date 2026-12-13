@@ -1,22 +1,26 @@
 // Headless render main — runs the PS2 game with real GS rendering.
 // Uses the Platform API for display (EGL surfaceless on Linux, Raylib on Windows/macOS).
 //
-// Usage: halogen-render [--max-calls N] <elf_file> [--cd-root DIR] [--dump-frames DIR]
+// Usage: halogen-render [--max-calls N] <elf_file> [--cd-root DIR] [--mc-root DIR] [--dump-frames DIR]
 
 #include "ps2_runtime.h"
 #include "runtime/ee_scheduler.h"
 #include "ps2_syscalls.h"
 #include "main_headless_stubs.cpp"  // non-render stubs (audio, CD, IOP, engine)
 #include "platform.h"
+#include "Stubs/Pad.h"  // ps2_stubs::setPadOverrideState for --pad-script
+
 #include <iostream>
 #include <iomanip>
 #include <string>
 #include <csignal>
 #include <cstdlib>
+#include <cctype>
 #include <chrono>
 #include <thread>
 #include <fstream>
 #include <filesystem>
+#include <unistd.h>
 #include <sstream>
 
 // ---------------------------------------------------------------------------
@@ -28,6 +32,18 @@ static uint64_t g_maxCalls = 0;
 static bool g_dumpFrames = false;
 static std::filesystem::path g_frameDir;
 static int g_frameCount = 0;
+
+// Scripted pad input (--pad-script "FRAME:BUTTONS,..."). Button masks use the
+// padman bit convention (bit set = pressed). A press is held for
+// kPadScriptHoldFrames frames, first visible at its frame number.
+struct PadScriptEntry
+{
+    int frame;
+    uint16_t mask;
+};
+static std::vector<PadScriptEntry> g_padScript;
+static uint16_t g_padHeld = 0;
+static const int kPadScriptHoldFrames = 10;
 
 // ---------------------------------------------------------------------------
 // CPU state dump
@@ -216,9 +232,87 @@ static void printUsage(const char* prog)
               << "\nOptions:\n"
               << "  --max-calls N    Stop after N function dispatches\n"
               << "  --cd-root DIR    Set CD filesystem root directory\n"
+              << "  --mc-root DIR    Directory holding mc0/ and mc1/ memory-card folders\n"
+              << "  --pad-script STR Scripted pad presses: FRAME:BUTTONS[,FRAME:BUTTONS...];\n"
+              << "                         buttons joined with '+', e.g. 600:CROSS,900:START.\n"
+              << "                         Buttons: UP DOWN LEFT RIGHT START SELECT L1 L2 R1 R2\n"
+              << "                         L3 R3 SQUARE CROSS CIRCLE TRIANGLE. Each press is\n"
+              << "                         held 10 frames, first visible at its frame number.\n"
               << "  --dump-frames DIR Write each frame to PPM in this directory\n"
               << "  --help           Show this message\n"
               << std::endl;
+}
+
+// ---------------------------------------------------------------------------
+// Scripted pad input
+// ---------------------------------------------------------------------------
+static bool parsePadButton(const std::string &name, uint16_t &mask)
+{
+    static const std::pair<std::string, uint16_t> kButtons[] = {
+        {"SELECT", 0x0001u}, {"L3", 0x0002u}, {"R3", 0x0004u}, {"START", 0x0008u},
+        {"UP", 0x0010u}, {"RIGHT", 0x0020u}, {"DOWN", 0x0040u}, {"LEFT", 0x0080u},
+        {"L2", 0x0100u}, {"R2", 0x0200u}, {"L1", 0x0400u}, {"R1", 0x0800u},
+        {"TRIANGLE", 0x1000u}, {"CIRCLE", 0x2000u}, {"CROSS", 0x4000u}, {"SQUARE", 0x8000u},
+    };
+    std::string upper = name;
+    for (char &c : upper) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    for (const auto &b : kButtons) {
+        if (b.first == upper) {
+            mask = b.second;
+            return true;
+        }
+    }
+    return false;
+}
+
+// "600:CROSS,900:START" — comma-separated FRAME:BUTTONS entries; BUTTONS may
+// combine several names with '+'. Each press is held for kPadScriptHoldFrames
+// frames and is first visible at its frame number (the PPM frame_NNNNNN.ppm
+// of the same number shows it).
+static bool parsePadScript(const std::string &spec)
+{
+    size_t pos = 0;
+    bool any = false;
+    while (pos < spec.size()) {
+        size_t comma = spec.find(',', pos);
+        std::string entry = spec.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
+        pos = comma == std::string::npos ? spec.size() : comma + 1;
+        // trim surrounding spaces
+        while (!entry.empty() && entry.front() == ' ') entry.erase(entry.begin());
+        while (!entry.empty() && entry.back() == ' ') entry.pop_back();
+        if (entry.empty()) continue;
+        const size_t colon = entry.find(':');
+        if (colon == std::string::npos) {
+            std::cerr << "pad-script: missing ':' in entry " << entry << "\n";
+            return false;
+        }
+        const int frame = static_cast<int>(std::strtol(entry.substr(0, colon).c_str(), nullptr, 10));
+        if (frame < 0) {
+            std::cerr << "pad-script: negative frame in entry " << entry << "\n";
+            return false;
+        }
+        uint16_t mask = 0;
+        size_t bpos = colon + 1;
+        while (bpos <= entry.size()) {
+            size_t plus = entry.find('+', bpos);
+            std::string btn = entry.substr(bpos, plus == std::string::npos ? std::string::npos : plus - bpos);
+            bpos = plus == std::string::npos ? entry.size() + 1 : plus + 1;
+            if (btn.empty()) continue;
+            uint16_t bit = 0;
+            if (!parsePadButton(btn, bit)) {
+                std::cerr << "pad-script: unknown button " << btn << "\n";
+                return false;
+            }
+            mask |= bit;
+        }
+        if (mask == 0) {
+            std::cerr << "pad-script: no buttons in entry " << entry << "\n";
+            return false;
+        }
+        g_padScript.push_back({frame, mask});
+        any = true;
+    }
+    return any;
 }
 
 // ---------------------------------------------------------------------------
@@ -226,13 +320,22 @@ static void printUsage(const char* prog)
 // ---------------------------------------------------------------------------
 int main(int argc, char* argv[])
 {
-    std::string elfPath, cdRoot, frameDirStr;
+    std::string elfPath, cdRoot, mcRootArg, frameDirStr;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "--max-calls" && i + 1 < argc) {
             g_maxCalls = std::strtoull(argv[++i], nullptr, 10);
         } else if (arg == "--cd-root" && i + 1 < argc) {
             cdRoot = argv[++i];
+        } else if (arg == "--mc-root" && i + 1 < argc) {
+            mcRootArg = argv[++i];
+        } else if (arg == "--pad-script" && i + 1 < argc) {
+            if (!parsePadScript(argv[++i])) {
+                return 1;
+            }
+            std::cout << "[render] pad-script: " << g_padScript.size()
+                      << " entry(ies), presses held " << kPadScriptHoldFrames << " frames"
+                      << std::endl;
         } else if (arg == "--dump-frames" && i + 1 < argc) {
             g_dumpFrames = true;
             frameDirStr = argv[++i];
@@ -294,6 +397,64 @@ int main(int argc, char* argv[])
         PS2Runtime::setIoPaths(paths);
     }
 
+    // Wire the memory-card root. --mc-root is the directory that holds the
+    // mc0/ (memory card slot 1) and mc1/ (memory card slot 2) folders.
+    // Without --mc-root, default to a fresh temp copy of the empty-card
+    // fixture tests/fixtures/mc-empty so runs are reproducible: the repo's
+    // own mc0/ may hold save data written by previous runs.
+    {
+        std::filesystem::path mcContainer = mcRootArg;
+        if (mcContainer.empty()) {
+            const std::filesystem::path cwd = std::filesystem::current_path();
+            const std::vector<std::filesystem::path> candidates = {
+                cwd, cwd / "..", cwd / ".." / "..", cwd / ".." / ".." / ".." };
+            for (const auto &candidate : candidates) {
+                std::error_code ec;
+                const std::filesystem::path fixture = candidate / "tests" / "fixtures" / "mc-empty";
+                if (!std::filesystem::is_directory(fixture / "mc0", ec) || ec) continue;
+                const std::string tmpl =
+                    (std::filesystem::temp_directory_path() / "halogen-mc-XXXXXX").string();
+                std::vector<char> buf(tmpl.begin(), tmpl.end());
+                    buf.push_back('\0');
+                if (const char *dir = ::mkdtemp(buf.data())) {
+                    std::error_code cec;
+                    std::filesystem::copy(fixture, dir,
+                                          std::filesystem::copy_options::recursive |
+                                          std::filesystem::copy_options::skip_existing, cec);
+                    // Drop .gitkeep placeholders so slot 1 is a truly empty card.
+                    std::error_code rec;
+                    for (auto it = std::filesystem::recursive_directory_iterator(
+                             dir, std::filesystem::directory_options::skip_permission_denied, rec);
+                         it != std::filesystem::recursive_directory_iterator(); it.increment(rec)) {
+                        if (!rec && it->path().filename() == ".gitkeep")
+                            std::filesystem::remove(it->path(), rec);
+                    }
+                    mcContainer = dir;
+                    std::cout << "[render] MC fixture: fresh copy of " << fixture.string()
+                              << " -> " << dir << std::endl;
+                }
+                break;
+            }
+            if (mcContainer.empty()) {
+                std::cerr << "[render] WARNING: MC fixture tests/fixtures/mc-empty not found; "
+                          << "running with no memory card" << std::endl;
+            }
+        }
+        if (!mcContainer.empty()) {
+            // getMcRootPath() uses mcRoot as the port-0 (mc0) directory and derives
+            // port 1 (mc1) as a sibling, so point it at the mc0 folder itself.
+            std::filesystem::path mc0 = (mcContainer / "mc0").lexically_normal();
+            if (!std::filesystem::is_directory(mc0) &&
+                mcContainer.filename().string() == "mc0") {
+                mc0 = mcContainer.lexically_normal();
+            }
+            auto paths = PS2Runtime::getIoPaths();
+            paths.mcRoot = mc0;
+            std::cout << "[render] MC root: " << paths.mcRoot.string() << std::endl;
+            PS2Runtime::setIoPaths(paths);
+        }
+    }
+
     // Set initial CPU state
     R5900Context& ctx = runtime.cpu();
     ctx.r[4] = _mm_setzero_si128();  // a0 = 0
@@ -336,9 +497,10 @@ int main(int argc, char* argv[])
     // applied via game_overrides in loadElf.
 
 
-    // Enable non-blocking semaphores for headless mode.
-    // This lets engineInit run without blocking on VSync semaphores.
-    runtime.setHeadlessNoBlockSema(true);
+    // Semaphores block normally (PS2Recomp scheduler): the game drops main to
+    // priority 10 in engineInit and runs the loading bar at priority 5, so the
+    // bar must WaitSema to let main run. The old headless no-block hack
+    // starved main and deadlocked the loading screen.
     runtime.setMissingFunctionPolicy(PS2Runtime::MissingFunctionPolicy::Stop);
 
     // Initialize platform
@@ -465,13 +627,16 @@ int main(int argc, char* argv[])
 
                     platform->endFrame();
 
+                    // Number the rendered frame (frame N == frame_NNNNNN.ppm).
+                    const int frameNum = g_frameCount++;
+
                     // Dump frames if requested
                     if (g_dumpFrames) {
                         std::string dirStr = g_frameDir.string();
                         while (dirStr.size() > 1 && dirStr.back() == '/') dirStr.pop_back();
                         std::ostringstream fpath;
                         fpath << dirStr << "/frame_" << std::setfill('0') << std::setw(6)
-                              << g_frameCount++ << ".ppm";
+                              << frameNum << ".ppm";
                         // Null platform GL readback is empty headless; write the extracted frame.
                         if (FILE* ppm = std::fopen(fpath.str().c_str(), "wb")) {
                             std::fprintf(ppm, "P6\n%u %u\n255\n", fw, fh);
@@ -479,6 +644,25 @@ int main(int argc, char* argv[])
                                 std::fwrite(&pixels[i], 1, 3, ppm);
                             std::fclose(ppm);
                         }
+                    }
+
+                    // Apply scripted pad input for the next frame: entry F is
+                    // held for kPadScriptHoldFrames frames, first visible at F.
+                    if (!g_padScript.empty()) {
+                        const int nextFrame = frameNum + 1;
+                        for (const PadScriptEntry &e : g_padScript) {
+                            if (e.frame == nextFrame) {
+                                g_padHeld |= e.mask;
+                                std::cerr << "[render] pad-script: frame " << e.frame
+                                          << " press mask=0x" << std::hex << e.mask << std::dec
+                                          << " (held " << kPadScriptHoldFrames << " frames)" << std::endl;
+                            } else if (e.frame + kPadScriptHoldFrames == nextFrame) {
+                                g_padHeld &= ~e.mask;
+                            }
+                        }
+                        // Active-low mask: pressed bits are cleared; sticks centered.
+                        ps2_stubs::setPadOverrideState(
+                            static_cast<uint16_t>(0xFFFFu & ~g_padHeld), 0x80, 0x80, 0x80, 0x80);
                     }
                 }
             } else {
