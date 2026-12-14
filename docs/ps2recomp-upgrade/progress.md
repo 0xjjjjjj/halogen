@@ -1254,3 +1254,77 @@ interlaced field mode). Capture reads 447 rows starting at FBP 280, i.e. the cur
 other buffer underneath it, which is why the bottom half is identical on static screens and one frame
 stale on animated ones. Likely fix: in field mode, read DH/2 + 1 = 224 rows from the displayed FBP and
 line-double, instead of reading 447 rows. To verify before changing anything.
+
+### 2026-12-13 (late; resolves the 2026-12-14 note): doubled image fixed in capture
+
+**Premises verified before changing anything (runtime-logged, prior session):**
+displayed buffers are FBP 280 and FBP 350 (DISPFB 0x1518 / 0x155e), exactly 70 pages apart =
+224 rows at 640 px (70 x 2048 px / 640); SMODE2 = 3 (interlaced field mode), PMODE = 2,
+dh = 446; capture was reading 447 rows from the displayed FBP, i.e. the current field plus
+the other buffer underneath it.
+
+**Fix (`src/main_headless_render.cpp`, KEEP, +67/-3):**
+- `fieldCollapseFor()`: active when a CRT is enabled, SMODE2&1 (interlaced), and the shown
+  FBP has fbw != 0 with PSM CT32. `fieldRows = dh/2 + 1` (dh from DISPLAY bits 44..50) =
+  224 for dh 446. Derived from the DISPLAY register rather than the partner-FBP distance
+  because the game moves the partner buffer (to FBP 29) a few minutes into the menus.
+- `lineDoubleField()`: decode only the field rows, then line-double to 448.
+- Applied in `decodeDisplayBuffer()` (Method-2 VRAM decode) and in `extractFrame()`
+  (Method-1 host-presentation path).
+- `kPadScriptHoldFrames` 10 -> 40 (pad-script presses; see below).
+
+**Verification:** all captured frames now 640x448. Adjacent-row line-double consistency
+(`dbl-bad`) = 0 at frames 5000/7000/10000/14000 of a 15,000-frame run
+(/tmp/frames-task2d, /tmp/run_task2d.log), including after the FBP-29 partner move at
+~frame 4200. Title screen viewed: appears once, full height (/tmp/t2d_2200.png).
+
+### 2026-12-13 (late): Task 2 - Start New Game via --pad-script (fresh mc fixture copy)
+
+**Pad-press mystery resolved.** The guest polls the pad ~2.3 reads/frame on menus
+(readCount 60@f100, 295@f200) and saw every scripted press (btn0=0xbfff during each
+40-frame hold; /tmp/run_task2c.log, /tmp/run_task2e.log). The earlier "missed presses"
+were not misses: a fresh MC boots into a memory-card initialization dialog that consumes
+the first presses.
+
+**Screen chain** (task2d: fresh mc, script 1000/1600/2200/2800/3400/4000:CROSS, all six
+presses seen by the guest, 0 exceptions, 43828 pre-existing "VU1 reserved lower" lines;
+every screen below viewed with view_image, PNGs /tmp/t2c_*, /tmp/t2d_*, /tmp/t2e_*):
+1. ~800: MC-init dialog "Champions of Norrath data is not present. This game requires
+   849KB of free space. Initialize?" (X Continue / O Back)
+2. ~1040: "memory card (8MB)(for PlayStation(2)) in MEMORY CARD slot 1: Data
+   Initialization is complete!" (X Continue)
+3. ~1600: LOADING - PLEASE WAIT (hand-drawn map background)
+4. ~2200: title "CHAMPIONS OF NORRATH - REALMS OF EVERQUEST" (Start New Game /
+   Load Saved Game / Options / Credits, X Accept)
+5. ~2276: "Normal Game / Internet Game"
+6. ~2876: "One Player / Two Player" (+ View/Repair, dimmed)
+7. ~3476: difficulty "Adventurous / (Courageous) / (Challenging) - Recommended for
+   the Beginner."
+8. ~4076+: intro cinematic (3D): conifer forest and totems, sky fades day -> night,
+   robed NPC with a glowing orb behind a fence, then a statue shot; narration crawl
+   at the bottom: "Champions of Norrath, thank you for answering my call in what may
+   be our darkest hour. The unthinkable has happened. Orcs and goblins, once mortal
+   enemies, have now become allies and attacked our beloved home in Faulder" (text
+   extended and camera changed by frame 14900). The crawl is extremely slow
+   (~2400 frames/phrase). During it the guest polls the pad only ~134 times per
+   1600 frames; all CROSS presses were still seen (btn0=0xbfff) but the intro does
+   NOT advance on input - it is clock-driven, and lgAudInit is stubbed, so the
+   audio clock it likely waits on never advances.
+
+**Boot-check frame counts (corrected in review, 2026-12-14):** there is no slowdown.
+The 1651-frame run (170534_async-pool) was `SECONDS=60`; the runs here are the default
+25 s. Both are ~27.5 fps (1651/60, 688/25), and every 25 s boot-check since 12/12 gives
+~680 frames (an idle-machine recheck gave 688). A 25 s run ends before the title (~frame
+1557), which is why frames_with_pixels and max_nonblack are lower. Only compare
+boot-check runs of the same length. (The earlier draft of this note blamed a VM/host
+slowdown; that was a run-length mismatch.)
+
+**Open findings (separate from the doubling, pre-existing):**
+- Garbled/noisy texture artifacts in the title background and menu screens (visible
+  in /tmp/t2d_2200.png, /tmp/t2d_2500.png; also present before this fix, e.g.
+  /tmp/view_title_after2.png).
+- At the very end of one run (task2b, ~frame 9915+) the game itself switches to a
+  640x512 display (viewed, /tmp/t2b_9931.png) - not a capture bug.
+
+Not committed (user: do not commit). `git -C vendor/PS2Recomp diff --stat` clean; no
+replace_range stubs changed; no generated code touched.

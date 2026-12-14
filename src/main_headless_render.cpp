@@ -45,7 +45,7 @@ struct PadScriptEntry
 };
 static std::vector<PadScriptEntry> g_padScript;
 static uint16_t g_padHeld = 0;
-static const int kPadScriptHoldFrames = 10;
+static const int kPadScriptHoldFrames = 40;
 
 // ---------------------------------------------------------------------------
 // CPU state dump
@@ -126,6 +126,60 @@ static void signalHandler(int sig)
 // ---------------------------------------------------------------------------
 // Frame extraction helpers
 // ---------------------------------------------------------------------------
+// In interlaced (field) display mode the GS reads two fields out of one
+// display window: the shown FBP holds only the current field (224 rows at
+// 640x448i) and the lower half of the window spills into the adjacent
+// double buffer, i.e. the previous field. Reading the full display height
+// therefore shows the screen twice (bottom half one frame stale). Capture
+// must read just the field rows from the displayed FBP and line-double.
+struct FieldCollapse
+{
+    bool active = false;
+    uint32_t fieldRows = 0u;
+};
+
+static FieldCollapse fieldCollapseFor(const GSRegisters& r)
+{
+    FieldCollapse fc;
+    const bool crt1 = (r.pmode & 0x1ull) != 0ull;
+    const bool crt2 = (r.pmode & 0x2ull) != 0ull;
+    if (!crt1 && !crt2) return fc;
+    if ((r.smode2 & 0x1ull) == 0ull) return fc;  // not interlaced
+
+    const uint64_t a = crt2 ? r.dispfb2 : r.dispfb1;  // shown buffer
+    const uint32_t fbw = static_cast<uint32_t>((a >> 9u) & 0x3Fu);
+    const uint8_t psm  = static_cast<uint8_t>((a >> 15u) & 0x1Fu);
+    if (fbw == 0u || psm != GS_PSM_CT32) return fc;
+
+    // Each interlaced field is half the display: DH/2 + 1 (224 rows for
+    // dh 446). Derived from the partner FBP instead, the rule breaks the
+    // moment the game moves the partner buffer (it does, to FBP 29, a few
+    // minutes into the menu screens).
+    const uint64_t disp = crt2 ? r.display2 : r.display1;
+    const uint32_t dh = static_cast<uint32_t>((disp >> 44u) & 0x7FFu) + 1u;
+    fc.fieldRows = (dh >> 1u) + 1u;
+    if (fc.fieldRows == 0u) return fc;
+    fc.active = true;
+    return fc;
+}
+
+// Line-double the top fieldRows of a w x (>= fieldRows) RGBA32 buffer into a
+// w x (fieldRows * 2) buffer, replacing px and reporting the new height.
+static void lineDoubleField(std::vector<uint8_t>& px, uint32_t w, uint32_t fieldRows,
+                            uint32_t& outH)
+{
+    const size_t rowBytes = static_cast<size_t>(w) * 4u;
+    std::vector<uint8_t> out(static_cast<size_t>(fieldRows) * 2u * rowBytes, 0u);
+    for (uint32_t y = 0u; y < fieldRows; ++y)
+    {
+        const uint8_t* src = px.data() + static_cast<size_t>(y) * rowBytes;
+        std::memcpy(out.data() + static_cast<size_t>(2u * y) * rowBytes, src, rowBytes);
+        std::memcpy(out.data() + static_cast<size_t>(2u * y + 1u) * rowBytes, src, rowBytes);
+    }
+    px.swap(out);
+    outH = fieldRows * 2u;
+}
+
 // Decode the on-screen region named by the GS DISPFB/DISPLAY registers from a
 // raw (block-interleaved) VRAM snapshot into linear RGBA32. The CPU backend
 // presents from this same buffer (Method 1), so a Method-2 fallback decodes it
@@ -157,15 +211,18 @@ static bool decodeDisplayBuffer(PS2Runtime& runtime, const uint8_t* vram, uint32
     width  = std::min<uint32_t>(width, 640u);
     height = std::min<uint32_t>(height, 448u);
 
+    const FieldCollapse fc = fieldCollapseFor(gsRegs);
+    const uint32_t decodeH = fc.active ? fc.fieldRows : height;
+
     outW = width; outH = height;
-    outPixels.assign(width * height * 4u, 0u);
+    outPixels.assign(width * decodeH * 4u, 0u);
     if (psm != GS_PSM_CT32 && psm != GS_PSM_CT16)
         return true;  // unsupported PSM: black frame, not garbage
 
     if (fbw == 0u) fbw = (width + 63u) / 64u;
     const uint32_t baseBlock = fbp << 5u;  // DISPFB page -> local-memory block
 
-    for (uint32_t y = 0; y < height; ++y)
+    for (uint32_t y = 0; y < decodeH; ++y)
     {
         uint8_t* row = outPixels.data() + y * width * 4u;
         for (uint32_t x = 0; x < width; ++x)
@@ -198,6 +255,8 @@ static bool decodeDisplayBuffer(PS2Runtime& runtime, const uint8_t* vram, uint32
             }
         }
     }
+    if (fc.active)
+        lineDoubleField(outPixels, width, fc.fieldRows, outH);
     s_lastW = width; s_lastH = height;
     return true;
 }
@@ -208,6 +267,11 @@ static bool extractFrame(PS2Runtime& runtime, std::vector<uint8_t>& outPixels,
     // Method 1: Use host presentation frame (handles CRT1/CRT2 merging, field deinterlace)
     runtime.gs().latchHostPresentationFrame();
     if (runtime.gs().copyLatchedHostPresentationFrame(outPixels, outW, outH)) {
+        {
+            const FieldCollapse fc = fieldCollapseFor(runtime.memory().gs());
+            if (fc.active && outH >= fc.fieldRows)
+                lineDoubleField(outPixels, outW, fc.fieldRows, outH);
+        }
         std::cerr << "[debug] copyLatched returned true: " << outW << "x" << outH << " size=" << outPixels.size() << std::endl;
         // Debug: check if the frame has any non-zero content
         static int debugCount = 0;
