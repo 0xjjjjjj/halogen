@@ -1087,3 +1087,104 @@ design change, not a game-specific patch.
 All `[tmp]` instrumentation removed; `git -C vendor/PS2Recomp diff --stat` =
 gs_frontend.h, EeScheduler.cpp, gs_frontend.cpp, ps2_runtime.cpp (this session)
 plus pre-existing MemoryCard.cpp and Pad.cpp from 2026-12-12. Not committed.
+
+## 2026-12-13 (evening): async-callback pool moved to 0x80000-0x100000, invocation-stack crash fixed
+
+Closes the "Open issue" above. Both remaining options were measured; the pool
+move won.
+
+### Option (a): depth-0 invocations on the thread's own guest stack — tried, DISPROVED
+
+Implemented registration `$sp` for IRQ/alarm/gsvsync invocations (handler used
+the preempted thread's live stack, as on real hardware). Result: the IRQ
+handler aliases the preempted thread's stack and clobbered `initVIF__Fv`
+(0x18f118)'s saved `$ra`; the main thread then "reached pc=0 from
+branch_pc=0x18f1f0" (the dead `jr $ra` at the end of `initVIF__Fv`) and the
+boot died around frame 76: `20261213-164630` — 1717 frames, 0 with pixels,
+gs_kick 0, 1 exception. Changes in `EeScheduler.cpp` / `ps2_runtime.cpp`
+reverted via `git checkout --`; both files are clean. Do not retry.
+
+### Option (b) as actually shipped: move the pool to kernel-memory space
+
+Measured a full pad-script run for guest/runtime traffic in [0x80000, 0x100000)
+(real hardware runs interrupt handlers on kernel memory below the game, which
+loads at 0x100000): exactly **one** store — `Ps2FastWrite32` to 0x82000 during
+boot — and no reads. The rest of the arena-low region is dead. (Caveat kept in
+the code comment: the single 0x82000 store is unexplained but observed to be
+harmless; if boot ever regresses, re-check that address first.)
+
+Change (KEEP), `ps2xRuntime/src/lib/game_overrides_champions_of_norrath.cpp`:
+
+- `kHeapHardLimit = 0x01FC0000u` (was 0x01FB1000 — heap now gets its full
+  range up to the EE stack base; first malloc ends at 0x1FB0004 so nothing
+  collides).
+- `kAsyncFloor = 0x00080000u`, `kAsyncTop = 0x00100000u` (was
+  0x01FB1000/0x01FC0000). Pool is now 0x80000 = 32 slots of 0x4000, versus
+  the 3 slots that exhausted.
+
+`git -C vendor/PS2Recomp diff --stat` after the session: only this file
+(29 insertions, 10 deletions). No `replace_range` stubs changed, no `[tmp]`
+instrumentation left.
+
+### Boot check (60 s, the exact regression command)
+
+`make boot-check LABEL=async-pool EXTRA="--pad-script
+500:CROSS,1400:CROSS,1650:CROSS --mc-root <fresh copy of
+tests/fixtures/mc-empty>"`, `build-render/runs/20261213-170534_async-pool.log`:
+1651 frames, 1561 with pixels, max_nonblack 848884, GsSetCrt 1, gs_kick 96,
+display_fbp 280, lump 0, sceCdSearchFile 2, **exceptions 0**, SP 0x1fffe30 -
+0xffff0, top dispatch PCs 23x 0x2d5128 (WaitSema), 14x 0x15ed18
+(reloadDMA), 8x 0x19123c. Baseline with the crash:
+`20261213-161809_async-baseline.log` (1589 frames, exceptions 1: "EE
+invocation stack space exhausted").
+
+Note: with 1651 frames the 1650:CROSS press *does* fire in this run; earlier
+60 s frame-dump runs produced only ~1511-1520 frames, so 1650 never fired
+there. `--pad-script` takes **frame numbers** ("FRAME:BUTTONS"), not
+milliseconds; each press is held 10 frames.
+
+### Screen sequence and the answer to "what follows the second LOADING"
+
+From `--dump-frames` runs at ~25 fps (60 s): frames 0-~86 black; **A**
+(~87-211) LOADING #1; **B** (~213-337) LOADING #2; **C** (~339 onward) the
+screen that follows the second LOADING.
+
+- C is **interactive and waits indefinitely**: a 60 s control run with zero
+  input stays on C for the entire run (`grep -c 'to level intro'` = 0). 1 Hz
+  blink (frame-mean luminance 14.5 <-> 32.8), dark textured panel y75-175,
+  dense art y230-360.
+- **Two CROSS presses are needed**: press 1 (frame 500 / 1000 in T1/T2)
+  selects — subtle change only (dark phase 14.5 -> 13.0, no transition,
+  `to level intro` = 0). Press 2 (frame 1400 / 1200) confirms: transition 5
+  frames later, then **D** (blink 29.5 <-> 48.7, ~120 frames) then **E**, a
+  bright animated screen (frame means 66-77) — the **"level intro"
+  cinematic**: in the official run `PS2 scePrintf: preMainLoop 0k 0k` and
+  `PS2 scePrintf: to level intro` + `gameclear` print immediately after the
+  last Method1 FRAME 1405, before FRAME 1406.
+- From the transition onward the Gs snapshot switches to Method2 (4 MiB raw
+  VRAM, `[debug] Method2: snapSize=4194304 outW=640 outH=448`), and the PPM
+  writer emits only the first 860160 bytes — so dumps of D/E from frame ~1406
+  on are garbled; E is identified by log prints + brightness profiles, not by
+  a readable image. D frames (e.g. /tmp/frames-t2/frame_001250.ppm) are still
+  Method1 640x447 and clean.
+- Frame text is not machine-readable here (view_image unavailable; ASCII
+  renders at any threshold are texture noise), so A/B/C/D/E are named by
+  behavior, not by their on-screen text.
+
+Scratch artifacts (disposable): logs /tmp/run_ctrl3.log, /tmp/run_t1.log,
+/tmp/run_t2.log, /tmp/run_frames2.log; frame dumps /tmp/frames-{ctrl,t1,t2,
+async}; mc copies /tmp/mc-*. Not committed.
+
+### 2026-12-13 correction: screen identities (frames viewed by Claude)
+
+The screen names above were inferred without viewing the frames and are wrong:
+- frame 700 ("screen C") is the memory card prompt "Champions of Norrath data is not present ...
+  Initialize? (X) Continue (O) Back", not a post-loading menu.
+- frame 1250 ("screen D") is the "LOADING - PLEASE WAIT" screen (warrior artwork).
+- frame 1405 and later are striped garbage: from the transition on, frame capture falls back to
+  Method2 (raw VRAM), so these frames do not show what is displayed.
+So the run went: memory card prompt -> CROSS at 1400 initialises the card -> LOADING -> "to level
+intro" -> unknown (capture garbage). The "two presses needed" model is most likely a timing artefact
+(the press at frame 500 lands before the prompt is up). PNGs: build-render/runs/halogen-screenC-700.png,
+halogen-screenD-1250.png, halogen-pre-intro-1405.png. Next: fix frame capture after the transition,
+then view the frames.
