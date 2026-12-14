@@ -4,7 +4,7 @@ Generated from ELF symbol table analysis of Champions of Norrath (SLUS-20565).
 
 **14,370 functions | 660 classes | ~3.9 MB code**
 
-*Classification accuracy: 59.2% classified, 40.8% unclassified (improved from 50.4% initial through template mangling, word-boundary matching, expanded entity/VFX classification, and infrastructure reclassification)*
+*Classification: 95.8% placed, 4.2% (604 functions) unplaced, per the 2026-12-14 pass in "Full breakdown" below. The tables above that section come from the older `tools/map_engine.py` pass, which left 40.8% unclassified.*
 
 ## Engine Overview
 
@@ -78,7 +78,82 @@ These are the engine's custom STL replacement — discovered via template mangli
 | C++ Runtime | 1,091 | 280.3 | Compiler runtime, exception handling |
 | Sony SDK | 484 | 96.0 | sce* functions — GS, DMA, pad, network |
 | C++ Stdlib | 223 | 15.0 | iostream, string |
-| Other | 7,138 | 2,205.4 | Unclassified — free functions, templates, XML (libxml2) |
+| Other | 7,138 | 2,205.4 | Unclassified in this older pass; see "Full breakdown" below (604 left) |
+
+### Full breakdown (2026-12-14, `tools/classify_functions.py`)
+
+```
+readelf -sW bin/disc/SLUS_205.65 > /tmp/syms.txt
+python3 tools/classify_functions.py --input /tmp/syms.txt --json /tmp/functions.json
+```
+
+Method:
+- Counts only `FUNC` symbols (14,370) in the two code sections: `.text` (0x100000, 5,390 functions) and `.srs` (0x1000000, 3.5 MB, 8,980 functions). Labels (`$L17`, `.vu.165`) and `gcc2_compiled.` markers are not functions.
+- Names first: the `map_engine.py` rules, plus third-party library patterns and `VI` classes found anywhere in a mangled name (templates such as `VIPool<T>`).
+- Then link order. GCC 2.9x emits a `gcc2_compiled.` marker at the start of every object file, which gives 748 translation units. An unplaced function takes its unit's majority subsystem (the "By TU" column).
+- Last, mangling shape: a demangled class means game code; `__F` means a C++ free function.
+
+Every function in the ELF has a name, so "unplaced" means no rule matched, not "unknown code".
+
+**By tier:**
+
+| Tier | Functions | KB | Port relevance |
+|---|---:|---:|---|
+| Third-party and runtime | 5,968 | 1,656 | Known code (OpenSSL, BSAFE, libxml2, zlib, newlib, Sony SDK, STL, online stack); never needs reading. The online stack is dead (servers gone) |
+| Engine (`VI*` and engine subsystems) | 5,339 | 1,580 | The port boundary: renderer, scene, audio, assets, UI |
+| Game code (entities, skills, props, spells, projectiles, other game classes) | 2,016 | 895 | Can stay recompiled; read only when changing behaviour |
+| C++ free functions (engine or game) | 443 | 130 | Mixed; place case by case |
+| Unplaced | 604 | 114 | Mostly C-named crypto, C runtime and kernel helpers (`OP_decode`, `AH_RSAEncryption*`, `_IO_*`, `_SetTLBEntry`) |
+
+**By subsystem:**
+
+| Subsystem | By name | By TU | By shape | Total | % | KB |
+|---|---:|---:|---:|---:|---:|---:|
+| Engine: other VI* classes | 2605 | 46 | 0 | 2651 | 18.4 | 608.5 |
+| Online: DNAS/realm/network | 1352 | 108 | 0 | 1460 | 10.2 | 314.7 |
+| Lib: libxml2 | 839 | 47 | 0 | 886 | 6.2 | 436.0 |
+| Lib: OpenSSL/crypto | 847 | 0 | 0 | 847 | 5.9 | 163.7 |
+| Sony SDK / kernel | 606 | 209 | 0 | 815 | 5.7 | 126.7 |
+| Game Entities | 681 | 77 | 0 | 758 | 5.3 | 526.5 |
+| Renderer | 368 | 324 | 0 | 692 | 4.8 | 306.5 |
+| Other (unplaced) | 604 | 0 | 0 | 604 | 4.2 | 114.0 |
+| Lib: newlib libc | 411 | 181 | 0 | 592 | 4.1 | 241.3 |
+| Skills | 482 | 41 | 0 | 523 | 3.6 | 75.4 |
+| Game/engine: C++ free functions | 0 | 0 | 443 | 443 | 3.1 | 130.2 |
+| C++ Stdlib | 400 | 0 | 0 | 400 | 2.8 | 79.3 |
+| C++ Runtime | 372 | 0 | 0 | 372 | 2.6 | 99.1 |
+| Game Props | 271 | 93 | 0 | 364 | 2.5 | 106.9 |
+| Math | 289 | 0 | 0 | 289 | 2.0 | 159.4 |
+| Audio | 146 | 97 | 0 | 243 | 1.7 | 74.5 |
+| Lib: RSA BSAFE crypto | 220 | 0 | 0 | 220 | 1.5 | 66.4 |
+| Networking | 81 | 111 | 0 | 192 | 1.3 | 62.6 |
+| Spells | 159 | 1 | 0 | 160 | 1.1 | 86.8 |
+| Physics | 144 | 6 | 0 | 150 | 1.0 | 64.0 |
+| Particles | 135 | 15 | 0 | 150 | 1.0 | 27.1 |
+| AMX Scripting | 144 | 3 | 0 | 147 | 1.0 | 26.1 |
+| Scene | 140 | 0 | 0 | 140 | 1.0 | 44.1 |
+| DMA/GIF Pipeline | 54 | 77 | 0 | 131 | 0.9 | 33.9 |
+| Game: other C++ classes | 0 | 0 | 124 | 124 | 0.9 | 48.9 |
+| UI | 100 | 6 | 0 | 106 | 0.7 | 30.2 |
+| Lib: MPI bignum | 98 | 0 | 0 | 98 | 0.7 | 26.5 |
+| Camera | 74 | 18 | 0 | 92 | 0.6 | 54.4 |
+| Projectiles | 87 | 0 | 0 | 87 | 0.6 | 51.0 |
+| Lib: zlib | 64 | 22 | 0 | 86 | 0.6 | 39.4 |
+| Asset Loading | 84 | 0 | 0 | 84 | 0.6 | 14.2 |
+| Sprites | 76 | 0 | 0 | 76 | 0.5 | 19.1 |
+| Lighting | 69 | 2 | 0 | 71 | 0.5 | 19.2 |
+| Zone | 63 | 0 | 0 | 63 | 0.4 | 18.8 |
+| Engine Utilities | 39 | 10 | 0 | 49 | 0.3 | 17.3 |
+| Collision | 42 | 0 | 0 | 42 | 0.3 | 19.0 |
+| String Utils | 36 | 5 | 0 | 41 | 0.3 | 5.5 |
+| World | 39 | 0 | 0 | 39 | 0.3 | 15.4 |
+| File I/O | 38 | 0 | 0 | 38 | 0.3 | 9.6 |
+| Font | 27 | 0 | 0 | 27 | 0.2 | 6.6 |
+| Setup/Config | 16 | 2 | 0 | 18 | 0.1 | 6.4 |
+
+The largest classes in "Engine: other VI* classes" (340 classes): VIPool 145, VIESFParse 117, VIArray 101, VISoundDevice 58, VICSprite 51, VIList 48, VIMap 47, VIGUIObject 47, VIWndGenericRenderer 39, VIUIWindow 38, VIMultiMap 37, VIWalkControl 34, VISpellEventDriver 34, VIRealmInterface 32, VIAtmosphere 31, VIPrimBuffer 30, VIMaterial 30.
+
+Known gaps: some engine classes are bucketed by class rather than subsystem (VISoundDevice is Audio, VIPrimBuffer and VIMaterial are Renderer), and the "Online" and "Networking" rows overlap in meaning. The per-function JSON is the source of truth for any finer split.
 
 ## Class Hierarchy
 
