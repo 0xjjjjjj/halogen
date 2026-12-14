@@ -42,9 +42,13 @@ References:
   "spikes originate after the GIF, in our GS backend"; spike lead parked in docs/PARKING.md.
   Evidence: progress.md "Item 0 close-out (VU1 Task 2)", frames /tmp/t1b_005180.png (charcreate,
   viewed) vs /home/j/git/halogen/docs/reference/pcsx2-charcreate-640x448.png (viewed).
-- [ ] **1. Side by side with the reference.** Our character-creation frame next to
+- [x] **1. Side by side with the reference.** Our character-creation frame next to
   `docs/reference/pcsx2-charcreate-640x448.png`. **Gate:** a short list in progress.md of which objects are wrong
   and how (hut, palisade, walkway, water, character), with both images viewed.
+  CLOSED 2026-12-14: object-by-object list in progress.md "Item 1 (2026-12-14): side-by-side
+  with the reference"; both images viewed (reference + /tmp/t1b_005180.png). Main reading: the
+  character is exploded into the spikes; the hut/palisade/water fail to render; the walkway
+  planks are the only world geometry that partly reads.
 - [ ] **2. Which render functions run.** In our build, count calls per frame on character creation for the
   engine's render entry points (`VIRaster::*`, `VIPrimBuffer::*`, `VIMaterial::*`, sprite and mesh draw methods;
   names from `nm`). Game logic is correct in our build, so these counts are valid even though the picture is not.

@@ -18,3 +18,4 @@ Add the date and where the evidence is.
 - 0x0520 kick site packets (buffers 0x1090/0x2c90) undecoded; PAYLOAD log capped at 3 entries. (2026-12-14; /tmp/run_t3g.log)
 - Tag slot 0x3f60 is continuously rewritten (21/3657 issue/parse mismatches in t3g). (2026-12-14; /tmp/run_t3g.log)
 - Intro cinematic: small central conifer renders as a dark magenta smudge while the larger conifers are coherent. (2026-12-14; /tmp/ours_f5150.png)
+- Spike colours match skinned/attached objects: salmon = character skin, white = axe blade, green = grass tufts; fans converge near the character; static walkway/hut (and intro trees) render. Suspect skinning (bone matrices or the vu1skin path, 0x210-dominant), not the GS backend. Check this before any GS work. (2026-12-14; side by side of docs/reference/pcsx2-charcreate-640x448.png vs /tmp/t1b_005180.png)

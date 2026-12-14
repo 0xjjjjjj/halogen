@@ -1514,3 +1514,27 @@ spikes. Parked in docs/PARKING.md.
 **Still unknown:** which register holds the 0x3f6 base; the 0x0520 packet
 format (PAYLOAD log capped at 3 entries); why the GS backend
 vertex-to-raster produces spikes from sane vertices.
+
+## Item 1 (2026-12-14): side-by-side with the reference
+
+Images (both viewed): reference /home/j/git/halogen/docs/reference/pcsx2-charcreate-640x448.png;
+ours /tmp/t1b_005180.png (t1b run, character creation: Race/Class panel + "X Accept O Back Next"
+bar). /tmp/t3f_5160.png is the same scene, darker, same spike geometry.
+
+Object by object (reference -> ours):
+- Character (recognisable Barbarian Warrior, right of centre, standing on the walkway):
+  NO humanoid. The centre-right is dominated by fans of elongated salmon/green/white quads
+  radiating from roughly the character's position - the character mesh is exploded into the
+  spikes (skinning/vu1skin suspect, per the item-0 scene-specific finding).
+- Hut (thatched roof, upper-centre-left, warm lantern glow): an unlit dark mass with a
+  planked texture in the upper left - the plank walls/roof partly read, but there is no thatch,
+  no recognisable silhouette and no lantern light; partly occluded by spikes.
+- Palisade (wooden post fence across the mid-scene): not recognisable; only dark vertical
+  structures at left-centre.
+- Walkway (foreground log planks): the one world element that partially renders - brown plank
+  texture in the lower half, but darker than the reference and continuing diagonally into the
+  frame centre rather than stopping at the walkway edge.
+- Water (dark water visible through a gap, lower left): absent; plain dark.
+- Also: the warm lantern lighting is missing overall; the distant treeline and the small bushes
+  at lower left are absent; spike colours (salmon/green/white) look like vertex-colour or
+  untextured rendering rather than lit textured surfaces.
