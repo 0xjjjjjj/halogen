@@ -1188,3 +1188,69 @@ intro" -> unknown (capture garbage). The "two presses needed" model is most like
 (the press at frame 500 lands before the prompt is up). PNGs: build-render/runs/halogen-screenC-700.png,
 halogen-screenD-1250.png, halogen-pre-intro-1405.png. Next: fix frame capture after the transition,
 then view the frames.
+
+### 2026-12-13: Method-2 frame capture now decodes the displayed buffer
+
+**Why capture switched to Method2 (measured, not assumed):** during every screen
+switch the game turns both CRTs off (PMODE=0) for a few vsyncs while it swaps
+display buffers (DISPFB2 toggles 0x1518 <-> 0x155e). While PMODE=0 the host
+presentation is empty (no valid CRT), so `latchHostPresentationFrame()` returns
+nothing and the dumper fell back to Method2, which at the time copied the raw
+4 MiB VRAM snapshot linearly -> striped garbage. Transition vsyncs in
+`/tmp/run_measure3.log`: 28, 39, 1196, 1428, 2287, 2296, 2977, 2980, 8895, 8926,
+9540, 9710 (transition to level intro at 0xd5b->0xd63).
+
+**Fix (`src/main_headless_render.cpp`, KEEP):** new `decodeDisplayBuffer()` reads
+`runtime.memory().gs()` (PMODE/DISPFB/DISPLAY), picks the enabled CRT
+(PMODE 0x2 = CRT2-only in this game), and decodes the named FBP
+block-interleaved (PSM CT32 via GSPSMCT32, CT16 via GSPSMCT16, else black),
+with the display size from the DISPLAY register (dw=2560/magh=3 -> 640,
+dh=446 -> 447) and a static fallback. The Method-2 path calls it on the
+display snapshot instead of `assign(snap, snap+snapSize)`.
+
+**Verification:** 75 s run, fresh mc copy: `/tmp/run_fix1.log`,
+`/tmp/frames-fix1/` (1900 PPMs, 1899 x P6 640x447; only frame 0 is 640x448).
+18 Method-2 decodes, all real content (transition frames 1406-1410 non-black
+55229 -> 105327 -> 210706, previously garbage). All temp vendor instrumentation
+removed; `git -C vendor/PS2Recomp diff` is clean (async-pool override is
+committed as af0e767). Re-runs with the final binary: `/tmp/run_fix2.log`
+(killed at frame 751, 19 fps), `/tmp/run_fix3.log` (271 frames in 75 s -
+environmentally slow, load spikes, not a regression), `/tmp/run_fix4.log`
+(clean 75 s run).
+
+**Screen sequence (viewed with view_image this session; PNGs /tmp/view_*.png):**
+0 black; ~86 SOE (Sony Online Entertainment) splash; ~250 "developed by
+snowblind studios" (blue field); ~340-500 memory-card prompt "Champions of
+Norrath data is not present. This game requires 849KB of free space.
+Initialize?" (X Continue / O Back); ~503+ "Data Initialization is complete!"
+(X Continue); CROSS at frame 1400 -> "to level intro" print (frame ~1405) ->
+~1406-1536 LOADING "PLEASE WAIT" (hand-drawn map background); ~1537 white
+flash; ~1557+ **main title screen: "CHAMPIONS OF NORRATH - REALMS OF
+EVERQUEST"** with menu Start New Game / Load Saved Game / Options / Credits and
+X Accept, animated rocky background (orange ~1600, green ~1780). So the screen
+after LOADING is the title screen, not a cinematic.
+
+**Open finding (rendering, not capture):** the captured 640x447 frame contains
+the composed 640x224 screen TWICE - top band rows 0-223 and bottom band rows
+224-447, pixel-identical on static screens (row 120 vs 344 in frame 700: mean
+diff 1.0/765) with the bottom band lagging ~1 frame or going stale on animated
+ones (frames 1600, 1780; frame 1406 has only the top band filled). Both
+independent decode paths (Method1 host presentation, Method2 raw-VRAM decode)
+show the same doubling, so it is in the backend VRAM: the game writes the
+screen to two 224-row bands of the FBP every frame (splashes write only the
+top band). On real hardware the same primitive stream yields a normal
+single-screen image, so the backend most likely mishandles a 2x-scale/tiled
+blit or the display magnification (DISPLAY=0x1be9ff0183227c: dw 2560, magh 3,
+dh 446; DISPFB1/2 fbp 0x118/0x15e, fbw 0xA, psm CT32, double-buffered per
+frame; PMODE 0x2). Next: disassemble the game's screen-blit (find the
+640x224 offscreen buffer and the primitives that write the FBP) and check the
+backend texture-sampling/viewport handling. Not committed.
+
+### 2026-12-14 note (Claude): cause of the doubled image
+
+The two display buffers are FBP 280 and FBP 350 (DISPFB 0x1518 / 0x155e). 70 pages x 2048 pixels /
+640 pixels per row = 224 rows, so the buffers are two 640x224 fields stored back to back (SMODE2 = 3,
+interlaced field mode). Capture reads 447 rows starting at FBP 280, i.e. the current field plus the
+other buffer underneath it, which is why the bottom half is identical on static screens and one frame
+stale on animated ones. Likely fix: in field mode, read DH/2 + 1 = 224 rows from the displayed FBP and
+line-double, instead of reading 447 rows. To verify before changing anything.

@@ -9,6 +9,8 @@
 #include "main_headless_stubs.cpp"  // non-render stubs (audio, CD, IOP, engine)
 #include "platform.h"
 #include "Stubs/Pad.h"  // ps2_stubs::setPadOverrideState for --pad-script
+#include "runtime/gs/ps2_gs_psmct32.h"  // block-interleaved display-buffer decode (Method 2)
+#include "runtime/gs/ps2_gs_psmct16.h"
 
 #include <iostream>
 #include <iomanip>
@@ -124,6 +126,82 @@ static void signalHandler(int sig)
 // ---------------------------------------------------------------------------
 // Frame extraction helpers
 // ---------------------------------------------------------------------------
+// Decode the on-screen region named by the GS DISPFB/DISPLAY registers from a
+// raw (block-interleaved) VRAM snapshot into linear RGBA32. The CPU backend
+// presents from this same buffer (Method 1), so a Method-2 fallback decodes it
+// the same way instead of dumping the raw linear snapshot, which reads the
+// block-interleaved local memory as if it were a framebuffer.
+static bool decodeDisplayBuffer(PS2Runtime& runtime, const uint8_t* vram, uint32_t vramSize,
+                                std::vector<uint8_t>& outPixels, uint32_t& outW, uint32_t& outH)
+{
+    if (!vram || vramSize == 0) return false;
+
+    const GSRegisters& gsRegs = runtime.memory().gs();
+    const bool crt1Enabled = (gsRegs.pmode & 0x1ull) != 0ull;
+    const bool crt2Enabled = (gsRegs.pmode & 0x2ull) != 0ull;
+    const bool useCrt2 = !crt1Enabled && crt2Enabled;
+    const uint64_t dispfb  = useCrt2 ? gsRegs.dispfb2  : gsRegs.dispfb1;
+    const uint64_t display = useCrt2 ? gsRegs.display2 : gsRegs.display1;
+
+    const uint32_t fbp = static_cast<uint32_t>(dispfb & 0x1FFu);
+    uint32_t fbw = static_cast<uint32_t>((dispfb >> 9) & 0x3Fu);
+    const uint8_t psm = static_cast<uint8_t>((dispfb >> 15) & 0x1Fu);
+    const uint32_t originX = static_cast<uint32_t>((dispfb >> 32) & 0x7FFu);
+    const uint32_t originY = static_cast<uint32_t>((dispfb >> 43) & 0x7FFu);
+
+    const uint32_t magh = static_cast<uint32_t>((display >> 23) & 0x0Fu);
+    uint32_t width  = (static_cast<uint32_t>((display >> 32) & 0x0FFFu) + 1u) / (magh + 1u);
+    uint32_t height = static_cast<uint32_t>((display >> 44) & 0x07FFu) + 1u;
+    static uint32_t s_lastW = 640u, s_lastH = 447u;
+    if (width < 64u || height < 64u) { width = s_lastW; height = s_lastH; }
+    width  = std::min<uint32_t>(width, 640u);
+    height = std::min<uint32_t>(height, 448u);
+
+    outW = width; outH = height;
+    outPixels.assign(width * height * 4u, 0u);
+    if (psm != GS_PSM_CT32 && psm != GS_PSM_CT16)
+        return true;  // unsupported PSM: black frame, not garbage
+
+    if (fbw == 0u) fbw = (width + 63u) / 64u;
+    const uint32_t baseBlock = fbp << 5u;  // DISPFB page -> local-memory block
+
+    for (uint32_t y = 0; y < height; ++y)
+    {
+        uint8_t* row = outPixels.data() + y * width * 4u;
+        for (uint32_t x = 0; x < width; ++x)
+        {
+            uint8_t* dst = row + x * 4u;
+            const uint32_t sx = originX + x;
+            const uint32_t sy = originY + y;
+            if (psm == GS_PSM_CT32)
+            {
+                const uint32_t off = GSPSMCT32::addrPSMCT32(baseBlock, fbw, sx, sy);
+                if (off + 3u >= vramSize) { dst[3] = 255u; continue; }
+                dst[0] = vram[off];
+                dst[1] = vram[off + 1u];
+                dst[2] = vram[off + 2u];
+                dst[3] = vram[off + 3u];
+            }
+            else  // GS_PSM_CT16 (5-5-5-1)
+            {
+                const uint32_t off = GSPSMCT16::addrPSMCT16(baseBlock, fbw, sx, sy);
+                if (off + 1u >= vramSize) { dst[3] = 255u; continue; }
+                const uint32_t color = static_cast<uint32_t>(vram[off]) |
+                                       (static_cast<uint32_t>(vram[off + 1u]) << 8u);
+                const uint32_t r = color & 31u;
+                const uint32_t g = (color >> 5u) & 31u;
+                const uint32_t b = (color >> 10u) & 31u;
+                dst[0] = static_cast<uint8_t>((r << 3u) | (r >> 2u));
+                dst[1] = static_cast<uint8_t>((g << 3u) | (g >> 2u));
+                dst[2] = static_cast<uint8_t>((b << 3u) | (b >> 2u));
+                dst[3] = 255u;
+            }
+        }
+    }
+    s_lastW = width; s_lastH = height;
+    return true;
+}
+
 static bool extractFrame(PS2Runtime& runtime, std::vector<uint8_t>& outPixels,
                          uint32_t& outW, uint32_t& outH)
 {
@@ -156,16 +234,18 @@ static bool extractFrame(PS2Runtime& runtime, std::vector<uint8_t>& outPixels,
         return true;
     }
 
-    // Method 2: Fall back to context frame + VRAM copy.
+    // Method 2: the CRT is off (or the presentation was empty), so Method 1
+    // has nothing to hand back. Decode the buffer the GS DISPFB/DISPLAY
+    // registers still name, block-interleaved, so the dump shows the actual
+    // frame content instead of a raw linear VRAM copy.
     runtime.gs().refreshDisplaySnapshot();
     uint32_t snapSize = 0;
     const uint8_t* snap = runtime.gs().lockDisplaySnapshot(snapSize);
     if (snap && snapSize > 0) {
-        std::cerr << "[debug] Method2: snapSize=" << snapSize << " outW=" << 640 << " outH=" << 448 << std::endl;
-        outW = 640; outH = 448;
-        outPixels.assign(snap, snap + snapSize);
+        std::cerr << "[debug] Method2: decoding display buffer, snapSize=" << snapSize << std::endl;
+        const bool ok = decodeDisplayBuffer(runtime, snap, snapSize, outPixels, outW, outH);
         runtime.gs().unlockDisplaySnapshot();
-        return true;
+        return ok;
     }
     runtime.gs().unlockDisplaySnapshot();
 
