@@ -101,6 +101,13 @@ What the real boot does, and how halogen covers it (`start_skip_init`, `ps2_main
 - **zsh:** never pass `-r` to `rg` (it means *replace*; `rg` is already recursive). Quote tokens that start with `=`
   (`echo ===` fails). If the sandbox rejects a command, do not retry variants; write to a new filename instead.
 
+## Looking at frames
+
+- You can see images: use the `view_image` tool. `--dump-frames DIR` writes `.ppm` files; convert one with
+  `python3 -c "from PIL import Image; Image.open('IN.ppm').save('OUT.png')"` and view the PNG.
+- **Never name or describe a screen without viewing it.** Guesses from brightness, pixel counts or OCR have
+  been wrong several times ("main menu" that was a LOADING screen, "cutscene" that was capture garbage).
+
 ## When compacting
 
 In the handoff, also keep verbatim: every guest address and symbol in play (with what it is), the last two
