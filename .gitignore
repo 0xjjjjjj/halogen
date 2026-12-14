@@ -32,3 +32,6 @@ thoughts/
 # Memory card state — writable at runtime; keep the repo card clean
 /mc0/
 /mc1/
+
+# PCSX2 reference renders: local only, not committed
+docs/reference/

@@ -3,6 +3,12 @@
 Read this first. It is re-read after every context compaction, so facts here never need to be rediscovered.
 For project history, architecture, and past decisions, read `CLAUDE.md` before any large change.
 
+## Work queue (read before doing anything)
+
+**`docs/QUEUE.md` is the plan.** Work its top unchecked item, follow its rules, and stop to report when the item's
+gate passes or its timebox runs out. Side findings go in `docs/PARKING.md` as one line each, never into the current
+task. After a compaction, re-read the queue's top item before continuing.
+
 ## Known facts (do not search for these again)
 
 - **Game ELF:** `bin/disc/SLUS_205.65`. 32-bit MIPS ELF, not stripped. The rest of the disc is under `bin/disc/`.
@@ -107,6 +113,7 @@ What the real boot does, and how halogen covers it (`start_skip_init`, `ps2_main
   `python3 -c "from PIL import Image; Image.open('IN.ppm').save('OUT.png')"` and view the PNG.
 - **Never name or describe a screen without viewing it.** Guesses from brightness, pixel counts or OCR have
   been wrong several times ("main menu" that was a LOADING screen, "cutscene" that was capture garbage).
+- **What correct looks like:** `docs/reference/` holds PCSX2 renders of the same scenes. Compare against them.
 
 ## When compacting
 
