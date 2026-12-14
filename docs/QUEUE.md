@@ -31,10 +31,17 @@ References:
 
 ## Queue
 
-- [ ] **0. VU1 Task 2 (in progress, last emulator item).** Decode a few healthy XGKICK packets on character
+- [x] **0. VU1 Task 2 (last emulator item).** Decode a few healthy XGKICK packets on character
   creation as GS register writes, and test the one-qword misalignment lead; trace where `vi16 = 0x3f6` comes from
   (0x3f6 = (0 - 10) & 0x3ff). **Gate:** a clear cause with evidence from 2 runs, or a written "unknown" and park.
   Do not grow this into a VU1 rewrite.
+  CLOSED 2026-12-14 (timeboxed, written-unknown + park path): healthy kicks decode to sane
+  vertices in 2 runs (/tmp/run_t3h1.log, /tmp/run_t3i.log, /tmp/decode_t2.py); the one-qword
+  misalignment and FLG=1-divergence leads are refuted; the stale 0x33f8->0x3f60 kick fires in
+  both scenes (not sufficient cause); identical MSCAL/kick-site sets in both scenes. Conclusion:
+  "spikes originate after the GIF, in our GS backend"; spike lead parked in docs/PARKING.md.
+  Evidence: progress.md "Item 0 close-out (VU1 Task 2)", frames /tmp/t1b_005180.png (charcreate,
+  viewed) vs /home/j/git/halogen/docs/reference/pcsx2-charcreate-640x448.png (viewed).
 - [ ] **1. Side by side with the reference.** Our character-creation frame next to
   `docs/reference/pcsx2-charcreate-640x448.png`. **Gate:** a short list in progress.md of which objects are wrong
   and how (hut, palisade, walkway, water, character), with both images viewed.

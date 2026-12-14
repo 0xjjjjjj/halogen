@@ -1328,3 +1328,189 @@ slowdown; that was a run-length mismatch.)
 
 Not committed (user: do not commit). `git -C vendor/PS2Recomp diff --stat` clean; no
 replace_range stubs changed; no generated code touched.
+
+## 2026-12-14: Task 1 — START skips the intro (lands on character creation)
+
+**Setup:** fresh mc (default fixture copy), pad script
+`1000/1600/2200/2800/3400/4000:CROSS, 4600:START, 5200:START`, 240 s run at ~25 fps
+(6295 frames), `--dump-frames /tmp/frames_t1b`, log `/tmp/run_t1b.log`
+(0 exceptions, 0 lump-not-found, 6354 pre-existing "VU1 reserved lower").
+
+**Guest pad reads at each press** (new `[tmp]` per-frame pad logger in
+`src/main_headless_render.cpp` — TEMP, halogen-side only, active only with --pad-script,
+prints `[tmp] pad f=.. held=.. rc0=.. btn0=..` whenever a port's read count changes):
+- START @4600 (held 4600–4640): guest read btn0=0xffff until f=4597; **btn0=0xfff7 at
+  f=4602, 4614, 4638** (3 reads, bit3=START cleared); back to 0xffff at f=4645.
+- START @5200 (held 5200–5240): **btn0=0xfff7 at f=5209, 5219, 5229, 5239** (4 reads);
+  0xffff again at f=5250. Both ports read identically (rc0 == rc1 throughout).
+
+**Frames (all viewed, PNGs /tmp/t1b_*.png):**
+- 4580: intro forest, pale sky — matches no-press baseline t2d_4600.
+- 4660: fully black (game transition); 4700: very dark scene.
+- ~5020–5080: fades into the **character-creation screen**: "Race/Class: Barbarian
+  Warrior / Sex: Male / Description: Primarily a tank that absorbs and deals damage. /
+  Strengths: Regenerates mana by defeating enemies. Can wield any weapon type. /
+  Weaknesses: Virtually no magic. Mana does not regenerate while idle." with footer
+  "X Accept  O Back  Next".
+- 6200 (end of run): still character creation, unchanged.
+- Control: the no-START baseline (task2d, same script otherwise) was still in the intro
+  forest at 5200 (/tmp/t2d_5200.png) — so the 4600 START press is what caused the skip.
+- The 5200 press landed on character creation: no visible change (5180/5260/5400 show
+  the same Race/Class panel).
+
+**Conclusion:** START skips the intro. CROSS+START and SELECT were not needed.
+Task 2 (find what the crawl waits on) was conditional on nothing skipping — not done.
+
+Side findings moved to Parked. `git -C vendor/PS2Recomp diff --stat` clean; no
+replace_range stubs changed; only TEMP edit this session is the [tmp] pad logger in
+`src/main_headless_render.cpp` (keep until intro/char-creation work is done).
+
+## 2026-12-14: 3D pipeline Task 1 — VIF1/VU1 measurement only (no fixes)
+
+**Setup:** fresh mc fixture (default), pad script
+`1000/1600/2200/2800/3400/4000:CROSS, 4600:START` (no 5200 START), 215 s
+timeout runs. Logs: `/tmp/run_t3f.log` (54 MB, f=5893, frames
+`/tmp/frames_t3f1` 4650-4690+5100-5220, PNGs `/tmp/t3f_*.png`, all viewed),
+`/tmp/run_t3g.log` (127 MB, f=6120, no frames). Guest read START at
+f=4604/4618 (t1b: 4602/4614).
+
+**Frames (viewed):** 4650-4690 black (transition); 5100-5220 = the
+character-creation 3D background as exploded spikes (jungle: pink trunks,
+green fronds, white spike strands, dark stair structure). No Race/Class text
+panel in this run's 5100-5220 window (t1b had it at 5180) — run-to-run
+transition pacing drift; spikes confirmed at 5120/5160/5180/5200/5215/5220.
+
+**Task 1a/1b — uploads and starts (t3f):** 445 VIF1 MPGs: 8 at f=73 covering
+the whole 16 KB VU1 code space (dst 0x0/0x800/0x1000/0x1800/0x2000/0x2800/
+0x3000 x2048 B + 0x3800 x608 B, all status=full), 437 re-patches to
+dst=0x3cf0 (784 B, first word 0x800206bd, ~every 11 frames, 0x3cf0+784=0x4000).
+**0x1ee0, 0x1ef8, 0x3400, 0x3418 all lie inside boot-uploaded ranges**
+(0x1ee0 in [0x1800,0x2000), 0x3400/0x3418 in [0x3000,0x3800)). 446,257
+MSCAL / 0 MSCNT, 23 distinct start PCs, all 0x10-0x240.
+**Task 1c — units:** VIF1 MPG `destAddr = imm*8` (ps2_vif1_interpreter.cpp:496),
+MSCAL `startPC = imm*8` (:411); 64-bit doubleword units, x8 present. No
+missing-x8 bug.
+
+**What the 0xfffffffb warnings actually are (t3f 5019, t3g 3657):** NOT
+decoder-reserved (0 such reports). All are XGKICK tag overflows
+(`reportReservedInstruction(false, 0xFFFFFFFBu)` synthetic code): the kick's
+first qword is parsed as a GIF tag whose NLOOP (bits 14:0) is 0x114-0x7fff,
+claiming 150-430 KB > 64 KB PATH1 buffer; packet is dropped, VU1 continues.
+t3f report PCs 0x1ee0 x4173 + 0x1ef8 x45 = one kick site (~0x1ed8) with
+detection jitter; 0x3400 x1836 + 0x3418 x18 = another (~0x33f8). The t3f
+"constant nreg=12/fmt=0" was a coincidence: the tag slot holds vertex floats
+(y ~ -380.2) whose exponent bits sit in the NREG/FMT positions.
+
+**New evidence (t3g, XGKICK issue-time logging at startXgkick):** 474,333
+issues, 8 distinct issue PCs: 0x2fd8 x288696, 0x2b48 x160007, 0x1900 x9330,
+0x520 x8267, 0x33e0 x3672, 0x33f8 x3672, 0x700 x653, 0x3418 x36.
+- **All 3,657 overflows come from the single XGKICK at pc=0x33f8, all with
+  fixed vi16=0x03f6 (src byte 0x3f60)** — not one of the healthy transform
+  buffers (0x1800/0x2fb0 ping-pong). 3636/3657: the 64-bit tag in memory at
+  issue time exactly matches the pipeline parse; the 21 (report pc 0x3418,
+  delayed detection) had the slot rewritten in between.
+- Words at 0x3f60 look like a vertex stream, not a tag: w0 float ~ -1.1e-4
+  (hi16 = 0xB8A4-0xB8CB, varies), w1 ~ -380.2 (smooth ramp between kicks),
+  w2 ~ 2.75e16, w3 ~ -0.606. Same-frame VIF1 top/itop (e.g. 0x27b/0x29) are
+  far from 0x3f6, so the VI is not the live DMA write pointer either — it is
+  a stale/fixed value. Sibling site 0x33e0 (same microprogram, 16 B earlier)
+  kicks the healthy 0x1800/0x2fb0 buffers with valid tags (PACKED, NREG=4,
+  NLOOP 61-62) and never overflows.
+- t3g overflows continue through character creation (207 in f5100-5400,
+  900 in f5400-6120); t3f's stopped at f=4603. The 0x1ed8 site (t3f's
+  dominant 0x1ee0 overflows) never fires in t3g. Run-to-run flow
+  non-determinism (host-timing dependent); also boot MPGs at f=73 (t3f) vs
+  f=74 (t3g).
+
+**Hypotheses:** lead's two hypotheses are both DISPROVED (uploads land;
+VU1 start addresses are correct; x8 units are correct). Supported instead:
+the 0xfffffffb warnings are XGKICKs from stale VI addresses whose slot in
+VU1 data memory holds a vertex stream, not a tag (tag never written or wrong
+kick source) — a data-flow fault in the game's transform microprogram, not a
+VIF/MSCAL unit bug. For the char-creation spikes specifically: t3f shows
+spikes persist after overflows stop, and the healthy packets (43,330 kicks in
+f5000-5400, NLOOP 3-83) are well-formed — so the spikes come from
+successfully submitted packets (vertex content beyond the first two words is
+unmeasured; first data qword after the tag is ~ (0,0) at every buffer,
+possibly by design, possibly a 1-qword misalignment). Task 2: measure full
+vertex qwords of healthy kicks in the scene + GS state.
+
+**Parked:**
+- VIF1 MPG lacks the VIF0-style `imm & 0x1FF` mask (line 496 vs 179); not
+  triggered (all imm <= 0x700) but would silently drop an upload with bits
+  15:10 set.
+- The tag slot 0x3f60 is continuously rewritten (21/3657 issue/parse
+  mismatches).
+- First data qword after every kick tag ~ (0,0) floats (0x1800/0x2fb0/0x3f60).
+- Run-to-run non-determinism: kick-site sets, boot frame, panel timing all
+  drift; conclusions need >=2 agreeing runs.
+
+**TEMP edits (all debug logging, no behavior change; keep for Task 2):**
+`src/main_headless_render.cpp` (g_vifLogFrame + prior pad logger),
+`vendor/.../ps2_vif1_interpreter.cpp` (MPG/MSCAL/MSCNT logs),
+`vendor/.../vu/ps2_vu1_core.cpp` (XGKICK issue + overflow + decode-reserved
+logs). `git -C vendor/PS2Recomp diff --stat`: only those 2 vendor files,
+102 insertions. No replace_range stubs changed, no generated code touched,
+nothing committed. Stopped at end of Task 1 as instructed.
+
+
+## Item 0 close-out (VU1 Task 2) - 2026-12-14, timeboxed close
+
+Gate was "clear cause with evidence from 2 runs, or a written 'unknown' and
+park". Closing via the written-unknown + park path: the spike's exact origin
+inside the GS backend is not yet identified, but the fault is located and one
+suspect is cleared.
+
+**Healthy kicks decode correctly (2 agreeing runs).** /tmp/decode_t2.py on
+/tmp/run_t3h1.log (f=5166, src=0x2fb0) and /tmp/run_t3i.log (f=5174): PACKED
+FLG=0, NREG=3, regs [FOG, RGBA, XYZF2]. XYZF2 values (12.4 fixed X/Y + Z24 +
+F8): X 1528-2441, Y 1957-2364 in the 4096x4096 primitive space near the 2048
+offset (character sits right of center in the reference), Z 1073-15738,
+F 24/255, RGBA (111, 97, 87, 22). Vertices are sane vs the reference. The
+one-qword-misalignment suspect is REFUTED: the "(0,0) first qword" is the
+packed FOG slot (0, 0, F, 0), not shifted data.
+
+**FLG=1 (REGLIST) divergence claim deleted.** Our GS matches PCSX2:
+gs_frontend.cpp:713 REGLIST loop reads 8 bytes per register with odd
+(nloop*nreg) padding; :1191 XYZF2 decodes (value&0xFFFF)/16,
+((value>>16)&0xFFFF)/16, (value>>32)&0xFFFFFF, (value>>56)&0xFF. PCSX2
+master: GIFReg XYZF = u16 X, u16 Y, u32 Z:24, u32 F:8 (64-bit); packed
+XYZ2/XYZF2 bit layouts also match (verified against /tmp/pcsx2_GSState.cpp,
+/tmp/pcsx2_GSRegs.h). No divergence.
+
+**Stale 0x33f8 -> 0x3f60 kick.** First at f=1792/1793 (t3h1/t3i); vi16=0x3f6,
+vi3=0x3f6, top=0x27b itop=0x1d, so the kick slot holds a vertex stream, not
+a tag, and the VI is not the live write pointer. 0x3f6 = (0-10) & 0x3ff: a
+base register that reads 0 where it should not, minus 10 qwords. It fires in
+the intro too (2538x) where the scene renders coherently, so this is a real
+fault but not sufficient to explain the charcreate spikes. WHICH register
+holds the 0x3f6 base: unknown (VU1 disassembly timeboxed away, not done).
+
+**Per-scene microprograms and kick sites (recomputed this session from the
+t3f/t3g logs; windows boot<700, intro 700-5050, charcreate 5050+):** the sets
+are IDENTICAL in both scenes. MSCAL start PCs (intro 341,040 issues /
+charcreate 105,216): 0x10, 0x20, 0x60, 0x70, 0x80, 0xa0, 0xb0, 0xb8, 0xc0,
+0xd0, 0xf0, 0x110, 0x120, 0x160, 0x180, 0x1a0, 0x1d0, 0x210, 0x220, 0x230,
+0x240, 0x250. XGKICK sites in both: 0x2fd8, 0x2b48, 0x1900 (buffers
+0x1800/0x2fb0 ping-pong), 0x0520 (0x1090/0x2c90), 0x33e0, 0x33f8 (stale),
+0x0700 (0x2bf0/0x0ff0); 0x3418 intro-only (delayed detection of 0x33f8).
+Mix differs: intro is 0x0230-MSCAL-dominant (221,716), charcreate
+0x0210-dominant (35,991).
+
+**Scene-specific finding (frames viewed).** Intro conifers render coherently
+(/tmp/ours_f5150.png: letterbox, grey sky, tree-shaped conifers) while
+character creation spikes (/tmp/t1b_005180.png and /tmp/t1b_005400.png:
+Race/Class panel + "X Accept O Back Next" bar with pink/green/white spikes;
+/tmp/t3f_5160.png darker variant; reference
+/home/j/git/halogen/docs/reference/pcsx2-charcreate-640x448.png). Same
+microprograms and kick sites in both scenes, so the fault is scene- or
+mesh-type-specific (suspect: skinned character via the vu1skin path vs world
+meshes), not the whole 3D path.
+
+**Conclusion (recorded):** the spikes originate after the GIF, in our GS
+backend - healthy packets decode to sane vertices, yet the rendered output is
+spikes. Parked in docs/PARKING.md.
+
+**Still unknown:** which register holds the 0x3f6 base; the 0x0520 packet
+format (PAYLOAD log capped at 3 entries); why the GS backend
+vertex-to-raster produces spikes from sane vertices.

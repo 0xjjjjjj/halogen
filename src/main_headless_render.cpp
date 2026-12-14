@@ -33,7 +33,12 @@ static uint64_t g_callCount = 0;
 static uint64_t g_maxCalls = 0;
 static bool g_dumpFrames = false;
 static std::filesystem::path g_frameDir;
+static std::vector<std::pair<int, int>> g_dumpRanges;  // [tmp]
 static int g_frameCount = 0;
+
+// [tmp] Task 1 (3D pipeline): display frame number readable from vendor VIF/VU
+// instrumentation; the vendor-side weak definitions are overridden by this one.
+int g_vifLogFrame = 0;
 
 // Scripted pad input (--pad-script "FRAME:BUTTONS,..."). Button masks use the
 // padman bit convention (bit set = pressed). A press is held for
@@ -480,6 +485,20 @@ int main(int argc, char* argv[])
             std::cout << "[render] pad-script: " << g_padScript.size()
                       << " entry(ies), presses held " << kPadScriptHoldFrames << " frames"
                       << std::endl;
+        } else if (arg == "--dump-frames-ranges" && i + 1 < argc) {
+            // [tmp] "A-B,A-B" — only write frames inside these inclusive ranges
+            const std::string ranges = argv[++i];
+            size_t p0 = 0;
+            while (p0 <= ranges.size()) {
+                size_t p1 = ranges.find(',', p0);
+                std::string tok = ranges.substr(p0, p1 == std::string::npos ? std::string::npos : p1 - p0);
+                p0 = p1 == std::string::npos ? ranges.size() + 1 : p1 + 1;
+                auto dash = tok.find('-');
+                if (dash == std::string::npos) continue;
+                int a = std::atoi(tok.substr(0, dash).c_str());
+                int b = std::atoi(tok.substr(dash + 1).c_str());
+                g_dumpRanges.emplace_back(a, b);
+            }
         } else if (arg == "--dump-frames" && i + 1 < argc) {
             g_dumpFrames = true;
             frameDirStr = argv[++i];
@@ -773,9 +792,42 @@ int main(int argc, char* argv[])
 
                     // Number the rendered frame (frame N == frame_NNNNNN.ppm).
                     const int frameNum = g_frameCount++;
+                    g_vifLogFrame = frameNum;  // [tmp] Task 1
+
+                    // [tmp] Task1: log what the guest's pad reads see, per frame.
+                    if (!g_padScript.empty()) {
+                        static uint32_t prevRc0 = 0, prevRc1 = 0;
+                        static uint16_t prevHeld = 0xFFFF;
+                        ps2_stubs::PadDebugSnapshot ps = ps2_stubs::getPadDebugSnapshot();
+                        const uint32_t rc0 = ps.ports[0][0].readCount;
+                        const uint32_t rc1 = ps.ports[1][0].readCount;
+                        const bool newRead0 = rc0 != prevRc0;
+                        const bool newRead1 = rc1 != prevRc1;
+                        const bool heldChanged = g_padHeld != prevHeld;
+                        if (newRead0 || newRead1 || heldChanged || frameNum % 100 == 0) {
+                            const uint16_t btn0 = static_cast<uint16_t>(ps.ports[0][0].lastData[2] | (ps.ports[0][0].lastData[3] << 8));
+                            const uint16_t btn1 = static_cast<uint16_t>(ps.ports[1][0].lastData[2] | (ps.ports[1][0].lastData[3] << 8));
+                            std::cerr << "[tmp] pad f=" << frameNum
+                                      << " held=0x" << std::hex << std::setw(4) << std::setfill('0') << g_padHeld << std::dec
+                                      << " rc0=" << rc0 << (newRead0 ? " new" : "")
+                                      << " btn0=0x" << std::hex << std::setw(4) << std::setfill('0') << btn0 << std::dec
+                                      << " rc1=" << rc1 << (newRead1 ? " new" : "")
+                                      << " btn1=0x" << std::hex << std::setw(4) << std::setfill('0') << btn1 << std::dec
+                                      << std::endl;
+                        }
+                        prevRc0 = rc0;
+                        prevRc1 = rc1;
+                        prevHeld = g_padHeld;
+                    }
 
                     // Dump frames if requested
-                    if (g_dumpFrames) {
+                    bool inRange = true;  // [tmp]
+                    if (!g_dumpRanges.empty()) {
+                        inRange = false;
+                        for (const auto &r : g_dumpRanges)
+                            if (frameNum >= r.first && frameNum <= r.second) { inRange = true; break; }
+                    }
+                    if (g_dumpFrames && inRange) {
                         std::string dirStr = g_frameDir.string();
                         while (dirStr.size() > 1 && dirStr.back() == '/') dirStr.pop_back();
                         std::ostringstream fpath;

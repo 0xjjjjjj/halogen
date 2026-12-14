@@ -11,3 +11,10 @@ Add the date and where the evidence is.
 - IPU (FMV) frames look warped.
 - Headless build runs ~27.5 fps with runtime logs on; not measured with logs off.
 - PCSX2 has a GS dump from 2026-02-22 (`J:\Documents\PCSX2\snaps\...20260222084628.gs.zst`); `tools/parse-gs-dump.py` reads these.
+
+- GS backend vertex-to-raster (spikes): the 3 decoded charcreate packets (kick site 0x2fd8 only) give sane 4096-space vertices (2 runs) yet output is spikes, so the GS backend is the main suspect. Not proven: the 0x0520 site and the 0x210-dominant microprogram mix in charcreate are undecoded and could carry the bad meshes. Item 0 conclusion. (2026-12-14; /tmp/run_t3i.log, /tmp/run_t3h1.log, /tmp/t1b_005180.png, progress.md "Item 0 close-out")
+- Spikes are scene/mesh-type-specific: intro conifers coherent (/tmp/ours_f5150.png) vs charcreate spikes; identical microprogram + kick-site sets in both scenes -> suspect skinned character (vu1skin) path vs world meshes. (2026-12-14; /tmp/run_t3f.log, /tmp/run_t3g.log)
+- Stale 0x33f8 -> 0x3f60 XGKICK: vi16 = 0x3f6 = (0-10) & 0x3ff, a base register reading 0 where it should not; slot holds a vertex stream, not a tag; fires in both scenes (2538/1134x). Which register: unknown. (2026-12-14; /tmp/run_t3i.log, /tmp/run_t3g.log)
+- 0x0520 kick site packets (buffers 0x1090/0x2c90) undecoded; PAYLOAD log capped at 3 entries. (2026-12-14; /tmp/run_t3g.log)
+- Tag slot 0x3f60 is continuously rewritten (21/3657 issue/parse mismatches in t3g). (2026-12-14; /tmp/run_t3g.log)
+- Intro cinematic: small central conifer renders as a dark magenta smudge while the larger conifers are coherent. (2026-12-14; /tmp/ours_f5150.png)
