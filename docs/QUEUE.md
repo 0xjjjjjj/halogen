@@ -64,7 +64,7 @@ References:
   with the reference"; both images viewed (reference + /tmp/t1b_005180.png). Main reading: the
   character is exploded into the spikes; the hut/palisade/water fail to render; the walkway
   planks are the only world geometry that partly reads.
-- [ ] **2. Which render functions run.** In our build, count calls per frame on character creation for the
+- [x] **2. Which render functions run.** In our build, count calls per frame on character creation for the
   game's render entry points (names from `nm`). Game logic is correct in our build, so these counts are valid even
   though the picture is not.
   **Purpose:** find which functions actually draw character creation, so item 3 reads the right code.
@@ -73,7 +73,26 @@ References:
   the half the Purpose needs, are missing. Do not use table wrappers for them (they stall the game). Count at the
   dispatcher instead: a [tmp] counter in `PS2Runtime::dispatchGuestBranch` keyed by target address, which replaces
   nothing.
-  Earlier close-out by Codex (2026-12-14), kept for its evidence: gate doc rewritten with the owner's corrections (the .text draw
+  STARTED 2026-12-15
+  CLOSED 2026-12-15 (gate + Purpose served): the .text per-frame counts the
+  PARTIAL was missing are now measured with a dispatcher-side counter - [tmp]
+  `rcc2::note` in `PS2Runtime::dispatchGuestBranch` keyed by target address
+  (vendor ps2_runtime.cpp; nothing replaced, no stall; the table-wrapper
+  mechanism is retired). One canonical run t2u reached f6082; charcreate
+  transition at ~f4617, panel + "X Accept O Back Next" bar viewed at
+  /tmp/t2u_005500.png. Table in docs/render-calls-charcreate.md:
+  drawAddToList ~146/guest frame (top producers textureDrawSuperColor,
+  drawWorldPolyset, modelDraw, fontEnd), reloadDMA ~7 (gs-interrupt body ~6 +
+  drawStart 1), Creature::draw 2 (both via NPC::msg_draw), drawBust 1
+  (HUDDrawFrame), drawParticlesTask 1; map::draw / Player::drawAttachments /
+  drawCharacterCallBack / drawWorldDynamicLight = 0 (world and attachments go
+  through drawWorldPolyset / modelDrawAttachment - parked). Charcreate per-frame
+  driver is gameLoop (JAL 0x2cf818), not simpleDrawLoop. Evidence:
+  /tmp/run_t2u.log (RCC2 rows f4500-6080, snap5200/snap5800),
+  docs/render-calls-charcreate.md, /tmp/t2u_005500.png (viewed). [tmp] counter
+  kept pending the item-3/cleanup decision.
+  Superseded close-out (2026-12-14), kept for its evidence (its "not
+  measurable" conclusion is void): gate doc rewritten with the owner's corrections (the .text draw
   path is the target, not "legacy"; the dense table [0x100008, 0x1358BA0) covers .srs,
   so the VI* zeros are a measurement, not a coverage gap). VI* half: 0 calls in two full
   runs (t2f/t2d window f4950-5350; t2k viewed charcreate at f5940). Driver measured:

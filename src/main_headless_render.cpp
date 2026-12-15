@@ -39,6 +39,17 @@ static int g_frameCount = 0;
 // [tmp] Task 1 (3D pipeline): display frame number readable from vendor VIF/VU
 // instrumentation; the vendor-side weak definitions are overridden by this one.
 int g_vifLogFrame = 0;
+// [tmp] item 2 (2026-12-15): dispatcher-side .text draw call counters; state and
+// hooks live in vendor ps2_runtime.cpp (PS2Runtime::dispatchGuestBranch).
+// Counts at dispatch time keyed by target address - nothing in the function
+// table is replaced, so (unlike the table wrappers) this cannot stall the run.
+uint32_t Rcc2CountN();
+const char *Rcc2Name(uint32_t i);
+const uint32_t *Rcc2Frames();
+uint32_t Rcc2FrameLo();
+uint32_t Rcc2FrameSpan();
+void Rcc2Dump(const char *tag);
+
 
 // Scripted pad input (--pad-script "FRAME:BUTTONS,..."). Button masks use the
 // padman bit convention (bit set = pressed). A press is held for
@@ -653,6 +664,7 @@ int main(int argc, char* argv[])
     replace_range(0x2e6ed0u, 0x2e6ed0u, lgKbMInit_noop, "lgKbMInit");
     replace_range(0x2e3d90u, 0x2e3d90u, sceCdReadDvdDualInfo_noop, "sceCdReadDvdDualInfo");
     replace_range(0x100008u, 0x100244u, start_skip_init, "_start");
+
     // main (0x2d0818) is NOT stubbed: start_skip_init hands off to the real
     // main the way _start does (a0/a1 from 0x5192C0/0x5192C4, $ra = 0x10023c),
     // so the full boot (net inits, splash screens, front end, gameLoop) runs.
@@ -793,7 +805,26 @@ int main(int argc, char* argv[])
                     // Number the rendered frame (frame N == frame_NNNNNN.ppm).
                     const int frameNum = g_frameCount++;
                     g_vifLogFrame = frameNum;  // [tmp] Task 1
-
+                    // [tmp] item 2 (2026-12-15): per-frame .text draw counts from the
+                    // dispatcher counters (ps2_runtime.cpp). Row N fills during frame
+                    // N's guest execution, so the line for f=N is printed one late.
+                    const int emitF = frameNum - 1;
+                    const uint32_t r2n = Rcc2CountN();
+                    const uint32_t r2lo = Rcc2FrameLo();
+                    const uint32_t r2span = Rcc2FrameSpan();
+                    if (static_cast<uint32_t>(emitF) >= r2lo &&
+                        static_cast<uint32_t>(emitF) < r2lo + r2span)
+                    {
+                        std::ostringstream rcc;
+                        rcc << "[tmp] RCC2 f=" << emitF;
+                        const uint32_t *row =
+                            &Rcc2Frames()[(emitF - (int)r2lo) * (int)r2n];
+                        for (uint32_t i = 0; i < r2n; ++i)
+                            rcc << ' ' << Rcc2Name(i) << '=' << row[i];
+                        std::cerr << rcc.str() << std::endl;
+                    }
+                    if (frameNum == 5200 || frameNum == 5800)
+                        Rcc2Dump(frameNum == 5200 ? "snap5200" : "snap5800");
                     // [tmp] Task1: log what the guest's pad reads see, per frame.
                     if (!g_padScript.empty()) {
                         static uint32_t prevRc0 = 0, prevRc1 = 0;
@@ -877,6 +908,11 @@ int main(int argc, char* argv[])
 
         runtime.requestStop();
         dispatchThread.join();
+
+        // [tmp] item 2 (2026-12-15): final dispatcher-counter dump (only reached
+        // if the run ends before the timeout).
+        Rcc2Dump("join");
+
     } catch (const std::exception& e) {
         std::cerr << "[render] EXCEPTION: " << e.what() << std::endl;
         dumpCPUState(ctx, e.what());
