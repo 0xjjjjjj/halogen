@@ -100,7 +100,7 @@ Every function in the ELF has a name, so "unplaced" means no rule matched, not "
 | Tier | Functions | KB | Port relevance |
 |---|---:|---:|---|
 | Third-party and runtime | 5,968 | 1,656 | Known code (OpenSSL, BSAFE, libxml2, zlib, newlib, Sony SDK, STL, online stack); never needs reading. The online stack is dead (servers gone) |
-| Engine (`VI*` and engine subsystems) | 5,339 | 1,580 | The port boundary: renderer, scene, audio, assets, UI |
+| Engine (`VI*` and engine subsystems) | 5,339 | 1,580 | Almost all `VI*` code is in `.srs` (3,146 of 3,172 functions), which never runs in offline play (`docs/render-calls-charcreate.md`). The port boundary is the `.text` draw code instead (`drawAddToList`, `_drawRecord`, `_modelHeader`) |
 | Game code (entities, skills, props, spells, projectiles, other game classes) | 2,016 | 895 | Can stay recompiled; read only when changing behaviour |
 | C++ free functions (engine or game) | 443 | 130 | Mixed; place case by case |
 | Unplaced | 604 | 114 | Mostly C-named crypto, C runtime and kernel helpers (`OP_decode`, `AH_RSAEncryption*`, `_IO_*`, `_SetTLBEntry`) |

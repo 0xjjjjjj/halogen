@@ -119,7 +119,11 @@ What the real boot does, and how halogen covers it (`start_skip_init`, `ps2_main
 
 In the handoff, also keep verbatim: every guest address and symbol in play (with what it is), the last two
 `make boot-check` tables and their log paths, each `replace_range` stub added or changed this session, and every
-`vendor/` edit marked keep or TEMP.
+`vendor/` edit marked keep or TEMP. Keep the **exact command line** of the last run, and label every `/tmp` file
+with the run it came from and what it shows (e.g. `/tmp/t1b_005180.png = run t1b, character creation, viewed`).
+
+Your own past commands are **not** in `~/.zsh_history` (that is the user's shell). If a command is lost, use the
+canonical run command in `docs/QUEUE.md` and the header of the run's log.
 
 ## Building: keep the machine usable
 

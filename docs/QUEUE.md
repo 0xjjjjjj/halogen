@@ -10,24 +10,39 @@ The plan lives here, not in your head or in progress.md. progress.md is history;
    `docs/PARKING.md` and go back to the item.
 3. **Timebox:** about 2 hours, or 3 runs in a row without the gate moving. Then stop: write what is still unknown
    into the item, and report.
-4. An item is done when its **gate** passes, with evidence (log path, frame viewed, doc section). Tick it, add the
-   date and evidence pointer, and stop to report. Do not start the next item in the same turn.
+   3a. The timebox needs a clock: when you start an item, write `STARTED <output of date>` under it, and run `date`
+   before every run. Past 2 hours, stop as in rule 3.
+4. An item is done when its **gate** passes, with evidence (log path, frame viewed, doc section), **and its Purpose
+   is served**. Tick it, add the date and evidence pointer, and stop to report. Do not start the next item in the
+   same turn. If part of the gate could not be measured, the item is not done: leave it unticked, write
+   `PARTIAL:` with what is answered and what is missing, and report.
 5. Keep each run under ~4 minutes (the Codex sandbox kills long-running commands). Only compare `make boot-check`
    runs of the same `SECONDS`.
+6. **Blockers:** you may work around something that stops you reaching the gate only if the workaround keeps
+   everything the gate is meant to measure or show. Write the workaround and what it costs under the item. If the
+   only way round drops part of what the gate measures, stop and report instead. Why the blocker happens goes to
+   `docs/PARKING.md` unless the gate itself needs that explanation.
 
 ## Direction (why the queue looks like this)
 
-The goal is a native port, not a more accurate PS2 emulator. Game logic stays recompiled. The engine's render path
-(`VIRaster`, `VIPrimBuffer`, the `vu1world`/`vu1skin` microcode) gets replaced by native drawing. Fixing PS2Recomp's
-GS/VU1 emulation is only worth doing when it is cheap or when it unblocks reading the engine's data.
+The goal is a native port, not a more accurate PS2 emulator. Game logic stays recompiled. The game's render path
+gets replaced by native drawing. That path is the `.text` draw code (`drawAddToList`, `_drawRecord`, `_modelHeader`,
+`Creature::draw`, `map::draw`, `drawCharacterCallBack`, `Player::drawAttachments`, `drawStart`), not the `VI*`
+classes: those live in `.srs` (0x1000000+) and never run in offline play (item 2). Fixing PS2Recomp's GS/VU1
+emulation is only worth doing when it is cheap or when it unblocks reading the game's data.
 
 References:
 - `docs/reference/pcsx2-charcreate-640x448.png`: the correct character-creation scene (night village: thatched hut,
   wooden palisade, log walkway, water; Barbarian Warrior on the right).
 - `docs/engine-architecture.md`: subsystem map and function classification (`tools/classify_functions.py`).
 - `docs/demon-stone-types.json`: struct layouts from the Demon Stone prototype (`Cl*` maps to CoN `VI*`).
-- Character creation is reached with `--pad-script 1000:CROSS,1600:CROSS,2200:CROSS,2800:CROSS,3400:CROSS,4000:CROSS,4600:START`
-  and a fresh copy of `tests/fixtures/mc-empty` (about frame 5100).
+- Character creation (about frame 5000-5100) with the canonical run command. A fresh copy of
+  `tests/fixtures/mc-empty` is the default `--mc-root`, so no copy step is needed. Change only `NAME` and the dump range:
+  ```
+  cd ~/git/halogen/build-render && timeout 230 ./halogen-render ../bin/disc/SLUS_205.65 --max-calls 100000 \
+    --pad-script "1000:CROSS,1600:CROSS,2200:CROSS,2800:CROSS,3400:CROSS,4000:CROSS,4600:START" \
+    --dump-frames /tmp/frames_NAME --dump-frames-ranges "5000-5400" > /tmp/run_NAME.log 2>&1; echo EXIT=$?
+  ```
 
 ## Queue
 
@@ -50,16 +65,46 @@ References:
   character is exploded into the spikes; the hut/palisade/water fail to render; the walkway
   planks are the only world geometry that partly reads.
 - [ ] **2. Which render functions run.** In our build, count calls per frame on character creation for the
-  engine's render entry points (`VIRaster::*`, `VIPrimBuffer::*`, `VIMaterial::*`, sprite and mesh draw methods;
-  names from `nm`). Game logic is correct in our build, so these counts are valid even though the picture is not.
-  **Gate:** `docs/render-calls-charcreate.md`: function, calls per frame, main caller.
+  game's render entry points (names from `nm`). Game logic is correct in our build, so these counts are valid even
+  though the picture is not.
+  **Purpose:** find which functions actually draw character creation, so item 3 reads the right code.
+  **Gate:** `docs/render-calls-charcreate.md`: function, calls per frame, main caller, for the `.text` draw functions.
+  PARTIAL (owner, 2026-12-15): the VI* half and the driver chain are answered (below); the `.text` per-frame counts,
+  the half the Purpose needs, are missing. Do not use table wrappers for them (they stall the game). Count at the
+  dispatcher instead: a [tmp] counter in `PS2Runtime::dispatchGuestBranch` keyed by target address, which replaces
+  nothing.
+  Earlier close-out by Codex (2026-12-14), kept for its evidence: gate doc rewritten with the owner's corrections (the .text draw
+  path is the target, not "legacy"; the dense table [0x100008, 0x1358BA0) covers .srs,
+  so the VI* zeros are a measurement, not a coverage gap). VI* half: 0 calls in two full
+  runs (t2f/t2d window f4950-5350; t2k viewed charcreate at f5940). Driver measured:
+  simpleDrawLoop -> engineFrameStart 1/frame, engineFrameEnd 1/frame, engineRunTasks
+  2/frame. .text half: driver chain + skinned/static marking recorded, with the t2k
+  dispatch poll as the healthy-run evidence (reloadDMA 131/198 samples, engineFrameEnd
+  41, the JAL-in-engineFrameStart 0x19123c 7, gsIntHandler 1). Per-frame .text counts
+  are NOT measurable: any .text table wrapper stalls the run (guest does exactly one
+  engineFrameStart, zero engineFrameEnd, black display all run, frozen JAL
+  0x191244->0x15faf0 into a NULL slot; two agreeing runs t2r/t2s; mechanism parked).
+  reloadDMA dropped from the counter set (DMA, not a draw function). Caveat recorded in
+  the gate doc; item 3 needs a non-capturing counting method for .text. [tmp] counters
+  kept in src/main_headless_render.cpp pending cleanup decision. Evidence:
+  docs/render-calls-charcreate.md, /tmp/run_t2s.log (snapshots lines 17813/19109; 523
+  RCCF rows f5400-5922 all zero), /tmp/run_t2r.log:1194, /tmp/run_t2k.log (dispatch
+  poll), /tmp/t2k_f5940.png (viewed, charcreate), /tmp/frames_t2r/frame_005400.ppm
+  (viewed, black).
 - [ ] **3. Data behind the top draw paths.** For the 3 busiest draw paths from item 2: arguments, the structs they
-  read (map through `docs/demon-stone-types.json`), and where vertex, matrix and texture data live before they
-  become VIF/VU1 packets. **Gate:** one section per function in `docs/render-calls-charcreate.md`.
-- [ ] **4. Log one mesh.** Override one draw path (game override, not generated code) to log its mesh each frame:
-  vertex count, positions, matrix. **Gate:** projected positions land where the object is in the reference image.
-- [ ] **5. Draw one mesh natively.** Render that mesh offscreen to a PNG with our own code. **Gate:** recognisably
-  the same object as in the reference, viewed side by side.
+  read (`_drawRecord`, `_modelHeader`, `_texture`, `_worldHeader`; `docs/demon-stone-types.json` covers `VI*` only
+  and may not apply), and where vertex, matrix and texture data live before they become VIF/VU1 packets.
+  **Purpose:** know the game's own mesh, matrix and texture formats well enough to read one mesh in item 4.
+  **Gate:** one section per function in `docs/render-calls-charcreate.md`, with struct layouts confirmed against
+  memory at runtime, not only inferred from disassembly.
+- [ ] **4. Log one mesh.** Pick a **static** world mesh (the walkway or the hut; not the character, which is skinned
+  and is where the spikes come from). Log it each frame from the draw path, without replacing a table entry
+  (see item 2): vertex count, positions, matrix.
+  **Purpose:** prove we can read a real mesh from the game's data, independently of the broken GS output.
+  **Gate:** projected positions land where the object is in the reference image.
+- [ ] **5. Draw one mesh natively.** Render that mesh offscreen to a PNG with our own code.
+  **Purpose:** the first piece of the native renderer.
+  **Gate:** recognisably the same object as in the reference, viewed side by side.
 
 ## Done
 

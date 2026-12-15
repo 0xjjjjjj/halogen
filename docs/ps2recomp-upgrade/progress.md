@@ -1538,3 +1538,18 @@ Object by object (reference -> ours):
 - Also: the warm lantern lighting is missing overall; the distant treeline and the small bushes
   at lower left are absent; spike colours (salmon/green/white) look like vertex-colour or
   untextured rendering rather than lit textured surfaces.
+
+## Item 2 timebox (2026-12-14): which render functions run
+
+Function-table counters (79 wrappers, `[tmp]` in src/main_headless_render.cpp) confirm the
+engine's VI* render subsystem is never called in our build: in the two windowed runs (t2f,
+81,358 frames; t2d, 212,766 frames; both window f4950-5350, opened by the one-shot gameLoop call)
+all 56 VI*/skin/zone/world targets plus VISetup/VIStation/VIGUIPage total 0. The per-frame driver
+is the legacy system: simpleDrawLoop__FPFv_i (0x2cfc68) -> engineFrameStart (0x191200) /
+engineFrameEnd (0x190a48) 1/frame; engineRunTasks 2/frame (coreGameStep + gameLoop); gameLoop
+itself is a one-shot ~355-iteration init called from main. The running renderer is the legacy draw
+system (drawStart 0x15faf0 -> reloadDMA 0x15ed18); per-frame counts for its 13 entry points
+(including the skinned vs static draw paths) are not yet measured - the 79-counter build never
+opened the window in three runs (t2g/t2h/t2i stalled pre-intro, black; /tmp/t2i_004400/005180/005800
+viewed), so the item is timeboxed per the queue rules. Gap cause parked: boot/panel pacing
+non-determinism. Doc: docs/render-calls-charcreate.md. Item 2 annotated (not ticked) in QUEUE.md.
