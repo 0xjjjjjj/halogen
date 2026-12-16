@@ -137,3 +137,145 @@ list.
   drawWorldDynamicLight = 0; world and attachments go through other producers
   whose callers were not measured.
 - Wrapper-stall mechanism (whole .text set, not just reloadDMA).
+
+# Item 3: data behind the top draw paths
+
+Status: **PARTIAL (timeboxed 2026-12-15 16:20 EST; started 14:08).** Sections
+below written; all struct layouts confirmed against memory at runtime (runs
+i3b `/tmp/run_i3b.log`, i3c `/tmp/run_i3c.log`; `[tmp] arglog` at the rcc2
+counter in `dispatchGuestBranch`, samples in guest-frame window [5000,5800),
+charcreate). Still unknown: the packet words at the `a0` cursor - the
+`[tmp]` alias dump did not fire because its window mask
+`0xFC000000 == 0x03000000` is unsatisfiable (`0x03 & 0xFC = 0`); fixed
+in-tree (now `0xFF000000`), untested until the next build. That one rerun
+settles `PolysetHeader +0` (tag vs pointer) and where vertex data lives
+before VIF. Evidence greps: `grep -E "^\[tmp\] ARG" /tmp/run_i3{b,c}.log`.
+
+Notation: **(R)** = value/layout confirmed against runtime memory in i3b/i3c;
+**(D)** = disassembly-only (`/tmp/i3_drawAddToList.s`, `/tmp/i3_drawWorldPolyset.s`,
+`/tmp/i3_modelDraw.s`); **(U)** = unverified.
+
+## drawAddToList__FPviP8_textureP11_drawRecordi (0x15eb80)
+
+~146/guest frame (item 2). Single submission point into the per-list draw
+chains; the GS/VIF side consumes those chains (packet contents: pending).
+
+Arguments (R, 8 samples across 4 caller PCs):
+
+| reg | type | observed |
+|---|---|---|
+| a0 | `void*` | **caller-supplied cursor** in the 0x0303xxxxxx window (a0hist i3c: 12 distinct cursors x 7 each, 0x30380750..0x303c59b0). The 0x03000000 window aliases the same 32MB RAM as `a0 & 0x1FFFFFFF` (ps2_memory.h). NOT `*0x4844c8` - that global holds 0x303, not a pointer (refutes the disasm-era guess). |
+| a1 | `int` | draw-list id: 0 world (from `drawWorldObject`), 1 character (from `modelDraw`, `modelDrawAttachment`), 6 UI rects (from `rectangleDraw` via `textureDrawSuperColor`). |
+| a2 | `_texture*` | see `_texture` below; 0 only for the list-6 super-color path. |
+| a3 | `_drawRecord*` | 0 in all samples **except** `modelDrawAttachment` (0x16c208) which passed 0x6042e0 (i3c f5220). See `_drawRecord`. |
+| a4 | `int` | 0 in all samples. |
+
+Callers (source PCs from the rcc2 log, resolved with `nm`): `drawWorldObject__FP12_worldHeaderP13PolysetHeaderi`
+0x179248 (JAL 0x179b0c), `modelDraw` 0x16ae78 (JAL 0x16b5d4),
+`modelDrawAttachment__FP12_modelHeaderP8_textureiT0P11_drawRecordUlii` 0x16c060
+(JAL 0x16c208), `rectangleDraw__FiiiiiUi` 0x16ec08 (JAL 0x16ee30).
+
+Slot / chain structure (D + R):
+
+- 16B node in the 0x604xxx chain: +0 = `a0 & 0xFFFF` (cursor tag), +4 = a4,
+  +8 = a2 (texture*), +0xC = next. The linked flag is **bit 1** of +4 (D;
+  the earlier "bit 2" reading was wrong).
+- Table at 0x614200: per-list chain heads, 16B entries indexed
+  `(group*8 + list)*16`; first four = 0x604200/0x604210/0x604220/0x604230 (R, i3c).
+- `drawAddToList` writes the current slot pointer back to `a2 + 0x20`
+  (`sw $9, 0x20($2)`, D).
+- Globals (R): 0x4844c8 = 0x303, 0x4868e4 = 0x8 (plausibly the list count;
+  ids 0..6 observed), 0x4840b0 = 0xa6f (texture id max), 0x4844a8 = texture
+  stamp (grows ~1/guest draw cycle: 0x11b8 @ f5007 -> 0x11e5 @ f5567).
+
+## _texture (>= 0x48 bytes)
+
+(R) four textures sampled: 0x10d4d80 (character), 0x12f4a00 (attachment),
+0x1bbb800 / 0x1bfa800 (world). Dumps: i3b f5137/f5242/f5353, i3c f5220/f5309.
+
+| off | meaning | evidence |
+|---|---|---|
+| +0x00 | u32 packed (0x22000e char, 0x7001e4 world, 0xa10276) | R (U: semantics) |
+| +0x04 | u16 texture id < 0x4840b0 (0x010d, 0x0276, 0x01e4, 0x0100) | R |
+| +0x08 | u32 0xa7fb0014 / 0xa7fb010d | R (U) |
+| +0x0c | u32 0x7644c2 / 0x7794c8 / 0x78a4ca / 0x1aa4c4 | R (U) |
+| +0x10 | ptr: self+0x80 for char/attachment and 0x1bbb800; 0x1bfa800 -> 0x1c15ee4 | R - not a uniform self-offset (U) |
+| +0x14 | u32, 0 (0x1bfa800 alone: 0x9a1670) | R (U) |
+| +0x18 | u32 changes with use (0x636a5 -> 0xe36a5 on 0x10d4d80) | R (U) |
+| +0x1c | u32 stamp == global 0x4844a8 at every use; tracked 0x11c8 -> 0x11de -> 0x11e5. On mismatch the renderer writes the global in and zeroes the 6 words at +0x3c (D; the per-use equality is R) | R + D |
+| +0x20 | ptr to the current 16B slot (0x6042b0 / 0x6043c0 / 0x604430 / 0x604510); written by drawAddToList (D `sw $9,0x20($2)`) | R + D |
+| +0x24 | ptr, slot-like values at modelDraw entry (0x6043d0, 0x60c3b0) while +0x20 is 0 | R (U: the "+0x20 + 4*list" per-list-array reading is doubtful - for list-1 calls +0x24 was 0 and +0x20 held the slot) |
+| +0x3c..+0x48 | 6-word payload, all zero in every entry sample (zeroed on stamp mismatch, D) | R + D |
+
+## _drawRecord
+
+Single non-null sample (R): 0x6042e0, i3c f5220, passed by
+`modelDrawAttachment`:
+`0x380360 0x2 0x11fe200 0x604320 0x380520 0x0 0x194ea00 0x604290`
+
+| off | reading |
+|---|---|
+| +0x00 | u32 0x380360 (cursor-like; same 0x380xxx region as `a0 & 0x1FFFFFFF` low parts) |
+| +0x04 | flags; bit 1 (0x2) set = linked (D says bit 1, not bit 2) |
+| +0x08 | ptr 0x11fe200 (U) |
+| +0x0c | next = 0x604320 (chain in the same 0x604xxx region as the draw-list nodes) |
+| +0x10 | u32 0x380520 (cursor-like, U) |
+| +0x18 | ptr 0x194ea00 (U) |
+| +0x1c | prev = 0x604290 |
+
+Consistent with a doubly-linked chain node; single sample, so not confirmed
+across values. `modelDraw`'s own a7 (`_drawRecord*`) was 0 in all samples.
+
+## drawWorldPolyset__FP12_worldHeaderP13PolysetHeaderi (0x179b40)
+
+448 calls with a0 = 0xff1200 in the i3c window.
+
+- a0 `_worldHeader*` (R, stable across all dumps): +0=0x3d, +4=0xffd27e,
+  +8=0xfffffff5, +0xc=0xffffffeb, +0x10=0xb, +0x14=0xe, +0x18=0x10540b4 (ptr),
+  +0x1c=0x36, +0x20=0x1054340 (ptr), **+0x24=0x1054b00 (ptr = first
+  PolysetHeader)**, +0x28..+0x38=0, +0x3c=0xffffff70.
+- a1 `PolysetHeader*` - three distinct headers, values stable across frames (R):
+  - A @0x1054b00 (the one at `_worldHeader+0x24`): +0=0xffd500, +4=0x247,
+    +8..+0x1c = 6 floats, +0x20=0x40, +0x24=0x401, +0x28=0xe10, +0x2c=0x1d10,
+    +0x30=0x1e0, +0x34=0x312f1.
+  - B @0x1054f38: +0=**0x100d3c0 (a pointer)**, +4=0x0, 6 floats at +8..,
+    +0x20=0x0, +0x24=0x803, +0x28=0xfffff3d0, +0x2c=0xffffdd50,
+    +0x30=0xffffff60, +0x34=0x50000.
+  - C @0x1054e84: +0=0x100d310 (ptr), +4=0x0, 6 floats, +0x24=0x803,
+    +0x28=0xfffff1f0, +0x2c=0xffffd990, +0x30=0xffffff60, +0x34=0x50000.
+  - D: the function loads floats straight from a1+0x0c (0x179f5c/0x179fa8),
+    so +8..+0x1c is consumed directly (bounding-box-like, U: exact meaning);
+    a 0x20..0x3c float copy loop (0x17a134-0x17a17c) works on a second base
+    (U: which struct).
+  - **Open (the one rerun that is pending):** +0 is tag-like (0xffd500) in A
+    but a pointer in B/C - inline-tag vs external-data-pointer hypothesis,
+    unresolved. The earlier "2-qword VIF tag at +0..+8" reading is refuted by
+    the floats at +8..+0x1c.
+- a2 `int`: 0 for A, 1 for B and C in the samples (U: flag vs index).
+
+## modelDraw__FP12_modelHeaderP8_textureiG6Point3P8Matrix34P14AnimationStateUlP11_drawRecordi (0x16ae78)
+
+9 args (R). Call counts in the i3c window: player 98, seven NPCs 14 each
+(0x10c2880 / 0x10aea00 / 0x109ab80 / 0x1086d00 / 0x1070f00 / 0x10e5200 /
+0x1206a00).
+
+- a0 `_modelHeader*` (R, player 0x10d5580, 16-word dump): +0..+0xf = 0 -
+  the world matrix is **not** pre-written into the header at entry (the
+  "matMul 0x156348 writes a0" claim is unconfirmed). +0x10 word 0xff010000
+  (bytes: +0x10 u16 = 0, +0x12 u8 = 1, +0x13 u8 = 0xff), +0x18 word 0x10400,
+  +0x20 word 0x0. Pointer array at +0x28: 0x10d5600 (= a0+0x80),
+  0x10d6c00 (= a0+0x1680), then 0x9fff4f6 / 0xa05 / 0x104 (not pointers).
+  Where the character's world matrix actually comes from: **open**.
+- a1 `_texture*` = 0x10d4d80 (character; layout above).
+- a2 `int` = 1.
+- a3: 4-byte by-value `G6Point3` = pointer to a 3-float position on the
+  caller's stack (R: 0x1fffa80 -> floats -1283.3 / -2304.7 / 79.8 at i3c
+  f5000; values change per sample).
+- a4 `Matrix34*`: stack pointer to an 8-word block (R: 0x1fffa20 ->
+  `0x3f6c835e 0x3ec3ef14 0 0xbec3ef14 0x3f6c835e 0 0 0` at f5413; a different
+  -1.5/1.5 pattern at f5000). Per-call, looks like a partially filled 2D
+  transform; element mapping U.
+- a5 `AnimationState*` = 0 (all samples). a6 `unsigned long` = 0xffffffff
+  (all samples). a7 `_drawRecord*` = 0 (all samples).
+- a8 `int`: 0xc4976e55 / 0xc491bbd3 (float bit patterns, ~ -1283 / -1150),
+  changes per sample; meaning U.

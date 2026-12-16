@@ -116,6 +116,21 @@ References:
   **Purpose:** know the game's own mesh, matrix and texture formats well enough to read one mesh in item 4.
   **Gate:** one section per function in `docs/render-calls-charcreate.md`, with struct layouts confirmed against
   memory at runtime, not only inferred from disassembly.
+  STARTED Tue Dec 15 14:08:25 EST 2026
+  PARTIAL (timebox, closed out 2026-12-15 16:20 EST): all three sections
+  written in docs/render-calls-charcreate.md (Item 3); struct layouts
+  _texture / _drawRecord / _worldHeader / PolysetHeader / 16B slot-chain
+  confirmed against memory in runs i3b + i3c ([tmp] arglog at the rcc2
+  counter, window [5000,5800); greps `grep -E "^\[tmp\] ARG" /tmp/run_i3{b,c}.log`).
+  Callers resolved: drawWorldObject 0x179248, modelDraw 0x16ae78,
+  modelDrawAttachment 0x16c060 (sole non-null _drawRecord), rectangleDraw
+  0x16ec08 (list 6). MISSING (why unticked): the packet words at the a0
+  cursor - the [tmp] alias dump never fired (mask `0xFC000000==0x03000000`
+  unsatisfiable, 0x03&0xFC=0; fixed in-tree to 0xFF000000, untested until
+  next build). That one rerun (~7 min, canonical command, NAME=i3d) settles
+  PolysetHeader +0 (tag 0xffd500 vs pointer 0x100d3c0) and where vertex data
+  sits before VIF - the vertex half of the Purpose. Also open (parked):
+  _modelHeader matrix source, texCache 0x6f0980 semantics.
 - [ ] **4. Log one mesh.** Pick a **static** world mesh (the walkway or the hut; not the character, which is skinned
   and is where the spikes come from). Log it each frame from the draw path, without replacing a table entry
   (see item 2): vertex count, positions, matrix.

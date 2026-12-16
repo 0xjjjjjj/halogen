@@ -49,6 +49,7 @@ const uint32_t *Rcc2Frames();
 uint32_t Rcc2FrameLo();
 uint32_t Rcc2FrameSpan();
 void Rcc2Dump(const char *tag);
+void Rcc2ArgDump(const char *tag); // [tmp]
 
 
 // Scripted pad input (--pad-script "FRAME:BUTTONS,..."). Button masks use the
@@ -824,7 +825,10 @@ int main(int argc, char* argv[])
                         std::cerr << rcc.str() << std::endl;
                     }
                     if (frameNum == 5200 || frameNum == 5800)
+                    {
                         Rcc2Dump(frameNum == 5200 ? "snap5200" : "snap5800");
+                        Rcc2ArgDump(frameNum == 5200 ? "a5200" : "a5800"); // [tmp]
+                    }
                     // [tmp] Task1: log what the guest's pad reads see, per frame.
                     if (!g_padScript.empty()) {
                         static uint32_t prevRc0 = 0, prevRc1 = 0;
@@ -912,6 +916,7 @@ int main(int argc, char* argv[])
         // [tmp] item 2 (2026-12-15): final dispatcher-counter dump (only reached
         // if the run ends before the timeout).
         Rcc2Dump("join");
+        Rcc2ArgDump("join"); // [tmp]
 
     } catch (const std::exception& e) {
         std::cerr << "[render] EXCEPTION: " << e.what() << std::endl;
