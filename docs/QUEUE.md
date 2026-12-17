@@ -110,7 +110,7 @@ References:
   RCCF rows f5400-5922 all zero), /tmp/run_t2r.log:1194, /tmp/run_t2k.log (dispatch
   poll), /tmp/t2k_f5940.png (viewed, charcreate), /tmp/frames_t2r/frame_005400.ppm
   (viewed, black).
-- [ ] **3. Data behind the top draw paths.** For the 3 busiest draw paths from item 2: arguments, the structs they
+- [x] **3. Data behind the top draw paths.** For the 3 busiest draw paths from item 2: arguments, the structs they
   read (`_drawRecord`, `_modelHeader`, `_texture`, `_worldHeader`; `docs/demon-stone-types.json` covers `VI*` only
   and may not apply), and where vertex, matrix and texture data live before they become VIF/VU1 packets.
   **Purpose:** know the game's own mesh, matrix and texture formats well enough to read one mesh in item 4.
@@ -131,6 +131,28 @@ References:
   PolysetHeader +0 (tag 0xffd500 vs pointer 0x100d3c0) and where vertex data
   sits before VIF - the vertex half of the Purpose. Also open (parked):
   _modelHeader matrix source, texCache 0x6f0980 semantics.
+  STARTED Wed Dec 16 12:02:13 EST 2026 (resumed for the a0 packet gap; owner
+  fixed the alias mask to `(v & 0xF0000000) == 0x30000000` / `addr = v & 0x01FFFFFF`
+  in ps2_runtime.cpp - a0 is the 0x30000000 UCAB mirror of RAM, which my
+  0xFF000000 fix also missed).
+  CLOSED 2026-12-16 13:51 EST (gate + Purpose served): the a0 packet gap
+  the PARTIAL was missing is now filled - the full VIF packet stream at
+  the a0 cursor is dumped (i3d/i3e; alias mask fixed to the UCAB mirror,
+  `(v & 0xF0000000) == 0x30000000` / `addr = v & 0x01FFFFFF`),
+  PolysetHeader +0 is settled as a **pointer in all three headers**
+  (A -> per-mesh VIF stream at 0xffd500 with packed s16 vertex pairs
+  from +0x48; B/C -> name-table records "kelstamps"/"stamps.pcb|pl",
+  inactive: +0x34 low16=0 early return), and where vertex data sits
+  before VIF is documented (ring at a0 in top-RAM, ring top
+  `*0x4844c8 = 0x303c59b0`; per-mesh streams in the 0xffxxxx region;
+  16B record array 0xffef70; per-packet u64 header
+  (0x800X, 0x10000000, 0x0e, 0)). New doc section "Where the packet
+  data sits before VIF". Evidence: /tmp/run_i3d.log,
+  /tmp/run_i3e.log (`grep -E "^\[tmp\] ARG[MR]"`),
+  /tmp/build_i3e.log. Carried to item 4 (not gate items): exact s16
+  vertex field layout at 0xffd500+0x48, world-matrix source (parked),
+  the reloadDMA ring read. [tmp] arglog/alias/region dumps kept in
+  vendor ps2_runtime.cpp for item 4.
 - [ ] **4. Log one mesh.** Pick a **static** world mesh (the walkway or the hut; not the character, which is skinned
   and is where the spikes come from). Log it each frame from the draw path, without replacing a table entry
   (see item 2): vertex count, positions, matrix.

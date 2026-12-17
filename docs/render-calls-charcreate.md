@@ -140,16 +140,18 @@ list.
 
 # Item 3: data behind the top draw paths
 
-Status: **PARTIAL (timeboxed 2026-12-15 16:20 EST; started 14:08).** Sections
-below written; all struct layouts confirmed against memory at runtime (runs
-i3b `/tmp/run_i3b.log`, i3c `/tmp/run_i3c.log`; `[tmp] arglog` at the rcc2
-counter in `dispatchGuestBranch`, samples in guest-frame window [5000,5800),
-charcreate). Still unknown: the packet words at the `a0` cursor - the
-`[tmp]` alias dump did not fire because its window mask
-`0xFC000000 == 0x03000000` is unsatisfiable (`0x03 & 0xFC = 0`); fixed
-in-tree (now `0xFF000000`), untested until the next build. That one rerun
-settles `PolysetHeader +0` (tag vs pointer) and where vertex data lives
-before VIF. Evidence greps: `grep -E "^\[tmp\] ARG" /tmp/run_i3{b,c}.log`.
+Status: **CLOSED 2026-12-16 13:51 EST (started 12-15 14:08, resumed 12-16
+12:02).** All struct layouts confirmed against memory at runtime (runs i3b
+`/tmp/run_i3b.log`, i3c `/tmp/run_i3c.log`, i3d `/tmp/run_i3d.log`, i3e
+`/tmp/run_i3e.log`; `[tmp] arglog` at the rcc2 counter in
+`dispatchGuestBranch`, samples in guest-frame window [5000,5800),
+charcreate). The last gap is filled: the packet words at the `a0` cursor
+are dumped (the alias mask is now `(v & 0xF0000000) == 0x30000000` - a0 is
+the 0x30000000 UCAB mirror of RAM, `addr = a0 & 0x01FFFFFF`), `PolysetHeader
++0` is settled (pointer in all three headers), and the vertex-data location
+before VIF is documented (section "Where the packet data sits before VIF").
+Evidence greps: `grep -E "^\[tmp\] ARG" /tmp/run_i3{b,c,d,e}.log`,
+`grep -E "^\[tmp\] ARGR" /tmp/run_i3e.log`.
 
 Notation: **(R)** = value/layout confirmed against runtime memory in i3b/i3c;
 **(D)** = disassembly-only (`/tmp/i3_drawAddToList.s`, `/tmp/i3_drawWorldPolyset.s`,
@@ -158,13 +160,14 @@ Notation: **(R)** = value/layout confirmed against runtime memory in i3b/i3c;
 ## drawAddToList__FPviP8_textureP11_drawRecordi (0x15eb80)
 
 ~146/guest frame (item 2). Single submission point into the per-list draw
-chains; the GS/VIF side consumes those chains (packet contents: pending).
+chains; the GS/VIF side consumes those chains. The packet words at the a0
+cursor are dumped in "Where the packet data sits before VIF" (R, i3d/i3e).
 
 Arguments (R, 8 samples across 4 caller PCs):
 
 | reg | type | observed |
 |---|---|---|
-| a0 | `void*` | **caller-supplied cursor** in the 0x0303xxxxxx window (a0hist i3c: 12 distinct cursors x 7 each, 0x30380750..0x303c59b0). The 0x03000000 window aliases the same 32MB RAM as `a0 & 0x1FFFFFFF` (ps2_memory.h). NOT `*0x4844c8` - that global holds 0x303, not a pointer (refutes the disasm-era guess). |
+| a0 | `void*` | **caller-supplied cursor** in the 0x303xxxxx window (a0hist i3c: 12 distinct cursors x 7 each, 0x30380750..0x303c59b0). 0x303xxxxx is the 0x30000000 UCAB mirror of the same 32MB RAM (`addr = a0 & 0x01FFFFFF`, ps2_memory.h). `*0x4844c8` reads clean as **0x303c59b0** (i3e ARGR) = the top of that cursor window: the global is the packet-ring top, not a separate packet pointer (the earlier "holds 0x303" reading was a 16-char snprintf truncation in the `[tmp]` dumpGlobals line). |
 | a1 | `int` | draw-list id: 0 world (from `drawWorldObject`), 1 character (from `modelDraw`, `modelDrawAttachment`), 6 UI rects (from `rectangleDraw` via `textureDrawSuperColor`). |
 | a2 | `_texture*` | see `_texture` below; 0 only for the list-6 super-color path. |
 | a3 | `_drawRecord*` | 0 in all samples **except** `modelDrawAttachment` (0x16c208) which passed 0x6042e0 (i3c f5220). See `_drawRecord`. |
@@ -182,11 +185,15 @@ Slot / chain structure (D + R):
   the earlier "bit 2" reading was wrong).
 - Table at 0x614200: per-list chain heads, 16B entries indexed
   `(group*8 + list)*16`; first four = 0x604200/0x604210/0x604220/0x604230 (R, i3c).
-- `drawAddToList` writes the current slot pointer back to `a2 + 0x20`
-  (`sw $9, 0x20($2)`, D).
-- Globals (R): 0x4844c8 = 0x303, 0x4868e4 = 0x8 (plausibly the list count;
-  ids 0..6 observed), 0x4840b0 = 0xa6f (texture id max), 0x4844a8 = texture
-  stamp (grows ~1/guest draw cycle: 0x11b8 @ f5007 -> 0x11e5 @ f5567).
+- The per-list slot pointer is at `a2 + 0x20 + 4*list`: `sll $3,$5,2;
+  addu $2,$3,$6; lw $4,0x20($2)` (load, 0x15ec0c) and `sw $9,0x20($2)`
+  (store, 0x15ec48) use the same computed base, so the store target is
+  `a2 + 0x20 + 4*a1` (D). The _texture rows above are the list-0 entries.
+- Globals (R): 0x4844c8 = 0x303c59b0 (i3e clean read; the packet-ring top
+  in the UCAB window - see a0 above), 0x4868e4 = 0x8 (plausibly the list
+  count; ids 0..6 observed), 0x4840b0 = 0xa6f (texture id max), 0x4844a8 =
+  texture stamp (grows ~1/guest draw cycle: 0x11b8 @ f5007 -> 0x11e5
+  @ f5567).
 
 ## _texture (>= 0x48 bytes)
 
@@ -204,7 +211,7 @@ Slot / chain structure (D + R):
 | +0x18 | u32 changes with use (0x636a5 -> 0xe36a5 on 0x10d4d80) | R (U) |
 | +0x1c | u32 stamp == global 0x4844a8 at every use; tracked 0x11c8 -> 0x11de -> 0x11e5. On mismatch the renderer writes the global in and zeroes the 6 words at +0x3c (D; the per-use equality is R) | R + D |
 | +0x20 | ptr to the current 16B slot (0x6042b0 / 0x6043c0 / 0x604430 / 0x604510); written by drawAddToList (D `sw $9,0x20($2)`) | R + D |
-| +0x24 | ptr, slot-like values at modelDraw entry (0x6043d0, 0x60c3b0) while +0x20 is 0 | R (U: the "+0x20 + 4*list" per-list-array reading is doubtful - for list-1 calls +0x24 was 0 and +0x20 held the slot) |
+| +0x24 | ptr, slot-like values at modelDraw entry (0x6043d0, 0x60c3b0) while +0x20 is 0 | R (U: semantics; the per-list slot array is +0x20 + 4*list per the disasm above) |
 | +0x3c..+0x48 | 6-word payload, all zero in every entry sample (zeroed on stamp mismatch, D) | R + D |
 
 ## _drawRecord
@@ -247,10 +254,25 @@ across values. `modelDraw`'s own a7 (`_drawRecord*`) was 0 in all samples.
     so +8..+0x1c is consumed directly (bounding-box-like, U: exact meaning);
     a 0x20..0x3c float copy loop (0x17a134-0x17a17c) works on a second base
     (U: which struct).
-  - **Open (the one rerun that is pending):** +0 is tag-like (0xffd500) in A
-    but a pointer in B/C - inline-tag vs external-data-pointer hypothesis,
-    unresolved. The earlier "2-qword VIF tag at +0..+8" reading is refuted by
-    the floats at +8..+0x1c.
+  - **+0 is a pointer in all three (settled, R i3e).** The region each
+    points at was dumped at the first in-window call (i3e ARGM lines):
+    - A -> 0xffd500: starts `0x0 0x0 0x0 0x50000003 0x8002 0x10000000 0xe
+      0x0 ...` - a stored VIF packet stream (DIRECT imm=3 at +0x0c, same
+      (0x800X, 0x10000000, 0xe, 0) u64 header as the ring packets) with a
+      vertex-like packed 16-bit run from +0x48 (0x8000 0x6921 0x005a 0xff64
+      0x0311 0x0393 ... - clamped s16 pairs). "0xffd500 looks like a tag"
+      is refuted: it is the top of a per-mesh VIF stream in the top-RAM
+      data region.
+    - B (0x100d3c0) and C (0x100d310): ASCII name-table records:
+      "kelstamps\0" at +0, "stamps.pcb" (B) / "stamps.pl" (C) at +0x50.
+      Pointers into a string table, not tags or vertex data.
+    - The earlier "2-qword VIF tag at +0..+8" reading stays refuted by the
+      floats at +8..+0x1c.
+  - B/C are inactive: +0x34 is loaded with `lh`; low16 = 0 in B/C (0x50000)
+    -> drawWorldPolyset returns early (0x179c00/0x179c04, D). A's low16 =
+    0x2f1 (753) proceeds; the high16 gates the float copy (0x31 vs 0x50,
+    both odd/even-checked in the disasm). B/C's name-table +0 is consistent
+    with placeholder/inactive entries.
 - a2 `int`: 0 for A, 1 for B and C in the samples (U: flag vs index).
 
 ## modelDraw__FP12_modelHeaderP8_textureiG6Point3P8Matrix34P14AnimationStateUlP11_drawRecordi (0x16ae78)
@@ -279,3 +301,49 @@ across values. `modelDraw`'s own a7 (`_drawRecord*`) was 0 in all samples.
   (all samples). a7 `_drawRecord*` = 0 (all samples).
 - a8 `int`: 0xc4976e55 / 0xc491bbd3 (float bit patterns, ~ -1283 / -1150),
   changes per sample; meaning U.
+
+## Where the packet data sits before VIF (R, i3d/i3e)
+
+The a0 cursor writes a stream of VIF packets into the top-RAM ring (cursors
+0x30380750..0x303c59b0; ring top = `*0x4844c8` = 0x303c59b0, i3e ARGR).
+Full-packet dumps (i3d f5008..f5180, i3e f5006 + ring base) give this
+repeating shape:
+
+    [marker u32, 0]  0x11000000 (VIF_FLUSH)  0x5000000X (VIF_DIRECT,
+    imm = X qwords)  GIF packet (X qwords)  [extra data]  next packet ...
+
+- Markers seen: 0x10000005, 0x10000011, 0x10000015, 0x60000007,
+  0x6000000e, 0x14000016 (U: per-producer tag; the samples do not tie to
+  caller PCs - the alias dump fires on the cursor, not the producer).
+- GIF tag q0 = (0x800X, 0x10000000) LE64, X in {2,4,6,d} with X = imm-1 in
+  every sample. The low word 0x800X is the game's [data|cmd_id] and the
+  high word 0x10000000 the constant marker - the same u64 GS-command
+  convention as `Kernel/Stubs/Font.cpp`. Tag q1 = (0x0e, 0x0): the upper
+  64 bits carry 16 four-bit register numbers per the emulator's GS parser
+  (`gs/gs_frontend.cpp` processGIFPacket); only slot 0 is set, 0x0e =
+  indirect GS-register write (writeRegisterPacked case 0x0E, line 1049).
+  flg reads 0 (packed) from the duplicate bits; each packed register then
+  consumes one 16B qword (e.g. 0x04 XYZF = u16 x, u16 y, 24-bit z,
+  8-bit fog - that is the game's on-the-wire vertex encoding).
+- The DIRECT payload in the observed samples is state, not vertices
+  (indirect write + PRIM writes; no XYZF qwords), so world vertices do not
+  ride in the ring packets.
+- Extra data after the DIRECT payload in the same ring words: a 16-float
+  run (i3e f5125: ... 0x80000000 = -inf ...) - bbox/matrix-like (U: exact
+  role), plus (float, u32, u32, 0)-like records (0x9130bc81 0x40078fbd
+  0x6 0x0 pattern).
+- Vertex data before VIF, per path:
+  - world (drawWorldPolyset): per-mesh VIF streams in the top-RAM data
+    region - A's PolysetHeader +0 = 0xffd500 (dumped above; packed s16
+    vertex pairs from +0x48). The header's own +8..+0x1c floats are copied
+    straight into the packet (lwc1 at 0x179f5c/0x179fa8, D), and the 16B
+    records at 0xffef70 (dumped i3e: (0x4x, 0x0xxxxx)-like pairs, 40
+    records) feed the ring packet at a0+0x0c..+0x18 conditionally (D:
+    neg.s, gated on +0x24&0x1 and (u32(+0x34)>>16)&1).
+  - character (modelDraw / modelDrawAttachment): the matrix is not
+    pre-written into _modelHeader at entry (+0..+0xf = 0, R); the per-call
+    Matrix34 is a stack 8-word block (R). World-matrix source: open
+    (parked).
+- Hand-off to the VIF: the 16B chain nodes (0x604xxx) reference cursors
+  (node +0 = a0 & 0xFFFF); `reloadDMA` (gs-interrupt body) is where the
+  ring bytes reach the VIF. The DMA read itself is unexamined - item 4.
