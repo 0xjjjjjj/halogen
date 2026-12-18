@@ -347,3 +347,82 @@ repeating shape:
 - Hand-off to the VIF: the 16B chain nodes (0x604xxx) reference cursors
   (node +0 = a0 & 0xFFFF); `reloadDMA` (gs-interrupt body) is where the
   ring bytes reach the VIF. The DMA read itself is unexamined - item 4.
+
+# Item 4: one static world mesh, logged from the game's VIF/VU1 path
+
+Window 6, 2026-12-17 (runs i4a/i4b/i4c; i4c log = /tmp/run_i4c.log, 5989 frames,
+VU1DW one-shot fired at f=5007 startPC=0x230, i.e. character creation confirmed;
+disasm+data /tmp/i4c_dis.txt; stream walk /tmp/i4_walk2.out; probe /tmp/i4_probe.py).
+Candidate: PolysetHeader A 0x1054b00 (from _worldHeader 0xff1200 +0x24), +0 ->
+per-mesh stream 0xffd500.
+
+## 1. The per-mesh stream is a VIF command ring (decoded, not GS data)
+
+V1UNP trace (f=5000, 60+ lines) + the i4a walk decode one repeating per-chunk
+pattern (8 UNPACKs + control; the stream holds 8 chunks in the 0x2000-byte
+window at 0xffd500, and continues past it):
+
+1. UNPACK 0x69288000, num=39-40, vn=2 vl=1 (6 B/vec) -> dst 0: **positions, 3xs16**
+2. UNPACK 0x6a288028, num=39-40, vn=2 vl=2 (3 B/vec) -> dst 40: second attribute
+   set, format undecided
+3. UNPACK 0x692ac050/0x6929c04e, num=41-42, vn=2 vl=1 (6 B) -> dst 80: third 3xs16
+   set (normals?)
+4. UNPACK 0x6e01c077/7a, num=1, vn=3 vl=2 (4 B) -> dst 119/122
+5. UNPACK 0x6d01c078/7b, num=1, vn=3 vl=1 (8 B) -> dst 120/123
+6. UNPACK 0x6c02c079/7c, num=2, vn=3 vl=0 (16 B/vec = 4xf32) -> dst 121/124:
+   carries the per-mesh **origin floats ~ (32834-32851, ~0, 1042-1043, 0)** (i4a)
+7. UNPACK 0x652cc081..0x6533c081, num=44-51, vn=1 vl=1 (4 B = 2xs16) -> dst 129
+8. MSCAL 0x230 (kicks the vu1world program), STCYCL 0x0103, UNPACK 2xs16 -> dst 0x81,
+   STCYCL 0x0101
+
+The DIRECT imm=3 qwords (4 qwords) at chunk +0x0c and +0x12fc are GS setup, as
+suspected; item 0's packet machinery can decode them as register writes.
+Per-chunk vertex count = UNPACK #1 num: 33-43 across meshes (i4a); 40 in the
+f=5000 sample. Window total: 146 UNPACKs, 636 3xs16 position vectors.
+Sample first vertex of i4a chunk 1: (0x8021, 0x6921, 0x005a) = (-32747, 26913, 90).
+V1UNP's "tops=" (the VIF TOP at fetch) alternates 0x100 / 0x27b between chunks:
+two VIF substreams (VIF0/VIF1) interleave in the ring; UNPACK VU destination =
+(TOP + dst) * 16.
+
+## 2. Where the data sits at kick time (VU1DW, f=5007)
+
+Code: the 0x230 program (128 pairs disassembled) keeps all its constants in VU
+vector memory, loaded by 16 LQPCs from vi1 (0x2F0-0x370 -> VF1..VF8, VF11,
+VF28-31 = 48 floats). vi1's base is SQPC(VF31.15) at 0x278, with
+VF31.15 = ITOF(vi0) at 0x270 and vi0 set by the BRANCH/IADDI prologue
+(0x230-0x288). Vertex loop (0x448-0x538): LQPC vi3 -> VF31/VF30 (per-vertex,
+auto-inc), LQ vi12 -> VF20/19/29/28 (four vectors from one source), VMUL, DIV,
+QCLIP, SQ of 7 vectors -> vi2 (the GS packet), then **XGKICK vi7 at 0x520**.
+
+Data (VU1 data 0x0000-0x3FFC, nonzero vectors): the entire 16 KB is one 64-byte
+block repeated 256x (16 s16 pairs; vec0 = 5743, 17444, -18079, 17087, 15447,
+23279, -21738, -16579). It is not a matrix in fp32/fp16/s16x65536 (0x4444 NaN,
+1e19 garbage) - identity parked. Structured exceptions: 0x1040-0x1490 (rows of
+three (x,y) s16 pairs plus a 4th pair cycling through the block's four "tail"
+pairs; x magnitudes ~400-900, then ~35-123, then ~3-90) and 0x14A0-0x14C0
+((0,255,255,255) and (0x801f, 0, 16384, 12430, 1043, 0, 0, 0) - 1043 = the
+per-mesh origin z).
+
+The UNPACK destinations - (TOP+dst)*16 for TOP=0x100 (0x1000, 0x1280, 0x1500,
+0x17A0-0x17C0, 0x1810), TOP=0x27b (0x27B0, 0x2A30, 0x2CB0, 0x2F50-0x2F70,
+0x2FC0), ITOP=0x29 (0x290, 0x510, 0x790, 0xA30-0xA50, 0xAA0) - hold zeros or the
+same 64B pattern, **not the vertex data**. So the VU1DW data dump does not read
+the VIF UNPACK landing region (dump mapping, or the emulator's UNPACK destination
+!= (TOP+dst)*16; parked). The real position bytes are in the ring, and V1UNP
+prints only the first 4 payload words per UNPACK.
+
+## 3. Matrix and projection: BLOCKED (recorded, not guessed)
+
+The VU program's constant source (the world/camera transform) is the LQPC block
+via vi1; vi1's value at kick is not dumped, and the 64B block is not a decodable
+matrix. Per the item's rule, projection is not attempted on a guessed matrix.
+What a next window needs: (a) full-payload dump of one chunk's UNPACKs (or the
+ring bytes) for the complete position list; (b) VI/VF register dump at the
+VU1DW kick (the hook already exists) to get vi1 and the 16 LQPC vectors; (c)
+decode the DIRECT imm=3 qwords for the GS viewport; then project in python3
+against docs/reference/pcsx2-charcreate-640x448.png (viewed first).
+
+**Gate: not met. PARTIAL:** mesh format (3xs16 positions, per-chunk counts,
+per-mesh origin floats), stream structure and the VU program's shape are
+established independently of the GS output; the runtime position values, the
+matrix, and the projection are missing.

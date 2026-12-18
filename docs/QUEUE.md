@@ -158,6 +158,9 @@ References:
   (see item 2): vertex count, positions, matrix.
   **Purpose:** prove we can read a real mesh from the game's data, independently of the broken GS output.
   **Gate:** projected positions land where the object is in the reference image.
+STARTED Thu Dec 17 11:28:43 EST 2026
+STARTED Thu Dec 17 14:14:28 EST 2026 (resumed: VIF walk of A's per-mesh stream at 0xffd500, matrix, projection)
+  PARTIAL 2026-12-17 (window 6, timeboxed): VIF stream of A decoded (3xs16 positions, per-chunk counts 33-43, per-mesh origin floats ~ (32840,0,1043), chunk pattern in render-calls-charcreate.md Item 4). Missing: runtime position values (VU1DW data dump reads the wrong region), the matrix (vi1 LQPC base not dumped), projection. Gate not met; do not guess the matrix.
 - [ ] **5. Draw one mesh natively.** Render that mesh offscreen to a PNG with our own code.
   **Purpose:** the first piece of the native renderer.
   **Gate:** recognisably the same object as in the reference, viewed side by side.
