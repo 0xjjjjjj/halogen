@@ -394,22 +394,18 @@ VF31.15 = ITOF(vi0) at 0x270 and vi0 set by the BRANCH/IADDI prologue
 auto-inc), LQ vi12 -> VF20/19/29/28 (four vectors from one source), VMUL, DIV,
 QCLIP, SQ of 7 vectors -> vi2 (the GS packet), then **XGKICK vi7 at 0x520**.
 
-Data (VU1 data 0x0000-0x3FFC, nonzero vectors): the entire 16 KB is one 64-byte
-block repeated 256x (16 s16 pairs; vec0 = 5743, 17444, -18079, 17087, 15447,
-23279, -21738, -16579). It is not a matrix in fp32/fp16/s16x65536 (0x4444 NaN,
-1e19 garbage) - identity parked. Structured exceptions: 0x1040-0x1490 (rows of
-three (x,y) s16 pairs plus a 4th pair cycling through the block's four "tail"
-pairs; x magnitudes ~400-900, then ~35-123, then ~3-90) and 0x14A0-0x14C0
-((0,255,255,255) and (0x801f, 0, 16384, 12430, 1043, 0, 0, 0) - 1043 = the
-per-mesh origin z).
-
-The UNPACK destinations - (TOP+dst)*16 for TOP=0x100 (0x1000, 0x1280, 0x1500,
-0x17A0-0x17C0, 0x1810), TOP=0x27b (0x27B0, 0x2A30, 0x2CB0, 0x2F50-0x2F70,
-0x2FC0), ITOP=0x29 (0x290, 0x510, 0x790, 0xA30-0xA50, 0xAA0) - hold zeros or the
-same 64B pattern, **not the vertex data**. So the VU1DW data dump does not read
-the VIF UNPACK landing region (dump mapping, or the emulator's UNPACK destination
-!= (TOP+dst)*16; parked). The real position bytes are in the ring, and V1UNP
-prints only the first 4 payload words per UNPACK.
+Data (VU1 data 0x0000-0x3FFC): the vertices DO land in VU1 data memory -
+correction 2026-12-19 (run i4c/i4e), the old "hold zeros or the same 64B
+pattern, not the vertex data / parked" paragraph is wrong. The UNPACK
+destinations at the TOPs hold the chunk's sign-extended s16 triples, e.g.
+(396, 848, 445), (396, 848, -515), (258, 364, 445) at 0x1040-0x3580:
+mesh-space positions written by the UNPACKs (0x1000 = TOP 0x100 * 16; the
+TOP=0x27b set lands at 0x27B0+). Only 0x0000-0x0FFF and the region above the
+tops (0x27B0+) are the repeated 64-byte block (16 s16 pairs; vec0 = 5743,
+17444, -18079, 17087, 15447, 23279, -21738, -16579) that the program reads as
+its constants. Caveat: i4c's VU1DW lines held only 15 of 16 words (160-byte
+line buffer in ps2_vif1_interpreter.cpp cut the 16th word); the buffer is now
+256 bytes and i4e's dump (/tmp/i4e_full.txt) is the complete one.
 
 ## 3. Matrix and projection: BLOCKED (recorded, not guessed)
 

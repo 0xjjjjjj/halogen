@@ -8,10 +8,14 @@ The plan lives here, not in your head or in progress.md. progress.md is history;
    the owner adds them.
 2. Before any investigation, answer: **"which item's gate does this unblock?"** If none, add one line to
    `docs/PARKING.md` and go back to the item.
-3. **Timebox:** about 2 hours, or 3 runs in a row without the gate moving. Then stop: write what is still unknown
-   into the item, and report.
-   3a. The timebox needs a clock: when you start an item, write `STARTED <output of date>` under it, and run `date`
-   before every run. Past 2 hours, stop as in rule 3.
+3. **Timebox:** about 2 hours, or 3 runs in a row without the gate moving. Then **stop working and report**:
+   write what is still unknown into the item. Hitting the run budget does not mean "continue without runs" (offline
+   simulation, hand decoding); it means stop.
+   3a. The timebox needs a clock: write `STARTED <output of date>` under an item **once**, the first time you work
+   on it, and run `date` before every run. A later window or a post-compaction pickup writes `RESUMED <date>` and
+   never a new `STARTED`; the clock always counts from the first `STARTED`. An item that was already reported
+   PARTIAL gets one more 2-hour box only when the owner reopens it with a new instruction. Hard cap: 4 hours in
+   total per item across all windows.
 4. An item is done when its **gate** passes, with evidence (log path, frame viewed, doc section), **and its Purpose
    is served**. Tick it, add the date and evidence pointer, and stop to report. Do not start the next item in the
    same turn. If part of the gate could not be measured, the item is not done: leave it unticked, write
@@ -159,8 +163,17 @@ References:
   **Purpose:** prove we can read a real mesh from the game's data, independently of the broken GS output.
   **Gate:** projected positions land where the object is in the reference image.
 STARTED Thu Dec 17 11:28:43 EST 2026
-STARTED Thu Dec 17 14:14:28 EST 2026 (resumed: VIF walk of A's per-mesh stream at 0xffd500, matrix, projection)
+RESUMED x16 (collapsed by owner 2026-12-19): Dec 17 14:14 through Dec 19 11:35, about 24 h of windows; each wrote a new STARTED, so the timebox never fired. See rule 3a.
+  PARTIAL 2026-12-19 (owner, after stopping the 24 h loop): done so far - positions decoded from the VIF stream
+  and found in VU1 data memory at 0x1000+ (i4e has the complete dump, /tmp/i4e_full.txt); the 0x230 program
+  replayed offline with the real constants (/tmp/i4f_driver.cpp, /tmp/i4f_packet.json) and checked against the
+  real post-run VU1 state; result: an 82-vertex GS packet of screen-space XYZ. Missing for the gate: the GS
+  viewport offset, then projection vs the reference. Do not hand-decode the DIRECT GS-setup words for it: the
+  emulator already holds XYOFFSET (`m_ctx[i].xyoffset` in vendor gs_frontend.cpp). One short run that logs
+  XYOFFSET_1/2 at character creation is justified and allowed. Screen x = (X - XYOFFSET_X) / 16, same for y.
+  Note: /tmp artifacts are not durable; copy anything the gate needs into the doc.
   PARTIAL 2026-12-17 (window 6, timeboxed): VIF stream of A decoded (3xs16 positions, per-chunk counts 33-43, per-mesh origin floats ~ (32840,0,1043), chunk pattern in render-calls-charcreate.md Item 4). Missing: runtime position values (VU1DW data dump reads the wrong region), the matrix (vi1 LQPC base not dumped), projection. Gate not met; do not guess the matrix.
+  (Corrected 2026-12-19: the VU1DW data dump is RIGHT - the UNPACKed s16 vertices DO land in VU1 data memory at 0x1000+; see the PARKING.md correction line. i4e has the complete dump.)
 - [ ] **5. Draw one mesh natively.** Render that mesh offscreen to a PNG with our own code.
   **Purpose:** the first piece of the native renderer.
   **Gate:** recognisably the same object as in the reference, viewed side by side.
