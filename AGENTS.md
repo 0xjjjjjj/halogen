@@ -48,9 +48,14 @@ task. After a compaction, re-read the queue's top item before continuing.
 
 ## PS2Recomp (vendor/PS2Recomp)
 
-- `vendor/` is not tracked by halogen's git. Required version: branch `halogen-upstream-2026-12` of the fork
-  0xjjjjjj/PS2Recomp (upstream ran-j/PS2Recomp `main` as of 2026-11-24 plus halogen hooks: `replaceFunctionRange`,
-  headless no-block `WaitSema`). Prefer upstream APIs (EE scheduler, IOP emulator) over re-adding old halogen hacks.
+- `vendor/` is not tracked by halogen's git. Required version: branch `halogen-upstream-2026-12-20` of the fork
+  0xjjjjjj/PS2Recomp: upstream ran-j/PS2Recomp `main` as of 2026-12-20 merged into the halogen hooks
+  (`replaceFunctionRange`, headless no-block `WaitSema`, VirtualDisc, CD fallbacks, GS FINISH, the CoN memory
+  layout), plus one `[tmp]` commit with the queue instrumentation (rcc2 counter, arglog/alias/region dumps, VU1DW,
+  GSVIEW) that halogen's `src/` links against. `halogen-upstream-2026-12` is kept for rollback. After a vendor
+  update, regenerate the game code with `vendor/PS2Recomp/build-recomp/ps2xRecomp/ps2_recomp
+  configs/champions-of-norrath-upstream.toml`. Prefer upstream APIs (EE scheduler, IOP emulator) over re-adding old
+  halogen hacks.
 - Halogen's pre-merge vendor patches are in `docs/ps2recomp-upgrade/`. Re-apply one only when a test or boot run
   shows it is still needed, and note why.
 - Never hand-patch generated code. If the recompiler output is wrong, fix `ps2xRecomp` and regenerate with
