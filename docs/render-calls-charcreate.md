@@ -422,3 +422,50 @@ against docs/reference/pcsx2-charcreate-640x448.png (viewed first).
 per-mesh origin floats), stream structure and the VU program's shape are
 established independently of the GS output; the runtime position values, the
 matrix, and the projection are missing.
+
+## 4. Projection vs the reference (run i4z, 2026-12-19)
+
+The 0x230 program's XGKICK output (replayed offline, i4f) is a complete packed GIF
+packet, now decoded and projected.
+
+**Packet** (VU1 data 0x2FB0; dump `build-render/runs/item4/i4f_data.bin`): 16-byte tag:
+lo = 0x30AE400000008052 (nloop = 82, flg = 0 packed, nreg = 3), hi =
+0x0000000000000413 (register list, 4-bit entries from tag.hi per
+`visitPackedGifPacket`, gs_frontend.cpp:119; values [0x03, 0x01, 0x04]). Payload:
+82 x 48-byte units at 0x2FC0-0x3F20. Per unit: words 0-1 a 14-bit UV pair
+(v0: 0x6AF/0x1C8), words 4-5 a 2xf32 depth pair (v0: 173.9/41.0), words 8-9 the
+packed 24-bit X/Y with hi8 = 0x49 flags, words 10-11 FOG/ADK. Worked example,
+vertex 0: words 8-9 = 0x4900A60A / 0x49008849 -> X = 42506, Y = 34889 (1/16 px).
+
+**Ranges:** X in [39664, 44569] (41 unique), Y in [34529, 35144] (38 unique). FOG = 255
+for all 82 vertices; ADK bit set at indices {1, 38, 39, 64, 65, 68, 69, 74, 75}.
+
+**XYOFFSET** ([tmp] GSVIEW log in vendor gs_frontend.cpp; 35 lines,
+`build-render/runs/item4/i4z_gsview.txt`): dominant xy0 = xy1 = (22528, 29184) at
+f5001, (22528, 29192) at f5400/f5799; transient (27648, 30976) at f5004/f5019 only
+(640x224 scissor subpass) and brief (31744, 31744) on ctx1. Scissor mostly
+(0, 0, 1279, 447): the scene FBP is 1280x448. Corroborated in /tmp/run_i4z.log:
+"PS2 GsSetCrt: interlaced=1, videoMode=2, frameMode=1" and
+"[render] FRAME 5000 extracted: 640x448" - the 1280x448 interlaced scene FBP is
+displayed as 640x448.
+
+**Projection** (owner formula = emulator backend, gs_frontend.cpp:1791:
+x = X - (ofx >> 4)): x = (X - 22528)/16 in [1071.0, 1377.6], y = (Y - 29184)/16 in
+[334.1, 372.5] buffer coords. The 640x448 reference is half the buffer width; under
+the mapping reference = right half of the buffer (screen_x = buffer_x - 640), the 82
+points land at [431, 640] x [334, 372] (x > 1280 buffer coords fall past the buffer
+edge; the walkway continues off-frame). Plotted over
+docs/reference/pcsx2-charcreate-640x448.png (`build-render/runs/item4/i4z_projection.png`,
+viewed): every point sits on the wooden walkway planks to the right of the
+character's feet - the WALKWAY, not the hut (the hut occupies the top of the frame,
+y < 250). The left-half or full-640-buffer mapping put all points off-frame; only the
+right-half mapping is coherent.
+
+**Gate: met.** Projected positions land where the object (the walkway) is in the
+reference image.
+
+**Caveat (unverified):** the display source x-offset (= 640) is inferred from the
+scissor (0, 0, 1279, 447), the interlaced GsSetCrt, the 640x448 display size and the
+visual match - not directly measured. The PCSX2 GS dump
+(`J:\Documents\PCSX2\snaps\...20260222084628.gs.zst`, `tools/parse-gs-dump.py`) would
+settle it. Parked.

@@ -157,13 +157,15 @@ References:
   vertex field layout at 0xffd500+0x48, world-matrix source (parked),
   the reloadDMA ring read. [tmp] arglog/alias/region dumps kept in
   vendor ps2_runtime.cpp for item 4.
-- [ ] **4. Log one mesh.** Pick a **static** world mesh (the walkway or the hut; not the character, which is skinned
+- [x] **4. Log one mesh.** Pick a **static** world mesh (the walkway or the hut; not the character, which is skinned
   and is where the spikes come from). Log it each frame from the draw path, without replacing a table entry
   (see item 2): vertex count, positions, matrix.
   **Purpose:** prove we can read a real mesh from the game's data, independently of the broken GS output.
   **Gate:** projected positions land where the object is in the reference image.
 STARTED Thu Dec 17 11:28:43 EST 2026
 RESUMED x16 (collapsed by owner 2026-12-19): Dec 17 14:14 through Dec 19 11:35, about 24 h of windows; each wrote a new STARTED, so the timebox never fired. See rule 3a.
+RESUMED Sat Dec 19 12:11:41 EST 2026 (final 2-h box, owner-reopened: GS viewport offset + projection)
+DONE 2026-12-19 (final box, run i4z): the 82-vertex XGKICK packet (packed GIF; decoded from build-render/runs/item4/i4f_data.bin) projects with the emulator's XYOFFSET (22528, 29184) to buffer coords [1071, 1378] x [334, 372]; under the right-half 1280->640 display mapping every point sits on the wooden walkway planks in the reference (viewed build-render/runs/item4/i4z_projection.png) - the walkway, not the hut; gate met. Caveat parked: the =640 display source x-offset is inferred (scissor 0,0,1279,447 + interlaced GsSetCrt + visual match), not measured. Numbers in render-calls-charcreate.md section 4.
   PARTIAL 2026-12-19 (owner, after stopping the 24 h loop): done so far - positions decoded from the VIF stream
   and found in VU1 data memory at 0x1000+ (i4e has the complete dump, /tmp/i4e_full.txt); the 0x230 program
   replayed offline with the real constants (/tmp/i4f_driver.cpp, /tmp/i4f_packet.json) and checked against the
@@ -176,6 +178,9 @@ RESUMED x16 (collapsed by owner 2026-12-19): Dec 17 14:14 through Dec 19 11:35, 
   (Corrected 2026-12-19: the VU1DW data dump is RIGHT - the UNPACKed s16 vertices DO land in VU1 data memory at 0x1000+; see the PARKING.md correction line. i4e has the complete dump.)
 - [ ] **5. Draw one mesh natively.** Render that mesh offscreen to a PNG with our own code.
   **Purpose:** the first piece of the native renderer.
+  **First, confirm item 4's screen mapping** (it was inferred, not measured): draw the walkway chunk as triangles
+  (not points), and project one hut mesh with the same fixed mapping. If the hut lands on the hut, the right-half
+  1280->640 mapping is confirmed; if not, try the 1280->640 downscale (x / 2) next. Record which one holds.
   **Gate:** recognisably the same object as in the reference, viewed side by side.
 
 ## Done
