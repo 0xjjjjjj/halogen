@@ -5,8 +5,8 @@ For project history, architecture, and past decisions, read `CLAUDE.md` before a
 
 ## Work queue (read before doing anything)
 
-**`docs/QUEUE.md` is the plan.** Work its top unchecked item, follow its rules, and stop to report when the item's
-gate passes or its timebox runs out. Side findings go in `docs/PARKING.md` as one line each, never into the current
+**`docs/QUEUE.md` is the plan.** Work its top unchecked item, follow its rules, and keep going down the queue:
+tick or PARTIAL+PROVISIONAL each item, then start the next one. Stop only for the reasons in rule 4a. Side findings go in `docs/PARKING.md` as one line each, never into the current
 task. After a compaction, re-read the queue's top item before continuing.
 
 ## Known facts (do not search for these again)

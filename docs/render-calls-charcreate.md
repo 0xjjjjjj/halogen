@@ -603,3 +603,47 @@ notes non-packed transfers), a second render context, or a pass whose packets
 carry different xyoffsets (GSVIEW shows transient ctx0 (27648,30976) with scissor
 (0,0,639,223) at f5006 and ctx1 (31744,31744) blips). Then the same overlay test
 applies to those packets.
+
+## Register route (resumed window, 2026-12-21): mapping from PMODE/DISPFB/DISPLAY/FRAME
+
+Owner instruction: settle the mapping from the display registers instead of hunting
+the hut. [tmp] logs added to vendor gs_frontend.cpp: `GSREGS` (once per frame,
+4800-6200: pmode, dispfb1/2, display1/2, both ctx frame regs), `GSCAPCTX` (the
+post-processing context's FRAME/XYOFFSET/SCISSOR for signature packets), `GSBLIT`
+(every TRXDIR transfer, capped 2000), `GSDISC` (display-copy detector) and a
+`GSCAP-nopack` note. Runs i6d/i6e/i6f (canonical command); logs /tmp/run_i6*.log
+(not durable; key lines quoted here).
+
+**What the registers say (stable across f4935-f5900):**
+
+| thing | value | source |
+|---|---|---|
+| scene draw buffer | ctx FRAME page 0, FBW=20 (=1280 px), scissor (0,0)-(1279,447), XYOFFSET (22528,29184) or (22528,29192) | GSREGS c0fbp/c0fbw + GSCAPCTX |
+| CRTC output | PMODE=0x2 -> CRT2 only; DISPFB2 page-flips 280 <-> 350, FBW=10 (=640 px), read origin (0,0) | GSREGS dispfb2 |
+| display window | DISPLAY2=0x1be9ff0183227c: DBX=636, DBY=50, MAGH=3, MAGV=0, DW+1=2560, DH+1=447; our Present derives 640x447 at origin (0,0) (`decodeDisplaySize`: (dw+1)/(magh+1)) | GSREGS display2 |
+| walkway buffer vs displayed buffer | page 0 @1280 px != pages 280/350 @640 px -> a copy or downsample pass must exist between them | above |
+
+**Search for the copy pass (all negative):**
+
+1. Bitblts: 2000 TRXDIR transfers logged in f4800-4932 (cap hit before charcreate;
+   the pipeline was identical afterwards): every one dir=0 host->VRAM, sbp=0/sbw=0,
+   dbp in 13712-16030 (asset uploads). None targets page 280 or 350.
+2. Packed-GIF full-screen sprite quad: none among the 12,000 captured packets
+   (scan for bboxes spanning ~[0,640]x[0,448] and for wide ptype=6 sprites; only
+   small torch/effect sprites at ptype=6). The emulator's own display-copy
+   detector (`updatePreferredDisplaySourceForDraw`: SPRITE quad covering the frame
+   with TEX0 tbp0 != ctx frame) never fired in any run (`GSDISC` = 0 lines,
+   `preferred=0` in every presentation debug line).
+3. Non-packed GIF transfers: they exist (40 logged in-window, sizes 144 B to
+   141,728 B from f4801 on) and halogen's capture is packed-only - the one carrier
+   never examined. If the scene->display copy (or the whole world draw list) travels
+   there, neither the mapping nor the hut body is visible to this pipeline; that is
+   also the leading candidate explanation for round-2 item 1's first half finding no
+   hut-body packet.
+
+**Gate status: NOT met.** The mapping cannot be derived from registers alone -
+the scene-buffer -> display-surface link lives in a transfer type nothing logs yet -
+and no overlay was checked, so nothing is recorded as the winning mapping.
+Next lead (needs one run with payload capture): log the non-packed GIF/VIF reglist
+streams at charcreate and decode their FRAME/TEX0/PRIM writes offline; the display-surface
+draws and any copy quad will name the transform explicitly. Parked in docs/PARKING.md.
