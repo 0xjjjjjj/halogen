@@ -1,0 +1,86 @@
+diff --git a/ps2xRuntime/src/lib/gs/gs_frontend.cpp b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+index 992f8e3..8ac3798 100644
+--- a/ps2xRuntime/src/lib/gs/gs_frontend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+@@ -680,11 +680,81 @@ bool GS::copyLatchedHostPresentationFrame(std::vector<uint8_t> &outPixels,
+     return true;
+ }
+ 
++// [tmp] round-2 item 4 (2026-12-21): observe-only feed for halogen's native
++// rasteriser; src/native_raster.cpp defines the strong symbol. Weak so every
++// other embedder links unchanged. Called once per GIF transfer before any
++// processing, with no effect on control flow.
++__attribute__((weak, noinline, used)) void gsNativeRasterObserve(const uint8_t *data,
++                                                 uint32_t sizeBytes,
++                                                 uint32_t frame, uint32_t ofx,
++                                                 uint32_t ofy)
++{
++    (void)data;
++    (void)sizeBytes;
++    (void)frame;
++    (void)ofx;
++    (void)ofy;
++}
++
+ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
+ {
+     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+     if (!data || sizeBytes < 16 || !m_backend)
+         return;
++    gsNativeRasterObserve(data, sizeBytes, g_vifLogFrame,
++                          m_ctx[0].xyoffset.ofx, m_ctx[0].xyoffset.ofy);
++
++    // [tmp] round-2 item 5 (2026-12-21): log GIF chain structure + texture state
++    // for every transfer in the charcreate panel window; the packed families we
++    // decode hold no glyph-like quads, so find where the panel text really goes.
++    if (g_vifLogFrame >= 5278 && g_vifLogFrame <= 5290)
++    {
++        static int i5Lines = 0;
++        if (i5Lines < 600)
++        {
++            std::cerr << "[tmp] I5TR f=" << g_vifLogFrame << " sz=" << sizeBytes
++                      << " tex0=(tbp0=" << m_ctx[0].tex0.tbp0 << ",tbw="
++                      << (int)m_ctx[0].tex0.tbw << ",psm=" << (int)m_ctx[0].tex0.psm
++                      << ") clut=(cbw=" << (int)m_texclut.cbw << ",cou="
++                      << (int)m_texclut.cou << ",cov=" << m_texclut.cov << ")"
++                      << std::endl;
++            uint32_t o = 0;
++            while (o + 16 <= sizeBytes && i5Lines < 600)
++            {
++                uint64_t lo5, hi5;
++                std::memcpy(&lo5, data + o, 8);
++                std::memcpy(&hi5, data + o + 8, 8);
++                const uint32_t nl = (uint32_t)(lo5 & 0x7FFF);
++                uint32_t nr = (uint32_t)((lo5 >> 60) & 0xF);
++                if (nr == 0) nr = 16;
++                ++i5Lines;
++                std::cerr << "[tmp] I5CH off=" << o << " lo=0x" << std::hex << lo5
++                          << " hi=0x" << hi5 << std::dec << " nloop=" << nl
++                          << " nreg=" << nr << " regs=";
++                for (uint32_t r = 0; r < nr; ++r)
++                    std::cerr << ((hi5 >> (r * 4)) & 0xF);
++                std::cerr << std::endl;
++                if (((lo5 >> 58) & 3) != 0 || (uint64_t)nl * nr * 16 > sizeBytes - o - 16)
++                    break;
++                const uint32_t nd = nl < 4 ? nl : 4;
++                for (uint32_t i = 0; i < nd; ++i)
++                {
++                    ++i5Lines;
++                    std::cerr << "[tmp] I5V ";
++                    for (uint32_t r = 0; r < nr; ++r)
++                    {
++                        const uint8_t *q = data + o + 16 + (uint64_t)(i * nr + r) * 16;
++                        uint64_t a, b;
++                        std::memcpy(&a, q, 8);
++                        std::memcpy(&b, q + 8, 8);
++                        std::cerr << "0x" << std::hex << a << "," << b << std::dec << " ";
++                    }
++                    std::cerr << std::endl;
++                }
++                o += 16 + nl * nr * 16;
++            }
++        }
++    }
+ 
+     if (tryProcessNativeImageUploadPacket(data, sizeBytes))
+         return;

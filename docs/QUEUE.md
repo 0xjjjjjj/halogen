@@ -108,16 +108,90 @@ A = right half of the 1280x448 buffer, B = 1280->640 downscale (x / 2). Weak sig
   the texture it uses (the `_texture` record from round 1 item 3, and the texels/CLUT from GS memory at that frame).
   **Purpose:** the texture format is the other half of the mesh format; without it nothing looks like the game.
   **Gate:** recognisable textured planks, side by side with the reference, viewed.
+  Relies on PROVISIONAL mapping B (item 1); its side-by-side is also the check on B.
+  STARTED Mon Dec 21 12:41:07 EST 2026
+  PARTIAL (2026-12-21, timebox; gate not met). Answered: (a) walkway UVs re-verified against vendor
+  writeRegisterPacked case 0x03 (U=w0&0x3FFF, V=w1&0x3FFF; i5_decode.py was right; a w[2] "fix" tried
+  mid-session was wrong and discarded): texel window u/16 in [303,483], v/16 in [1,110]. (b) Texture state
+  paired to signature packets: the GSCAPTEX line adjacent after an nloop=82 GSCAPSIG agrees 44/44 on
+  tbp0=14093, tbw=4, psm=T8(0x13), cbp=0x3709 - but that palette has zero entries near the reference plank
+  colour (59,51,30), so either the pairing or the mesh is wrong. (c) One-shot raw 4 MiB VRAM dump at f4950
+  ([tmp] I7VRAM in src/main_headless_render.cpp) plus per-signature-packet texture regs ([tmp] GSCAPTEX in
+  vendor gs_frontend.cpp); run i7a, log /tmp/run_i7a.log, dump /tmp/i7_vram.bin. (d) Offline PSMT8 + CT32-CLUT
+  decoder tools/native-raster/i7_tex.py; its address tables verified equal to vendor ps2_gs_memory.cpp; CLUT
+  follows LoadClutUnlocked (csm=0 CSM1 swizzle). (e) Side-by-side under mapping B: the 72-tri chunk band lands
+  on the diagonal plank decking of the reference (tight-crop montage /tmp/i7_montage_tight.png, viewed) -
+  placement under B is confirmed independently of the texture; the textured walkway DOES line up positionally.
+  Missing: no decode reads as planks. Tried: 8 in-window T8 configs x {storage-extent wrap, csa 0..15,
+  page-units reinterpretation of tbp0}; hue distance to the reference band mean: best 53.8 (14236, all csas),
+  next 68.8 (15492); palette-histogram near-wood counts 13993=56 but its indices sample rainbow; small-tile
+  wraps of 13993 (16x64, 128x256) also rainbow (/tmp/i7_tile_montage.png, viewed).
+  PROVISIONAL: walkway/world texels are not recoverable from this VRAM dump with our P8+CLUT addressing;
+  later items draw world geometry flat-shaded from per-packet RGBAQ vertex colour under mapping B, and the
+  texture question stays parked (a confirming run needs TEXCLUT/CSA/CLAMP + CLUT-load state logged and the
+  _texture record's texel pointer read from game RAM). Evidence: every decode above is noise, and the paired
+  config's palette cannot contain wood at all.
 - [ ] **3. The whole static world for one frame.** Every `drawWorldPolyset` mesh of one character-creation frame,
   drawn with our rasteriser into one PNG with the confirmed mapping and textures.
   **Purpose:** proves the world draw path end to end, outside the game.
   **Gate:** hut, palisade, walkway and water recognisable against the reference, side by side, viewed.
-- [ ] **4. Draw from inside the running game.** Port the rasteriser to C++ in the port (`src/`), fed from the draw
+  Relies on item 2's PROVISIONAL (flat RGBAQ vertex colour under mapping B; textures unresolved).
+  STARTED Mon Dec 21 12:58:00 EST 2026
+  PARTIAL (2026-12-21, timebox; gate not met). Answered: (a) the emulator itself draws the
+  charcreate village from the packed-GIF stream at f~5090+ (frame_005090/5100/5138/5300.ppm show
+  hut thatch, plank decking, foliage and the panel; /tmp/i9_emu_*.png viewed) - the world mesh IS
+  on the packed path, so item 1's "hut not in the capture" reading was wrong about where it goes,
+  only about what our offline projection does with it; (b) charcreate frames of the capture bin carry
+  only the nreg=3 (UV,RGBAQ,XYZF2) packet family (+ rare (3,15,1,4)/(3,5,3,5)); the non-packed
+  transfers of the same window are mixed upload chains (register tags + IMAGE payloads,
+  /tmp/i8_nopack.bin f=5091), not geometry (tools/native-raster/i10_mixed.py); (c) vendor
+  vertexKick resets the vertex queue on every PRIM packet and every packet here has pre=1, so
+  per-packet triangle assembly is structurally correct, per-packet Q is constant, and our RGBAQ/XYZF2
+  reads match vendor writeRegisterPacked cases 0x01/0x04 byte for byte; (d) the offline render of
+  stamp 5090 (/tmp/i7_world_5090_B.png) reproduces the emulator frame's trunk / frond / lattice
+  regions but never shows hut thatch or the left half of the decking.
+  Missing: no offline render (any captured stamp, mapping A or B, single packet alone, z-agnostic
+  painter order) puts hut + palisade + walkway + water in one image; gate not met.
+  PROVISIONAL: the per-packet draw state is not captured with the packet - the hook pins every
+  record to m_ctx[0]'s xyoffset at visit time while GSCAPCTX proves other draw lists run under
+  ctx=1 with xy=(22528,29448) and scissor y(42,373); until a run logs ctx + xyoffset per packet,
+  offline world projection stays unresolved, and later items treat the GS-emulated frame dump as
+  ground truth for world content. Item 4's in-process feed sees live context state, so its PNG is
+  expected to match the emulator's frame; it mirrors the offline capture filter instead, so item 4's
+  gate (match against item 3's offline image) stays measurable.
+- [x] **4. Draw from inside the running game.** Port the rasteriser to C++ in the port (`src/`), fed from the draw
   path while the game runs (observe only: no table entry replaced, see round 1 item 2), writing one PNG per frame
   next to the GS output.
+  STARTED Mon Dec 21 13:20:04 EST 2026
   **Purpose:** the first native-renderer piece that lives in the port rather than in offline scripts.
   **Gate:** the in-game PNG for the item 3 frame matches item 3's offline image, viewed.
+  DONE 2026-12-21 (gate measured: tools/native-raster/i20_gate.py on run i20). Checkpoint: the in-game/offline
+  divergence was one index bug in assemble() - `base = triVerts.size()/3` read triVerts (vertices) as a triangle
+  count, so every strip/fan triangle past the first indexed wrong slots and rendered degenerate zigzags; base is
+  now triVerts.size(). Evidence: /tmp/nr_vd vertex+triangle dumps identical to i7_world.py (0 diff lines);
+  harness PNG == i7_world PNG at stamp 5366 (0 px); run i20 (/tmp/run_i20.log, /tmp/frames_i20) gives 55 stamps
+  with in-game PNG pixel-identical and non-black; /tmp/i21_trio_5092.png and _5283.png viewed (in-game == offline;
+  emulator panel shows village + the UI text panel item 5 targets). Temp guards (HALOGEN_NR_OFF, NR-OBS) removed;
+  vendor keeps only the observe-hook hunk - items 2/3 diagnostics saved in
+  docs/ps2recomp-upgrade/tmp-probes-2026-12-21.diff for re-application when needed.
 - [ ] **5. UI panel.** Draw the left-hand text panel natively from the UI calls (`textureDrawSuperColor`, `fontEnd`).
+  STARTED Mon Dec 21 14:22:45 EST 2026
+  PARTIAL (2026-12-21, leads exhausted before the box ran out; gate not met). Answered: (a) the panel text IS in
+  the GS-emulated output at charcreate stamps (right panel of /tmp/i21_trio_5092.png and _5283.png, viewed) but in
+  NO packed-GIF capture family: per-stamp scans of 5280-5290 see only world geometry (4,(3,1,4)) and
+  (4,(3,15,1,4)) plus sprite-ish (6,(1,3,4,3,4))/(6,(3,5,3,5)) with constant UVs per packet; flat-white
+  rasterisation of the UV-diverse family is one blob, not glyphs (/tmp/i22_family_white.png, viewed).
+  (b) Every non-packed transfer probed in-window (run i21, [tmp] I5TR, /tmp/run_i21.log, frames 5278-79 before the
+  600-line cap) is texture-state writes (single reg-0xE register writes: 144/224 B = 8/13 regs) or big mixed upload
+  chains; per-transfer tex0 varies (tbp0 13993/14107/14752/14948, psm T8/T4); the tbp0=13993 page of the fresh
+  4 MiB VRAM dump (/tmp/i7_vram.bin) is flat gray, not a glyph atlas. (c) The GS debug-history ring cannot name
+  draws in this build (no Draw entries at Present although PPMs exist; PARKING). Missing: the carrier stream of the
+  glyph quads and the atlas texels. PROVISIONAL: the panel text is rasterised by PS2Recomp's GS frontend from a
+  stream our packed-only capture filter rejects - most likely geometry tags inside mixed non-packed transfers (item
+  3's PARKING blind spot) - because no packed family holds glyph-like quads and every probed in-window non-packed
+  transfer was state or upload. Later items treat the GS-emulated frame dump as ground truth for UI content
+  (consistent with item 3's PROVISIONAL); reopening item 5 needs a proper VIF/unpacked-GIF walk over
+  /tmp/i8_nopack.bin, not a boundary scan (PARKING). Probes kept in docs/ps2recomp-upgrade/tmp-probes-item5-2026-12-21.diff.
   **Purpose:** the second big producer of `drawAddToList` calls; text is easy to judge by eye.
   **Gate:** the panel text is readable and placed as in the reference, viewed.
 

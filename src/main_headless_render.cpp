@@ -4,6 +4,7 @@
 // Usage: halogen-render [--max-calls N] <elf_file> [--cd-root DIR] [--mc-root DIR] [--dump-frames DIR]
 
 #include "ps2_runtime.h"
+#include "native_raster.h"
 #include "runtime/ee_scheduler.h"
 #include "ps2_syscalls.h"
 #include "main_headless_stubs.cpp"  // non-render stubs (audio, CD, IOP, engine)
@@ -39,6 +40,14 @@ static int g_frameCount = 0;
 // [tmp] Task 1 (3D pipeline): display frame number readable from vendor VIF/VU
 // instrumentation; the vendor-side weak definitions are overridden by this one.
 int g_vifLogFrame = 0;
+
+// [tmp] round-2 item 4 (2026-12-21): strong side of the vendor's weak
+// observe-only GS hook; see src/native_raster.cpp.
+void gsNativeRasterObserve(const uint8_t *data, uint32_t sizeBytes,
+                           uint32_t frame, uint32_t ofx, uint32_t ofy)
+{
+    halogen::native_raster::observeTransfer(data, sizeBytes, frame, ofx, ofy);
+}
 // [tmp] item 2 (2026-12-15): dispatcher-side .text draw call counters; state and
 // hooks live in vendor ps2_runtime.cpp (PS2Runtime::dispatchGuestBranch).
 // Counts at dispatch time keyed by target address - nothing in the function
@@ -806,6 +815,43 @@ int main(int argc, char* argv[])
                     // Number the rendered frame (frame N == frame_NNNNNN.ppm).
                     const int frameNum = g_frameCount++;
                     g_vifLogFrame = frameNum;  // [tmp] Task 1
+                    // [tmp] round-2 item 4: native rasteriser PNG for the stamp
+                    // that just completed, next to the GS output.
+                    {
+                        std::string nrDir = g_frameDir.empty() ? std::string("/tmp/nr") : g_frameDir.string();
+                        if (g_frameDir.empty())
+                            std::filesystem::create_directories(nrDir);
+                        // [tmp] item 4: the GS DMA thread lags Present by up
+                        // to ~2 frames, so flush the stamp two back; its record
+                        // set is then complete, matching the capture hook's.
+                        halogen::native_raster::endFrame(
+                            frameNum > 2 ? (uint32_t)(frameNum - 2) : 0,
+                            nrDir.c_str());
+                    }
+                    // [tmp] round-2 item 2 (2026-12-21): one raw 4 MiB GS VRAM
+                    // dump during charcreate, so the walkway texture (located
+                    // offline from the GSCAPTEX log) can be decoded without a
+                    // second run. Assets are uploaded at level load and stay.
+                    if (frameNum >= 4950 && frameNum <= 6200)
+                    {
+                        static bool i7VramDone = false;
+                        if (!i7VramDone)
+                        {
+                            i7VramDone = true;
+                            const uint8_t *vramDump = runtime.memory().getGSVRAM();
+                            if (vramDump != nullptr)
+                            {
+                                if (FILE *vf = fopen("/tmp/i7_vram.bin", "wb"))
+                                {
+                                    fwrite(vramDump, 1,
+                                           4u * 1024u * 1024u, vf);
+                                    fclose(vf);
+                                    std::cerr << "[tmp] I7VRAM f=" << frameNum
+                                              << " dumped 4MiB" << std::endl;
+                                }
+                            }
+                        }
+                    }
                     // [tmp] item 2 (2026-12-15): per-frame .text draw counts from the
                     // dispatcher counters (ps2_runtime.cpp). Row N fills during frame
                     // N's guest execution, so the line for f=N is printed one late.

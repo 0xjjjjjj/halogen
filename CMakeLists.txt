@@ -164,6 +164,7 @@ endif()
 add_executable(halogen-render
     src/main_headless_render.cpp
     src/platform_null.cpp
+    src/native_raster.cpp
     # Game-specific memory layout override for SLUS_205.65 (game_overrides):
     # compiled into the executable directly so its static AutoRegister runs;
     # a static-library member would be dropped at link time (no exported

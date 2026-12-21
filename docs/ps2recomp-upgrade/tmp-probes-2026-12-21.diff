@@ -1,0 +1,92 @@
+diff --git a/ps2xRuntime/src/lib/gs/gs_frontend.cpp b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+index 992f8e3..9d65511 100644
+--- a/ps2xRuntime/src/lib/gs/gs_frontend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+@@ -680,11 +680,29 @@ bool GS::copyLatchedHostPresentationFrame(std::vector<uint8_t> &outPixels,
+     return true;
+ }
+ 
++// [tmp] round-2 item 4 (2026-12-21): observe-only feed for halogen's native
++// rasteriser; src/native_raster.cpp defines the strong symbol. Weak so every
++// other embedder links unchanged. Called once per GIF transfer before any
++// processing, with no effect on control flow.
++__attribute__((weak, noinline, used)) void gsNativeRasterObserve(const uint8_t *data,
++                                                 uint32_t sizeBytes,
++                                                 uint32_t frame, uint32_t ofx,
++                                                 uint32_t ofy)
++{
++    (void)data;
++    (void)sizeBytes;
++    (void)frame;
++    (void)ofx;
++    (void)ofy;
++}
++
+ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
+ {
+     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+     if (!data || sizeBytes < 16 || !m_backend)
+         return;
++    gsNativeRasterObserve(data, sizeBytes, g_vifLogFrame,
++                          m_ctx[0].xyoffset.ofx, m_ctx[0].xyoffset.ofy);
+ 
+     if (tryProcessNativeImageUploadPacket(data, sizeBytes))
+         return;
+@@ -870,6 +888,29 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
+             std::cerr << "[tmp] GSCAP-nopack f=" << g_vifLogFrame
+                       << " size=" << sizeBytes << std::endl;
+         }
++        // [tmp] round-2 item 3 (2026-12-21): PARKING says the non-packed GIF
++        // carrier is where the hut body (and the scene->display copy pass)
++        // arrive, and item 3 needs those meshes. Dump every non-packed
++        // transfer of the charcreate window to /tmp/i8_nopack.bin as
++        // {u32 frame, u32 size, bytes}, capped at 96 MiB.
++        static FILE *i8Np = nullptr;
++        static uint64_t i8NpBytes = 0;
++        if (g_vifLogFrame >= 4850 && g_vifLogFrame <= 5800 &&
++            i8NpBytes < (96ull << 20))
++        {
++            if (i8Np == nullptr)
++                i8Np = fopen("/tmp/i8_nopack.bin", "wb");
++            if (i8Np != nullptr)
++            {
++                const uint32_t hdr[2] = {(uint32_t)g_vifLogFrame, sizeBytes};
++                fwrite(hdr, 4, 2, i8Np);
++                fwrite(data, 1, sizeBytes, i8Np);
++                i8NpBytes += 8 + sizeBytes;
++                if ((i8NpBytes & 0xFFFFF) == 0)
++                    std::cerr << "[tmp] I8NP f=" << g_vifLogFrame
++                              << " MiB=" << (i8NpBytes >> 20) << std::endl;
++            }
++        }
+     }
+     (void)i6Packed;
+     // [tmp] after the packet is processed, m_prim.ctxt holds the context its
+@@ -884,6 +925,27 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
+                   << " xy=(" << c6.xyoffset.ofx << "," << c6.xyoffset.ofy << ")"
+                   << " sc=(" << c6.scissor.x0 << "," << c6.scissor.x1 << ","
+                   << c6.scissor.y0 << "," << c6.scissor.y1 << ")" << std::endl;
++        // [tmp] round-2 item 2 (2026-12-21): the texture state the signature
++        // packet draws with, so the walkway's texels/CLUT can be located in a
++        // VRAM dump offline. tbp0 is in 256 B pages; tw/th are log2 sizes.
++        std::cerr << "[tmp] GSCAPTEX f=" << i6Cur
++                  << " ctx=" << (m_prim.ctxt ? 1 : 0)
++                  << " tex0=(tbp0=" << c6.tex0.tbp0
++                  << ",tbw=" << (int)c6.tex0.tbw
++                  << ",psm=0x" << std::hex << (int)c6.tex0.psm
++                  << ",tw=" << (int)c6.tex0.tw
++                  << ",th=" << (int)c6.tex0.th
++                  << ",tfx=" << (int)c6.tex0.tfx
++                  << ",cbp=" << c6.tex0.cbp
++                  << ",cpsm=0x" << (int)c6.tex0.cpsm << std::dec << ")"
++                  << " texclut=(cbw=" << (int)m_texclut.cbw
++                  << ",cou=" << (int)m_texclut.cou
++                  << ",cov=" << m_texclut.cov << ")"
++                  << " texa=(ta0=0x" << std::hex << (int)m_texa.ta0
++                  << ",aem=" << m_texa.aem
++                  << ",ta1=0x" << (int)m_texa.ta1 << std::dec << ")"
++                  << " tex1=0x" << std::hex << c6.tex1 << std::dec
++                  << std::endl;
+     }
+ 
+     PS2_IF_AGRESSIVE_LOGS({
