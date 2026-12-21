@@ -469,3 +469,77 @@ scissor (0, 0, 1279, 447), the interlaced GsSetCrt, the 640x448 display size and
 visual match - not directly measured. The PCSX2 GS dump
 (`J:\Documents\PCSX2\snaps\...20260222084628.gs.zst`, `tools/parse-gs-dump.py`) would
 settle it. Parked.
+
+# Item 5: draw one mesh natively (PARTIAL, stopped at the gate 2026-12-20)
+
+Scripts and evidence live in `build-render/runs/item5/`: `i5_decode.py` (re-decodes
+the item-4 packet, reproduces `i5_walk_verts.json` byte-identically), `i5_raster.py`
+(TRISTRIP assembly per `GS::vertexKick`, vendor gs_frontend.cpp:1603: every vertex
+queues; a triangle submits at count>=3 with ADK==0; carry-over keeps the last two
+vertices regardless of ADK; flat fill, 640x448), `i5_captures.py` + `i5_hut.py` +
+`i5_composite.py` (capture parsing / metrics / composites), `i5_gate.py` (step-2
+renders). Captures: `i5_gifpackets.bin` (run i5a), `i5b_gifpackets.bin` (run i5b),
+tables `i5_capture_table.txt`, `i5b_capture_table.txt`.
+
+## Step 1a: walkway as triangles, both mappings
+
+82 vertices -> 72 triangles (ADK set {1,38,39,64,65,68,69,74,75} kick without
+drawing but carry over). `i5_walk_overlay_A.png` / `_B.png` viewed: mapping A
+(sx = bx - 640) puts the chunk at sx[431,737.6] clipped to 640, sy[334.1,372.5],
+on the plank platform in front of the character (same placement as item 4's point
+projection); mapping B (sx = bx / 2) puts it at sx[535.5,688.8], on the right-hand
+planks. Both read as wood; the walkway cannot discriminate the mappings, as item 4
+already implied.
+
+## Step 1b: the hut test - unresolved
+
+Capture hook: `[tmp]` block in `GS::processGIFPacket` (vendor gs_frontend.cpp), the
+single entry for packed-GIF geometry packets from both XGKICK (ps2_vu1_core.cpp:954)
+and the VIF/DMA paths; records tag lo/hi, frame, xyoffset(ctx0), payload to
+/tmp/i5_gifpackets.bin. Run i5a used window f[5000,5800) with an 800-packet cap:
+the cap was exhausted on f5000-5006, which in that run is pre-charcreate (the
+charcreate panel appears at ~f5398 there; frame_005001.ppm viewed = dark foliage).
+One packet there (f=5001, lo=0x30ae400000008052) IS item 4's walkway packet exactly
+(v0 x=42506 y=34889; bx[1071,1378] by[334,372]) - proof the capture+decode pipeline
+reproduces item 4 - but its sibling packets' hut-box coverage is 0 under A.
+Run i5b switched to snapshot frames {5200,5300,...,5800}, cap 4000: packets per
+frame 18/6/26/96/144/37/141; charcreate is running in those frames (spiked
+character + village planks in frame_005200.ppm, viewed) but no frame contains a
+packet with majority vertices in the walkway raw zone x[39000,45000]
+y[34000,35500], i.e. no frame is in item 4's verified reference space.
+Hut-box coverage (box x[180,460] y[0,230], i5a f5001, 101 packets): under A zero
+packets cover it; under B two packets reach ~1.3k px each (rec7 lo=...803d hut=1338
+char=0; rec8 lo=...8053 hut=1309 char=376) but their overlays
+(`i5_hutcand_803d_B_rec7.png`, `i5_hutcand_8053_B_rec8.png`, viewed) are 10-20 px
+wide vertical slivers at x~345/375, y~120-295 - the hut's right corner post / torch
+region, not the hut body. i5b f5500: max hut coverage 17 px (B), 0 (A). No packet
+under either mapping lands on the hut body => "the hut lands on the hut" could not
+be observed in either run. Run budget 2/2 spent (canonical commands; logs
+/tmp/run_i5a.log, /tmp/run_i5b.log, not durable - key greps in `i5_gscap_log.txt`,
+`i5b_gscap_log.txt`).
+Weak signals favouring B, recorded but NOT gate-grade: i5b f5500 on-screen packet
+counts 74/96 (B) vs 13/96 (A); character-attachment fragments land on the character
+silhouette only under B (`i5_comp_5500_B.png` viewed); palisade posts/rails align
+with the visible right-hand fence line under B (`i5_comp_5001_B.png`), while under A
+they land inside the opaque text-panel region where the reference cannot show them
+(`i5_comp_5001_A.png`). `i5_comp_5600_*`: 0/144 packets on-screen under A - that
+frame's transforms match neither mapping.
+
+## Step 2: gate renders (both mappings, unconfirmed)
+
+`i5_gate_{A,B}_{rgbaq,uv}.png` + side-by-sides vs the reference crop x[150,640]
+y[260,448]. RGBAQ is flat (111,97,87,22) for all 82 vertices, so the vertex-colour
+render is one flat wedge; the UV-debug variant colours by (u>>6, v>>6). The wedge
+overlaps the plank field in both mappings; "recognisably the same object" is met
+positionally but the mapping itself is unconfirmed, so the gate is NOT claimed.
+
+## What would settle the mapping next window
+
+Re-arm GSCAP with a trigger instead of a frame window: start dumping when a packed
+geometry packet shows >=1 vertex at raw x in [39000,45000] and y in [34000,35500]
+(the walkway signature), then dump that frame and the two around it. The hut's
+packets are siblings of the walkway in the same draw list, so they would then be in
+reference space and the hut overlay becomes a direct check. Alternative, no run:
+measure the display-window origin from the backend Present/DISPFB path (the
+1280x448 FBP -> 640x448 extraction in `copyLatchedHostPresentationFrame` copies the
+backend's presentation as-is; the window origin lives in the Present implementation).
