@@ -4,31 +4,31 @@ The plan lives here, not in your head or in progress.md. progress.md is history;
 
 ## Rules
 
-1. Work the **top unchecked item**. Never reorder; the owner (j) orders the queue. Propose new items in your report;
-   the owner adds them.
+1. Work the **top item that is not ticked and not PARTIAL** (an item marked `REOPENED` by the owner counts as open).
+   Never reorder; the owner (j) orders the queue. Propose new items in your report; the owner adds them.
 2. Before any investigation, answer: **"which item's gate does this unblock?"** If none, add one line to
    `docs/PARKING.md` and go back to the item.
-3. **Timebox:** about 2 hours of wall clock per item (no run-count limit). When it runs out and the gate is not
-   met: write `PARTIAL:` (what is answered, what is missing), then pick the best-supported answer to what is
-   missing, write it as `PROVISIONAL: <assumption> because <evidence>`, and **move to the next item**. Later items
-   must state which PROVISIONAL they rely on and say so loudly if their results contradict it.
-   3a. The timebox needs a clock: write `STARTED <output of date>` under an item **once**, the first time you work
-   on it, and run `date` before every run. A later window or a post-compaction pickup writes `RESUMED <date>` and
-   never a new `STARTED`; the clock always counts from the first `STARTED`. An item that was already reported
-   PARTIAL is not resumed unless the owner reopens it. Hard cap: 4 hours in total per item across all windows.
+3. **Attempts, not time.** There is no timebox. Under each item keep an attempt log, one line per attempt:
+   `A<n> <date>: <hypothesis> -> <test: run name or offline check> -> <result>`. An attempt is a **distinct
+   hypothesis** tested to a result. These do not count as attempts: fixing a bug in your own probe or script and
+   re-running it, a run lost to a crash or the sandbox, re-checking something already tested.
+   3a. After **6 failed attempts** on an item, stop working that item: write `PARTIAL:` (what is answered, what is
+   missing) and `PROVISIONAL: <best-supported assumption> because <evidence>`, then move to the next item. Before
+   6, "I'm out of ideas" is not a reason to stop: re-read the item, its PARKING lines and the attempt log, and
+   test the most promising untested hypothesis. Later items must state which PROVISIONAL they rely on and say so
+   loudly if their results contradict it.
 4. An item is done when its **gate** passes, with evidence (log path, frame viewed, doc section), **and its Purpose
-   is served**. Tick it, add the date and evidence pointer, write a short checkpoint (3-5 lines) under the item,
-   and **continue with the next item in the same turn**. If part of the gate could not be measured, the item is not
-   done: leave it unticked and follow rule 3 (PARTIAL + PROVISIONAL, then move on).
-4a. **Only stop working** when: the queue has no unchecked items left; a decision needs the owner (deleting
-   files, pushing, changing a rule, or every remaining item depends on a PROVISIONAL that has just been
-   contradicted). Then report.
+   is served**. A gate that passes on an image showing nothing recognisable (a flat colour, black, noise) has not
+   passed. Tick it, add the date and evidence pointer, write a short checkpoint (3-5 lines) under the item, and
+   **continue with the next item in the same turn**.
+4a. **Only stop working** when: no open items are left; a decision needs the owner (deleting files, pushing,
+   changing a rule); or every remaining item depends on a PROVISIONAL that has just been contradicted. Then report.
 5. Keep each run under ~4 minutes (the Codex sandbox kills long-running commands). Only compare `make boot-check`
    runs of the same `SECONDS`.
 6. **Blockers:** you may work around something that stops you reaching the gate only if the workaround keeps
    everything the gate is meant to measure or show. Write the workaround and what it costs under the item. If the
-   only way round drops part of what the gate measures, treat the item as timed out (rule 3). Why the blocker happens goes to
-   `docs/PARKING.md` unless the gate itself needs that explanation.
+   only way round drops part of what the gate measures, that counts as a failed attempt. Why the blocker happens
+   goes to `docs/PARKING.md` unless the gate itself needs that explanation.
 
 ## Direction (why the queue looks like this)
 
@@ -60,6 +60,15 @@ layouts and where packet data sits; the walkway's 82-vertex packet decoded and p
 72 TRISTRIP triangles by our own code (`tools/native-raster/`), but the screen mapping is still unconfirmed:
 A = right half of the 1280x448 buffer, B = 1280->640 downscale (x / 2). Weak signals favour B.
 
+- [ ] **0. Per-packet draw context.** (added by owner 2026-12-21, after items 1-5.) The capture hook stamps every
+  packet with context 0's XYOFFSET at visit time, but item 3 showed other draw lists run under context 1 with
+  XYOFFSET (22528, 29448) and scissor y(42,373). Log, with each captured packet, the context it draws in (PRIM.CTXT)
+  and that context's FRAME, XYOFFSET, SCISSOR and TEX0; re-project a whole frame with the right offset per packet
+  under mapping B.
+  **Purpose:** offline and in-game projection use the wrong offset for part of the scene; this is the leading
+  explanation for the missing hut (item 1) and the world that never assembles (item 3).
+  **Gate:** the hut, palisade and walkway all appear in the right places in one offline image, side by side with
+  the reference, viewed. Record in item 1 whether mapping B still holds.
 - [ ] **1. Confirm the screen mapping.** Arm the [tmp] GS capture (vendor `gs_frontend.cpp`, `GS::processGIFPacket`)
   on a walkway-signature vertex (raw x in [39000, 45000], y in [34000, 35500]), then dump that frame +-2. The hut's
   packets are drawn from the same draw list as the walkway. Rasterise the hut with `tools/native-raster/` under
@@ -159,7 +168,8 @@ A = right half of the 1280x448 buffer, B = 1280->640 downscale (x / 2). Weak sig
   ground truth for world content. Item 4's in-process feed sees live context state, so its PNG is
   expected to match the emulator's frame; it mirrors the offline capture filter instead, so item 4's
   gate (match against item 3's offline image) stays measurable.
-- [x] **4. Draw from inside the running game.** Port the rasteriser to C++ in the port (`src/`), fed from the draw
+  REOPENED (owner, 2026-12-21): rework after item 0 with per-packet context offsets; the gate is unchanged.
+- [ ] **4. Draw from inside the running game.** Port the rasteriser to C++ in the port (`src/`), fed from the draw
   path while the game runs (observe only: no table entry replaced, see round 1 item 2), writing one PNG per frame
   next to the GS output.
   STARTED Mon Dec 21 13:20:04 EST 2026
@@ -174,6 +184,10 @@ A = right half of the 1280x448 buffer, B = 1280->640 downscale (x / 2). Weak sig
   emulator panel shows village + the UI text panel item 5 targets). Temp guards (HALOGEN_NR_OFF, NR-OBS) removed;
   vendor keeps only the observe-hook hunk - items 2/3 diagnostics saved in
   docs/ps2recomp-upgrade/tmp-probes-2026-12-21.diff for re-application when needed.
+  REOPENED (owner, 2026-12-21): the tick is withdrawn. The plumbing is real, but the evidence image
+  (/tmp/i21_trio_5283.png) is a flat magenta field over black on both sides: matching item 3's broken output proves
+  nothing. New gate: after item 0, the in-game PNG shows the hut, palisade and walkway in the same places as the
+  emulator's own frame for that stamp, viewed side by side.
 - [ ] **5. UI panel.** Draw the left-hand text panel natively from the UI calls (`textureDrawSuperColor`, `fontEnd`).
   STARTED Mon Dec 21 14:22:45 EST 2026
   PARTIAL (2026-12-21, leads exhausted before the box ran out; gate not met). Answered: (a) the panel text IS in
