@@ -35,3 +35,4 @@ thoughts/
 
 # PCSX2 reference renders: local only, not committed
 docs/reference/
+tools/native-raster/*.png

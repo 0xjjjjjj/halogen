@@ -543,3 +543,63 @@ reference space and the hut overlay becomes a direct check. Alternative, no run:
 measure the display-window origin from the backend Present/DISPFB path (the
 1280x448 FBP -> 640x448 extraction in `copyLatchedHostPresentationFrame` copies the
 backend's presentation as-is; the window origin lives in the Present implementation).
+
+# Round-2 item 1: confirm the screen mapping (PARTIAL, 2026-12-21)
+
+Goal: re-arm the [tmp] GS capture on the walkway signature (raw x [39000,45000],
+y [34000,35500]), dump that frame +-2, rasterise a hut-body sibling packet under
+mapping A (sx = bx - 640) and B (sx = bx / 2), overlay on the reference, view.
+
+## Capture pipeline (now trustworthy)
+
+The hook became signature-triggered: an in-memory ring of the last 3 frames of
+packed geometry packets; on a signature vertex it flushes ring frames [F-2,F]
+plus live packets to F+2, re-arm after 20 frames, `fflush` at window end. Two
+bugs of mine first: (1) `push_back(std::move(pkt))` then `fwrite(pkt.payload…)`
+in the dump branch read a moved-from vector -> SIGSEGV at f4950 (run i6a);
+(2) every re-trigger reopened `"wb"`, so once the packet cap exhausted, empty
+windows truncated the file to 0 bytes (run i6b lost its 12 MB capture). Fixed:
+copy on push, single `"wb"` open kept across windows, caps 12000 pkts / 384 MiB.
+
+Run i6c (canonical command, dump range 4900-5600): 12,000 packets, frames
+4899-5435 in ~21-frame windows; every window contains item 4's walkway tag
+(lo=0x30ae400000008052 / raw x [39664,44569]) and xyoffset (22528, 29184) or
+(22528, 29192) - the same two dominant offsets item 4 measured. The signature
+zone is alive continuously from ~f4900 to at least f6470 (and during the intro
+f1763-3373), so round 1's "no signature at f5200-5800" was an artefact of the
+majority-vertices test and that run's pacing, not of the era. Evidence:
+`build-render/runs/item6/i6c_gifpackets.bin`, `i6c_gscap_log.txt`; scripts
+`tools/native-raster/i6_hut.py`, `i6_tri.py`, `i6_union.py`.
+
+## Hut test: negative under both mappings
+
+f4900 (117 packets, 45 with a signature vertex). The compact packets whose bbox
+lands in the reference hut box under A - ...8033 bx-display [190,359] y[62,164],
+...8032, ...802d, ...802f, ...8045, ...8047, 0x308e...8010 - rasterise as thin
+horizontal slivers (rails / roof edges) under strip assembly AND under triangle-
+list grouping (`i6_tri_4900_*.png`); the same packets under B sit in a ~95 px
+vertical strip at the hut's right edge. Union overlays of all hut-zone packets
+(`i6_union_4900_A.png`, `_B.png`, viewed) trace jagged masses, neither the thatch
+roof nor the wall silhouette; the reference hut stays untouched in both. Round 1
+agrees from the other side (i5a: zero hut-box coverage under A; i5b: B corner-post
+slivers). Conclusion: **the hut body is not among the packed-GIF geometry packets
+that `GS::processGIFPacket` captures**, under either mapping - the gate's object
+does not exist on this capture path.
+
+## Mapping still unconfirmed
+
+Contradicting weak signals, neither gate-grade: round 1's character-attachment
+fragments and fence alignment favoured B; this window's compact hut-region cluster
+favours A (its bboxes cover the hut's left two-thirds under A, a sky-straddling
+strip under B). The walkway discriminates nothing (item 4/round 1). Note also
+`gs_cpu_backend.cpp` clips the host frame at 640 px wide (`kHostFrameWidth`), so
+every halogen-render frame dump shows only buffer columns [0,640) - dumped frames
+cannot arbitrate either while that clamp stands (parked).
+
+## What could still reach the gate
+
+Find how the hut reaches the GS: unpacked GIF / VIF transfer path (the hook only
+notes non-packed transfers), a second render context, or a pass whose packets
+carry different xyoffsets (GSVIEW shows transient ctx0 (27648,30976) with scissor
+(0,0,639,223) at f5006 and ctx1 (31744,31744) blips). Then the same overlay test
+applies to those packets.

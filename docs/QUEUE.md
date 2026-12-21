@@ -64,6 +64,25 @@ A = right half of the 1280x448 buffer, B = 1280->640 downscale (x / 2). Weak sig
   **Purpose:** every later item draws with this mapping; a wrong one makes every comparison meaningless.
   **Gate:** a packet that is visibly the hut body (not a post or torch) lands on the hut under A or B, overlay viewed;
   the winning mapping recorded here and in `docs/render-calls-charcreate.md`.
+  STARTED Mon Dec 21 10:52:25 EST 2026
+  RESUMED Mon Dec 21 12:08:55 EST 2026 (owner-reopened, new instruction: settle the mapping from PMODE/DISPFB/DISPLAY/FRAME regs; one short run logging them at charcreate)
+  PARTIAL (2026-12-21, stopped at the run budget: 3 runs, gate not moved): the signature-triggered capture now works
+  (run i6c: 12,000 packed-GIF geometry packets, frames 4899-5435, every window carrying item 4's walkway tag and
+  xyoffset (22528, 29184/29192) - the charcreate era IS in verified reference space; evidence in
+  `build-render/runs/item6/`). But no captured packet rasterises as the hut body under A or B: the compact
+  hut-region packets are rails/roof edges (slivers under strip AND triangle-list assembly; union overlays
+  i6_union_4900_{A,B}.png trace neither silhouette), so "the hut lands on the hut" is unobservable on this capture
+  path - same negative as round 1 (i5a: zero hut coverage under A; i5b: B slivers). Winning mapping therefore NOT
+  recorded. Two hook bugs fixed en route (move-from OOB read -> SIGSEGV at f4950 in i6a; re-trigger "wb"
+  truncate + cap exhaustion lost i6b's 12 MB capture); see render-calls-charcreate.md section "Round-2 item 1".
+  Next step that could still reach the gate: find how the hut reaches the GS (unpacked GIF / VIF path, or a second
+  context) - it is not in `GS::processGIFPacket`'s packed branch.
+  REOPENED (owner, 2026-12-21; rule 3a: one more 2-hour box, write RESUMED): drop the hut search. Derive the
+  mapping from the GS display registers (PMODE, DISPFB1/2, DISPLAY1/2 in `m_privRegs`, vendor gs_frontend.cpp)
+  and the FRAME/XYOFFSET/SCISSOR of the context that draws the walkway; if the walkway's buffer is not the one
+  displayed, find the copy/downsample pass between them. Offset (22528, 29184) centres a 1280x448 target;
+  (27648, 30976) centres 640x224. Gate for the reopened box: the mapping derived from registers, then checked by
+  overlaying the walkway on the reference, viewed.
 - [ ] **2. One mesh with its texture.** Draw the walkway with its real texture: per-vertex UVs from the packet plus
   the texture it uses (the `_texture` record from round 1 item 3, and the texels/CLUT from GS memory at that frame).
   **Purpose:** the texture format is the other half of the mesh format; without it nothing looks like the game.
