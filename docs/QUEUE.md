@@ -97,7 +97,7 @@ A = right half of the 1280x448 buffer, B = 1280->640 downscale (x / 2). Weak sig
   PARTIAL (2026-12-21, rule 3a after 6 attempts). Answered: (a) per-packet draw context is now logged with every captured packet (vendor gs_frontend.cpp [tmp] item 0: capture moved into the main packed-GIF loop; each record carries PRIM.CTXT + that context's FRAME/XYOFFSET/SCISSOR/TEX0, 60-byte header, /tmp/i0_gifpackets.bin; reader tools/native-raster/i0_world.py with --stats/--zsort/--dx); (b) the premise is falsified: every world packet in f4898-5822 draws under ctx0 at xy=(22528,29184/29192), scissor (0,0,1279,447); ctx1 only carries a 3-packet 128x128 list at (31744,31744); re-projection with per-packet offsets equals the old projection; (c) no hut geometry hides in other packed formats (no 0xC/0xD tags), embedded register writes (no 0xE slots), or occlusion (skipping black packets changes nothing); (d) with z-sort the captured world shows recognisable structure (hut-shaped mass, stake grid, pier slab) and a constant ~+140px screen shift places hut + railing plausibly against the reference (/tmp/i0_gate_5224.png viewed) -- our projection agrees with the GS frontend's own layout, not with PCSX2's; (e) world content is split across alternating frame states (period ~147 frames) and no stamp carries hut + palisade + main walkway together. Missing: the gate image (all three structures placed, viewed).
   PROVISIONAL: mapping B holds for scale and orientation (walkway chunk verified under B in item 2(e); static silhouette matches the emulator's layout under B), but the captured world needs a constant ~+140px x shift to match the PCSX2 reference (register-level cause open; candidates: display read origin DBX=636, or an xyoffset the frontend applies differently), and the packed capture carries only part of the visible scene -- later items treat GS-emulated frame dumps as ground truth for world content (consistent with items 2/3/5) and use B + the documented shift for placement comparisons. Evidence: /tmp/i0_montage3.png, /tmp/i0_overlay_5224.png, /tmp/i0_gate_5224.png, /tmp/i0_gate_candidates.png, /tmp/i0_gate_merge.png (all viewed); runs i0a/i0b/i0c logs.
   RECHECK vs item 00 gate image (2026-12-21): against the provenance-clean world-only merge (/tmp/i00_gate_final.png, viewed) the hut, palisade and walkway DO appear offline now, but not in the right places (hut ~+100..+120px right of both the reference hut and the emu i25 f5446 hut); per-packet draw context and packet selection are thereby ruled out as causes - the offset is mapping/copy-path. Gate NOT passed; item stays PARTIAL.
-- [ ] **1. Confirm the screen mapping.** Arm the [tmp] GS capture (vendor `gs_frontend.cpp`, `GS::processGIFPacket`)
+- [x] **1. Confirm the screen mapping.** (CLOSED by owner 2026-12-21, see the last line of this item.) Arm the [tmp] GS capture (vendor `gs_frontend.cpp`, `GS::processGIFPacket`)
   on a walkway-signature vertex (raw x in [39000, 45000], y in [34000, 35500]), then dump that frame +-2. The hut's
   packets are drawn from the same draw list as the walkway. Rasterise the hut with `tools/native-raster/` under
   both mappings and overlay it on the reference.
@@ -144,6 +144,10 @@ A = right half of the 1280x448 buffer, B = 1280->640 downscale (x / 2). Weak sig
   NOTE from item 0 (2026-12-21): B still holds for scale/orientation (item 0 PROVISIONAL evidence), but the captured
   world needs a constant ~+140px x shift to match the PCSX2 reference, and the hut still cannot be placed under
   either mapping because its geometry is largely absent from the packed capture.
+  CLOSED (owner, 2026-12-21): mapping B (screen x = buffer x / 2) as seen through OUR emulator's display. From
+  now on placement is judged against our emulator's frame for the same game frame, not against PCSX2. Our
+  emulator and our world render agree; both sit ~+100-120 px right of PCSX2, which is a difference between our
+  build and PCSX2 (parked), not a renderer bug.
 - [ ] **2. One mesh with its texture.** Draw the walkway with its real texture: per-vertex UVs from the packet plus
   the texture it uses (the `_texture` record from round 1 item 3, and the texels/CLUT from GS memory at that frame).
   **Purpose:** the texture format is the other half of the mesh format; without it nothing looks like the game.
@@ -261,6 +265,31 @@ A = right half of the 1280x448 buffer, B = 1280->640 downscale (x / 2). Weak sig
   /tmp/i8_nopack.bin, not a boundary scan (PARKING). Probes kept in docs/ps2recomp-upgrade/tmp-probes-item5-2026-12-21.diff.
   **Purpose:** the second big producer of `drawAddToList` calls; text is easy to judge by eye.
   **Gate:** the panel text is readable and placed as in the reference, viewed.
+
+- [ ] **6. One game frame, whole world.** Group captured packets by **game** frame (between consecutive
+  `engineFrameStart` calls), not by host frame: the game runs about 1 game frame per 13.6 host frames on
+  character creation (PARKING), so one game frame's draw list is spread over ~14 host frames, which is why no single
+  capture window held the whole village (item 00). World programs only (exclude MSCAL 0x210). Use the corrected z
+  bits everywhere.
+  **Purpose:** a complete, unmerged frame is the unit every later item draws.
+  **Gate:** one game frame, rendered by our code, shows the hut, palisade and walkway in a single image without
+  merging windows, side by side with the emulator frame of the same game frame, viewed.
+- [ ] **7. World-only inside the game.** Apply the same 0x210 filter and game-frame grouping in
+  `src/native_raster.cpp` (observe only).
+  **Purpose:** the native renderer piece in the port draws the real world, not spikes.
+  **Gate:** the in-game PNG for one game frame shows the hut, palisade and walkway in the same places as our
+  emulator's frame for that game frame, viewed side by side.
+- [ ] **8. Textures on the world.** Now that world packets are isolated (item 00) and grouped (item 6), pair each
+  world packet with the texture state live when it was drawn (TEX0, TEX1, CLAMP, TEXCLUT and the last CLUT load)
+  and decode its texels from a VRAM dump taken in the same game frame. Item 2's attempt log lists what has
+  already failed.
+  **Purpose:** without textures nothing looks like the game.
+  **Gate:** the walkway and the hut thatch drawn textured are recognisable, side by side with the emulator frame,
+  viewed.
+- [ ] **9. Water.** The water is not in the world programs (item 00: blue families belong to 0x210; the world
+  pass's magenta alpha=0 plane is not water). Find which program or path draws it and add it to the item 6 render.
+  **Purpose:** the last missing object in the reference scene.
+  **Gate:** water drawn by our code in the right place, side by side with the emulator frame, viewed.
 
 Not in this round (see `docs/PARKING.md`): the character. It is skinned (`modelDraw`, `modelDrawAttachment`) and is
 where the spikes come from; it comes after the world and UI.
