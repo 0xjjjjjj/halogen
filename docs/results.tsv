@@ -35,3 +35,6 @@ date	item	attempt	run	median	p90	status	description
 2026-12-22	7	A24	i65	-	-	crash	run lost: reached f=5514, never entered dump window; offline NOBIG preview (mass survives without the 10570 huge-bbox pkts) falsifies the premise
 2026-12-22	7	A25	offline	0.0414	0.0452	discard	centre-scaled sx=0.5 scores 4x baseline but origin-exact /2 scores 0.0118 and views wrong: anchor-sensitive gain = density artifact, not a scale transform; DIV2 stays env-off
 2026-12-22	7	A25	i67	-	-	crash	in-run DIV2 confirmation lost to mid-run crawl (killed ~f4100, window not entered); third consecutive crawl run
+2026-12-22	-	scorer-v4	-	-	-	note	OWNER: round 3 starts; v4 adds --ref (emulator vs PCSX2 reference). Baselines below.
+2026-12-22	r3	baseline	i60b	0.1295	0.1363	baseline	--ref --emu display (stale display page + spikes)
+2026-12-22	r3	baseline	i60b	0.3423	0.3494	baseline	--ref --emu scene (scene buffer squeezed 2:1)
