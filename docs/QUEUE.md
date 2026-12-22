@@ -60,6 +60,18 @@ layouts and where packet data sits; the walkway's 82-vertex packet decoded and p
 72 TRISTRIP triangles by our own code (`tools/native-raster/`), but the screen mapping is still unconfirmed:
 A = right half of the 1280x448 buffer, B = 1280->640 downscale (x / 2). Weak signals favour B.
 
+- [ ] **00. The world without the character.** (added by owner 2026-12-21.) The pink "trunks", white blades and
+  green "fronds" in our frames are NOT foliage or a different camera: they are the exploded character (pink = skin,
+  white = axe, green = grass tufts; PARKING since 2026-12-14). The village is in the frame underneath them. Separate
+  the character's packets from the world's and render the world alone, offline and in-game. Ways to tell them
+  apart, cheapest first: the VU1 microprogram that produced the kick (MSCAL 0x230 = vu1world; the skinned path is
+  0x210-dominant, round 1 item 0), the `drawAddToList` caller (`drawWorldPolyset` vs `modelDraw` /
+  `modelDrawAttachment`, round 1 items 2-3), or the kick site. Use the corrected z bits (`(hi>>4)&0xFFFFFF`) in
+  every decoder, including `tools/native-raster/*.py`.
+  **Purpose:** the character spikes cover the hut; every world gate (items 0, 3, 4) has been judged through them.
+  **Gate:** a world-only render (no character packets) at one charcreate stamp shows the hut, palisade and walkway,
+  side by side with the reference and with the emulator frame, viewed. Then reopen-check items 0 and 3 against the
+  same image and tick them if their gates now pass.
 - [ ] **0. Per-packet draw context.** (added by owner 2026-12-21, after items 1-5.) The capture hook stamps every
   packet with context 0's XYOFFSET at visit time, but item 3 showed other draw lists run under context 1 with
   XYOFFSET (22528, 29448) and scissor y(42,373). Log, with each captured packet, the context it draws in (PRIM.CTXT)
@@ -190,6 +202,8 @@ A = right half of the 1280x448 buffer, B = 1280->640 downscale (x / 2). Weak sig
   A6 2026-12-21: the village wide shot may live past the capture window (camera pull-back or later scene phase) -> extended charcreate run i25 (timeout 285, /tmp/run_i25.log, dumps f5600-6439, capture bin regrown to 109 MB covering f4898-6439) and viewed emulator frames 5700/5850/6000/6150/6300/6430 (/tmp/i25_emu_montage.png) plus a 2.2x-brightened ref-vs-emu side-by-side (/tmp/i25_ref_vs_bright.png viewed) -> RESULT: still the identical palm close-up at f6439 (~1500 frames into charcreate); no pull-back, no wide shot. The brightened frame DOES carry the walkway decking at the bottom and a thatch mass upper-right, so the scene is present but framed/positioned unlike PCSX2 (display-window candidate parked). 6th failed attempt.
 
   PARTIAL (2026-12-21, rule 3a after 6 attempts in the reopened window). Answered: (a) per-packet draw context is logged and re-projected (item 0 infra); it does not change placement; (b) no merge of consecutive/alternating stamps, no single state-B stamp, and no colour-family subset puts hut + palisade + walkway + water together (A1-A4); (c) the non-packed transfers' REGLIST payloads hold only periodic point-family streams, zero world geometry (A5); (d) extending the window to f6439 shows the charcreate scene this build reaches is a foliage close-up with walkway decking at the bottom and a thatch mass upper-right - the reference wide shot never appears on the emulator side either (A6). Missing: the gate image.
+  CORRECTION (owner, 2026-12-21): the "close-up scene" below is the exploded character drawn over the village, see
+  item 00. The PROVISIONAL that follows is withdrawn.
   PROVISIONAL: the packed+non-packed streams of this run carry only the close-up scene; the reference framing is a different display window or game phase of the same world (candidates: DISPLAY2 DBX=636 read origin vs our 640-clamped Present, PARKING lines), so later items treat GS-emulated frame dumps as ground truth for what IS drawn and compare placements emulator-vs-native rather than against the PCSX2 reference. Evidence: /tmp/i24_opaque_bursts_montage.png, /tmp/i25_emu_montage.png, /tmp/i25_ref_vs_bright.png (viewed); runs i0c bin + i25 log.- [ ] **4. Draw from inside the running game.** Port the rasteriser to C++ in the port (`src/`), fed from the draw
   path while the game runs (observe only: no table entry replaced, see round 1 item 2), writing one PNG per frame
   next to the GS output.
