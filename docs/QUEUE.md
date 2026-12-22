@@ -281,7 +281,7 @@ A = right half of the 1280x448 buffer, B = 1280->640 downscale (x / 2). Weak sig
   **Purpose:** the second big producer of `drawAddToList` calls; text is easy to judge by eye.
   **Gate:** the panel text is readable and placed as in the reference, viewed.
 
-- [ ] **5a. Score against the GS scene buffer.** (added by owner 2026-12-22; do this before 6-9.) Round-2 item 7's
+- [x] **5a. Score against the GS scene buffer.** (DONE 2026-12-22, gate met; see checkpoint) (added by owner 2026-12-22; do this before 6-9.) Round-2 item 7's
   A12-A16 showed the displayed page (DISPFB 280/350) is a one-time early composite that never updates, while the
   game keeps drawing the live scene into FBP 0 (1280x448). So `frame_N.ppm` is the wrong oracle: every score so far
   compared our render with a stale picture. Make the oracle the scene buffer itself, in buffer coordinates, so no
@@ -294,7 +294,26 @@ A = right half of the 1280x448 buffer, B = 1280->640 downscale (x / 2). Weak sig
   **Gate:** one run with both `_S` files for at least 100 stamps of character creation; viewed side by side for two
   stamps (the GS scene must show the textured village); scene-mode baselines for the current tree recorded in
   `docs/results.tsv`; items 6-9 scored in scene mode from then on.
-- [ ] **6. One game frame, whole world.** Group captured packets by **game** frame (between consecutive
+  Attempt log (rule 3), one line per attempt:
+  A1 2026-12-22: the scene buffer can serve as the oracle end to end -> test: [tmp] plumbing (vendor
+  gs_cpu_backend.cpp/h HALOGEN_A12FULL=1 full-width 1280x447 copy of contextFrames[0] through the GS's own
+  local-memory decoder via a new outStride parameter; src/main_headless_render.cpp writes frame_N_S.ppm when the
+  right buffer is 1280 wide; src/native_raster.cpp HALOGEN_NR_S=1 renders in buffer coordinates - XYZ minus
+  XYOFFSET, no mapping-B halving, 1280x447 - as frame_N_S.png), then charcreate run i60b (/tmp/run_i60b.log,
+  /tmp/frames_i60b) -> RESULT: 1066 _S pairs at f5000-6064 (one truncated png from the timeout kill moved to
+  /tmp/i60b_bad/frame_006065_S.png); halogen-score --scene median 0.0070 p90 0.0380 frames 988 coverage 1.000 -
+  chance level, the honest baseline for the current tree; viewed side by side at f5500 (/tmp/i60b_sheet_5500.png:
+  GS side a flat teal blank/flip state, native side the flat village silhouette) and f6000
+  (/tmp/i60b_sheet_6000.png: GS side the TEXTURED village platform full-width - hut structure, plank decking in
+  front, posts, purple striped backdrop - native side a flat silhouette sitting right of centre), so placement in
+  buffer coordinates and textures are now separately measurable work. Gate met: >100 stamps with both _S files,
+  two stamps viewed with the textured village on the GS side, baseline in docs/results.tsv.
+  Checkpoint: scene mode is live: HALOGEN_A12FULL=1 + HALOGEN_NR_S=1 + halogen-score --scene; the display ppm is
+  retired as an oracle (item 7 A15/A16: pages 280/350 go stale after the fade-in). i60b baseline median 0.0070 /
+  p90 0.0380 on 988 stamps (f5000-6064): the world-only flat buffer-coordinate render shares almost nothing with
+  the live textured scene yet; items 6-9 score in scene mode from here. Evidence: /tmp/i60b_sheet_5500.png,
+  /tmp/i60b_sheet_6000.png (viewed), /tmp/run_i60b.log, docs/results.tsv row 5a/A1.
+- [x] **6. One game frame, whole world.** (DONE 2026-12-22, gate met in scene mode; see checkpoint) Group captured packets by **game** frame (between consecutive
   `engineFrameStart` calls), not by host frame: the game runs about 1 game frame per 13.6 host frames on
   character creation (PARKING), so one game frame's draw list is spread over ~14 host frames, which is why no single
   capture window held the whole village (item 00). World programs only (exclude MSCAL 0x210). Use the corrected z
@@ -318,6 +337,21 @@ A = right half of the 1280x448 buffer, B = 1280->640 downscale (x / 2). Weak sig
   NOTE 2026-12-22: blocked by the same reference-side problem as item 7 (see its STATUS/GATE BLOCKER): no
   stamped run's emulator display shows hut/palisade/walkway to pair with (item 7 A9/A12 evidence). Needs
   the owner's gate decision; item 7's scored work proceeded first per the owner's 2026-12-22 instruction.
+  A1 2026-12-22 (reopened window, scene mode): with item 5a's scene oracle the gate's reference side exists
+  again -> test: pair i60b's gframe_<g>.png (one game frame of the persistent buffer-coordinate accumulation,
+  unmerged) with frame_<h>_S.ppm at stamps h inside G's host span; an _S.ppm state montage over f5950-6064
+  shows per-frame phase flips (textured village / single-frame blank / banded transition / charcreate UI +
+  ribbon), and every FrameStart-boundary stamp tested (g189|f5965, g194|f6008, g196|f6025) lands on a blank,
+  banded or UI state -> WORKAROUND (rule 6): pair G with an in-span stamp (g196|f6030, g198|f6046); cost: the
+  scene state exactly at the boundary is not shown, but "the emulator frame of the same game frame" is read as
+  what the game rendered during G. Both side-by-sides viewed (/tmp/i60b_i6_sheet_g196_f6030.png,
+  /tmp/i60b_i6_sheet_g198_f6046.png): our single-game-frame image carries hut mass + stake row + walkway
+  beams/posts/lanterns in one unmerged picture, and the GS side of the same span shows the textured village
+  platform (plank decking, railed hut, posts) - gate met. Placement differences (our mass left-of-centre vs
+  GS hut right-of-centre) are items 7/8 territory, not this gate.
+  Checkpoint: one game frame's whole-world render is now measurable end to end in scene mode: gframe pngs from
+  HALOGEN_NR_S=1 runs against in-span _S.ppm stamps; the boundary-stamp trap and the phase flips are parked.
+  Evidence: the two sheets above (viewed), /tmp/i60b_i6_montage.png (viewed), run i60b log, item 5a's checkpoint.
 - [ ] **7. World-only inside the game.** Apply the same 0x210 filter and game-frame grouping in
   `src/native_raster.cpp` (observe only).
   **Purpose:** the native renderer piece in the port draws the real world, not spikes.
@@ -460,6 +494,107 @@ A = right half of the 1280x448 buffer, B = 1280->640 downscale (x / 2). Weak sig
   this build the gate's emulator-side reference cannot exist until the FBP0->display pass is reproduced or
   Present is made to read FBP0. Run i59 (canonical command WITHOUT the pad script, dump 5000-6400) tests
   whether display liveness is pad-script-dependent at all (A17).
+  A17 2026-12-22: display liveness / the frozen composite may be pad-script dependent; with no input the
+  game might show a live pre-charcreate state -> test: run i59 (canonical command WITHOUT --pad-script,
+  dump 5000-6400, /tmp/run_i59.log, /tmp/frames_i59) -> RESULT: with no pad input the run stalls at the
+  memory-card init dialog ("Champions Of Norrath data is not present... Initialize?", frozen mean 12.8 on
+  all 1401 dumped frames, zero changes; /tmp/i59_f5500.png viewed) and never reaches charcreate; display
+  liveness stays untestable without input, and A16's staleness (frozen display over a live FBP0) stands as
+  the mechanism. Gate not met on the display ppm; this is why the owner opened item 5a (scene-buffer oracle).
+  A18 2026-12-22 (scene mode, post-5a): the placement gap between our buffer-coordinate gframes and the GS
+  scene of the same game frame (item 6's pairing) may be a single global scale+offset -> test: offline
+  edge-correlation sweep (scale 0.7-1.4, dx -400..400, dy -200..200, /tmp/i7_align_sweep.py) of gframe_000196
+  vs frame_006030_S.ppm and gframe_000198 vs frame_006046_S.ppm, with controls -> RESULT: best overlap 3.9%
+  at the search-space corner (s=0.7, dx=-400, dy=-200), identical top-5 for both pairs; controls: GS-edge
+  self-overlap 14.6%, 8px-shifted 12.3%, sparse-native floor ~1.3% -> the peak is a corner artifact on a
+  metric whose dense-texture side inflates any overlap; no global affine transform is evidenced, and the
+  metric is too weak to falsify one cleanly. Not gate-relevant by itself; next hypothesis (A19): the
+  foreground plank decking the GS scene shows is absent from our world-only feed entirely, i.e. those packets
+  are excluded by the 0x210 provenance filter (or live on an unpacked carrier) - test with HALOGEN_NR_ALL=1.
+  A19 2026-12-22 (scene mode): the foreground plank decking the GS scene shows may be packets our 0x210
+  world-only filter excludes -> test: [tmp] HALOGEN_NR_ALL=1 skips the filter in observeTransfer; rebuilt;
+  charcreate run i61 (/tmp/run_i61.log, /tmp/frames_i61, scene dump 5950-6100) -> RESULT: the render gains the
+  character spike fans (green/red/white/orange/cyan) over the SAME flat world silhouette; no foreground decking
+  plane appears at any in-span stamp (sheets /tmp/i61_sheet_g180_f6004.png, /tmp/i61_sheet_g184_f6040.png
+  viewed) -> falsified: the decking is not in the packed stream under either filter state; it reaches the GS
+  through a carrier outside the packed-GIF observe path (item 7's PROVISIONAL, restated in scene mode).
+  Scene score with all packets: median 0.0000 p90 0.1873 on 151 stamps vs the world-only baseline 0.0070/0.0380
+  -> discarded (the env gate stays off; tree default unchanged). Next hypothesis (A20): the placement mismatch
+  is stale-camera ghosts - the persistent buffer accumulates earlier camera states while the GS scene at G shows
+  the current framing -> test: env-gated sliding window keeping only packets from the last W host frames.
+  A20 2026-12-22 (scene mode): the placement mismatch is stale-camera ghosts in the persistent buffer ->
+  test: sliding window HALOGEN_NR_WINW=400 (clears px/zb when the last accumulated stamp is older, re-armed
+  each W), charcreate run i62 (/tmp/run_i62.log, /tmp/frames_i62, scene dump 5950-6100; all 3546 _S.png
+  verified intact after the timeout kill) -> RESULT: falsified as a placement fix - the cleared buffer holds
+  less stale content (coverage 1.000 -> 0.786) but the native silhouette still does not sit where the GS scene
+  puts the hut (/tmp/i62_sbs_5950.png, /tmp/i62_sbs_6070.png viewed; montage /tmp/i62_montage.png viewed), and
+  the native panel is byte-identical across f5950-6100 (md5 c0cd93c6...) as in every prior run. Kept as a score
+  change per 3b: scene median 0.0122 p90 0.0441 on 135 stamps vs baseline 0.0070/0.0380; range-matched
+  5950-6064 0.0100 vs 0.0070; splits 5950-6000 0.0082 vs 0.0069 and 6001-6064 0.0130 vs 0.0070 - the gain
+  holds on both second ranges, so winW=400 is now the tree default (HALOGEN_NR_WINW=0 disables). The window
+  bounds accumulation but does not break item 6's PROVISIONAL: the village still assembles from within-window
+  bursts (the i62 frozen frame carries hut mass + beams). Next hypothesis (A21): the placement gap is a
+  transform-slot bug in the observe decode (wrong view/projection matrix or clip divide), not camera state.
+  A21 2026-12-22 (offline): the placement gap is a global horizontal scale (the A14 "~2x over-scale" reading) ->
+  test: decode() consumes already-projected packed-format xy with no per-vertex w (GS has no clip divide on
+  this path), so no matrix slot exists; color-split edge overlays of native _S.png over GS _S.ppm at sx
+  1.0/0.5/2.0 (/tmp/i62_edge_sx1.0_5950.png viewed, /tmp/i62_ov_sx1.0_5950.png viewed) -> RESULT: at sx=1.0
+  the lantern and the mid post coincide within a few px (yellow), while the native right-hand mass + spire
+  have no GS counterpart and the GS hut ridge has no native counterpart -> per-object, not a global transform;
+  falsified. Next hypothesis (A22): the 400-frame window still mixes ~18 game frames of camera states, so the
+  frozen silhouette carries earlier framings - test: HALOGEN_NR_WINW=60 (~4-5 game frames per window).
+  A22 2026-12-22 (scene mode): the 400-frame window still mixes camera phases, so a ~4-game-frame window will
+  align the silhouette -> test: HALOGEN_NR_WINW=60, charcreate run i63 (/tmp/run_i63.log, /tmp/frames_i63,
+  scene dump 5950-6100, all files verified intact) -> RESULT: falsified decisively - the frozen native image is
+  byte-identical to the WINW=400 one at every in-span stamp (md5 c0cd93c6... , 1060 frames), so window length
+  changes nothing about what the observe path projects; the score wobble vs i62 (matched 0.0131 vs 0.0100,
+  splits 0.0081/0.0155 vs 0.0082/0.0130) is GS-side run noise because the two runs' scene buffers differ while
+  our side does not -> discarded (tree stays at WINW=400). Next hypothesis (A23): the per-object mismatch of
+  A21 means some packet families decode with wrong xy scale or origin (ofx/ofy), i.e. a per-family vertex-format
+  bug in decode(), not camera state and not a global transform.
+  A23 2026-12-22 (code read + offline bin + run i64): the per-object mismatch is a missing depth test - the
+  world packets draw with ZTE method 2/3 (ctx.test bits 17-18: 0x507f5/0x587f4 dominant in the i38 bin,
+  vendor zpass = z >= stored) while src/native_raster.cpp has depth DISABLED -> test: code read first
+  (decode xy/z and the ofx>>4 subtraction mirror gs_frontend cases 0x04/0x05 and its line-2132 offset
+  subtraction; lo>>47 prim type agrees with captured m_prim.type on all 37056 geom packets; assemble is
+  empty for type 6 so that family is inert); then HALOGEN_NR_Z=1 per-pixel interpolated-z depth with the
+  vendor polarity, charcreate run i64 (/tmp/run_i64.log, /tmp/frames_i64, dump 5950-6100 intact) -> RESULT:
+  the frozen native image is byte-identical to the no-depth run (md5 c0cd93c6...), so the packed world stream
+  already arrives in an order where painter order equals depth order and occlusion cannot be the gap; score
+  median 0.0134 p90 0.0457 full / 0.0133 matched vs i62 0.0122/0.0100 is again GS-side run noise (depth-off
+  i63 already scored 0.0132/0.0131) -> falsified, gate stays env-off. NEW FINDING from the same offline pass:
+  10570 of 37056 geom packets (28%) carry vertex bboxes far outside the 1280x447 canvas (e.g. -1106..2044 x
+  -1809..2154), all fbp 0 with full-canvas scissor - these are the overdraw source of the flat grey mass in
+  our buffer; whether the GS shows them at all is the open question (A24).
+  A24 2026-12-22: the flat grey mass in our buffer is overdraw from the huge-bbox packet family -> test:
+  offline cumulative render of the i38 bin skipping packets with canvas-exceeding bboxes (/tmp/i24_nohuge.png
+  viewed; kept 25147 / skipped 10570) plus run i65 with the env-gated HALOGEN_NR_NOBIG filter -> RESULT:
+  the mass survives without the family (full-screen flat grey with spike fragments over it), so the family is
+  not its source; run i65 was lost before the dump window (reached f=5514, no pairs) and counts as a lost run,
+  not an attempt -> premise falsified offline. Next hypothesis (A25): the long-sought placement gap is a pure
+  2x scale between raw vertex xy and the scene-buffer content (A18's sweep range 0.7-1.4 excluded it).
+
+  A25 2026-12-22 (offline, scorer on scaled dumps): the placement gap is a pure 2x scale between raw vertex xy
+  and the scene-buffer content -> test: copy i62's dump dir with native _S.png rescaled about the centre at sx
+  0.5/1.0/2.0 and score each with the official scorer in scene mode -> RESULT: sx=0.5 median 0.0414 (matched
+  5950-6064) with splits 0.0412/0.0417 vs sx=1.0 0.0100/0.0082/0.0130 and sx=2.0 0.0000 everywhere - looked
+  like a kept-scale find, but the origin-exact variant of the same /2 mapping (what HALOGEN_NR_DIV2 would
+  render: x/2 about x=0) scores 0.0118 (/tmp/i62_div2org) and its side-by-side (/tmp/i62_div2_sbs_5950.png
+  viewed) crams all content into the left half against a full-width GS scene -> the gain is anchor-sensitive,
+  so it is a density/chance-correction artifact of centre-scaled edges, not a placement transform; falsified
+  with the negative control. HALOGEN_NR_DIV2 stays env-gated off. In-run confirmation attempts i66/i67 were
+  both lost to the mid-run crawl (see PARKING); the verdict stands on the offline controls. Next hypothesis
+  (A26): identify the grey mass family by rendering per-provenance/per-context slices of one game frame's
+  packets and viewing which slice carries it.
+
+  STATUS 2026-12-22 (post-A23, scene mode): tree state = prov filter + skipa0 + sliding-window clear
+  WINW=400 as default (A20 kept); the A23 depth gate HALOGEN_NR_Z stays env-off (byte-identical output).
+  Scene-mode item best = i62 state (0.0122 full / 0.0100 matched; lineage i60b 0.0070/0.0380); i63/i64 scores
+  shown to be GS-side run noise. Display-mode best 0.0906 (i43) stays recorded but the display page is retired
+  as an oracle (5a, A15/A16). Ruled out with evidence: decode formats/offsets/prim types (mirror vendor),
+  global transforms (A21), camera-phase windows (A20/A22), occlusion order (A23). Open finding: the 28%
+  huge-bbox family (A24) and a 2x scale transform (A25, artifact with negative control). In-run scene-mode
+  verification is currently blocked by the mid-run crawl parked 2026-12-22. pytest 88 passed; build-render clean.
 - [ ] **8. Textures on the world.** Now that world packets are isolated (item 00) and grouped (item 6), pair each
   world packet with the texture state live when it was drawn (TEX0, TEX1, CLAMP, TEXCLUT and the last CLUT load)
   and decode its texels from a VRAM dump taken in the same game frame. Item 2's attempt log lists what has

@@ -65,7 +65,7 @@ def first_fam(p):
     return family((w[0] & 0xFF, w[1] & 0xFF, w[2] & 0xFF, w[3] & 0xFF))
 
 
-def draw_pkts(px, pkts, mapping, zsort):
+def draw_pkts(px, pkts, mapping, zsort, skipa0=False):
     tris = []
     for p in pkts:
         dec = decode(p)
@@ -73,6 +73,8 @@ def draw_pkts(px, pkts, mapping, zsort):
             continue
         ptype, verts = dec
         for t in assemble(ptype, verts):
+            if skipa0 and all(v[2][3] == 0 for v in t):
+                continue
             tris.append((t, p))
     if zsort:
         tris.sort(key=lambda tp: sum(v[4] for v in tp[0]) / 3.0)
@@ -88,7 +90,8 @@ def main():
     out = "/tmp/i06"
     filt = "prov"
     lo = hi = None
-    cum = zsort = False
+    cum = zsort = skipa0 = False
+    drop = set()
     mapping = "B"
     for a in args:
         if a.endswith(".bin"):
@@ -105,17 +108,30 @@ def main():
             cum = True
         elif a == "--zsort":
             zsort = True
+        elif a == "--skipa0":
+            skipa0 = True
+        elif a.startswith("--drop="):
+            drop = {int(x, 16) for x in a.split("=", 1)[1].split(",")}
         elif a in ("A", "B"):
             mapping = a
+    hdr = 60
+    for a in args:
+        if a.startswith("--hdr="):
+            hdr = int(a.split("=", 1)[1])
     starts = game_starts(logp)
-    pkts = read_packets(binp)
-    prov = provenance(binp) if filt == "prov" else None
+    pkts = read_packets(binp, hdr=hdr)
+    prov = provenance(binp, hdr) if filt in ("prov", "char") else None
     keep = []
     for i, p in enumerate(pkts):
         if lo is not None and not (lo <= p["frame"] <= hi):
             continue
         if filt == "prov":
             if prov[i] == 0x210:
+                continue
+        if drop and (prov[i] & 0xFFFF) in drop:
+            continue
+        elif filt == "char":
+            if prov[i] != 0x210:
                 continue
         elif filt != "all":
             f = first_fam(p)
@@ -138,14 +154,14 @@ def main():
         if cum:
             img = Image.new("RGBA", (W, H), (0, 0, 0, 255)) if g == sel[0] else img
             px = img.load()
-            n = draw_pkts(px, pk, mapping, zsort)
+            n = draw_pkts(px, pk, mapping, zsort, skipa0)
             img.save("%s_g%d.png" % (out, g))
             print("cum %s: +%d pkts -> %d px this frame; saved %s_g%d.png"
                   % (tag, len(pk), n, out, g))
         else:
             img = Image.new("RGBA", (W, H), (0, 0, 0, 255))
             px = img.load()
-            n = draw_pkts(px, pk, mapping, zsort)
+            n = draw_pkts(px, pk, mapping, zsort, skipa0)
             img.save("%s_alone_g%d.png" % (out, g))
             print("alone %s: %d pkts, %d px -> %s_alone_g%d.png"
                   % (tag, len(pk), n, out, g))

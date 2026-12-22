@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <mutex>
@@ -27,6 +28,23 @@ namespace
 {
 constexpr int kW = 640;
 constexpr int kH = 448;
+
+// [tmp] round-2 item 5a (2026-12-22): HALOGEN_NR_S=1 renders in GS buffer
+// coordinates (1280x448, no mapping-B halving) and writes frame_N_S.png -
+// the scene-mode oracle side of docs/QUEUE.md item 5a.
+static int bufW()
+{
+    static const int w = std::getenv("HALOGEN_NR_S") ? 1280 : 640;
+    return w;
+}
+
+// [tmp] item 5a: the GS scene copy carries 447 rows (result.height), so the
+// buffer-coordinate PNG must match it exactly for halogen-score --scene.
+static int bufH()
+{
+    static const int h = std::getenv("HALOGEN_NR_S") ? 447 : kH;
+    return h;
+}
 
 struct Pkt
 {
@@ -233,6 +251,14 @@ void assemble(uint8_t type, const std::vector<Vert> &verts,
     }
 }
 
+// [tmp] item 7 A23: the world packets draw with ZTE method 2/3 (ctx.test bits
+// 17-18; 0x507f5/0x587f4 dominant in the i38 bin) and the GS keeps per-pixel
+// depth with z >= stored passing. HALOGEN_NR_Z=1 enables that test here with
+// screen-linear interpolated z; off by default (painter order as before).
+static bool g_zDepth = false;
+static bool g_noBig = false;
+static std::vector<float> *g_zbf = nullptr;
+
 // Flat-shaded scanline fill, mapping B (screen x = buffer x / 2), i7_world.fill_tri.
 void fillTri(uint32_t *px, std::vector<int32_t> *zb,
              const Vert &v0, const Vert &v1, const Vert &v2)
@@ -241,17 +267,23 @@ void fillTri(uint32_t *px, std::vector<int32_t> *zb,
     // the nearest surface per pixel like the GS; smaller signed z = nearer
     // (the larger-is-nearer reading rejected nearly every triangle, run i28).
     const int32_t ztri = (int32_t)((int64_t)v0.z + v1.z + v2.z) / 3;
-    const double x0 = v0.x / 2.0, y0 = v0.y;
-    const double x1 = v1.x / 2.0, y1 = v1.y;
-    const double x2 = v2.x / 2.0, y2 = v2.y;
+    // [tmp] item 5a: mapping B halves x for the 640 screen; buffer coords keep x.
+    // [tmp] item 7 A25: HALOGEN_NR_DIV2=1 halves x in scene mode too - the
+    // scorer on scaled dumps says scene-buffer content sits at half the scale of
+    // raw vertex xy (sx=0.5 scores 0.0414 vs 0.0100, holds on splits).
+    static const double g_div2 = std::getenv("HALOGEN_NR_DIV2") ? 2.0 : 0.0;
+    const double xs = (bufW() == 1280 && g_div2 == 0.0) ? 1.0 : 2.0;
+    const double x0 = v0.x / xs, y0 = v0.y;
+    const double x1 = v1.x / xs, y1 = v1.y;
+    const double x2 = v2.x / xs, y2 = v2.y;
     int minx = (int)(std::min(x0, std::min(x1, x2)));
     int maxx = (int)(std::max(x0, std::max(x1, x2))) + 1;
     int miny = (int)(std::min(y0, std::min(y1, y2)));
     int maxy = (int)(std::max(y0, std::max(y1, y2))) + 1;
     if (minx < 0) minx = 0;
     if (miny < 0) miny = 0;
-    if (maxx > kW) maxx = kW;
-    if (maxy > kH) maxy = kH;
+    if (maxx > bufW()) maxx = bufW();
+    if (maxy > bufH()) maxy = bufH();
     if (maxx <= minx || maxy <= miny)
         return;
     const uint32_t col = ((uint32_t)v0.r) | ((uint32_t)v0.g << 8) | ((uint32_t)v0.b << 16);
@@ -272,9 +304,17 @@ void fillTri(uint32_t *px, std::vector<int32_t> *zb,
             // [tmp] round-2 item 4: depth DISABLED - flat per-triangle z was
             // noise in every convention tried (runs i28/i30/i32); the tree is
             // left in the A1 configuration: painter order + persistent buffer.
-            (void)zb;
-            (void)ztri;
-            px[y * kW + x] = col | 0xFF000000u;
+            // [tmp] item 7 A23: HALOGEN_NR_Z=1 re-enables depth per pixel with
+            // interpolated z and the vendor's larger-is-nearer polarity.
+            if (g_zDepth)
+            {
+                const size_t idx = (size_t)y * bufW() + x;
+                const float zw = (float)(w0 * v0.z + w1 * v1.z + w2 * v2.z);
+                if (zw < (*g_zbf)[idx])
+                    continue;
+                (*g_zbf)[idx] = zw;
+            }
+            px[y * (size_t)bufW() + x] = col | 0xFF000000u;
         }
     }
 }
@@ -324,13 +364,13 @@ void chunk(std::vector<uint8_t> &out, const char *type, const std::vector<uint8_
 bool writePng(const char *path, const uint32_t *px)
 {
     std::vector<uint8_t> raw;
-    raw.reserve((size_t)(kH + 1) * kW * 4);
-    for (int y = 0; y < kH; ++y)
+    raw.reserve((size_t)(bufH() + 1) * bufW() * 4);
+    for (int y = 0; y < bufH(); ++y)
     {
         raw.push_back(0);
-        for (int x = 0; x < kW; ++x)
+        for (int x = 0; x < bufW(); ++x)
         {
-            const uint32_t p = px[y * kW + x];
+            const uint32_t p = px[y * (size_t)bufW() + x];
             raw.push_back((uint8_t)(p & 0xFF));
             raw.push_back((uint8_t)((p >> 8) & 0xFF));
             raw.push_back((uint8_t)((p >> 16) & 0xFF));
@@ -369,8 +409,8 @@ bool writePng(const char *path, const uint32_t *px)
     static const uint8_t kSig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
     std::vector<uint8_t> png(kSig, kSig + 8);
     std::vector<uint8_t> ihdr;
-    put32be(ihdr, kW);
-    put32be(ihdr, kH);
+    put32be(ihdr, (uint32_t)bufW());
+    put32be(ihdr, (uint32_t)bufH());
     ihdr.push_back(8);
     ihdr.push_back(6);
     ihdr.push_back(0);
@@ -396,7 +436,10 @@ void observeTransfer(const uint8_t *data, uint32_t sizeBytes, uint32_t frame,
     // [tmp] round-2 item 7 (2026-12-21): world-only feed. The item-0 provenance
     // stamp (VU1 MSCAL startPC, gs_frontend.cpp global) marks the skinned
     // character pass at 0x210; item 6/7 draw the world without it.
-    if ((g_tmpGsProvenance & 0xFFFFu) == 0x210u)
+    // [tmp] item 7 A2: HALOGEN_NR_ALL=1 drops the 0x210 world-only filter to
+    // test whether content the GS scene shows (e.g. foreground decking) is in
+    // packets the filter excludes.
+    if (!std::getenv("HALOGEN_NR_ALL") && (g_tmpGsProvenance & 0xFFFFu) == 0x210u)
         return;
     std::lock_guard<std::mutex> lk(g_mtx);
     collect(data, sizeBytes, frame, ofx, ofy);
@@ -417,8 +460,36 @@ void endFrame(uint32_t frame, const char *dir)
     // the GS's. The game streams world geometry in bursts and never clears the
     // scene buffer inside charcreate, so a per-frame reset showed single-stamp
     // fragments while the emulator's Present shows the accumulated frame.
-    static std::vector<uint32_t> px(kW * kH, 0xFF000000u);
-    static std::vector<int32_t> zb(kW * kH, INT32_MIN);
+    static std::vector<uint32_t> px((size_t)bufW() * bufH(), 0xFF000000u);
+    static std::vector<int32_t> zb((size_t)bufW() * bufH(), INT32_MIN);
+    // [tmp] item 7 A20: HALOGEN_NR_WINW=<hostframes> clears the persistent buffer
+    // when the last accumulated stamp is older, so the snapshot only carries the
+    // recent camera states. KEPT per rule 3b (A20 splits 0.0082/0.0130 vs baseline
+    // 0.0069/0.0070): removes stale px that can never match the live scene.
+    // Default on at 400 host frames; HALOGEN_NR_WINW=0 disables.
+    static uint32_t winW = 400;
+    static bool winWInit = false;
+    static uint32_t bufFrom = 0;
+    if (!winWInit)
+    {
+        winWInit = true;
+        if (const char *e = std::getenv("HALOGEN_NR_WINW"))
+            winW = static_cast<uint32_t>(std::atoi(e));
+        g_zDepth = std::getenv("HALOGEN_NR_Z") != nullptr;
+        g_noBig = std::getenv("HALOGEN_NR_NOBIG") != nullptr;
+        bufFrom = frame;
+    }
+    static std::vector<float> zbf((size_t)bufW() * bufH(),
+                                  -std::numeric_limits<float>::max());
+    g_zbf = &zbf;
+    if (winW != 0 && frame > bufFrom + winW)
+    {
+        std::fill(px.begin(), px.end(), 0xFF000000u);
+        std::fill(zb.begin(), zb.end(), INT32_MIN);
+        if (g_zDepth)
+            std::fill(zbf.begin(), zbf.end(), -std::numeric_limits<float>::max());
+        bufFrom = frame;
+    }
     int npkt = 0, ntri = 0;
     std::vector<std::array<int, 3>> tris;
     std::vector<Vert> tv;
@@ -428,6 +499,22 @@ void endFrame(uint32_t frame, const char *dir)
         std::vector<Vert> verts;
         if (!decode(p, &type, verts))
             continue;
+        // [tmp] item 7 A24: HALOGEN_NR_NOBIG=1 skips packets whose decoded
+        // vertex bbox exceeds the canvas by far (the 28% family that overdraws
+        // the grey mass), to test whether the GS shows them at all.
+        if (g_noBig && !verts.empty())
+        {
+            double mnx = verts[0].x, mxx = verts[0].x, mny = verts[0].y, mxy = verts[0].y;
+            for (const Vert &v : verts)
+            {
+                mnx = std::min(mnx, v.x);
+                mxx = std::max(mxx, v.x);
+                mny = std::min(mny, v.y);
+                mxy = std::max(mxy, v.y);
+            }
+            if (mxx - mnx > 900.0 && mxy - mny > 300.0)
+                continue;
+        }
         tris.clear();
         assemble(type, verts, tris, tv);
         for (const auto &t : tris)
@@ -438,6 +525,13 @@ void endFrame(uint32_t frame, const char *dir)
             // the skip left tris=0 on every frame (the green-field gframes).
             // The offline world render this feed must mirror (i00_prov.py)
             // applies no alpha test at all.
+            // [tmp] round-2 item 7 A7: triangle-level skipa0 (all three verts
+            // alpha==0), mirroring i06_gameframe.py --skipa0. The magenta
+            // alpha-0 plane family is invisible to the GS but paints opaque
+            // here; skipping those triangles scored 0.1234 vs 0.0853 offline
+            // (both split ranges), scorer v2.
+            if (tv[t[0]].a == 0 && tv[t[1]].a == 0 && tv[t[2]].a == 0)
+                continue;
             fillTri(px.data(), &zb, tv[t[0]], tv[t[1]], tv[t[2]]);
             ++ntri;
         }
@@ -445,7 +539,8 @@ void endFrame(uint32_t frame, const char *dir)
     }
     char path[512];
     const char *base = dir ? dir : (g_dir ? g_dir : "/tmp/nr");
-    snprintf(path, sizeof(path), "%s/frame_%06d.png", base, frame);
+    snprintf(path, sizeof(path), "%s/frame_%06d%s.png", base, frame,
+             bufW() == 1280 ? "_S" : "");
     if (writePng(path, px.data()))
         fprintf(stderr, "[tmp] NRRAST f=%u pkts=%d tris=%d -> %s\n", frame, npkt, ntri, path);
     // [tmp] round-2 item 7 (2026-12-21): one PNG per GAME frame of the same

@@ -288,11 +288,25 @@ static bool decodeDisplayBuffer(PS2Runtime& runtime, const uint8_t* vram, uint32
 }
 
 static bool extractFrame(PS2Runtime& runtime, std::vector<uint8_t>& outPixels,
-                         uint32_t& outW, uint32_t& outH)
+                         uint32_t& outW, uint32_t& outH,
+                         std::vector<uint8_t>* outRight = nullptr,
+                         uint32_t* outRightW = nullptr, uint32_t* outRightH = nullptr)
 {
     // Method 1: Use host presentation frame (handles CRT1/CRT2 merging, field deinterlace)
     runtime.gs().latchHostPresentationFrame();
     if (runtime.gs().copyLatchedHostPresentationFrame(outPixels, outW, outH)) {
+        // [tmp] round-2 item 7 A12: FBP columns [640,1280) probe window.
+        if (outRight && outRightW && outRightH)
+        {
+            runtime.gs().copyLatchedHostPresentationRightFrame(*outRight, *outRightW, *outRightH);
+            static bool a12Logged = false;
+            if (!a12Logged)
+            {
+                a12Logged = true;
+                std::cerr << "[tmp] A12 right window: " << *outRightW << "x" << *outRightH
+                          << " size=" << outRight->size() << std::endl;
+            }
+        }
         {
             const FieldCollapse fc = fieldCollapseFor(runtime.memory().gs());
             if (fc.active && outH >= fc.fieldRows)
@@ -753,8 +767,10 @@ int main(int argc, char* argv[])
             // Extract and display frame
             std::vector<uint8_t> pixels;
             uint32_t fw = 0, fh = 0;
+            std::vector<uint8_t> rpixels; // [tmp] item 7 A12 right-window probe
+            uint32_t rw = 0, rh = 0;
 
-            if (extractFrame(runtime, pixels, fw, fh)) {
+            if (extractFrame(runtime, pixels, fw, fh, &rpixels, &rw, &rh)) {
                 static int frameCount = 0;
                 std::cerr << "[render] FRAME " << ++frameCount << " extracted: " << fw << "x" << fh 
                           << " (" << pixels.size() << " bytes)" << std::endl;
@@ -948,6 +964,23 @@ int main(int argc, char* argv[])
                             for (size_t i = 0; i + 3 < pixels.size(); i += 4)
                                 std::fwrite(&pixels[i], 1, 3, ppm);
                             std::fclose(ppm);
+                        }
+                        // [tmp] round-2 item 7 A12: the FBP columns right of the
+                        // 640 clamp, same frame; does the village live out there?
+                        // CopyFrameToHostRgba fills full 640x512 rows; use the first rh.
+                        if (rw != 0 && rh != 0 && rpixels.size() >= (size_t)rw * rh * 4) {
+                            // [tmp] item 5a: a 1280-wide right buffer is the full
+                            // scene dump (frame_N_S.ppm), not the window probe.
+                            const char *sfx = (rw == 1280u) ? "_S.ppm" : "_R.ppm";
+                            std::ostringstream rpath;
+                            rpath << dirStr << "/frame_" << std::setfill('0') << std::setw(6)
+                                  << frameNum << sfx;
+                            if (FILE* rpm = std::fopen(rpath.str().c_str(), "wb")) {
+                                std::fprintf(rpm, "P6\n%u %u\n255\n", rw, rh);
+                                for (size_t i = 0; i + 3 < rpixels.size(); i += 4)
+                                    std::fwrite(&rpixels[i], 1, 3, rpm);
+                                std::fclose(rpm);
+                            }
                         }
                     }
 
