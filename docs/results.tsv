@@ -6,3 +6,20 @@ date	item	attempt	run	median	p90	status	description
 2026-12-22	-	scorer-v2	-	-	-	note	OWNER: scorer now chance-corrected (noise ~0.01); rows above use v1 and are not comparable. Re-baseline below.
 2026-12-22	7	baseline-v2	i36	0.0836	0.0916	baseline	A5 fix, scorer v2
 2026-12-22	7	baseline-v2	i38	0.0837	0.0916	baseline	current tree, scorer v2
+2026-12-22	-	scorer-v2	note	-	-	-	halogen-score v2 chance-corrected (noise ~0.01); rows above use the old scale
+2026-12-22	7	baseline	i35	0.0041	0.0043	baseline	v2 rescore: green-field gframes (prov filter x alpha skip)
+2026-12-22	7	baseline	i36	0.0836	0.0916	baseline	v2 rescore: A5 fix, alpha skip off, prov filter on
+2026-12-22	8	A3	i38-offline	0.0035	0.0035	discard	v2 rescore of single-stamp time-matched textured render (old scale said 0.5447; v2 shows chance-level noise)
+2026-12-22	7	A7	i42-offline-B	0.0853	0.0907	discard	offline prov-filter cum vs emu ppms (61 pairs); matches in-game 0.0837, sanity check
+2026-12-22	7	A7	i42-offline-A	0.0081	0.0139	discard	mapping A offline: chance level; mapping B confirmed
+2026-12-22	7	A7	i42-offline-a0	0.1234	0.1254	discard	prov+skipa0 offline: gain holds on splits 0.1225/0.1251; drives the in-game A7 test
+2026-12-22	7	A7	i43	0.0906	0.0916	keep	in-game skipa0 (all-vert alpha==0 tris skipped): 0.0906 vs 0.0837 baseline; splits 0.0905/0.0912 beat baseline splits 0.0864/0.0803
+2026-12-22	7	A8	i44	0.0906	0.0916	discard	per-pixel alpha blend (world verts are alpha=22, 1.47M of 1.5M): image changes but edge F1 unchanged; finding: world stream is near-transparent, GS draw model still unknown
+2026-12-22	7	A9	analysis	-	-	discard	wood close-up is not a latched blit: fade-in from black at f5039-5089 into real scene; overlay shows emu display has no hut/palisade edges to align with
+2026-12-22	7	A10	i46-offline	0.0882	0.0895	discard	cum starting at scene fade f5039 vs f4899 identical on same 64 pairs; pre-fade ghosts falsified
+2026-12-22	7	A11	i47-offline	0.0270	0.3588	discard	char-only (0x210) packed render vs emu on 3 stamps: magenta dome + slivers, displayed character is not this stream
+2026-12-22	7	A12	i50	-	-	discard	FBP cols [640,1280) probe via vendor right-window copy: static magenta noise, no village; settles item-3 parked wide-dump question
+2026-12-22	7	A13	i51-offline	0.0882	0.0895	discard	drop 0xB8/0xC0 wood-ramp packets: identical median/p90 to control; selection space exhausted
+2026-12-22	7	A15	i57b	0.0895	0.0914	discard	A12X=320 window run 6100-6200; current tree on new range; native-vs-window 2:1 overlap 1.8% (falsified, and gframe pngs are flat native raster not GS scene); display@6195 = charcreate UI+ribbon
+2026-12-22	7	A16	i58	-	-	discard	display frozen 6200-6800 (mean 63.6 all frames) while FBP0 _R windows flash/blank: stale-composite mechanism confirmed; GSBLIT dest pages only 13712-13845, none to 280/350
+2026-12-22	-	scorer-v3	-	-	-	note	OWNER: v3 pairs files by exact name (v2 also paired frame_N_R.ppm with frame_N.png in dirs from i50 on; medians moved <0.001) and adds --scene mode (frame_N_S.png vs frame_N_S.ppm)

@@ -281,6 +281,19 @@ A = right half of the 1280x448 buffer, B = 1280->640 downscale (x / 2). Weak sig
   **Purpose:** the second big producer of `drawAddToList` calls; text is easy to judge by eye.
   **Gate:** the panel text is readable and placed as in the reference, viewed.
 
+- [ ] **5a. Score against the GS scene buffer.** (added by owner 2026-12-22; do this before 6-9.) Round-2 item 7's
+  A12-A16 showed the displayed page (DISPFB 280/350) is a one-time early composite that never updates, while the
+  game keeps drawing the live scene into FBP 0 (1280x448). So `frame_N.ppm` is the wrong oracle: every score so far
+  compared our render with a stale picture. Make the oracle the scene buffer itself, in buffer coordinates, so no
+  display mapping is involved: (1) dump the full FBP 0 scene, 1280x448, decoded with the GS's own memory layout,
+  as `frame_N_S.ppm` for each stamp in the dump range; (2) make `native_raster` also write its render in the
+  same buffer coordinates (XYZ minus XYOFFSET, no mapping, 1280x448) as `frame_N_S.png`; (3) score with
+  `~/.local/bin/halogen-score <dir> --scene --frames A-B` (same scorer, scene mode, no masks, sizes must match).
+  **Purpose:** an oracle that shows what the game actually draws now, and takes the A/B mapping question out of
+  every rendering gate (the mapping becomes a later, separate question about the copy to the display page).
+  **Gate:** one run with both `_S` files for at least 100 stamps of character creation; viewed side by side for two
+  stamps (the GS scene must show the textured village); scene-mode baselines for the current tree recorded in
+  `docs/results.tsv`; items 6-9 scored in scene mode from then on.
 - [ ] **6. One game frame, whole world.** Group captured packets by **game** frame (between consecutive
   `engineFrameStart` calls), not by host frame: the game runs about 1 game frame per 13.6 host frames on
   character creation (PARKING), so one game frame's draw list is spread over ~14 host frames, which is why no single
@@ -302,6 +315,9 @@ A = right half of the 1280x448 buffer, B = 1280->640 downscale (x / 2). Weak sig
 
   REOPENED (owner, 2026-12-22): set aside under the old 6-attempt cap; continue under rules 3a-3c (score +
   plateau). Baseline (scorer v2, chance-corrected): run i36 median 0.0836 on frames 5000-6400 (i35, the green field, 0.0041).
+  NOTE 2026-12-22: blocked by the same reference-side problem as item 7 (see its STATUS/GATE BLOCKER): no
+  stamped run's emulator display shows hut/palisade/walkway to pair with (item 7 A9/A12 evidence). Needs
+  the owner's gate decision; item 7's scored work proceeded first per the owner's 2026-12-22 instruction.
 - [ ] **7. World-only inside the game.** Apply the same 0x210 filter and game-frame grouping in
   `src/native_raster.cpp` (observe only).
   **Purpose:** the native renderer piece in the port draws the real world, not spikes.
@@ -319,6 +335,131 @@ A = right half of the 1280x448 buffer, B = 1280->640 downscale (x / 2). Weak sig
   PROVISIONAL: the in-game native pipeline (prov-filtered, painter, persistent buffer, no alpha skip) is packet-correct for the packed stream and assembles the world; the emulator display's charcreate framing is dominated by a carrier that is NOT in the packed capture (non-packed GIF/VIF transfers - item 1's unexamined carrier), so same-place gates are not measurable on this build until that carrier is decoded. Later items compare native renders against the offline world render (they agree: i37_off_g194.png vs in-game gframes) and treat the GS display as ground truth for content, not for placement of packed-stream geometry. Evidence: build-render/runs/item7/ (all viewed), /tmp/run_i35.log, /tmp/run_i36.log.
   REOPENED (owner, 2026-12-22): set aside under the old 6-attempt cap; continue under rules 3a-3c (score +
   plateau). Baseline (scorer v2, chance-corrected): run i36 median 0.0836 on frames 5000-6400 (i35, the green field, 0.0041).
+  A7 2026-12-22: the invisible alpha-0 plane family is overpainting the world in our feed -> test: offline
+  i06 variants on i38's bin scored against the same run's emulator ppms (scorer v2): prov B 0.0853, mapping A
+  0.0081 (chance; B confirmed), prov+skipa0 0.1234 (holds on splits 0.1225/0.1251); then skipa0 in
+  src/native_raster.cpp endFrame (skip tris whose three verts are all alpha==0, mirroring i06 --skipa0),
+  rebuilt, charcreate run i43 (/tmp/run_i43c.log, /tmp/frames_i43): median 0.0906 vs 0.0837 baseline
+  (i38/i36), split ranges 0.0905/0.0912 vs baseline splits 0.0864/0.0803; gframe silhouettes unchanged
+  (hut/bridge/walkway intact, build-render/runs/item7/i43_view_ingame.png viewed: emu | i38 | i43) -> KEPT,
+  first kept gain under the scored rules; item best is now 0.0906. Note: the earlier session's "filter=all
+  identical to B" was a mislabeled run (the script defaults to prov); a true all-filter render is far slower
+  and was abandoned as not gate-relevant (item 7 draws world-only). The item-8 A3 textured noise render
+  rescored to 0.0035 under v2 (chance level), confirming its discard.
+  A8 2026-12-22: world triangles are drawn transparent by the GS, our opaque fill is the wrong model -> test:
+  census of i38's bin shows 1.47M of 1.5M world verts carry alpha=22 (only 33k at 0, 123 at 144; zero tris
+  fully opaque), so fillTri got per-pixel barycentric alpha blending (run i44, /tmp/run_i44.log): image changes
+  on ~every pixel but median is unchanged at 0.0906 (p90 identical too) -> REVERTED and discarded; FINDING:
+  the whole charcreate world stream is near-transparent (the "a22" family), so the GS's actual draw model for
+  it (blend equation / alpha test / constant) is still unknown and no opaque-vs-blend choice moves the score.
+  A9 2026-12-22: the displayed wood close-up is a static latched/uploaded image, not scene content -> test:
+  (a) emu-frame pixel search in the i39 VRAM snapshots (300 samples): raw hits are color-confounded and show
+  no translation lattice -> no 1:1 blit region; (b) transition scan of frames_i43 f5000+ shows a fade-in from
+  black over ~f5039-5089 into the real scene (/tmp/i45_trans.png viewed: dark plant silhouette -> character
+  spikes over textured plank floor) -> falsified: the display is rendered content with a scene fade, not a
+  latched boot image. Edge overlay of our gframe vs the emu frame at the same hostf (/tmp/i45_overlay_g193.png
+  viewed): the emu side contains NO hut/palisade/walkway edges at all - this run's charcreate camera looks at
+  the character and floor, so no world-only placement can overlap it; FINDING: item 7's gate reference does
+  not contain the gate's structures on i36-i44-class runs (village-silhouette displays only ever seen on the
+  pre-stamp i25 build).
+  A10 2026-12-22: packets captured before the scene fade (~f4899-5038) ghost the persistent buffer and drag
+  the score down -> test: offline prov+skipa0 cumulative renders of i43's bin starting at f4899 vs f5039,
+  scored on the identical 64-pair NRGF set: 0.0882/0.0895 both ways -> falsified at zero run cost; the
+  pre-fade packets contribute nothing measurable either way.
+  A11 2026-12-22: the displayed character comes from the 0x210 packed packets, so drawing them should raise
+  edge overlap -> test: new i06 --filter=char (keep only 0x210), cumulative renders of g187-g191 from i43's
+  bin, scored on their 3 NRGF stamps: median 0.0270 (/tmp/i47_view.png viewed: emu | char-only) - the raw
+  0x210 stream paints one huge flat magenta dome plus a few slivers, nothing like the displayed character
+  (pink limbs / green fronds / white blades) -> falsified; the displayed character is NOT the packed 0x210
+  stream under our decode either (skinned path / carrier territory).
+  A12 2026-12-22: the village may live in FBP columns [640,1280), outside the 640-wide display clamp the
+  ppm dumps use (PARKING: gs_cpu_backend kHostFrameWidth; item 3's parked wide-dump question) -> test: [tmp]
+  vendor probe copies the same source FBP window at sourceOriginX=640 through the GS's own local-memory
+  decoder (PresentationFrame.rightPixels -> GS::copyLatchedHostPresentationRightFrame -> frame_<f>_R.ppm;
+  runs i49/i50, /tmp/frames_i50): 1401 right-window frames, e.g. f6111/f5049/f5500/f6195 viewed
+  (build-render/runs/item7/i50_LR_6111.png, i50_R_three.png) - a near-static magenta noise field with an
+  occasional green banded region and no structured scene edges at any stamp -> falsified: no readable
+  village in the right half; the displayed left window IS the composited scene. This also settles item 3's
+  parked "full-FBP0 wide dump" question (no village anywhere in FBP0) and retires the "wrong half" display
+  theory for content. Vendor [tmp] probe kept (4 files, +72 lines, all tagged).
+  A13 2026-12-22: the 0xB8/0xC0 wood-ramp programs paint flat quads that disagree with the display -> test:
+  i06 --drop=B8,C0 on i43's bin vs the A10 full-start control on the same 64+ pairs: median/p90 identical
+  (0.0882/0.0895 both); 14/62 groups change by <=a few hundred px, the ramp packets only repaint surfaces
+  already covered -> falsified at zero run cost; packet-selection space for this feed is now exhausted
+  (a0 kept, all/char/drop falsified).
+
+  STATUS 2026-12-22 (scored rules; updated after A15/A16): item best = 0.0906 median (run i43, tree state
+  = prov filter + skipa0, painter, persistent buffer, mapping B); unchanged tree scores 0.0895/0.0914 on
+  the new range 6100-6200 (i57b). A15/A16 mechanism: the stamped build's display pages 280/350 hold a
+  stale composite written once during the fade-in and are NEVER refreshed (frozen mean 63.6 over f6200-6800)
+  while FBP0 renders the live scene (flashes/flips in _R windows); no GIF, BITBLT or display-copy path ever
+  targets 280/350 after the fade. The gate's "our emulator's frame" side therefore cannot show hut/palisade/
+  walkway on stamped builds by construction, not by camera state. Attempts since the A7 keep: A8 (blend neutral; alpha=22 finding),
+  A9 (blit/latch falsified; display has no village edges), A10 (pre-fade ghosts falsified), A11 (char-only
+  packed stream is not the displayed character), A12 (no village in FBP cols [640,1280)), A13 (ramp neutral).
+  GATE BLOCKER (owner decision needed): the gate compares against "our emulator's frame for that game
+  frame", but across 12+ runs (i00a, i33-i50) the stamped builds' charcreate display never shows the hut /
+  palisade / walkway - it shows the exploded character over a wood-floor close-up (or green field / stuck
+  states), while every pre-stamp run (i20/i21/i25) showed the village-silhouette phase. A9+A12 prove the
+  missing content is not in any unpacked part of FBP0 nor in the packed stream under any selection. Options
+  for the owner: (a) redefine the gate's reference side (score-based or PCSX2 reference), (b) chase why
+  stamped builds never show the village display phase (candidate: capture-hook timing perturbation, or the
+  pad script leaving the camera in the close-up state - PARKING item-3 line), (c) accept the PROVISIONAL
+  below and let items 8/9 carry the visible-content work. Item 6's gate is blocked by the same missing
+  reference (its own PROVISIONAL says so).
+  PROVISIONAL (unchanged, now better supported): the emulator display's charcreate content is dominated by
+  carriers outside the packed capture (non-packed GIF/VIF transfers; skinned-character path), so packed-
+  stream placement gates are not measurable on stamped runs until that carrier is decoded or the gate is
+  redefined. Evidence: A6 opaque split, A9 overlay (build-render/runs/item7/i45_overlay_g193.png), A11
+  (i47_view.png), A12 (i50_LR_6111.png), all viewed.
+  A12 CORRECTION + A14 2026-12-22: the A12 probe was broken two ways - it copied from the DISPLAY frame
+  (a 640-wide DISPFB2 page per PARKING, so columns [640,1280) were outside it) and passed
+  frameBaseIsPages=false where the working copy path uses true. The "magenta noise" reading is void. Fixed
+  probe (A12b/c: copies from request.contextFrames[0], the draw-context scene FBP, pages=true, origin via
+  HALOGEN_A12X env; runs i52/i54) and the picture changed completely (build-render/runs/item7/
+  i53_R_stack.png, i55_three.png, i53_vs_ref.png, all viewed): FBP0 is a FULL 1280x448 textured scene -
+  left half = wood-plank floor + the exploded character close-up (textured!), right half = the village
+  platform (thatch mass upper-left, crossing beams, posts, hanging lantern), static across stamps f5049-
+  f6195 except periodic blank frames (buffer flips; edge-density scan of all 1401 windows ~constant 0.098
+  with zeros at f5125/5400/5850/5975/6075/6200/6300). The PCSX2 reference resembles this scene's content
+  (thatch mass, beams, plank decking) minus character/UI. Two follow-ups: (1) the display ppm is NOT
+  scene-left + UI (85% of pixels differ outside the panel), so the displayed page is composed from a
+  different buffer/time than contextFrames[0] currently points at - which buffer the Present should read
+  is now the concrete question; (2) the PCSX2 reference fits village+character+UI in 640 while our scene
+  spans 1280, so either our GS over-scales 3D content ~2x or this run's camera state differs from the
+  reference's (PARKING's "camera state this input sequence never leaves"). The item-3 line "the reference
+  village wide shot is absent from the emulator framebuffer" is WRONG and corrected in PARKING: the
+  village IS rendered, textured, in FBP0 columns [640,1280).
+  A15 2026-12-22: the FBP0 window at origin 320 lines up 2:1 with the in-game native gframes (A14
+  follow-up 2's over-scale question) -> test: run i57b (/tmp/run_i57b.log, /tmp/frames_i57: display ppm
+  + _R.ppm for 6100-6200 at HALOGEN_A12X=320), edge-overlap sweep gframe_000195 vs frame_006195_R.ppm,
+  dx -8..8 -> RESULT: best overlap 1.8% (77/4197), falsified; and the comparison is void as posed -
+  gframe_*.png and frame_*.png are the flat untextured native-rasterizer renders (NRRAST/NRGF,
+  src/native_raster.cpp), a different buffer from the GS display ppm (mean abs diff 76.5 at f6195;
+  /tmp/i57_sheet_disp_R.png viewed). New findings: (a) with the canonical pad script the stamped build's
+  display at f6195 is the charcreate screen (UI panel + ribbon vortex + wood backdrop), i.e. A9's
+  close-up framing, still not the reference wide shot; (b) FBP0 window content is NOT static within this
+  run: f6111 = textured wood platform without UI/ribbon (A14's platform content), f6195 = banded dark
+  field (teal / purple-stripe / black / teal bands, /tmp/i57_sheet_windows.png viewed) - a transition or
+  flip state near f61xx; (c) cross-run comparisons at equal host frames are invalid: i54's f6111 window
+  shows charcreate UI + ribbon, so runs diverge by host frame and the gate's pairing must stay in-run.
+  Score of the unchanged tree on the new range 6100-6200: median 0.0895 p90 0.0914 coverage 1.000
+  (docs/results.tsv). Gate not met; no keep (no tree change). Next: does the display reach the wide shot
+  after f6200 in the same run? -> run i58 dumps 6200-6800 (A16).
+  A16 2026-12-22: the display may reach the reference wide shot after f6200 in the same run (i57b's
+  banded FBP0 at f6195 looked like a transition) -> test: run i58 (/tmp/run_i58.log, /tmp/frames_i58,
+  display ppm 6200-6800, canonical pad script) -> RESULT: the display is FROZEN for all 600 frames
+  (mean 63.6, edge density ~0.132 on every frame = A9's charcreate close-up composite) while the FBP0
+  _R window keeps changing in the same window (bright flash mean 103-105 at f6275-6300 and f6700-6750,
+  near-blank edge 0.006-0.011 at f6200-6250 and f6650-6675) -> the display pages are not refreshed from
+  the scene buffer: the stale-composite mechanism (pages 280/350 hold the composite written once during
+  the fade-in f4905-5089, live scene only in FBP0) is directly confirmed over a window with live FBP0.
+  i58 GSBLIT census: 2000 transfers, all dest pages 13712-13845 (asset uploads), zero to 280/350 - no
+  copy-pass attempt after the fade either. The camera-state reading of STATUS option (b) cannot explain a
+  frozen display over a rendering scene; staleness is independent of camera state. Gate not met, and on
+  this build the gate's emulator-side reference cannot exist until the FBP0->display pass is reproduced or
+  Present is made to read FBP0. Run i59 (canonical command WITHOUT the pad script, dump 5000-6400) tests
+  whether display liveness is pad-script-dependent at all (A17).
 - [ ] **8. Textures on the world.** Now that world packets are isolated (item 00) and grouped (item 6), pair each
   world packet with the texture state live when it was drawn (TEX0, TEX1, CLAMP, TEXCLUT and the last CLUT load)
   and decode its texels from a VRAM dump taken in the same game frame. Item 2's attempt log lists what has

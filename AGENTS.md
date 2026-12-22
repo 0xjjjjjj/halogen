@@ -16,6 +16,8 @@ task. After a compaction, re-read the queue's top item before continuing.
 - **Never background a run** (`nohup`, `&`, `setsid`): the Codex sandbox kills it when the launching command
   ends, often seconds in, with a truncated log. Run it in the foreground with `timeout` and wait on it with
   `write_stdin`. Lost runs this way: i20 (2026-12-21), i43, i43b and a Python render (2026-12-22).
+- **Poll runs with short waits** (`write_stdin` yield of 30 s or less). Several runs died at ~f1100 during
+  long polls on 2026-12-22 while short-poll runs survived.
 - **Game ELF:** `bin/disc/SLUS_205.65`. 32-bit MIPS ELF, not stripped. The rest of the disc is under `bin/disc/`.
   `bin/SLUS_205.65` (used by the recompiler configs) is the same file.
   Every LOAD segment maps **memory address = file offset + 0xFF000** (`readelf -lW`). Example: `lumpLoad__FPc` at
