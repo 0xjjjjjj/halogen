@@ -1,3 +1,8 @@
 date	item	attempt	run	median	p90	status	description
 2026-12-22	7	baseline	i35	0.0246	0.0248	baseline	green-field gframes (prov filter x alpha skip)
 2026-12-22	7	baseline	i36	0.2373	0.2426	baseline	A5 fix: alpha skip off, prov filter on
+2026-12-22	8	A3	i38-offline	0.5447	0.5447	discard	time-matched 15-frame VRAM snapshots; white-noise render, single stamp only
+2026-12-22	8	tree	i38	0.2372	0.2426	baseline	in-game flat native (item-7 config) over 5000-6400
+2026-12-22	-	scorer-v2	-	-	-	note	OWNER: scorer now chance-corrected (noise ~0.01); rows above use v1 and are not comparable. Re-baseline below.
+2026-12-22	7	baseline-v2	i36	0.0836	0.0916	baseline	A5 fix, scorer v2
+2026-12-22	7	baseline-v2	i38	0.0837	0.0916	baseline	current tree, scorer v2
