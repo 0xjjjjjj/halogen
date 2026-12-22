@@ -34,6 +34,8 @@ struct Vert
     double x, y;
     uint8_t r, g, b, a;
     bool adk;
+    // [tmp] round-2 item 4: signed 24-bit GS depth for the persistent z-buffer.
+    int32_t z;
 };
 
 std::map<uint32_t, std::vector<Pkt>> g_byFrame;
@@ -127,6 +129,22 @@ bool decode(const Pkt &p, uint8_t *type, std::vector<Vert> &verts)
         v.x = (double)(l & 0xFFFF) / 16.0 - (double)(p.ofx >> 4);
         v.y = (double)((l >> 32) & 0xFFFF) / 16.0 - (double)(p.ofy >> 4);
         v.adk = ((h >> 47) & 1) != 0;
+        {
+            // [tmp] round-2 item 4: vendor writeRegisterPacked case 0x04 puts
+            // packed-XYZF2 z at (hi>>4)&0xFFFFFF with fog at bits 36-43; the old
+            // (h>>32) read picked up fog+adk and made depth noise (runs i28/i29).
+            const uint8_t preg = (uint8_t)((hi >> (posr * 4)) & 0xF);
+            if (preg == 5)
+            {
+                const uint32_t uz = (uint32_t)(h & 0xFFFFFFFFull);
+                v.z = (int32_t)uz;
+            }
+            else
+            {
+                const uint32_t uz = (uint32_t)((h >> 4) & 0xFFFFFF);
+                v.z = (uz & 0x800000u) ? (int32_t)(uz - 0x1000000u) : (int32_t)uz;
+            }
+        }
         if (rgbr >= 0)
         {
             const uint8_t *c = p.payload.data() + base + (uint64_t)rgbr * 16;
@@ -207,8 +225,13 @@ void assemble(uint8_t type, const std::vector<Vert> &verts,
 }
 
 // Flat-shaded scanline fill, mapping B (screen x = buffer x / 2), i7_world.fill_tri.
-void fillTri(uint32_t *px, const Vert &v0, const Vert &v1, const Vert &v2)
+void fillTri(uint32_t *px, std::vector<int32_t> *zb,
+             const Vert &v0, const Vert &v1, const Vert &v2)
 {
+    // [tmp] round-2 item 4: per-pixel depth test so the persistent buffer keeps
+    // the nearest surface per pixel like the GS; smaller signed z = nearer
+    // (the larger-is-nearer reading rejected nearly every triangle, run i28).
+    const int32_t ztri = (int32_t)((int64_t)v0.z + v1.z + v2.z) / 3;
     const double x0 = v0.x / 2.0, y0 = v0.y;
     const double x1 = v1.x / 2.0, y1 = v1.y;
     const double x2 = v2.x / 2.0, y2 = v2.y;
@@ -237,6 +260,11 @@ void fillTri(uint32_t *px, const Vert &v0, const Vert &v1, const Vert &v2)
             const double w2 = 1.0 - w0 - w1;
             if (w0 < 0 || w1 < 0 || w2 < 0)
                 continue;
+            // [tmp] round-2 item 4: depth DISABLED - flat per-triangle z was
+            // noise in every convention tried (runs i28/i30/i32); the tree is
+            // left in the A1 configuration: painter order + persistent buffer.
+            (void)zb;
+            (void)ztri;
             px[y * kW + x] = col | 0xFF000000u;
         }
     }
@@ -371,9 +399,12 @@ void endFrame(uint32_t frame, const char *dir)
     auto it = g_byFrame.find(frame);
     if (it == g_byFrame.end())
         return;
+    // [tmp] round-2 item 4: the native framebuffer PERSISTS across frames like
+    // the GS's. The game streams world geometry in bursts and never clears the
+    // scene buffer inside charcreate, so a per-frame reset showed single-stamp
+    // fragments while the emulator's Present shows the accumulated frame.
     static std::vector<uint32_t> px(kW * kH, 0xFF000000u);
-    for (uint32_t i = 0; i < px.size(); ++i)
-        px[i] = 0xFF000000u;
+    static std::vector<int32_t> zb(kW * kH, INT32_MIN);
     int npkt = 0, ntri = 0;
     std::vector<std::array<int, 3>> tris;
     std::vector<Vert> tv;
@@ -387,7 +418,12 @@ void endFrame(uint32_t frame, const char *dir)
         assemble(type, verts, tris, tv);
         for (const auto &t : tris)
         {
-            fillTri(px.data(), tv[t[0]], tv[t[1]], tv[t[2]]);
+            // [tmp] round-2 item 4: alpha<32 skip back on (A5 showed the layer
+            // paints a full veil; the GS frame has none of it).
+            const int am = (int)(tv[t[0]].a + tv[t[1]].a + tv[t[2]].a) / 3;
+            if (am < 32)
+                continue;
+            fillTri(px.data(), &zb, tv[t[0]], tv[t[1]], tv[t[2]]);
             ++ntri;
         }
         ++npkt;
