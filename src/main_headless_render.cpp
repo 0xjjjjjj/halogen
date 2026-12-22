@@ -834,23 +834,51 @@ int main(int argc, char* argv[])
                     // second run. Assets are uploaded at level load and stay.
                     if (frameNum >= 4950 && frameNum <= 6200)
                     {
+                        // [tmp] item 8 A2: two dumps - f4950 (early) and f6150
+                        // (late), so texels/CLUTs can be matched to the packet
+                        // window instead of one frozen snapshot.
                         static bool i7VramDone = false;
-                        if (!i7VramDone)
+                        static bool i38VramLateDone = false;
+                        const uint8_t *vramDump = runtime.memory().getGSVRAM();
+                        bool want = (!i7VramDone && frameNum >= 4950) ||
+                                    (!i38VramLateDone && frameNum >= 6150);
+                        if (want && vramDump != nullptr)
                         {
-                            i7VramDone = true;
-                            const uint8_t *vramDump = runtime.memory().getGSVRAM();
-                            if (vramDump != nullptr)
+                            const char *path = frameNum < 6100
+                                ? "/tmp/i7_vram.bin" : "/tmp/i38_vram_late.bin";
+                            if (frameNum < 6100)
+                                i7VramDone = true;
+                            else
+                                i38VramLateDone = true;
+                            if (FILE *vf = fopen(path, "wb"))
                             {
-                                if (FILE *vf = fopen("/tmp/i7_vram.bin", "wb"))
-                                {
-                                    fwrite(vramDump, 1,
-                                           4u * 1024u * 1024u, vf);
-                                    fclose(vf);
-                                    std::cerr << "[tmp] I7VRAM f=" << frameNum
-                                              << " dumped 4MiB" << std::endl;
-                                }
+                                fwrite(vramDump, 1,
+                                       4u * 1024u * 1024u, vf);
+                                fclose(vf);
+                                std::cerr << "[tmp] I7VRAM f=" << frameNum
+                                          << " dumped 4MiB -> " << path
+                                          << std::endl;
                             }
                         }
+                    }
+                    // [tmp] round-2 item 8 A3: periodic 4 MiB VRAM snapshots so
+                    // offline decoders can use the VRAM state AT each packet's
+                    // frame (texture/CLUT streaming churns pages between frames;
+                    // item 8 A2). Every 15 host frames in 4900-6200.
+                    if (frameNum >= 4900 && frameNum <= 6200 &&
+                        (frameNum % 15) == 0)
+                    {
+                        std::filesystem::create_directories("/tmp/i39_vram");
+                        std::ostringstream vp;
+                        vp << "/tmp/i39_vram/f_" << std::setfill('0')
+                           << std::setw(6) << frameNum << ".bin";
+                        const uint8_t *snap = runtime.memory().getGSVRAM();
+                        if (snap != nullptr)
+                            if (FILE *vf = fopen(vp.str().c_str(), "wb"))
+                            {
+                                fwrite(snap, 1, 4u * 1024u * 1024u, vf);
+                                fclose(vf);
+                            }
                     }
                     // [tmp] item 2 (2026-12-15): per-frame .text draw counts from the
                     // dispatcher counters (ps2_runtime.cpp). Row N fills during frame

@@ -41,16 +41,16 @@ def game_starts(log):
     return sorted(starts)
 
 
-def provenance(path):
+def provenance(path, hdr=60):
     data = open(path, "rb").read()
     off = 0
     out = []
-    while off + 60 <= len(data):
+    while off + hdr <= len(data):
         _, _, _, _, _, size = struct.unpack_from("<QQIIII", data, off)
-        if off + 60 + size > len(data):
+        if off + hdr + size > len(data):
             break
         out.append(struct.unpack_from("<H", data, off + 38)[0])
-        off += 60 + size
+        off += hdr + size
     return out
 
 

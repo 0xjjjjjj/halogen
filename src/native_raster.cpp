@@ -432,11 +432,12 @@ void endFrame(uint32_t frame, const char *dir)
         assemble(type, verts, tris, tv);
         for (const auto &t : tris)
         {
-            // [tmp] round-2 item 4: alpha<32 skip back on (A5 showed the layer
-            // paints a full veil; the GS frame has none of it).
-            const int am = (int)(tv[t[0]].a + tv[t[1]].a + tv[t[2]].a) / 3;
-            if (am < 32)
-                continue;
+            // [tmp] round-2 item 7 A5: the alpha<32 skip is OFF. Run i35's
+            // capture shows that under the 0x210 provenance filter only ~300
+            // of ~36k charcreate world packets carry any alpha>=32 vertex, so
+            // the skip left tris=0 on every frame (the green-field gframes).
+            // The offline world render this feed must mirror (i00_prov.py)
+            // applies no alpha test at all.
             fillTri(px.data(), &zb, tv[t[0]], tv[t[1]], tv[t[2]]);
             ++ntri;
         }

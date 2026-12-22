@@ -13,7 +13,7 @@ The plan lives here, not in your head or in progress.md. progress.md is history;
    attempt is a **distinct hypothesis** tested to a result. These do not count as attempts: fixing a bug in your own
    probe or script and re-running it, a run lost to a crash or the sandbox, re-checking something already tested.
    3a. **Score.** For rendering items (6-9 and any item whose gate compares our render with the emulator) the
-   measure is the owner's scorer: `halogen-score <dump dir> --frames A-B` (edge F1 of our `frame_N.png` against the
+   measure is the owner's scorer: `~/.local/bin/halogen-score <dump dir> --frames A-B` (edge F1 of our `frame_N.png` against the
    emulator's `frame_N.ppm`, UI panel masked; 1.0 = identical, 0 = nothing in common). It lives outside the repo:
    **never edit, copy, reimplement or work around it**, and never tune a change to it on one frame only. Run it after
    every rendering attempt and append one row to `docs/results.tsv`:

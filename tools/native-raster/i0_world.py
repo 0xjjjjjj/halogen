@@ -25,7 +25,33 @@ REF = "/home/j/git/halogen/docs/reference/pcsx2-charcreate-640x448.png"
 W, H = 640, 448
 
 
-def read_packets(path):
+def read_packets(path, hdr=60):
+    data = open(path, "rb").read()
+    off = 0
+    out = []
+    while off + hdr <= len(data):
+        lo, hi, f, ofx, ofy, size = struct.unpack_from("<QQIIII", data, off)
+        (ctxt, ptype, fbw, tpsm, ttbw, tcsa, pad,
+         fbp, tbp0, cbp, sx0, sy0, sx1, sy1) = struct.unpack_from(
+            "<6BH3I4H", data, off + 32)
+        rec = dict(lo=lo, hi=hi, frame=f, ofx=ofx, ofy=ofy, ctxt=ctxt,
+                   ptype_rec=ptype, fbw=fbw, fbp=fbp, tbp0=tbp0, cbp=cbp,
+                   texPsm=tpsm, texTbw=ttbw, texCsa=tcsa,
+                   sc=(sx0, sy0, sx1, sy1))
+        if hdr >= 92:
+            # [tmp] item 8 A2: live TEX1/CLAMP/TEST/ALPHA of the draw context
+            tex1, clamp, test, alpha = struct.unpack_from("<QQQQ", data, off + 60)
+            rec.update(tex1=tex1, clamp=clamp, test=test, alpha=alpha,
+                       cpsm=(tex1 >> 51) & 0xF)
+        if off + hdr + size > len(data):
+            break
+        rec["payload"] = data[off + hdr:off + hdr + size]
+        out.append(rec)
+        off += hdr + size
+    return out
+
+
+def _read_packets_legacy(path):
     data = open(path, "rb").read()
     off = 0
     out = []
@@ -40,6 +66,7 @@ def read_packets(path):
         off += 60 + size
         out.append(dict(lo=lo, hi=hi, frame=f, ofx=ofx, ofy=ofy, ctxt=ctxt,
                         ptype_rec=ptype, fbw=fbw, fbp=fbp, tbp0=tbp0, cbp=cbp,
+                        texPsm=tpsm, texTbw=ttbw, texCsa=tcsa,
                         sc=(sx0, sy0, sx1, sy1), payload=payload))
     return out
 
