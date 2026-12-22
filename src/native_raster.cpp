@@ -12,6 +12,15 @@
 #include <mutex>
 #include <vector>
 
+// [tmp] round-2 item 7 (2026-12-21): global-scope externs for the provenance
+// stamp (vendor gs_frontend.cpp) and the RCC2 per-host-frame counter rows
+// (vendor ps2_runtime.cpp), both defined outside any namespace.
+extern uint32_t g_tmpGsProvenance;
+extern const uint32_t *Rcc2Frames();
+extern uint32_t Rcc2CountN();
+extern uint32_t Rcc2FrameLo();
+extern uint32_t Rcc2FrameSpan();
+
 namespace halogen::native_raster
 {
 namespace
@@ -384,6 +393,11 @@ bool writePng(const char *path, const uint32_t *px)
 void observeTransfer(const uint8_t *data, uint32_t sizeBytes, uint32_t frame,
                      uint32_t ofx, uint32_t ofy)
 {
+    // [tmp] round-2 item 7 (2026-12-21): world-only feed. The item-0 provenance
+    // stamp (VU1 MSCAL startPC, gs_frontend.cpp global) marks the skinned
+    // character pass at 0x210; item 6/7 draw the world without it.
+    if ((g_tmpGsProvenance & 0xFFFFu) == 0x210u)
+        return;
     std::lock_guard<std::mutex> lk(g_mtx);
     collect(data, sizeBytes, frame, ofx, ofy);
 }
@@ -433,6 +447,28 @@ void endFrame(uint32_t frame, const char *dir)
     snprintf(path, sizeof(path), "%s/frame_%06d.png", base, frame);
     if (writePng(path, px.data()))
         fprintf(stderr, "[tmp] NRRAST f=%u pkts=%d tris=%d -> %s\n", frame, npkt, ntri, path);
+    // [tmp] round-2 item 7 (2026-12-21): one PNG per GAME frame of the same
+    // persistent buffer. The game starts ~1 engineFrameStart every ~11 host
+    // frames; RCC2 column 0 is the FrameStart count per host row, so the
+    // cumulative sum up to this stamp is the game-frame index. Snapshot when it
+    // changes: that PNG is "one game frame" of the world-only accumulation.
+    static int lastGi = -1;
+    {
+        const uint32_t n = Rcc2CountN(), lo = Rcc2FrameLo(), span = Rcc2FrameSpan();
+        if (n > 0 && frame >= lo && frame < lo + span)
+        {
+            uint32_t gi = 0;
+            for (uint32_t f = lo; f < frame; ++f)
+                gi += Rcc2Frames()[(size_t)(f - lo) * (size_t)n];
+            if ((int)gi != lastGi)
+            {
+                lastGi = (int)gi;
+                snprintf(path, sizeof(path), "%s/gframe_%06d.png", base, gi);
+                if (writePng(path, px.data()))
+                    fprintf(stderr, "[tmp] NRGF g=%u hostf=%u -> %s\n", gi, frame, path);
+            }
+        }
+    }
     g_byFrame.erase(it);
 }
 } // namespace halogen::native_raster

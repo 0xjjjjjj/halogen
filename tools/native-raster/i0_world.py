@@ -77,7 +77,10 @@ def decode(p):
         h = struct.unpack_from("<Q", payload, base + posr * 16 + 8)[0]
         x = (l & 0xFFFF) / 16.0 - (ofx >> 4)
         y = ((l >> 32) & 0xFFFF) / 16.0 - (ofy >> 4)
-        z = (h >> 32) & 0xFFFFFF
+        # [tmp] item 6 (2026-12-21): corrected packed-XYZF2 z read - vendor
+        # writeRegisterPacked case 0x04 puts z at (h>>4)&0xFFFFFF with fog at
+        # bits 36-43; the old (h>>32) read sampled fog+adk bytes (PARKING item 4).
+        z = (h >> 4) & 0xFFFFFF
         adk = bool((h >> 47) & 1)
         if rgbr is not None:
             w = struct.unpack_from("<4I", payload, base + rgbr * 16)
