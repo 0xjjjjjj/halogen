@@ -36,8 +36,8 @@ The plan lives here, not in your head or in progress.md. progress.md is history;
    3d. **Fresh start.** After an item is ticked or set aside, or after 2 compactions in one session, finish the
    current attempt, make sure the item notes are current, mark the session goal complete (`update_goal` with
    status complete; this only ends the session's loop, the queue stays open), and end the turn with
-   `STOP-REASON: fresh session`. The owner starts a new session with a new goal that reads QUEUE.md, PARKING.md and
-   results.tsv. Do not keep working after a fresh start is due, even if a goal continuation arrives.
+   `STOP-REASON: fresh session`. A supervisor (or the owner) then starts a new session that reads QUEUE.md,
+   PARKING.md and results.tsv. In a supervised session there is no goal to mark; the STOP-REASON line is enough. Do not keep working after a fresh start is due, even if a goal continuation arrives.
 4. An item is done when its **gate** passes, with evidence (log path, frame viewed, doc section), **and its Purpose
    is served**. A gate that passes on an image showing nothing recognisable (a flat colour, black, noise) has not
    passed. Tick it, add the date and evidence pointer, write a short checkpoint (3-5 lines) under the item, and
