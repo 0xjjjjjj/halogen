@@ -625,6 +625,108 @@ frames 5000-6066): emulator display `--emu display` median **0.1295**; scene buf
     on the charcreate calls would freeze DISPFB/contexts at boot values. Run item2a5 in flight.
     copy packets on the GIF channel that our frontend never sees. Run item2a4 in flight.
     display-vs-scene comparison (HALOGEN_A12FULL) to see whether display is a mis-windowed scene surface.
+  - A6 2026-12-23: OWNER NOTE hypothesis "a missing/wrong VSYNC or GS interrupt explains the frozen display
+    page (and item 3's waits)" -> [tmp] r3i probe on EeScheduler (registrations, dispatches, queued
+    invocations; run item2a7 /tmp/run_item2a7.log, display scored 0.0583) -> FALSIFIED at the delivery level:
+    the game registers exactly INTC cause=11 cbTimerHandler(0x2de4e0), INTC cause=2 vblankHandler(0x18e4a0,
+    engineInit 0x190440), INTC cause=0 gsIntHandler(0x15fac8, drawInit via engineInit) and DMAC ch0/1/2
+    reloadDMA(0x15ed18); the runtime DISPATCHES and QUEUES all of them every frame (r3i counters 512+ each),
+    and ps2_log.txt shows gsIntHandler enter/exit pairs with reloadDMA running inside the char window (f4995).
+    NOTE: first probe version (item2a6) capped its logs at boot and hid the cause-0 registration; that re-run
+    does not count as an attempt (own-probe bug, rule 3).
+  - A7 2026-12-23: hypothesis "the presentation path does not scan out the DISPFB pages" (A2's reading) ->
+    [tmp] r3p probe printing displayFbp/sourceFbp/usedPreferred per latched present (run item2a8,
+    /tmp/run_item2a8.log, no dump) -> REFUTED: every present scans out exactly the DISPFB page
+    (srcFbp==dispFbp, pref=0, 640x447), alternating 280/350 as the game double-buffers; and in run item2a7
+    the dumped display frames 5000-5049 are byte-identical (one md5 over 18 files). So A2's "display changes
+    while pages are static" reduces to: the pages DO get the one-shot fade writes (A4) and nothing else, and
+    the display is static within the window. The scene->display content simply never arrives at 280/350.
+    Remaining question split: (a) does the game send per-frame draw packets targeting 280/350 that our
+    frontend drops upstream, or (b) does it never send them and the real-hardware display comes from another
+    register state than we model. [tmp] r3r (per-draw destination FBP in f4990-5015) tests (a): run item2a9.
+  - A8 2026-12-23: hypothesis (a) "per-frame draw packets target 280/350 but are dropped upstream" ->
+    [tmp] r3r probe logging every submitted draw's destination FBP in f4990-5015, runs item2a9/item2a10
+    (/tmp/run_item2a9.log, /tmp/run_item2a10.log; item2a10 scored display 0.0579 / scene 0.0922, scene in
+    the degraded purple phase again /tmp/i2a10_S5100.png viewed) -> (a) FALSIFIED: 17 submits in-window,
+    every one fbp=0 (fbw 14/20); GSREGS shows c0fbp=c1fbp=0 for EVERY frame f4800-6200 - no draw context
+    ever targets 280/350. FINDING: scene geometry does not arrive as DMA GIF packets at all - it rides VU1
+    XGKICK straight into GS::processGIFPacket (ps2_vu1_core.cpp:1025); the ~8 DMA pkts/frame (r4e) are tile
+    uploads, and the big non-packed transfers (up to 280 KB) exist ONLY in the f4800-4808 fade/load phase
+    (GSCAP-nopack), never per-frame. So on our runtime the ONLY writer of anything is page 0, in bursts;
+    pages 280/350 receive exactly the one-shot fade writes. Combined with A6/A7: interrupts fine, scan-out
+    model fine, no traffic anywhere targets the display pages -> hypothesis (b) now stands alone: either the
+    real-hardware display state differs from what we model (PARKING: display inferred = right half of the
+    1280x448 page-0 scene; our Present clamps to columns [0,640) of pages 280/350), or the scene->display
+    content path is a hardware behaviour we do not emulate. An oracle observation (PCSX2 gs dump at f~5000,
+    or an owner run) remains the decider; note item 3's reloadDMA waits also occur with interrupts provably
+    delivered, so the shared-root-cause idea from the OWNER NOTE is dead as stated.
+  - A9 2026-12-23: hypothesis "display pages 280/350 alias into the live page-0 scene region, so A2's
+    static-page reading is a decode artifact" -> offline block-mean overlap scan of item2a10's display frame
+    5100 against all offsets of its _S scene frames (tool /tmp/cmp_disp_scene.py) -> NO correspondence:
+    best error 12.36 at offset (0,0) but the landscape is flat (12.4-17.1) and a control (display 5100 vs
+    scene 5050) scores 16.2 - both images are simply dark; fbp*8192 page addressing puts 280 at byte
+    2,293,760 = exactly past the 1280x448 CT32 scene buffer, no overlap. Falsified.
+  - A10 2026-12-23: hypothesis "VIF1 drops some char-window transfers before the GIF frontend, hiding the
+    display-page draws" -> item2a10 log analysis: [tmp] r3z5 CHN shows 290 VIF1 chain transfers inside
+    f5000-5800 (~8/frame, matching r4e's frontend count), and ps2_runtime.cpp wires the GIF arbiter as the
+    SOLE path into GS::processGIFPacket - there is no second ingress that could drop. Falsified; together
+    with A8 the traffic side of item 2 is exhausted: every byte the game sends in-window is delivered and
+    drawn to page 0, and nothing targets 280/350 except the one-shot fade writes.
+  - A11 2026-12-23: hypothesis "the game writes page 280/350 into a draw context per frame and our frontend
+    drops or misapplies the write" -> [tmp] r3s probe logging every FRAME_1/FRAME_2/DISPFB1/DISPFB2 register
+    write in f4990-5015 (run item2a11, /tmp/run_item2a11.log) -> only TWO writes in the whole window: a
+    one-shot pair at f5013 (FRAME_1=0xa0118 = page 280 with ctx0 reset to it, then FRAME_1 back to page 0),
+    matching r4d's fade pair. No per-frame display-register traffic; no FRAME write ever sticks on a page
+    other than through that pair. Falsified. (A premature read of this log mid-run wrongly claimed per-frame
+    0x59/0x5b writes; corrected against the finished run.)
+  - A12 2026-12-23: hypothesis "draws DO land under ctx 280/350 somewhere in charcreate" -> widened r3r/r3s
+    to f4900-5200, run item2a12 (/tmp/run_item2a12.log, dumped+scoed) -> 305 submits, ALL fbp=0; the only
+    page-writes are the one-shot fade pairs (f4921 ctx0<-280 then <-0; f5170 ctx0<-350 then <-0) with no
+    draws between. Same-run scores display 0.0579 / scene 0.0536: this run's scene was degraded again, and
+    both sides are unrecognisable, so the gate's viewed-recognisable clause fails regardless of the gap.
+    Falsified; with A8/A10/A11 the guest-traffic question for item 2 is closed: nothing the game sends in
+    charcreate targets the display pages, and everything it sends is delivered.
+  - A13 2026-12-23: hypothesis "display updates after the fades, later than any window tried so far" -> long run
+    item2a13 (/tmp/run_item2a13.log, dump 5000-6200) -> display .ppm distinct hashes: 5000-5399=2, 5400-5799=2,
+    no frames past ~5715 (run stalls); r3s one-shot fade pairs only through f5513. No post-fade display update
+    anywhere observable; run died before the window could extend. Diagnostic, no score.
+  - A14 2026-12-23: hypothesis "the transition after START reveals whether pages 280/350 ever get live content" ->
+    run item2a14 (/tmp/run_item2a14.log, pad-script CROSS 800-4400 + START@5000, dump 5000-6200) -> NEW FINDING:
+    the game leaves charcreate ~f4976 into a forest scene; display frames change ONLY at the six fade-pair
+    boundaries (f4976/5097/5215/5334/5452/5570, pages alternating 350/280) and each change is a pure brightness
+    fade of one static scene (sky mean 40/160/32/160/176/32; /tmp/a14_5098.png, /tmp/a14_5096.png viewed). The
+    [tmp] i39_vram 4-MiB snapshots show page-280 bytes CHANGING every ~120 frames through f6195 - the display
+    pages DO receive content writes, in transition bursts. So "written once and never again" is an artifact of
+    every window tried so far being >=f4900 (post-transition); pre-fade page behaviour was never observed.
+    Display score vs charcreate ref 0.0000/0.0000 (meaningless: window is post-transition). Gate still fails.
+  - A15 2026-12-23: hypothesis "the display pages are NOT frozen in the live (pre-fade) phase; only the
+    post-transition window looks frozen" -> runs item2a15/item2a15b/item2a15c (/tmp/run_item2a15*.log, no START,
+    dump 4000-4800) -> CONFIRMED for the live phase, with a twist: display frames change nearly every frame
+    (249 distinct md5 over 801 frames; animated forest, moving birds, /tmp/a15_4400.png and /tmp/a15_4550.png
+    viewed), i.e. the first clause of the gate ("display page changes every game frame") HOLDS in this phase.
+    But draw submits are all fbp=0 fbw=20 (r3r cap 3000 exhausted at f4200-4201 alone, ~1500 draws/frame), the
+    GSDISC full-screen display-copy sprite never fires, and the page-0 scene buffer (_S) holds the same forest
+    at 4200 yet is near-black at 4400 while the display stays bright: the live-phase display-page content is
+    therefore NOT produced by draw submits into 280/350 either. Score vs charcreate ref 0.0000 (this phase is
+    the menu/forest backdrop, not charcreate). Attempt cap (15) reached with no kept score gain: item goes
+    PARTIAL below.
+  PARTIAL (2026-12-23): ANSWERED - interrupt delivery is faithful (A6); scan-out follows DISPFB (A7); every
+    byte of guest traffic in the post-transition window reaches the GS and only ever targets page 0 (A8-A12);
+    the display pages are not globally frozen: they receive burst content writes during transitions (A14) and
+    their presented content changes nearly every frame during the live pre-fade phase (A15). MISSING - the
+    writer that updates the display pages per-frame in the live phase (not draw submits, not the GSDISC copy
+    sprite; an unprobed GIF image-transfer/DMA path is the remaining candidate), and the game-state gate that
+    stops that feed after the ~f4900 transition so that no run this round ever displayed charcreate in a dump
+    window (all post-transition windows show the forest backdrop; the charcreate-ref scores 0.0-0.13 measure
+    backdrop vs reference, not the display path).
+  PROVISIONAL (2026-12-23): our emulation delivers everything the guest sends and presents what DISPFB names;
+    the display-page gap is an unobserved writer (most plausibly per-frame GIF IMG/direct-VRAM writes we have
+    not probed), not an interrupt, scan-out or dropped-traffic bug. Item 3 may rely on this only for its
+    interrupt-delivery half.
+  NEXT LEAD (2026-12-23): probe GIF image transfers (processImageData / direct-write packets) with destination
+    inside the page-280/350 VRAM span during f4200-4800; separately find the game-state gate (engineFrameEnd /
+    drawStart around engineSyncVBlank 0x191180) that stops the feed after the transition, since the charcreate
+    screen itself was never in any dump window this round.
 
 - [ ] **2. The display page.** Find why DISPFB pages 280/350 are written once and never again. Work from the game
   side: the code around `engineFrameEnd`/`drawStart`/the vsync handler that flips DISPFB and copies or composites the
@@ -650,24 +752,49 @@ frames 5000-6066): emulator display `--emu display` median **0.1295**; scene buf
   **Purpose:** a game at a few frames per second is not playable on any platform.
   **Gate:** at least one game frame per 2 host frames on character creation (RCC2 FrameStart counts, two agreeing
   runs), `make boot-check` not slower than before, and 0 exceptions.
+  Attempt log (round 3):
+  - A1 2026-12-23: baseline per the queue step -> removed the [tmp] `PS2_FUNCTION_LOG_TRACKER=1 AGRESSIVE_LOGS=1`
+    definitions from CMakeLists.txt and guarded our own [tmp] watch call sites (ps2_runtime.h r3z46/r3z49,
+    ps2_runtime.cpp r3z48, main_headless_render.cpp r3z42) with `#if AGRESSIVE_LOGS` so the tree builds without
+    them; rebuilt; two runs item3base1/item3base2 (/tmp/run_item3_base1.log, /tmp/run_item3_base2.log) +
+    `make boot-check LABEL=tracker-defs-removed` (build-render/runs/20261223-161035_tracker-defs-removed.log).
+    RESULT: RCC2 ring f4800-5600 active engine frames (FrameStart>=1) per host frame = 0.018 / 0.019 (two
+    agreeing runs; ~50 host frames per engine tick); the tracker-ON run item2a14 shows 0.03 in the same window,
+    so removing the definitions did NOT change the rate - the wait is not the tracker. Exceptions 0 in both runs.
+    Boot-check: graphics metrics identical to the previous run, frames 648 vs 661 (~2% fewer, noise-scale),
+    exceptions 0. Top dispatch PC 0x190c50 sits immediately after a blocking `jal WaitSema` (0x190c48) in
+    engineFrameEnd; engineFrameEnd also has a PollSema spin loop at 0x190b60 and a second WaitSema pair-loop at
+    0x190ce0. `setHeadlessNoBlockSema` is never called by any halogen src, so WaitSema truly blocks in
+    halogen-render. Baseline established; the wait itself is what A2 below attacks.
+  - A2 2026-12-23: hypothesis "the engine crawl is a semaphore/vblank signalling failure" -> [tmp] r3w sema
+    histogram (Sync.cpp, HALOGEN_R3W=1, run /tmp/run_item3_r3w.log), [tmp] r3x per-128-host-frame guest sampler
+    (main_headless_render.cpp, runs /tmp/run_item3_r3x*.log), [tmp] r3y store-watch on the vblank-gate byte
+    0x486a64 (ps2_runtime.h, HALOGEN_R3Y=1, run /tmp/run_item3_r3y.log) -> semas 4/5/6 wait AND signal in
+    balanced counts over the whole run (waits 3073/635/3075 vs signals 3262/3262/3075), so sema signalling
+    itself works; BUT the flag vblankHandler (0x18e4a0) tests before `iSignalSema(sema 4)`/`iSignalSema(sema 5)`
+    ($gp-0xf8c = 0x486a64) reads 0 in every r3x sample f>=4800, and r3y recorded ZERO EE stores to that byte
+    across a whole boot+run - on our runtime vblankHandler never takes the signalling path. The byte has no
+    static writer anywhere in the ELF (objdump: only the two lb reads in vblankHandler), so whatever sets it on
+    real hardware is still unknown. Baseline rate unchanged by this: ~0.02 active engine frames per host frame.
+  - A3 2026-12-23: hypothesis "the engine thread never gets out of the interrupt/supersample path, or the thread
+    that should drive frames is asleep" -> [tmp] r3x guest sampler every 16 host frames f4800-5700 (run
+    /tmp/run_item3_r3x4.log, EXIT=124) -> vblankGate=0 and semaA/semaB constant 4/5 in EVERY sample; thr1 status
+    st0 (Running) but pc pinned at EIntr 0x2dd698 in 9 of 13 intact samples, with brief hits at doSuperSample
+    0x1901b0 (3) and player-selection code 0x27a620 (1); thr2 st2 (Waiting) at SleepThread+8 0x2d5008 in all.
+    Open question: EIntr is 4 instructions (`mfc0 $2,$12; and; jr $ra`), so a pinned pc there means either
+    repeated re-entry or stale context.pc sampling. NOTE: the sampler lines interleaved with a second stderr
+    writer carry bogus f= values (the 1390-1630 series); only the f4800-5696 series is trustworthy. Next (A4):
+    log GuestThread wait reason (EeWaitState/EeWaitReason, vendor/PS2Recomp/ps2xRuntime/include/runtime/
+    ee_scheduler.h) plus denser thr1 pc sampling (every 2-4 host frames) to decide spin-in-guest vs sleep, then
+    fix the source of the vblank gate byte 0x486a64 (no static writer in the ELF) or the true pacing. Gate NOT
+    passed: active engine frames per host frame 0.018/0.019 (two agreeing runs) vs >=0.5 required.
+  Notes for continuation (2026-12-23): build with `make -j8 halogen-render` only - the default `make -j8` fails
+    on stale headless/gui targets. [tmp] probes still in the tree, to keep or strip at closeout:
+    src/main_headless_render.cpp (i39_vram window 3600-5000 -> /tmp/i39_vram_a15; r3x sampler block),
+    vendor ps2_runtime.h (r3y store-watch on 0x486a64, env HALOGEN_R3Y; r3z46/49 watch bodies now under
+    `#if AGRESSIVE_LOGS`), vendor ps2_runtime.cpp (r3z48 same guard), vendor Sync.cpp (r3w sema histogram,
+    env HALOGEN_R3W), vendor gs_frontend.cpp (r3p/r3r/r3s; r3r window 4200-4800 cap 3000), vendor
+    EeScheduler.cpp (r3i interrupt probe). `git -C vendor/PS2Recomp diff --stat` last showed exactly:
+    ps2_runtime.h, EeScheduler.cpp, gs_frontend.cpp, Sync.cpp, ps2_runtime.cpp.
 
 After round 3 (owner): choose the GPU path for the graphics chip (adapt an existing GS hardware renderer or write
-one; licences first), then start native drawing at `drawWorldPolyset`.
-
-- [ ] **2. The display page.** Find why DISPFB pages 280/350 are written once and never again. Work from the game
-  side: the code around `engineFrameEnd`/`drawStart`/the vsync handler that flips DISPFB and copies or composites the
-  scene into the display page, and which hardware path that copy takes (it is not packed GIF, BITBLT or a full-screen
-  sprite in our capture). Fix the emulation of that path.
-  **Purpose:** what the screen shows must be what the game draws; every later comparison and the playable game
-  depend on it.
-  **Gate:** the display page changes every game frame, and `--emu display` scores within 0.02 of `--emu scene` on
-  the same run (the display then shows the live scene), viewed side by side with the PCSX2 reference.
-- [ ] **3. Game speed.** One game frame takes ~11-14 host frames on character creation, mostly in `reloadDMA` waits.
-  Measure where the wait comes from (which DMA channel or interrupt the game waits for, and what our runtime does or
-  does not signal), and fix it.
-  **Purpose:** a game at a few frames per second is not playable on any platform.
-  **Gate:** at least one game frame per 2 host frames on character creation (RCC2 FrameStart counts, two agreeing
-  runs), `make boot-check` not slower than before, and 0 exceptions.
-
-After round 3 (owner): choose the GPU path for the graphics chip (adapt an existing GS hardware renderer or write
-one; licences first), then start native drawing at `drawWorldPolyset`.
