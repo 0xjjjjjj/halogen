@@ -538,10 +538,93 @@ frames 5000-6066): emulator display `--emu display` median **0.1295**; scene buf
     math is native-host and ldl/ldr are oracle-identical; (c) decide whether the in-window freeze (no
     evaluateAnimation/quatNormalize/animAdvanceAnimation) is a bug we cause (some gate byte/DMA/int we miss at
     spawn) or intended idle behavior, by tracing what sets entity+0x9C-style flags around f4617-4629.
+  - A51 2026-12-23 (offline closeout, /tmp/run_r3z31.log r3z45 watch + /tmp/run_r3z32.log r3z41 REC dumps; no run,
+    no score): pinned where the char record at 0x37ef70 goes bad. The watched lane-2 slots (0x37ef78/88/98/a8 and
+    0x37efb8/c8/d8/e8 = word+2 of each 16-byte record) evolve per frame f4591-f4602 (counter-like 5c1d62e7 ->
+    5c1d6688 -> 5c1d6a9c family), JUMP at f4610 to the 83fda4/bdb5 family, then ZERO writes f4611-f4628, then the
+    f4629 batch (pcs 0x156454/58, 0x156464/68, 0x156494/98, 0x1564a4/a8) writes the frozen bad state
+    dbc7c6ab/daef3c57/dffeb854 = exactly the record quad words present in every later REC dump (earliest dump in
+    r3z32 is f4629 and already carries them). Writer EE function: matMul__FP8Matrix44P8Matrix34T0 (0x156348; its
+    disasm shows the observed pcs are the final ldl/ldr->$9 sdl/sdr 64-bit store stage of a Matrix44 x Matrix33^T);
+    callers include modelDraw (jal 0x16aef8) and modelDrawEffect (jal 0x16bb70). Since A45: EE FP is host-native
+    IEEE with identical disc inputs, the bad lane-2 values are in matMul's INPUTS at spawn, not produced by our math;
+    combined with A48/A50 (animation frozen in-window behind the entity+0x9C gate), the record array is a static
+    spawn-time snapshot carrying huge-exponent lane-2 words.
+  - PARTIAL (item 1, 2026-12-23): ANSWERED - corruption source chain (EE record buffer -> VIF1 upload -> 0xf0/0x120
+    staging -> vf residuals -> 0x60 MAC -> row grid -> 0x210/0x220 skinning); the exact frame and writer of the bad
+    record state (f4629, matMul__FP8Matrix44P8Matrix34T0 store block, inputs pre-bad at spawn); ruled out: GS backend
+    (A2), opcode/stall set (A1), XGKICK truncation (A8), VU op misimplementation (A9/A15/A25/A30/A41), VIF/VU
+    plumbing incl. DBF swap and unpack addressing (A20/A21/A27/A29/A35/A42), store pipeline/wipes (A18), matrix grid
+    as sole cause (A22/A23), EE math corruption (A45/A46). MISSING - why the record's lane-2 words hold huge-exponent
+    values on our runtime while the scene still renders without a warrior: no oracle rdram comparison and no
+    read-site semantics for the records; also unresolved whether the in-window animation freeze is ours or intended.
+  - PROVISIONAL (item 1): the record lane-2 words are intentionally packed/misread data or spawn-time EE state that
+    our path misconsumes, NOT corrupted floats - because EE math is host-native IEEE with identical inputs (A45) yet
+    the values are self-consistent fixed points (A48) and read as sane int16 pairs (A29/A37); the skinning explosion
+    then follows from VU-side consumption, which no fix so far (row-3 A22, identity A23, residual kill A34) has
+    matched to a gain.
+  - NEXT LEAD (item 1): A50 lead (a) - disassemble the drawWorldObject/Polyset read sites (0x179574/0x179670/
+    0x17a154) and what animLoadBoneMatricies copies from, to test the category-error hypothesis (huge lanes are
+    packed ints consumed as floats downstream); fallback lead (c): trace what sets the entity+0x9C gate around
+    f4617-4629. Reopen requires an owner decision or new evidence; all [tmp] instrumentation stays in vendor diff.
   - Next leads for item 1 (untested): (a) log physical EE source addresses of char-window VIF1 DMA/chain uploads to
     see whether the sane float matrices are uploaded to the VU1 region the skinning program reads; (b) compare a
     char-mesh upload burst against what RasterMicro's LQs actually consume at a 0x220 kick (full VU1 data dump at
     that mscal, like the i4b one-shot for 0x230); (c) owner's EE-side lead: VIMatrix/Animation COP2/VU0-macro code.
+
+  Attempt log (round 3):
+  - A1 2026-12-23: hypothesis "the per-frame scene->display copy rides a DMA channel this runtime does not
+    handle" -> [tmp] r4a (DISPFB/DISPLAY reg writes 0x59-0x5c + all TRXDIR transfers, f4890-5200) and [tmp] r4b
+    (any DMAC start on a channel base outside {0x10008000,0x10009000,0x1000A000}); runs item2a1/item2a2
+    (/tmp/run_item2a1.log, /tmp/run_item2a2.log) -> ZERO DISPREG writes and ZERO transfers to display pages in the
+    window (only small tile uploads dbp 13712-15641); ZERO unhandled-channel starts in the whole run; the game last
+    wrote DISPFB at f4808 (dispfb2 -> page 350, never again). item2a1 display score 0.0583 (frames 5000-5400,
+    results.tsv). DMA-channel hypothesis falsified.
+  - A2 2026-12-23 (offline, /tmp/i39_vram snapshots of item2a2, f4905-6195 every 15 frames): page 0 changes in
+    every snapshot (live scene) while pages 280/350 change ZERO bytes >1KB across the whole span - yet the displayed
+    ppm changed at f4976->5018 (fence fragment -> black, then fragment again ~f5300). Decoded VRAM of pages 280/350
+    (/tmp/item2a2_vram_p280.png, _p350.png viewed) is stale dark foliage (+noise on p350's lower half), matching
+    neither the displayed frames nor the scene. FINDING: the emulator's "displayed" image does not come from the
+    DISPFB pages at all; the presentation path (Method 1 host-presentation latch in gs_cpu_backend) diverges from the
+    DISPFB model, so "pages written once" is true at VRAM level but is not what the screen shows. Next: same-run
+  - A3 2026-12-23 (run item2a3, /tmp/run_item2a3.log; scored): same-run display+scene pair with
+    HALOGEN_A12FULL: display median 0.0579, scene median 0.0000 - this run's scene buffer was in the
+    degraded purple-streak phase (no village anywhere; /tmp/item2a3_S_mid.png viewed) while the display
+    frames showed stale static VRAM page content (foliage/fragment/black alternating;
+    /tmp/item2a3_D_mid.png, _disp_005300.png viewed). GSDISC (the fullscreen copy-sprite detector in
+    gs_frontend) fired ZERO times in every run. Per-run scene phase nondeterminism reconfirmed (item-1
+    PARKING line); single-run scores are not comparable across runs.
+  - A4 2026-12-23 (offline rescan of /tmp/i39_vram at ANY nonzero delta): pages 280/350 have ZERO changed
+    bytes across f4905-6195, so the displayed black<->foliage alternation cannot come from those pages;
+    the alternating states come from the presentation path (Present() capture race / fallbacks), not game
+    traffic. Added [tmp] r4d (FRAME-register write log) + r4e (per-frame count of GIF packets reaching
+    gs_frontend) to test the last untested upstream hypothesis: the game sends per-frame PutDrawEnv/
+  - A4 result (run item2a4, /tmp/run_item2a4.log; diagnostic): [tmp] r4d caught real FRAME-register
+    writes in the window: f4890/4892/4959/5199 ci=1 fbp=0x1b5 fbw=2 then reset fbp=0 fbw=20; f4901
+    ci=0 fbp=0x118 (=page 280!) fbw=10 then reset; f5140 ci=0 fbp=0x15e (=page 350) fbw=10 then reset.
+    The two writes of each pair are ADJACENT log lines - no draw packet lands between them, so the
+    display pages get a draw-env but (in our run) no drawing. [tmp] r4e PKTS: ~8 GIF packets per frame
+    reach gs_frontend inside f4976-5060 (f printed hex by the known [tmp] stream-state leak; 0x1370=4976),
+    so packets are NOT dropped upstream. The game does address pages 280/350 via draw-env around the
+    fade (f4901/f5140) - this is the "written once" event - but the live-scene path is still missing.
+    Next: [tmp] r4f logs every sceGsPutDispEnv/SwapDBuffDc/PutDrawEnv success AND failure; a silent -1
+  - A5 result (run item2a5, /tmp/run_item2a5.log; diagnostic): [tmp] r4f logged EVERY sceGsPutDispEnv /
+    SwapDBuffDc / PutDrawEnv success and failure for the whole run: exactly ONE PutDispEnv ever (boot,
+    env=0x791030 dispfb=0x1400 pmode=0x66 - itself not the runtime's final 0x1518/0x155e/pmode=0x2, so an
+    earlier GIF-register or SetGsCrt writer adjusts them before f4800), ZERO SwapDBuffDc, ZERO PutDrawEnv,
+    and NONE inside the char window. r4d again shows the one-shot FBP=page draw-env pairs (f4893 ci0
+    fbp=0x15e, f4996 ci0 fbp=0x118, ci1 0x1b5) with no draws between; r4e shows ~8 GIF packets/frame
+    reaching the GS. CONCLUSION for item 2 as emulated: the game issues NO per-frame display-page traffic
+    on any channel we can observe (DMA, GIF, stubs, sprites all checked); pages 280/350 receive only the
+    boot-time and fade-time draw-env/clear writes. The live scene in the PCSX2 reference therefore cannot be
+    reproduced from our captured traffic alone - the next step needs an ORACLE observation (what DISPFB/VRAM
+    region PCSX2 actually scans out during charcreate, or a PCSX2 gs dump at f~5000), which is owner territory.
+    Candidate emulation-side model if the oracle says "PCSX2 shows FBP0": treat the stale-page presentation
+    as our bug (present the draw-context framebuffer when DISPFB names a page never written since boot) and
+    score it; that is a workaround and must stay documented as one under this item.
+    on the charcreate calls would freeze DISPFB/contexts at boot values. Run item2a5 in flight.
+    copy packets on the GIF channel that our frontend never sees. Run item2a4 in flight.
+    display-vs-scene comparison (HALOGEN_A12FULL) to see whether display is a mis-windowed scene surface.
 
 - [ ] **2. The display page.** Find why DISPFB pages 280/350 are written once and never again. Work from the game
   side: the code around `engineFrameEnd`/`drawStart`/the vsync handler that flips DISPFB and copies or composites the
@@ -551,7 +634,17 @@ frames 5000-6066): emulator display `--emu display` median **0.1295**; scene buf
   depend on it.
   **Gate:** the display page changes every game frame, and `--emu display` scores within 0.02 of `--emu scene` on
   the same run (the display then shows the live scene), viewed side by side with the PCSX2 reference.
+  OWNER NOTE (2026-12-23, for the next session): A1-A5 show the game never writes DISPFB/DISPLAY after f4808 and
+  issued one `sceGsPutDispEnv` (boot). PS2 games normally flip the display page from a VSYNC/GS interrupt handler
+  registered with `AddIntcHandler` / `sceGsSyncVCallback`, and round 1 parked that `gsIntHandler__Fi` is never a
+  dispatch target. Test that next: list the INTC/DMAC handlers the game registers, and check whether our runtime
+  delivers VBLANK_START/END and GS SIGNAL/FINISH interrupts to them each frame. A missing or wrong interrupt would
+  explain both the frozen display page and item 3's waits, so items 2 and 3 may share one root cause. Do not
+  present FBP 0 directly as a workaround: that hides the bug item 2 exists to fix.
 - [ ] **3. Game speed.** One game frame takes ~11-14 host frames on character creation, mostly in `reloadDMA` waits.
+  Before any speed measurement, remove the [tmp] `PS2_FUNCTION_LOG_TRACKER=1 AGRESSIVE_LOGS=1` compile definitions
+  that round 3 item 1 added to `CMakeLists.txt` (they add a check to every recompiled function call), rebuild, and
+  re-measure the baseline.
   Measure where the wait comes from (which DMA channel or interrupt the game waits for, and what our runtime does or
   does not signal), and fix it.
   **Purpose:** a game at a few frames per second is not playable on any platform.

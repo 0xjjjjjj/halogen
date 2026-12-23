@@ -900,6 +900,7 @@ int main(int argc, char* argv[])
                     // dispatcher counters (ps2_runtime.cpp). Row N fills during frame
                     // N's guest execution, so the line for f=N is printed one late.
                     const int emitF = frameNum - 1;
+                    ps2_log::set_trace_current_frame(emitF); // [tmp] r3z42: frame-gated function trace
                     const uint32_t r2n = Rcc2CountN();
                     const uint32_t r2lo = Rcc2FrameLo();
                     const uint32_t r2span = Rcc2FrameSpan();
