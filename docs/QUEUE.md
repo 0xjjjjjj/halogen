@@ -54,20 +54,21 @@ The plan lives here, not in your head or in progress.md. progress.md is history;
 
 ## Direction (why the queue looks like this)
 
-End game: a native port that runs on Windows, macOS, Linux and the Pi. Round 5 (2026-12-23) sets the route:
+End game: a native port that runs on Windows, macOS, Linux and the Pi. Round 5 (revised 2026-12-23 after a
+pre-mortem) takes the known-good route first and keeps the bets small:
 
-- **Platform layer** (Handmade Hero pattern, as in the owner's kalash project): one plain `extern "C"` contract,
-  `include/halogen_platform.h`. Each frame the host gives the core input and time; the core returns a draw list,
-  texture uploads, audio and file requests. The core (recompiled game, runtime, HLE layer) has no OS or graphics-API
-  headers. Hosts: `hosts/reference/` (software, writes PNGs; what the scorer and headless runs use) and
-  `hosts/vulkan/` (Windows, Linux, Pi; macOS through MoltenVK).
-- **HLE the VU1 microprograms** instead of emulating the GS: the game draws through a handful of VU1 programs (world
-  0x220/0x230, skinning 0x210, fills and others); each becomes a core function that emits draw-list entries. This is
-  how the N64 recompilation ports render (RT64 replaces the console's graphics microcode). The emulated GS, its
-  display page and its speed are then off the drawing path, and stay only as a debugging comparison.
-- **PCSX2 is the oracle** for pictures (`docs/reference/`) and for data: PINE reads EE memory from a running PCSX2.
-- Bugs in the game's own EE code paths (round 3: the character record written badly by `matMul`) still need fixing,
-  because game logic runs through them too.
+- **Renderer: paraLLEl-GS** (Vulkan compute GS, LGPL-3.0+, compatible with the GPL-3 runtime). `docs/parallel-gs-eval.md`
+  (Feb 2026) rendered every CoN scene it was given; a Windows build and ten GS dumps from our own build are in
+  `C:\parallel-gs\` (`build\tools\Release\parallel-gs-replayer.exe`, `dumps\halogen-*.gs`, `dumps\pngs*`).
+  WSL's Vulkan drivers cannot run it (Dozen lacks 8-bit storage, lavapipe has subgroup size 8); Windows programs
+  run from WSL (`/mnt/c/...exe`), so the agent drives the Windows build.
+- **Platform layer** (kalash / Handmade Hero pattern): one `extern "C"` contract; the host receives the GS stream
+  plus present, input, audio and file requests. Hosts: a reference host (PS2Recomp's CPU GS backend) and a Windows
+  host (paraLLEl-GS in a Vulkan window). HLE of the VU1 programs into a draw list is deferred: only where it buys
+  something the GS cannot (widescreen, resolution, speed on the Pi).
+- **PCSX2 is the oracle** for pictures (`docs/reference/`) and for data (PINE reads EE memory).
+- Later rounds: audio (the game's own LIBSD/IRX on an emulated IOP plus SPU2 emulation, as other PS2Recomp ports
+  do), playing past character creation, packaging (bring your own disc), the Pi.
 
 References:
 - `docs/reference/pcsx2-charcreate-640x448.png`: the correct character-creation scene (night village: thatched hut,
@@ -85,49 +86,52 @@ References:
 - Display and scene dumps: `--dump-frames` writes the displayed page as `frame_N.ppm`; the [tmp] full-scene probe
   (`HALOGEN_A12FULL=1`) writes the 1280x448 GS scene buffer (FBP 0) as `frame_N_S.ppm`.
 
-## Queue (round 5, reset 2026-12-23)
+## Queue (round 5, revised 2026-12-23)
 
 Rounds 1-4 are archived in `docs/QUEUE-done.md`; read an item's predecessors there only when the item names them.
 State carried over: the EE clock charges real instruction counts (round 4 item 1); the GS scene buffer holds the
 world, the displayed page never updates, the character is spikes (round 4 item 2).
 
-- [ ] **1. Clean the tree.** Strip or keep (with a one-line reason) every `[tmp]` probe from rounds 2-4, make the
+- [ ] **1. Survey the working PS2Recomp ports.** Read the code and notes of the ports that render and play:
+  Saint Seiya: The Hades (github.com/matpdev/SaintSeiyaRecomp: Vulkan, 16:9, 60 Hz, LLE IOP + SPU2), MotorStorm:
+  Arctic Edge (github.com/KushagraSingh78/MotorStormAEPS2Recomp: GS renderer, VU0/VU1 JIT + HLE, SPU2), Spy vs. Spy
+  (github.com/BookerRues9/spy-vs.-spy-static-recomp: SPU2, IOP fixes). For each: EE timing and cycle model, VSYNC
+  and display flips (DISPFB), VU1 execution, GS backend, IOP/SPU2, and any fix that matches our open bugs (frozen
+  display page, spikes from skinning, reloadDMA waits).
+  **Purpose:** our three open bugs may already be solved upstream or in a sibling port; this is cheaper than
+  another round of guessing.
+  **Gate:** `docs/ps2recomp-ports.md`: one section per port with links to the exact files, and a list of
+  concrete changes worth trying here, each tied to one of our bugs.
+- [ ] **2. Clean the tree.** Strip or keep (with a one-line reason) every `[tmp]` probe from rounds 2-4, make the
   default `make -j8` build every target again (`halogen-headless` and `halogen-gui` fail today), and run the tests.
-  **Purpose:** the new layout (items 3-6) starts from a tree that builds.
   **Gate:** `make -j8` builds all targets; `pytest` passes; `make boot-check` boots with 0 exceptions; the kept
   probes are listed under this item.
-- [ ] **2. PCSX2 memory oracle for the character.** With PCSX2 running on save-state slot 2 (character creation),
-  read EE memory over PINE (port 28011; helpers `C:\Users\j\Downloads\pine.ps1` and `pine-load.ps1`, run through
-  Windows PowerShell from WSL): the character's record that round 3 found at 0x37ef70 (follow the same pointer chain
-  rather than trusting the address) and the bone matrices it feeds. Compare with ours at the same game point. If
-  PCSX2 is not running or PINE does not answer, stop with `STOP-REASON: owner needed: start PCSX2 on slot 2`.
-  **Purpose:** settles in one comparison whether the skinning bug is in our EE code path (fix it) or in VU1 handling
-  (which item 5 replaces anyway).
-  **Gate:** both dumps saved under `docs/oracle/` with how they were read, and a one-paragraph verdict.
-- [ ] **3. The platform contract and the reference host.** Write `include/halogen_platform.h` (frame in: pad state,
-  time; frame out: draw list of triangles with transforms, texture references and blend/depth state; texture
-  uploads; audio buffer; save/file requests) and `hosts/reference/`, which renders a draw list in software and writes
-  `frame_N_H.png`. The core must not include any OS or graphics-API header.
-  **Purpose:** the shape every later piece plugs into.
-  **Gate:** a test draw list (a few triangles, one textured) goes core -> reference host -> PNG, viewed; a test that
-  fails if a graphics-API header appears in the core.
-- [ ] **4. Catalogue the VU1 programs.** For each microprogram the game kicks (0x60, 0xb8/0xc0, 0xf0/0x120, 0x1d0,
-  0x210, 0x220/0x230, and any others): what it draws, its inputs (VIF unpack layout, constants, matrices), its
-  outputs (GIF tag/register set), and which game functions use it. Earlier decodes are in `tools/native-raster/`
-  and the round 1-3 archive.
-  **Purpose:** the specification for each HLE function.
-  **Gate:** `docs/vu1-programs.md`, one section per program, each input/output layout checked against a runtime dump.
-- [ ] **5. HLE the world program.** Implement 0x230 (and 0x220 if they share a format) as a core function that turns
-  its inputs into draw-list entries instead of running the VU1 interpreter, and render with the reference host.
-  **Purpose:** the first piece of the native renderer.
-  **Gate:** the village (hut, palisade, walkway) rendered by the reference host, viewed beside the PCSX2 reference;
-  `halogen-score <dir> --ref docs/reference/pcsx2-charcreate-640x448.png --emu host` beats the emulated scene's
-  0.3423 on two runs.
-- [ ] **6. The Vulkan host.** `hosts/vulkan/` renders the same draw list in a window; also add an offscreen mode that
-  writes PNGs for comparison.
-  **Purpose:** the port on a real GPU, on every target platform.
-  **Gate:** the Vulkan host's offscreen PNG for the item 5 frame matches the reference host's PNG (score 0.9 or more,
-  `--emu host` against the reference host's frame), viewed; builds on Linux.
+- [ ] **3. PCSX2 memory oracle for the character.** With PCSX2 running on save-state slot 2 (character creation;
+  the owner started it), read EE memory over PINE (port 28011; helpers `C:\Users\j\Downloads\pine.ps1` and
+  `pine-load.ps1`, run with Windows PowerShell from WSL): the character's record that round 3 found at 0x37ef70
+  (follow the same pointer chain rather than trusting the address) and the bone matrices it feeds; compare with ours
+  at the same game point. If PINE does not answer, stop with `STOP-REASON: owner needed: PCSX2/PINE`.
+  **Purpose:** one comparison settles whether the skinning bug is in our EE code path or in VU1 handling; it also
+  proves the sandbox can run Windows programs, which item 4 needs.
+  **Gate:** both dumps under `docs/oracle/` with how they were read, and a one-paragraph verdict.
+- [ ] **4. Our GS stream through paraLLEl-GS.** Write a GS dump (PCSX2 format, as `src/main_gui.cpp` did for the
+  `C:\parallel-gs\dumps\halogen-*.gs` files) from a character-creation run, replay it with the Windows
+  `parallel-gs-replayer.exe`, and turn its output into `frame_N_H.png`.
+  **Purpose:** the GPU renderer, driven from our build and measurable by the agent.
+  **Gate:** the village rendered by paraLLEl-GS from our stream, viewed beside the PCSX2 reference;
+  `halogen-score <dir> --ref docs/reference/pcsx2-charcreate-640x448.png --emu host` logged for two runs (no target;
+  it is the baseline for the GPU path).
+- [ ] **5. Platform contract v1.** `include/halogen_platform.h` (`extern "C"`): each frame the host gives the core pad
+  state and time; the core gives the host its GS stream, a present request, audio and file/save requests. The core
+  includes no OS or graphics-API header. Two hosts: `hosts/reference/` (PS2Recomp's CPU GS backend, writes PNGs)
+  and `hosts/windows/` (paraLLEl-GS in a Vulkan window, plus an offscreen PNG mode).
+  **Purpose:** the shape the playable port grows from; new platforms are new hosts.
+  **Gate:** the same character-creation frame through both hosts, scored against each other (0.9 or more) and
+  viewed; a test that fails if a graphics-API header appears in the core.
+- [ ] **6. Probe past character creation.** Extend the pad script through character creation into the first level,
+  run it, and list what breaks (crashes, hangs, missing screens, exceptions), with frame numbers.
+  **Purpose:** nobody knows how much of the game runs; this sets the next round's work.
+  **Gate:** a list under this item: how far the run got and every failure with its frame and log line.
 
-Parked (round 4, see the archive): the emulated display page and `reloadDMA` profiling; the native path does not use
-either.
+Deferred: HLE of the VU1 programs (`docs/vu1-programs.md` when it is needed), the emulated display page and
+`reloadDMA` profiling (round 4), audio, packaging, the Pi.
