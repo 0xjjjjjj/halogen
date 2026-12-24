@@ -167,8 +167,10 @@ world, the displayed page never updates, the character is spikes (round 4 item 2
   record (round 3 found it at 0x37ef70; follow the same pointer chain from the entity, the slot is reused heap) and
   the bone matrices it feeds against ours at the same game point, and VU1 data memory at a 0x210 kick.
   **Purpose:** one comparison settles whether the skinning bug is in our EE code path or in VU1 handling; 
-  **Gate:** both dumps under `docs/oracle/` with how they were read, and a one-paragraph verdict.
+  **Gate:** `docs/oracle-notes.md` (text only: addresses, decoded values side by side, how each was read; raw dumps
+  stay in the gitignored `oracle/`) and a one-paragraph verdict.
 
+  UNBLOCKED (owner, 2026-12-23): use `oracle/pcsx2-slot2/` above; the PINE route below is not needed.
   BLOCKED 2026-12-23: PINE does not answer from this sandbox, by two independent routes.
   (a) Windows interop is broken here: `powershell.exe -NoProfile -Command "Write-Output hello"` exits rc=1 with
   no output and WSL `UtilBindVsockAnyPort: socket failed 1` / `UtilGetPpid: Failed to parse /proc/1/stat (codex)`
