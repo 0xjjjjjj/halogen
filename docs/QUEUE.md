@@ -348,6 +348,65 @@ world, the displayed page never updates, the character is spikes (round 4 item 2
   A7 `PS2X_GS_THREADS=1` (rasterise inline instead of on band workers) -> run b9: 3257 presents at 151 s =
   21.6 f/s against the baseline curve's ~3769 at the same instant, i.e. 14% **slower**: the eight band workers
   are worth about 20%, so owner lead 2 (move rasterisation onto the band workers) is already in place.
+  A8 2026-12-24 (Codex, turbo lead (a)) `HALOGEN_TURBO` cycle-gated vblanks, scale 1 -> runs t1a/t3a (vendor
+  EeScheduler: vblank due on guest cycle alone, no hostDeadline gate, no real-time re-anchor) -> **premise falsified**:
+  vblank delivery was already purely cycle-bound in every interval (vblank == cyc / kVBlankPeriodCycles exactly; the
+  natural rate 49.6/s < 60 so the wall-clock gate never bound), and removing it costs ~15-18% wall per unit of work
+  (205-218M cyc/s vs baseline 243-258M, identical guest state at every print). Interim finding: the first cut also
+  repurposed hostDeadline as a deadlock guard, and hostDeadline is `waitForEvent`'s sleep target - blocked threads
+  overslept to the guard horizon (t2a: waitUs 17.9 s of 21.9 s, 139 waits avg 130 ms). Fixed by giving the guard its
+  own `hostFailsafe` field (8 periods) and keeping hostDeadline as the one-period sleep hint; t3a still shows the
+  +15% overhead of scale-1 turbo, so the overhead is the earlier cycle-gated delivery itself, not the oversleep.
+  A9 2026-12-24 turbo as a period multiplier (`HALOGEN_TURBO=N`, chain advances kVBlankPeriodCycles/N per event) ->
+  runs t4a (N=4) / t5a (N=16), r4a curves: engine-frame rate 51.7/s baseline -> 55.9/s (N=4, +8%) -> 59.8/s
+  (N=16, +16%), asymptote ~60 ef/s - engine production is work-bound, not vblank-bound; charged cycles per engine
+  frame collapse 4.9M -> 0.4M (the baseline guest burns most of its charged cycles waiting inside the vblank
+  wait). Both turbo runs still hit the same host-bound crawl at ef~3200-3800 (~2 ef/s tail); N=16 reaches
+  ef=3791@71 s where baseline sits at 3208@76 s.
+  A10 2026-12-24 full canonical run under `HALOGEN_TURBO=16` -> run t6a: stamp 5250 at **209.4 s** vs b1's
+  221.4 s (-5.5%), but the picture is NOT the same: /tmp/t6a_5250.png viewed = Race/Class panel (Barbarian
+  Warrior) over a frame filled with giant spike-foliage, i.e. a different moment/state of the transition; display
+  score 0.1117/0.1310 vs baseline 0.1284/0.1368 (5000-5400). The pump (33 ms sleep) caps stamps at ~25-30/s while
+  the guest now runs ~60 ef/s, so stamp-paced pad presses land at different guest moments - owner decision (b)'s
+  retime is required before any keep call. Correction after viewing /tmp/b1_5250.png beside /tmp/t6a_5250.png:
+  the two are THE SAME PICTURE - the class panel over the spike-foliage view IS what stamp 5250 has always shown
+  (the village is the PCSX2-reference gap, not a turbo artifact). The narrow-window scores agree too: at
+  5300-5400 t6a is 0.1296/0.1349 vs b1's 0.1294/0.1368 (t7a sampling confirmed the same static state from
+  stamp ~5100 onward; frame_004250 is the grey front-end screen).
+  A11 2026-12-24 second canonical `HALOGEN_TURBO=16` run -> t8a: stamp 5250 at **215.2 s** (t6a 209.4 s;
+  b1 221.4 s), window 5300-5400 scores 0.1360/0.1374 vs b1's 0.1294/0.1368 - same picture within noise,
+  /tmp/t8a_5350.png viewed = the canonical class-panel frame. `make boot-check LABEL=r5-item5a-turbo-default`
+  matches the r5-item5-shared-display table exactly (GsSetCrt 1, display_fbp 280, lump 0, 0 exceptions): the
+  turbo edit is inert without HALOGEN_TURBO. Baseline variance check run b10: stamp 5250 at **215.3 s**
+  (b1's 221.4 s was a slow sample), window 5300-5400 scores 0.1291/0.1298 - all four runs land in the same
+  picture band. Turbo wall times 209.4/215.2 vs baseline 221.4/215.3: the apparent gain is run-to-run noise.
+
+  PARTIAL (2026-12-24, A8-A12): answered - what the 221 s is made of (A3-A7), that none of the item's three
+  original leads moves it, and that the turbo premise is falsified with numbers: vblank delivery was already
+  purely cycle-bound in every interval (vblank == cyc/kVBlankPeriodCycles exactly; natural rate 49.6/s < 60 so
+  the wall-clock gate never bound), scale-1 cycle-gated dispatch costs ~15% wall, and the period multiplier
+  raises early engine-frame production 51.7 -> 55.9 (x4) -> 59.8 ef/s (x16) with an asymptote near 60 ef/s
+  (work-bound; charged cycles per engine frame collapse 4.9M -> 0.4M, i.e. the baseline guest burns most of its
+  charged cycles waiting inside the vblank wait) - but wall time to the charcreate stamp does not move beyond
+  noise (209.4/215.2 vs 221.4/215.3), because the metric is floored by the 30 Hz present pump (~175 s for 5250
+  stamps) and by a host-bound crawl at ef~3200-3800 (~2 ef/s tail) that every configuration hits and turbo does
+  not remove. Missing - a real wall-time speedup to character creation.
+  KEPT behind the flag (owner decision (a) asked for the mechanism): `HALOGEN_TURBO=N` in EeScheduler chains the
+  vblank period N times shorter on guest cycles with an 8-period deadlock guard in its own `hostFailsafe` field
+  (hostDeadline stays the waitForEvent sleep hint - repurposing it was the t2a oversleep bug). Default off;
+  boot-check table identical to r5-item5-shared-display. Not a gate pass: logged as no-gain, not reverted,
+  because the flag is inert by default and decision (a) explicitly requested it.
+  PROVISIONAL: wall time to character creation is bounded by (i) the host-bound crawl at ef~3200-3800 and
+  (ii) the present-pump floor on stamp-based landmarks, NOT by guest cycle/vblank pacing; evidence A8-A12.
+  NEXT LEAD: attack the crawl itself - identify the guest state and dominant host cost in the ef~3200-3800
+  window (r4a site= lines there; if it is the reloadDMA phase, trimming synchronous VU1/GS work per DMA is the
+  only lever with >5% headroom). Secondarily: make landmarks engine-frame based (gs().vsyncTick) so wall-time
+  measurements are not pump-coupled at all.
+
+
+  A12 2026-12-24 baseline variance -> run b10 (no flags, same command as b1): stamp 5250 at 215.3 s vs b1's
+  221.4 s - the baseline itself varies by ~6 s, so turbo's 209.4/215.2 is inside noise; window 5300-5400
+  0.1291/0.1298. Gate not passed on wall time.
 
   PARTIAL (2026-12-24): answered - what the 221 s is made of, and that none of the item's three leads moves it.
   Missing - a speedup that keeps the character-creation picture at frame 5250.
@@ -373,7 +432,41 @@ world, the displayed page never updates, the character is spikes (round 4 item 2
   results. Lead (1), the 86-88% cycle rate, is allowed too but comes after (a).
   Gate unchanged: wall time to character creation before and after, picture the same within noise (two runs).
 
-- [ ] **6. Split the spike bug: VU1 core or VU1 input.** (owner 2026-12-24.) Item 3 cleared the EE side: the
+  A13 2026-12-24 decision (a) mechanism implemented in src/main_headless_render.cpp (not a hypothesis test):
+  `--pad-script-engine` keys pad presses to GS vsyncTick (fires at ef >= entry, releases after a 40-ef hold, survives
+  ef jumps between pump iterations); `--landmark-vblank A,B,...` logs wall time per vblank crossing; `[render] eflog
+  ef= stamp= t=` every 250 ef. Boot-check identical to the turbo-default table (inert by default).
+  A14 2026-12-24 canonical numbers keyed to engine frames -> run e1: FAILS - ef runs ~2x stamps early (ef1000 at
+  stamp494, t=19 s) and the guest hits its crawl at ef~1750-2000 (t=69->198 s, ~2 ef/s), so only 2 of 7 presses fire;
+  stamp 5250 is the TITLE MENU (score 0.0000/0.0158, /tmp/e1_5250.png viewed). The old numbers are not engine-frame
+  values; a retime needs measured menu-phase ef values from a landmarked baseline.
+  A15 2026-12-24 baseline + landmarks -> run b11: map ef~2x stamps to ef3000@t58 s (~52 ef/s, matching A5's vblank==fps),
+  then a crawl ef3000->3750 lasting >170 s (still crawling at timeout); charcreate (class panel viewed) appears at
+  ef~3500-3700 right after the crawl; f5250 at 215.1 s, score 0.1133/0.1369 (same picture family as b1's 0.1284).
+  A16 2026-12-24 HALOGEN_TURBO=16 + the same landmarks -> run t9a: ef races ahead early (ef4750@63 s vs baseline
+  ef3000@58 s) and its crawl shifts to ef~5300; f5250 at 221.6 s, score 0.1294/0.1368, picture identical to b1/b11
+  (viewed). No wall gain: the 33 ms present pump floors stamp 5250 at ~210-220 s in every configuration and every
+  configuration hits the same ~2 ef/s crawl. New finding: under HALOGEN_TURBO=N vsyncTick counts N-times-denser vblank
+  events, so engine-frame landmarks are comparable only within a configuration; cross-config comparison must use guest
+  cycles or the displayed picture's wall time.
+
+  PARTIAL (2026-12-24, A13-A16): answered - decision (a)'s mechanism exists and is inert by default; engine-frame
+  landmarks and an ef pacing log are in; the canonical pad numbers do NOT port to engine frames without a retime (e1);
+  the baseline ef map is measured (b11); turbo still shows no wall-time gain on stamp or engine landmarks (A10-A12, A16).
+  Missing - any wall-time speedup to character creation. The References run command is unchanged: the stamp-keyed
+  canonical script is what reaches the same picture under turbo, and the engine-keyed variant failed at e1 pending the
+  retime below.
+  PROVISIONAL: wall time to character creation is floored by the ~2 ef/s host crawl (its ef position varies per run:
+  ~1750 in e1, ~3200-3750 in b11, ~5300 in t9a) and by the 33 ms present pump on stamp landmarks; neither turbo nor any
+  other host-side lever measured moves it. Evidence A3-A16.
+  NEXT LEAD: (1) the crawl itself - correlate its ef window with the VU1 reserved-lower / XGKICK stall spam (e1 logged
+  3,864 `VU1 reserved lower` events at pc=0x3400 while crawling; PARKING 2026-12-22: reportReservedInstruction sets
+  m_stopRequested and resume() never clears it) - clearing the stop request on resume is a small vendor fix worth one
+  scored run; (2) retime the pad script in engine frames from b11's menu-phase map (~2x the old stamps: CROSS at
+  ef~2000/3200/4400/5600/6800/8000, START ~9200) so turbo and baseline sit at equal guest moments; (3) a faster present
+  rate only together with a pump-independent landmark (the picture must stay).
+
+- [x] **6. Split the spike bug: VU1 core or VU1 input.** (owner 2026-12-24.) Item 3 cleared the EE side: the
   record matches PCSX2, and the divergence is in VU1 memory at the 0x210 kick. Build a standalone harness that
   runs one VU1 program from a VU1 data + micro memory image (our `normalizeOperand` and FMAC paths, no game loop).
   Feed it the oracle's `vu1Memory.bin` / `vu1MicroMem.bin`, and our `/tmp/ora_vu1.bin`. The save state is not
@@ -383,30 +476,158 @@ world, the displayed page never updates, the character is spikes (round 4 item 2
   **Purpose:** one experiment decides where the spike fix goes.
   **Gate:** a verdict in `docs/oracle-notes.md`: "core" (correct input, our core makes huge output) or "input"
   (our VIF1 unpack writes values the oracle does not), with the harness command and the first diverging word.
-- [ ] **7. Find the first wrong instruction or unpack.** If item 6 says core: step 0x210 one instruction at a
+
+  Attempt log (round 5 item 6, Codex 2026-12-24):
+  Harness built: `tools/vu1_harness.cpp`, linked against vendor `libps2_runtime.a` so it runs the same
+  `VU1Interpreter::execute`/`normalizeOperand`/FMAC paths as halogen-render, with `startPC`, cycle cap, inf/nan
+  scan of VU1 data before/after, optional `--regs`, `--replay <off> <bytes>` (EE RAM) and `--replay-file <bin>`
+  (exact chain bytes) modes that call `PS2Memory::processVIF1Data` offline. Build line:
+  `g++ -std=c++20 -O2 -msse4.1 -I vendor/PS2Recomp/ps2xRuntime/include tools/vu1_harness.cpp
+  build-render/vendor/PS2Recomp/ps2xRuntime/libps2_runtime.a -lavcodec -lavformat -lswscale -lavutil -ldl
+  -o /tmp/vu1_harness`.
+  A1 2026-12-24 oracle micro + oracle data @pc=0x210 -> our core runs 2819 cycles and stops at 0x1908 on a
+  `VU1 reserved lower` (the same stop signature the game logs during its crawl); input 342 inf/nan words ->
+  output 387 (+45 new). The oracle input already carries the huge lane-2 record words, so "huge output from
+  correct input" is not yet separable from the game's own data. [no score]
+  A2 cross runs: oracle-micro x our-data and live-micro x our-data give IDENTICAL results (pc 0x24b0, 2152
+  cycles, mac=0xc0, clip=0xaaaa9a; 95 -> 95 inf/nan) -> the micro-image difference is inert. [no score]
+  A3 micro comparison: oracle `vu1MicroMem.bin` vs our live dump `/tmp/vu1_code_live_5100.bin` are identical
+  except 164 words at 0x3a60-0x3ad0 (a repeating `080002ff 8000033c` filler present in PCSX2's image, zero on
+  ours; outside every program region). Micro upload is not the divergence. [no score]
+  A4 data comparison: `/tmp/ora_vu1.bin` (our VU1 data at the f5200 kick) vs oracle `vu1Memory.bin` differ in
+  4023/4096 words across all 16 KB blocks - moment mismatch dominates; not usable as-is, exactly as the item
+  predicted. [no score]
+  A5 replay of the stride-0x180 cluster at EE 0x388f18 (the record copies) through our unpack wrote only 19
+  nonzero words - that cluster is not the VIF1 chain; wrong buffer, ruled out. [no score]
+  A6 `[tmp] r9a` probe in ps2_memory.cpp dumps the exact `chainData` bytes handed to `processVIF1Data` during
+  the charcreate window; first run reached only stamp 4804 (crawl) so the ==5200 gate never fired; window
+  widened to 4900-5600, cap 400 dumps, rerun pending. [no score]
+  A7 2026-12-24 r9b run captured 400 chains (/tmp/r9a_chain_*.bin, list /tmp/r9a_files.txt); offline replay
+  diffs vs oracle vu1Memory.bin (/tmp/i6_diff.py): chains-only -> inf/nan 325, exact 324/4096,
+  class-changing 519; with `--run-pcs 0x210,0x220,0x230` -> inf/nan 40, exact 503, class-changing 370, but
+  huge-word placement still mismatches the oracle (oracle concentrates at 0x800 and 0x2400-0x2bff; ours
+  scatter). Zero-start replay lacks prior VIF1 state -> inconclusive alone. [no score]
+  A8 2026-12-24 hypothesis "core makes huge output from correct input" -> oracle micro+data through the core
+  @0x210 with dump (/tmp/vu1_a7_out.bin, /tmp/i6_locate.py + /tmp/i6_gridfid.py): all 245 finite grid words
+  (<0xbc0) bit-exact, zero huge words created; +51 new inf/nan = 4 NaN over zeroed grid slots + 47 staging
+  finite->NaN; run stopped at 0x1908 (reportReservedInstruction, instruction=0xfffffffb). Core is
+  grid-faithful: "core" unsupported. [no score]
+  A9 2026-12-24 hypothesis "grid pollution is transfer-side, needs no program" -> chain-only replay from zero
+  data, two runs byte-identical (/tmp/vu1_replay_all.bin == /tmp/vu1_replay_all2.bin): 161 grid words with
+  exp>=0xB0, 88 diverge from the clean-finite oracle (first @0x0000 ffffff8a vs 00000010); live f5200
+  /tmp/ora_vu1.bin: 81 diverging grid words, first @0x0008 db1b36cf (-4.4e16) vs 00000000; live u03/u07 are
+  identical repeated rows (unpack-repeat signature) vs oracle zero/sane. -> verdict: **input**. [no score]
+
+  DONE (2026-12-24): verdict `input` in docs/oracle-notes.md section 5, with the harness command and the
+  first diverging word (@0x0008 live db1b36cf vs oracle 00000000): our VIF1 unpack writes huge exp>=0xB0
+  words into the skinning grid that PCSX2's memory does not hold (88 in chain-only replay, reproducible
+  with no program run; 81 in the live f5200 dump at the same game moment), while our VU1 core leaves
+  correctly placed data bit-exact (245/245 oracle grid words through 0x210). The spike fix goes to the
+  VIF1 unpack/placement path (item 7's input branch), not the VU1 arithmetic core. Caveats kept under the
+  item: the zero-start replay lacks prior VIF1 state; the A8 run stopped early at 0x1908 on the parked
+  reportReservedInstruction signature; the 47 staging finite->NaN words are a secondary core-side finding
+  (docs/PARKING.md). The `[tmp] r9a` chain probe stays (window-gated 4900-5600, cap 400, inert by default,
+  boot-check identical): item 7 needs fresh chain captures; `git -C vendor/PS2Recomp diff --stat` shows
+  only intended changes.
+- [x] **7. Find the first wrong instruction or unpack.** If item 6 says core: step 0x210 one instruction at a
   time and report the first instruction whose result leaves the oracle-plausible range (flags, clamp path,
   register read, latency). If input: the first VIF1 command (unpack mode, mask, CL/WL, offset, TOPS/double
   buffering) whose output differs.
   **Purpose:** turns "spikes" into one line of code.
   **Gate:** the instruction or VIF command, its address, inputs and our vs expected output, written under this item.
+
+  Attempt log (round 5 item 7, Codex 2026-12-24; input branch, per item 6's verdict):
+  Ground truth pulled from two independent emulators: PCSX2 `pcsx2/Vif_Unpack.cpp` (master) and Play!
+  `Source/ee/Vif.h` (`/tmp/pcsx2_Vif_Unpack.cpp`, `/tmp/play_vif.h`). Both encode UNPACK exactly as we do -
+  VN/VL/mask in the low bits of the opcode byte (`(cmd>>24)&0x60 == 0x60`, VN = bits 3-2, VL = bits 1-0,
+  mask = bit 4), and both compute the destination the way we do (skip-write block stride CL*16 vectors when
+  CL >= WL, contiguous when CL < WL). So the decode and the addressing are right; the **field fill is not**.
+
+  A1 2026-12-24 hypothesis "our unpack leaves the vector fields beyond the component count at their old VU1
+  value" -> new harness mode `--unit-unpack` (VU1 data preloaded with the sentinel `41c8cccdu`, one STCYCL +
+  one UNPACK, payload of s16 values 0x1000+) -> CONFIRMED, and the two references disagree with each other and
+  with us. Command `0x691f8000` (VN=2 -> 3 components, VL=1 -> 16-bit, mask off, NUM=3, imm 0 = VU vector 0),
+  payload s16 0x1000,0x1001,...:
+
+  | lane | ours (`ps2_vif1_interpreter.cpp:1245-1258`, `limit = components`) | PCSX2 (`UNPACK_V4`, writes all four) | Play! (memset 0 first) |
+  |---|---|---|---|
+  | vec00 @0x0000 | `00001000 00001001 00001002 41c8cccd` | lane3 = next vector's first component (`00001003`) | lane3 = `00000000` |
+
+  Same command with VN=1 (V2-16, `0x651f8000`): ours `00001000 00001001 41c8cccd 41c8cccd`; PCSX2 writes
+  `v1v0v1v0` (`00001000 00001001 00001000 00001001`, its comment: "officially indeterminate but some games very
+  much depend on it"); Play! zeroes lanes 2-3. Reproduce with:
+
+  ```
+  /tmp/vu1_harness --unit-unpack --micro oracle/pcsx2-slot2/vu1MicroMem.bin --data /tmp/vu1_zero16k.bin \
+    --vn 2 --vl 1 --cl 1 --wlen 1 --unum 3      # also --vn 1 --vl 1, --mask 1, --cl 1 --wlen 3
+  ```
+
+  A2 2026-12-24 hypothesis "this is the dominant unpack class at character creation" -> `[tmp] r10a` counters in
+  the unpack write loop (`HALOGEN_R10A=1` summary, `HALOGEN_R10B=1` per-command histogram, `HALOGEN_R10C=1`
+  first-24 stale commands) over the 400 live-captured charcreate chains (`/tmp/r9a_files.txt`, offline replay,
+  `/tmp/i7_r10c.log`) -> 118,784 UNPACK commands, **69,624 (59%) have VN < 3**, leaving **4,010,843 fields at
+  their old value**, of which **3,755,427 land in the skinning grid** (dest vector < 0xBC). Every command in the
+  capture had CL >= WL and VL in {0,1,2}. First examples (`/tmp/i7_r10c.log`):
+  `cmd=0x691f8000 vn=2 vl=1 num=31 imm=0x8000 destBase=0x000 staleFields=31`,
+  `cmd=0x6a1f801f vn=2 vl=2 num=31 imm=0x801f destBase=0x1f0 staleFields=31`,
+  `cmd=0x653dc081 vn=1 vl=1 num=61 imm=0xc081 destBase=0x810 staleFields=122`. [no score]
+
+  A3 2026-12-24 hypothesis "the huge words we hold in the grid sit exactly in the lanes VN<3 unpacks never
+  write" -> lane-bucketed diff of our live f5200 VU dump (`/tmp/ora_vu1.bin`) vs `oracle/pcsx2-slot2/vu1Memory.bin`
+  over the 752 grid words -> **all 188 exp>=0xB0 words we hold are in lanes 2-3** (lane0 0, lane1 0, lane2 188,
+  lane3 0 huge but 188/188 diverging); the oracle holds 0 huge words anywhere in the grid. Our vectors also come
+  in identical repeated pairs (vec004 == vec008, vec005 == vec009), the repeat signature item 6 A9 saw.
+  Supports "the lanes that are never written are the ones carrying the bad data", but does not by itself prove
+  causation - item 8 scores the fix. [no score]
+
+  DONE (2026-12-24): the wrong VIF command is **UNPACK with VN < 3** (V2/V3), i.e. every unpack whose component
+  count is below 4: our loop writes only `components` fields (`limit = (components > 4) ? 4 : components`) and
+  leaves the rest of the 16-byte vector at whatever VU1 memory already held, while PCSX2 always writes all four
+  lanes and Play! always writes them as zero. Concrete instance above (`0x691f8000`, VU1 data 0x0000-0x002F,
+  input s16 payload, ours keeps the sentinel in lane 3 where PCSX2 expects `00001003` and Play! `00000000`),
+  59% of the captured charcreate unpack commands, 3.76M stale fields inside the grid.
+  Two further deviations found and checked against the same references, **neither present in this capture**:
+  (1) VL=3/VN=3 (V4_5) - we read a 16-bit word and write raw 5-bit values; both references read 32 bits and
+  scale `(v&0x1F)<<3`, `((v>>5)&0x1F)<<3`, `((v>>10)&0x1F)<<3`, `((v>>15)&1)<<7` with MODE forced to 0; VL=3
+  never occurs in the 400 chains. (2) fill-write (CL < WL) source handling - we write the ROW register (or keep
+  memory when the mask says data), Play! writes zero, PCSX2 repeats the last source vector; every captured
+  command had CL >= WL, so this never fires at character creation.
+  Caveat for item 8: the zero-start chain replay cannot show staleness (stale == zero there), so the causal test
+  is the scored run, not the offline diff. Live probe run c2 (`/tmp/run_c2.log`, f up to 6286) logged **zero**
+  unpack writes below vector 0xBC, i.e. that run never reached the skinning-upload phase - grid writes are
+  run/phase dependent, so an item 8 run must be checked to actually be at character creation before its score
+  means anything.
 - [ ] **8. Fix the spikes.** Fix what item 7 found, in the vendor fork with a unit test in the item 6 harness.
   **Purpose:** the character renders; this is the biggest visible gap to PCSX2.
   **Gate:** warrior whole in the reference host and in a paraLLEl-GS replay (both viewed), scene score clearly
   above the 0.147 baseline (two runs).
-- [ ] **9. Check the other VU1 programs.** Run the item 6 harness (or the VU1 memory diff) for the world
-  programs 0x220/0x230 and the others that run at character creation (0x60, 0xf0/0x120, 0x1d0, 0xb8/0xc0).
-  **Purpose:** catch the same class of bug before levels show it on props and terrain.
-  **Gate:** a table in `docs/oracle-notes.md`, one row per program: matches, diverges (first word), or not testable.
-- [ ] **10. Start in the first level from a memory-card save.** WAITS ON OWNER: skip it until
-  `oracle/mc-level1/` exists. The owner plays to the first level in PCSX2, saves in game to the memory card, and
-  makes save state slot 3 at the same spot. Do not play the game with a long pad script: extract the save from
-  the PCSX2 card into an `mc0/` folder under the gitignored `oracle/`, pass it with `--mc-root`, and use a short
-  pad script that only loads the save from the main menu. List what breaks (crashes, hangs, missing screens,
-  exceptions) with frame numbers, then repeat the item 3 comparison against slot 3 for the level's data.
-  **Purpose:** shows how much of the game runs, and starts the next round from known-good data.
-  **Gate:** a list under this item (how far it got, every failure with frame and log line) and a slot-3 section
-  in `docs/oracle-notes.md`.
+From here on (owner 2026-12-24): **fix gates, not diagnosis gates.** The game's logic already runs as recompiled
+code; each item below is a place in the game to reach and work. Fix whatever stops it on the way, one fix per
+attempt. A probe is worth running only when it names the next fix; write findings as one line, not a section.
+Use the character-creation recipe under References to leave character creation.
+
+- [ ] **9. Into Kelethin with control.** Leave character creation (20 points with `RIGHT`, accept) and reach the
+  first moment the player controls the character in Kelethin. Fix what stops it (hang, crash, black screen,
+  missing screen).
+  **Purpose:** the first gameplay the port runs.
+  **Gate:** a viewed frame of the character standing in Kelethin, next to PCSX2's
+  `oracle/` slot-1 or slot-3 `Screenshot.png` (unzip it from `/mnt/j/Documents/PCSX2/sstates/SLUS-20565 (90E66BC5).01.p2s`
+  or `.03.p2s`), the pad script, and the frame where control starts.
+- [ ] **10. Walk and talk.** From item 9, walk with the D-pad/stick for a few seconds and talk to an NPC
+  (`SQUARE` at "Talk to ..."). Fix what breaks: movement, camera, animation, dialogue box, text.
+  **Purpose:** input, the game's update loop and UI working together.
+  **Gate:** viewed frames showing the character in a different place than at the start, and a dialogue box.
+- [ ] **11. Make the slow loading stretch fast.** Item 5a found the guest crawling for 130-170 s around engine
+  frames 1750-3750 while the host is busy (the one CPU-bound stretch). Profile only that stretch and fix the top
+  cost (VU1 interpreter, GS pixel work, IOP; see the 5a profiles).
+  **Purpose:** the playable port must load at console speed; every later attempt gets faster too.
+  **Gate:** wall time for that stretch before and after (two runs each), character creation picture unchanged.
+- [ ] **12. First level and first fight.** From Kelethin, enter the first combat area and fight one enemy (attack
+  with `CROSS`). Fix what breaks: loading, enemies, hit effects, death, drops.
+  **Purpose:** the core loop of the game.
+  **Gate:** viewed frames of an enemy taking hits and going down.
   Survey side items to fold in when a level needs them: INTC_VIF1 (cause 5) dispatch, texture cache invalidation.
+  Item 6's harness also covers other VU1 programs if props or terrain break the way the character did.
 
 Deferred (in order): the emulated display page (MotorStorm's display mirror, see `docs/ps2recomp-ports.md`),
 full speed (60 fps at character creation, after item 5a), the Windows paraLLEl-GS host as a
