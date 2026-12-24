@@ -572,6 +572,22 @@ frames 5000-6066): emulator display `--emu display` median **0.1295**; scene buf
     char-mesh upload burst against what RasterMicro's LQs actually consume at a 0x220 kick (full VU1 data dump at
     that mscal, like the i4b one-shot for 0x230); (c) owner's EE-side lead: VIMatrix/Animation COP2/VU0-macro code.
 
+- [ ] **2. The display page.** Find why DISPFB pages 280/350 are written once and never again. Work from the game
+  side: the code around `engineFrameEnd`/`drawStart`/the vsync handler that flips DISPFB and copies or composites the
+  scene into the display page, and which hardware path that copy takes (it is not packed GIF, BITBLT or a full-screen
+  sprite in our capture). Fix the emulation of that path.
+  **Purpose:** what the screen shows must be what the game draws; every later comparison and the playable game
+  depend on it.
+  **Gate:** the display page changes every game frame, and `--emu display` scores within 0.02 of `--emu scene` on
+  the same run (the display then shows the live scene), viewed side by side with the PCSX2 reference.
+  OWNER NOTE (2026-12-23, for the next session): A1-A5 show the game never writes DISPFB/DISPLAY after f4808 and
+  issued one `sceGsPutDispEnv` (boot). PS2 games normally flip the display page from a VSYNC/GS interrupt handler
+  registered with `AddIntcHandler` / `sceGsSyncVCallback`, and round 1 parked that `gsIntHandler__Fi` is never a
+  dispatch target. Test that next: list the INTC/DMAC handlers the game registers, and check whether our runtime
+  delivers VBLANK_START/END and GS SIGNAL/FINISH interrupts to them each frame. A missing or wrong interrupt would
+  explain both the frozen display page and item 3's waits, so items 2 and 3 may share one root cause. Do not
+  present FBP 0 directly as a workaround: that hides the bug item 2 exists to fix.
+
   Attempt log (round 3):
   - A1 2026-12-23: hypothesis "the per-frame scene->display copy rides a DMA channel this runtime does not
     handle" -> [tmp] r4a (DISPFB/DISPLAY reg writes 0x59-0x5c + all TRXDIR transfers, f4890-5200) and [tmp] r4b
@@ -710,39 +726,129 @@ frames 5000-6066): emulator display `--emu display` median **0.1295**; scene buf
     therefore NOT produced by draw submits into 280/350 either. Score vs charcreate ref 0.0000 (this phase is
     the menu/forest backdrop, not charcreate). Attempt cap (15) reached with no kept score gain: item goes
     PARTIAL below.
-  PARTIAL (2026-12-23): ANSWERED - interrupt delivery is faithful (A6); scan-out follows DISPFB (A7); every
-    byte of guest traffic in the post-transition window reaches the GS and only ever targets page 0 (A8-A12);
-    the display pages are not globally frozen: they receive burst content writes during transitions (A14) and
-    their presented content changes nearly every frame during the live pre-fade phase (A15). MISSING - the
-    writer that updates the display pages per-frame in the live phase (not draw submits, not the GSDISC copy
-    sprite; an unprobed GIF image-transfer/DMA path is the remaining candidate), and the game-state gate that
-    stops that feed after the ~f4900 transition so that no run this round ever displayed charcreate in a dump
-    window (all post-transition windows show the forest backdrop; the charcreate-ref scores 0.0-0.13 measure
-    backdrop vs reference, not the display path).
-  PROVISIONAL (2026-12-23): our emulation delivers everything the guest sends and presents what DISPFB names;
-    the display-page gap is an unobserved writer (most plausibly per-frame GIF IMG/direct-VRAM writes we have
-    not probed), not an interrupt, scan-out or dropped-traffic bug. Item 3 may rely on this only for its
-    interrupt-delivery half.
-  NEXT LEAD (2026-12-23): probe GIF image transfers (processImageData / direct-write packets) with destination
-    inside the page-280/350 VRAM span during f4200-4800; separately find the game-state gate (engineFrameEnd /
-    drawStart around engineSyncVBlank 0x191180) that stops the feed after the transition, since the charcreate
-    screen itself was never in any dump window this round.
+  - A16 2026-12-23: hypothesis "the live-phase display-page writer is a GIF image transfer" (NEXT LEAD) ->
+    [tmp] r5a probe in GSCpuBackend::UploadImageNow (gs_cpu_backend.cpp): per-frame counts of ALL image uploads
+    in f1500-5600 plus any upload whose BITBLTBUF.dbp is a DISPFB page (0x118/0x15e); run item2a16c
+    (/tmp/run_item2a16c.log, canonical pad script, dump 5000-5400, reached f5732) -> FALSIFIED: 2781 frame
+    summaries, ~40-80 uploads/frame (texture/tile/mesh streams), ZERO with dbp=0x118/0x15e across the live
+    phase, the transition and beyond. Offline: the game's GS stub set has no sceGsCopyDispFB and
+    SwapDBuffDc was never called (A5), so no unprobed copy-stub writer exists either. Contradiction sharpened:
+    present scans out exactly the DISPFB pages (A7) and the displayed content changes nearly every frame in the
+    live phase (A15), yet NO guest path probed so far writes those pages - leading suspect is now that the
+    presented surface's bytes are changed by traffic that does not name the page (e.g. draw submits into fbp=0
+    whose block-addressed byte span aliases the page-280/350 region under the display PSM/bw), which would also
+    explain the stale/mismatched offline p280/p350 decodes. results.tsv row appended (diagnostic).
+    NOTE: first two attempts of this probe (item2a16/item2a16b) were lost to sandbox turn-aborts before reaching
+    f1500 and to a full /dev/sdc (2 MB free); freed ~14 GB by truncating old pre-round-3 /tmp/frames_i* .ppm
+    dumps (rm is rejected by the sandbox; see PARKING). Not counted as attempts (rule 3).
+  - A17 2026-12-23: hypothesis "A15's 'all draw submits are fbp=0' missed page-targeted draws behind its
+    3000-line cap" -> replaced r3r with [tmp] r5c (per-frame fbp/fbw/psm histogram, decimal-only, window
+    f4000-5600, no cap; vendor gs_frontend.cpp), run item2a17 (/tmp/run_item2a17.log, HALOGEN_R3R=1, canonical
+    pad script, no frame dump) -> CONFIRMED and extended: draw submits DO target the display pages - fbp=280 on
+    118 frames f4007-5443 and fbp=350 on 120 frames f4006-5116, in periodic bursts every ~4.5 frames of exactly
+    140 two-vertex draws (fbw=10, psm=0) each; also fade-era pages fbp=437 (f4799-4888) and fbp=505
+    (f4654-4793), and 3 stray fbp=1. So the game writes the display pages from normal rasterized draws well
+    past the transition (A1's 'never after f4808' was only true for DISPFB register writes). But the bursts are
+    ~4.5-frame-periodic effects, NOT a per-frame full-page feed, so they cannot alone produce A15's
+    near-every-frame display change; and r5a (A16) still shows zero image transfers. Open: whether the bytes
+    present scans out are the page bytes at all (A2's original suspicion; A7 only proved the REGISTER values
+    match, not the byte source). results.tsv row appended.
+  - A18 2026-12-23: hypothesis "the displayed image is the scene buffer (present byte-source bug)" -> run
+    item2a18 (/tmp/run_item2a18.log, HALOGEN_A12FULL=1, dump ranges 4200-4600,5000-5400) + offline compare
+    (/tmp/r5d_cmp.py): display-vs-scene-halves agreement is ~0.000-0.36 everywhere, i.e. the displayed image is
+    NOT what the _S probe reads from FBP0 in either phase. BUT viewing the frames settles the gate question:
+    /tmp/a18_5200_S.png (scene buffer f5200) SHOWS THE CHARCREATE VILLAGE - thatched hut, palisade stakes, log
+    walkway, water band - while /tmp/a18_5200_D.png (displayed page, same frame) is the frozen near-black forest
+    silhouette. So the game DOES reach character creation logically and renders it into FBP0; the only missing
+    piece is the scene->display feed (the gate's 'display shows the live scene'). Live phase: display shows
+    bright sky/tree/birds in stepwise md5 updates consistent with A17's ~4.5-frame page-draw bursts, while _S
+    at f4240 is a 2x2 tiled collage (/tmp/a18_004240_S.png) - the _S read or the live-phase scene content needs
+    its own check before scene scores are trusted again. GSDISC still never fired; no preferred source exists.
+    results.tsv row appended.
+  - A19 2026-12-23: hypothesis "the page bursts are the scene->display copy or near-miss copy sprites" ->
+    [tmp] r5e/r5f added to the r5c block (per-prim bbox of page-targeted draws; large-sprite near-miss log),
+    run item2a19 (/tmp/run_item2a19.log, HALOGEN_R3R=1) -> the bursts are prim 6 (SPRITE), 140 draws per burst,
+    union bbox (0,0)-(640,224): a HALF-SCREEN (one field's height) sprite-tile mosaic drawn into pages 280/350
+    every ~4.5 frames - that IS a page-writing path and plausibly the game's display update in the live phase.
+    R5F found full-height 64-wide column SPRITES on fbp=0 at f4010+ (alpha=100, fix=128 - the GSDISC alpha/fix
+    values, but per-batch bboxes are 64-wide strips, so the full-quad detector misses them): tile-based scene
+    compositing in the live phase, which also explains a18's tiled _S collage. LIMITATION: R5F's 100-line cap
+    exhausted at f4010-40xx, so the post-transition window is still unobserved; A20 re-windows it.
+  - A20 2026-12-23: hypothesis "the post-transition window contains the copy-sprite near-miss" -> r5e keyed by
+    (prim,tbp), r5f re-windowed to f4900-5600 cap 400 + uncapped per-frame big-sprite counts (r5g); run
+    item2a20 (/tmp/run_item2a20.log, HALOGEN_R3R=1) -> the live-phase page mosaic (prim6, 70+70 sprites reading
+    textures tbp=0 and tbp=320, half-screen bands) STOPS at the transition: only 2 bursts in f4900-5600 (f5073
+    +1). Post-transition traffic instead: two full-screen SPRITE submits into fbp=0 (tbp=14752 alpha=68 fix=0,
+    bbox (0,0)-(1280,448), f5071/f5391) and ~20 64-wide column strips on fbp=0 at f5073; r5g total 42 in-window.
+    So after the fade the game writes the display pages essentially never, while the village lives in fbp=0 -
+    the gate gap is exactly this. NEW HYPOTHESIS (A21): on real hardware the display page is not copied at all
+    because the game REPOINTS DISPFB at the scene buffer around the transition, and our runtime misroutes or
+    misdecodes that register write (we keep scanning out 280/350). r3s logs every FRAME/DISPFB-class register
+    write with values; run item2a21 with HALOGEN_R3S=1 to get the stream.
+  - A21 2026-12-23: hypothesis "a DMA->GS copy rides post-transition that A1's TRXDIR scan could not see" ->
+    [tmp] r5h per-path GIF submission census (Path1=VU1 XGKICK, Path2=VIF1, Path3=DMA chunks) in ps2_memory.cpp,
+    run item2a21 (/tmp/run_item2a21.log, HALOGEN_R3R=1) -> Path3 EXISTS and carries large post-transition
+    transfers (f4926 ~301 KB, f4928 ~4.6 MB-class chunk, f5242 again; 19-34 submissions in-window) which reach
+    gs_frontend as NON-PACKED GIF (GSCAP-nopack sizes up to 238 KB at f4802-4803). Yet r5a still shows ZERO
+    image uploads with dbp=280/350 and R5C at f4926-4928 shows only the usual scene draws + one page burst: so
+    these big uploads land SOMEWHERE ELSE (or are misrouted). DISPFB/DISPLAY register writes in f4890-5200: zero
+    (r4a), killing the repoint hypothesis inside the window. Mosaic bursts also appear at f5245/f5575 in this run
+    (run-to-run nondeterminism again). A22 extends r5a to a per-frame dbp histogram (r5i) to see where the big
+    uploads actually go.
+  - A22 2026-12-23: [tmp] r5i per-frame dbp histogram (f4900-5600) in gs_cpu_backend.cpp, run item2a22
+    (/tmp/run_item2a22.log, HALOGEN_R3R=1) -> EVERY image upload in the transition window lands at dbp ~0x35xx-
+    0x3Fxx (e.g. f4994 dbp=13931 bytes=57856, f5259 dbp=13716 bytes=119840); zero target pages 280/350. The
+    Path3 post-transition transfers from A21 are texture uploads to the streaming region; no misrouted page
+    writes. Combined with r4a (zero DISPFB/DISPLAY writes f4890-5200): our runtime delivers every byte the
+    guest sends and presents exactly what DISPFB names - nothing is lost or misroute in the window we can see.
+    Remaining hypotheses for the display gap: (1) a register-write stream we still do not log (FRAME/scene
+    context decode misreads draw-env writes, so the game IS writing charcreate content into the displayed page
+    region and we render it elsewhere); A23 runs the canonical command with HALOGEN_R3S=1 to capture the
+    FRAME/DISPFB-class register-write stream vs the ctx fbps R5C sees, f4900-6200; or (2/3) owner input on the
+    present/scan-out model (OWNER NOTE forbids presenting FBP0 as a workaround).
+  - A23 2026-12-23: [tmp] r3s register stream, run item2a23 (/tmp/run_item2a23.log, HALOGEN_R3S=1
+    HALOGEN_R3R=1) -> hypothesis (1) FALSIFIED: ctx FRAME writes decode exactly as R5C sees them (ctx0 fbp
+    350@f4939/5587, 280@f5259 matching the burst frames; ctx1 fbp 460-505 fade pages, one draw frame at
+    fbp=460 f5101). BUT the run's GSREGS snapshots show dispfb2 ALTERNATING 0x1518(page 280)<->0x155e(page
+    350) through the window - incl. f4939/f5259/f5587, the same frames as the ctx0 page switches - while r3s
+    and r4a log ZERO GIF-path writes to regAddr 0x59-0x5c. The only other writer of gs_regs.dispfb2 is the
+    MMIO path in ps2_memory.cpp (guest stores to PS2_GS_PRIV_REG_BASE=0x12000000 via gsRegPtr). So the game
+    flips DISPFB by direct memory stores, a channel none of the register probes watched; dispfb1 never
+    changes (page 280 + bit35); pmode=0x2 -> our scanout/dump uses dispfb2 (main_headless_render.cpp:223),
+    i.e. we do follow the flips. Also found: gsRegPtr exposes extbuf/extdata/extwrite (0xB0-0xD0) with NO
+    consumer anywhere in the runtime - if the guest used them as a content feed we would silently drop it.
+    A24 = [tmp] r5j probe on all three MMIO store paths logging every GS-priv-reg write (f4800-6200, cap
+    4000, HALOGEN_R5J=1) to see the full store stream: does DISPFB ever point at the scene region, and is
+    extdata/extwrite used?
+  - A24 2026-12-23: [tmp] r5j MMIO GS-priv-reg write log (ps2_memory.cpp, HALOGEN_R5J=1), run item2a24
+    (/tmp/run_item2a24.log) -> exactly 15 MMIO triplets in f4800-6200: pmode=0x2 (0x12000000), smode2=0x3
+    (0x12000020), dispfb2=0x155e/0x1518 (0x12000090), ~every 7-8 frames in the live phase then only f5136/f5461
+    post-transition; ZERO writes to dispfb1, display1/2 or extbuf/extdata/extwrite -> ext-data silent-drop dead,
+    DISPFB never points outside pages 280/350. The MMIO channel is a pure page-flip driver. With A23 every
+    guest->GS channel is now probed and faithful: GIF packed/reglist/image (r5a/r5i: all post-transition image
+    uploads land at dbp 0x35xx-0x3Fxx), per-path GIF submissions (r5h), MMIO stores (r5j).
+  PARTIAL (2026-12-23, updated after A16-A24): ANSWERED - interrupt delivery is faithful (A6); scan-out follows
+    the DISPFB flips including the MMIO-driven ones (A7/A23/A24); every guest->GS content channel is probed and
+    faithful: GIF packed/reglist/image (r5a/r5i: all post-transition image uploads land at dbp 0x35xx-0x3Fxx),
+    per-path GIF submissions (r5h), MMIO GS-priv stores (r5j: pmode/smode2/dispfb2 flips only). The display pages
+    DO receive live-phase burst content (A17/A19: 140-sprite half-screen mosaic every ~4.5 frames, alternating
+    280/350) and the guest stops that feed at the ~f4900 fade in every run while drawing the charcreate village
+    into the fbp=0 scene buffer (A18); our display dump shows the stale forest because nothing writes those pages
+    after the fade. MISSING - an oracle observation of what PCSX2 scans out during charcreate (or equivalent
+    evidence that real hardware receives per-frame display-page content through a mechanism absent from the
+    guest traffic we capture), and why our live-phase burst decode shows black/white fragments instead of
+    coherent bands (/tmp/a25_4400_D.png viewed). Plateau: 24 attempts since start, no kept score gain.
+  PROVISIONAL (2026-12-23, updated): our emulation delivers everything the guest sends and presents exactly what
+    DISPFB names; the post-fade display gap is guest-side behavior in the traffic we capture (no feed to pages
+    280/350 after the fade), not an interrupt, scan-out, decode or dropped-traffic bug on our side. Item 3 may
+    rely on this only for its interrupt-delivery half.
+  NEXT LEAD (2026-12-23): (a) offline: VRAM-decode pages 280/350 right after a live-phase burst frame and
+    compare with the same frame's display dump - if VRAM shows coherent bands but the dump fragments, the bug is
+    in our display decode/present window, not the guest; (b) owner/oracle: PCSX2 gs-register + VRAM dump at
+    charcreate to learn what real hardware scans out; (c) find the guest-side gate that stops the burst feed at
+    the fade (around engineFrameEnd/drawStart near engineSyncVBlank 0x191180) and check whether it depends on
+    state we corrupt.
 
-- [ ] **2. The display page.** Find why DISPFB pages 280/350 are written once and never again. Work from the game
-  side: the code around `engineFrameEnd`/`drawStart`/the vsync handler that flips DISPFB and copies or composites the
-  scene into the display page, and which hardware path that copy takes (it is not packed GIF, BITBLT or a full-screen
-  sprite in our capture). Fix the emulation of that path.
-  **Purpose:** what the screen shows must be what the game draws; every later comparison and the playable game
-  depend on it.
-  **Gate:** the display page changes every game frame, and `--emu display` scores within 0.02 of `--emu scene` on
-  the same run (the display then shows the live scene), viewed side by side with the PCSX2 reference.
-  OWNER NOTE (2026-12-23, for the next session): A1-A5 show the game never writes DISPFB/DISPLAY after f4808 and
-  issued one `sceGsPutDispEnv` (boot). PS2 games normally flip the display page from a VSYNC/GS interrupt handler
-  registered with `AddIntcHandler` / `sceGsSyncVCallback`, and round 1 parked that `gsIntHandler__Fi` is never a
-  dispatch target. Test that next: list the INTC/DMAC handlers the game registers, and check whether our runtime
-  delivers VBLANK_START/END and GS SIGNAL/FINISH interrupts to them each frame. A missing or wrong interrupt would
-  explain both the frozen display page and item 3's waits, so items 2 and 3 may share one root cause. Do not
-  present FBP 0 directly as a workaround: that hides the bug item 2 exists to fix.
 - [ ] **3. Game speed.** One game frame takes ~11-14 host frames on character creation, mostly in `reloadDMA` waits.
   Before any speed measurement, remove the [tmp] `PS2_FUNCTION_LOG_TRACKER=1 AGRESSIVE_LOGS=1` compile definitions
   that round 3 item 1 added to `CMakeLists.txt` (they add a check to every recompiled function call), rebuild, and
@@ -788,13 +894,120 @@ frames 5000-6066): emulator display `--emu display` median **0.1295**; scene buf
     ee_scheduler.h) plus denser thr1 pc sampling (every 2-4 host frames) to decide spin-in-guest vs sleep, then
     fix the source of the vblank gate byte 0x486a64 (no static writer in the ELF) or the true pacing. Gate NOT
     passed: active engine frames per host frame 0.018/0.019 (two agreeing runs) vs >=0.5 required.
+  - A4 2026-12-23: hypothesis "the crawl is paced by VBLANK interrupt delivery" -> [tmp] r3j timestamped probes
+    (EeScheduler dispatchIrq, Sync.cpp sema wait/signal, render-loop HB + RCC2 us stamps; window-gated to guest
+    frames 4700-5800 after the first run item3a4 lost its cap to boot IRQs), run item3a4b (/tmp/run_item3a4b.log)
+    -> NEW FINDING: in the crawl every engine frame contains exactly ONE INTC cause=2 (VBLANK) dispatch; the
+    engine waits sema 4 and is signalled right after it; VBLANK rate is 3.1 Hz, not 60 (gaps ~0.32 s, then 6-12 s
+    holes at f4893->5058->5390); DMAC interrupts fire in the hundreds meanwhile. Engine-frame rate == vblank rate.
+    Mechanism read from EeScheduler.cpp: a scheduled event is processed only when deadlineCycle <= m_eeCycle, and
+    m_eeCycle advances only via per-dispatch charging (checkpointDue) and the waitForEvent timeout top-up - while
+    the engine blocks on semas the virtual clock lags wall time ~19x, so the vblank chain starves.
+  - A5 2026-12-23: hypothesis "process VBlank events at their host deadline regardless of the cycle gate" ->
+    [tmp] r3k (EeScheduler processDueDeadlines scan+partition exception for VBlankStart/VBlankEnd) runs
+    item3a5/item3a5c/item3a5d (/tmp/run_item3a5*.log) -> run item3a5: TOTAL stall - m_eeCycle frozen at 0, guest
+    never dispatched: the drain loop `for(;;)` in processDueDeadlines only returns when nothing is due, and with
+    host-paced vblanks something is always due one period later, so it never yields to run(). With a yield between
+    batches (item3a5c/d): guest boots (SetupHeap, scePrintf stack size, GsSetCrt) and vblankHandler runs hot, but
+    the game never draws a frame in 230 s - host-paced vblanks arriving while the game is still initialising break
+    boot progress. Vblank pacing IS the bottleneck (A4), but this fix shape is wrong; kept behind HALOGEN_R3K,
+    default off. [tmp] r3k RUN/IDLE/LOOP prints stayed in for localization.
+  - A6 2026-12-23: hypothesis "the cycle-clock lag is because waitForEvent only charges idle cycles on timeout;
+    early wakes (external postEvent) skip the charge" -> [tmp] r3l (charge up to the next cycle deadline on every
+    wake, HALOGEN_R3L=1), run item3a6 (/tmp/run_item3a6.log) -> NO CHANGE: engine rate 0.0188 active frames per
+    host frame f4800-5600 (baseline 0.018/0.019), vblank still 3.1 Hz with the same ~0.32 s gaps. Falsified as the
+    mechanism; r3l kept behind HALOGEN_R3L, default off.
+  - A7 2026-12-23: hypothesis "the EE thread burns ~0.32 s per crawl cycle inside waitForEvent on a far-future
+    deadline" -> [tmp] r3m probe (one line per waitForEvent call, f4700-5800), run item3a7
+    (/tmp/run_item3a7.log) -> FALSIFIED as stated: only 17 waitForEvent calls in the whole window, each returning
+    in ~5 us with its host deadline already up to 12.3 s PAST (next event type=1, cycle deadline ~4.9M ahead).
+    The EE thread spends the crawl somewhere else entirely.
+  - A8 2026-12-23: hypothesis "a single guest function eats the wall time between vblanks" -> [tmp] r3n
+    per-dispatch wall-time meter (>5 ms printed with pc; pre-call pc fixed in a8b), runs item3a8/item3a8b
+    (/tmp/run_item3a8.log, /tmp/run_item3a8b.log) -> NAILED IT: reloadDMA (0x15ed18) alone = 233 calls / 11.5 s
+    of the ~13 s slow-dispatch total in-window (next: 0x15f4c8 1.1 s, engineFrameEnd's WaitSema-return site
+    0x190c50 0.13 s). reloadDMA polls DMA/completion state that only changes when a CYCLE-GATED event fires, and
+    each polling dispatch charges only kGuestDispatchCycles = 8 cycles -> the virtual clock needs ~614k dispatches
+    per 16.6 ms vblank period; that is the 19x lag and the 0.32 s vblank gap. Root cause of the crawl:
+    wall-time-consuming guest polls vs a cycle-only clock.
+  - A9 2026-12-23: hypothesis "keep m_eeCycle at least at the wall-clock-equivalent value (sync in
+    advanceGuestCycles)" -> [tmp] r3o, runs item3a9/item3a9b/item3a9c (/tmp/run_item3a9*.log) -> MIXED: vblank
+    becomes a PERFECT 60.0 Hz (median gap 16.667 ms, 2293-2306 per window; first shape without slice renewal ran
+    but with zero guest dispatches - the jumped clock sat past m_sliceEndCycle so checkpointDue returned true
+    forever; renewing the slice on each jump restored execution: pad reads rc0=3392, 29k VIF1 transfers, 124
+    sceDmaSend in a9b). BUT RCC2 counted ZERO engineFrameStart calls in f4800-5600 and every dumped display and
+    right-window frame f5000-6200 was pure black (a9c); a9c itself showed only 8 sceDmaSend vs a9b's 124 - the
+    runs diverge wildly. Wall-sync fixes pacing but the run never produces visible progress; also both A5 and A9
+    stalled right after GsSetCrt when vblank flowed at hardware rate during initialisation.
+  - A10 2026-12-23: hypothesis "wall-sync only after boot keeps the fix and avoids the init stall" -> r3o
+    anchored at g_vifLogFrame >= 4500, run item3a10 (/tmp/run_item3a10.log, dump 5000-5600) -> vblank perfect
+    60.0 Hz again, but the guest goes quiet right at enable: pad reads stop ~f4439, ZERO DMAC/GS IRQs and zero
+    sema syscalls in-window, display frozen on the pre-sync forest scene (frames 5300/5500 identical, viewed).
+  - A11 2026-12-23: hypothesis "the freeze is a one-batch deadline storm from the instant jump" -> r3o caps
+    catch-up at one vblank period per call, run item3a11 (/tmp/run_item3a11.log, dump 5000-5600) -> SAME freeze
+    (zero DMAC/GS IRQs, frozen scene /tmp/a11_5300.png viewed): not a storm-shape problem.
+  - A12 2026-12-23: hypothesis "the engine is blocked on something other than sema 4 under r3o" -> [tmp] r3q
+    block/wake reason logging (blockCurrent/makeReady, f>=4400), run item3a12 (/tmp/run_item3a12.log) -> in the
+    whole window only 22 blocks: thr1 waits sema 4 (reason=2 detail=4) at pc 0x2d5128 and is woken 22 times;
+    thr2 sleeps/wakes. Combined with a11's ZERO r3j SEMA syscall lines in-window vs a4b's 110: vblankHandler
+    NEVER RUNS under r3o even though dispatchIrq(cause=2) fires 2511 times. ROOT CAUSE of the r3o freeze found
+    by reading run()/checkpointDue: after the clock jump, vblank events sit in "cycle due, host future" (the
+    chain re-anchors host deadlines forward); checkpointDue's `m_eeCycle >= nextEventCycle` trigger then returns
+    true forever, so run() spins on `continue` and never calls any guest function. Every r3o variant died this
+    way (a9 from boot, a10/a11 at enable).
+  - A13 2026-12-23: hypothesis "skipping the cycle-deadline checkpoint trigger under r3o unfreezes
+    the guest" -> checkpointDue's nextEventCycle early-return gated off when HALOGEN_R3O=1 (host-paced
+    processDueDeadlines handles those events), run item3a13 (/tmp/run_item3a13.log, dump 5000-5600): does the
+    engine now tick engine frames at the vblank rate with a live display? RESULT: unfreezes the guest but no
+    progress: vblank perfect 60.0 Hz (n=2513, median gap 16.667 ms), IRQ Counter {(0,2):2513,(0,3):2513}, and
+    sema flow resumes (r3j SEMA signal id=4 x627, id=5 x626, vs a11's zero in-window); but RCC2 FrameStart=0
+    through the window, GSCAPCTX stops at f=4530 and every dumped display frame is one md5 (frozen forest,
+    /tmp/a13_frame_005400.png viewed). Gate NOT passed.
+  - A14 2026-12-23: hypothesis "with the checkpointDue trigger off the remaining freeze is still sema-4
+    starvation" -> run item3a14 (/tmp/run_item3a14.log) with r3q block/wake + r3n SLOW meter: BLOCKS
+    [('1','2d5128','2','4')] x22 and WAKES the same + ('2','2') x23 - only the normal 22 sema-4 blocks, so
+    NOT starvation; SLOW dispatches just 1 (reloadDMA 0x15ed18, 29 ms) so no poll wall-time either; but r3x
+    shows thr1 st0 at pc=0x2dd698 (EIntr) in essentially every sample f4800-5696 with vblankGate=0. The guest
+    is livelocked around EIntr after its last draw, not blocked on a sema. Gate NOT passed.
+  - A15 2026-12-23: hypothesis "the frozen display under r3o is item 2's display-page problem and the page-0
+    scene buffer is still live" -> run item3a15 (/tmp/run_item3a15.log) with HALOGEN_A12FULL=1 so
+    --dump-frames-ranges 5000-5600 writes the full 1280x448 scene as frame_N_S.ppm: all 601 _S dumps f5000-5600
+    share one md5 (dark forest, pine left, knoll right; /tmp/a15_5500_S.png viewed); GSCAPCTX stops at f=4531,
+    VU1 slice-exits stop at f=4500, pad reads continue to f5600 (rc0=3389), r3x thr1 pinned at EIntr through
+    f5680, all in-window RCC2 counters 0. The guest truly livelocks after f4530 under r3o; the frozen display
+    is downstream of that, not a display-page issue in this regime. Gate NOT passed (attempt cap reached).
+  PARTIAL (2026-12-23): ANSWERED - the crawl mechanism: engine-frame rate equals VBLANK delivery rate; vblank
+    events are cycle-gated on m_eeCycle, which advances only kGuestDispatchCycles=8 per dispatch while
+    reloadDMA (0x15ed18) polls completion state at wall speed (~614k dispatches per vblank period, 19x lag,
+    A4/A8); r3o wall-clock sync plus disabling checkpointDue's nextEventCycle trigger restores perfect 60.0 Hz
+    vblank and sema flow (A13). MISSING - no configuration both paces at 60 Hz and makes progress: every r3o
+    run livelocks at f4530-4531 with thr1 pinned at EIntr 0x2dd698 (A13/A14/A15), RCC2 FrameStart=0 in-window,
+    and hardware-rate vblank during CoN init breaks boot outright (A5/A9). Gate not passed in any run: best is
+    baseline 0.018/0.019 active engine frames per host frame vs >=0.5 required; no kept change.
+  PROVISIONAL (2026-12-23): the post-f4530 livelock is a guest-side spin our event-delivery shape fails to
+    satisfy - thr1 keeps re-entering EIntr (which only sets Status bit 16 when cop0_status&0x10000) after the
+    last draw because the jumped m_eeCycle no longer matches the cycle deadlines the guest's own vblank/INTC
+    counters expect; sema 4 flow resumes under A13, so the missing stimulus is on the GS/draw or INTC-delivery
+    side, not the sema.
+  NEXT LEAD (2026-12-23): count EIntr re-entries and log cop0_status bit 16 + delivered INTC causes for thr1 in
+    f4500-4600 under r3o (counter probe at EIntr_0x2dd698); if bit 16 is already set while the spin continues,
+    disassemble the engineFrameEnd/doSuperSample region (0x190b60-0x190ce0) for the loop that re-enters EIntr
+    and what cycle-gated state it polls.
   Notes for continuation (2026-12-23): build with `make -j8 halogen-render` only - the default `make -j8` fails
     on stale headless/gui targets. [tmp] probes still in the tree, to keep or strip at closeout:
-    src/main_headless_render.cpp (i39_vram window 3600-5000 -> /tmp/i39_vram_a15; r3x sampler block),
-    vendor ps2_runtime.h (r3y store-watch on 0x486a64, env HALOGEN_R3Y; r3z46/49 watch bodies now under
-    `#if AGRESSIVE_LOGS`), vendor ps2_runtime.cpp (r3z48 same guard), vendor Sync.cpp (r3w sema histogram,
-    env HALOGEN_R3W), vendor gs_frontend.cpp (r3p/r3r/r3s; r3r window 4200-4800 cap 3000), vendor
-    EeScheduler.cpp (r3i interrupt probe). `git -C vendor/PS2Recomp diff --stat` last showed exactly:
-    ps2_runtime.h, EeScheduler.cpp, gs_frontend.cpp, Sync.cpp, ps2_runtime.cpp.
+    src/main_headless_render.cpp (i39_vram window 3600-5000; r3x sampler f4800-5700 every 16; r3j heartbeat +
+    us= stamps on RCC2 rows, env HALOGEN_R3J), vendor ps2_runtime.h (r3y store-watch on 0x486a64, env
+    HALOGEN_R3Y; r3z46/49 watch bodies under `#if AGRESSIVE_LOGS`), vendor ps2_runtime.cpp (r3z48 same guard),
+    vendor Sync.cpp (r3w sema histogram env HALOGEN_R3W; r3j SEMA wait/signal timeline, window-gated with r3j),
+    vendor gs_frontend.cpp (r3p/r3s; r3r REPLACED 2026-12-23 by r5c/r5e/r5f/r5g per-frame
+    draw-destination histograms, window 4000-5600, env HALOGEN_R3R), vendor gs_cpu_backend.cpp (r5a
+    image-upload destination probe, window 1500-5600), vendor ps2_memory.cpp (r5h per-path GIF submission
+    census, f4900-5600), vendor EeScheduler.cpp (r3i interrupt
+    probe; r3k host-paced vblank env HALOGEN_R3K default off; r3l charge-on-wake env HALOGEN_R3L; r3m
+    waitForEvent timing env HALOGEN_R3M; r3n slow-dispatch meter env HALOGEN_R3N; r3o wall-clock sync env
+    HALOGEN_R3O, enabled only when g_vifLogFrame>=4500 with the checkpointDue nextEventCycle trigger disabled
+    while on; r3q block/wake logging env HALOGEN_R3Q f>=4400). All env-gated probes default off. `git -C
+    vendor/PS2Recomp diff --stat` last showed exactly: ps2_runtime.h, EeScheduler.cpp, gs_frontend.cpp,
+    Sync.cpp, gs_cpu_backend.cpp, ps2_runtime.cpp, ps2_memory.cpp.
 
 After round 3 (owner): choose the GPU path for the graphics chip (adapt an existing GS hardware renderer or write

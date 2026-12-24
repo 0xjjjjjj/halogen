@@ -64,9 +64,8 @@ else()
     target_compile_options(recompiled_game PRIVATE -w -O0)
 endif()
 
-# [tmp] round 3 item 1: enable per-function entry/exit tracing in generated code.
-# Inert unless PS2X_TRACE_CALLS=1 is set at runtime (ps2_log.h gates on it).
-target_compile_definitions(recompiled_game PRIVATE PS2_FUNCTION_LOG_TRACKER=1 AGRESSIVE_LOGS=1)
+# [tmp] round 3 item 1 tracker definitions REMOVED by item 3 (they add a check to every
+# recompiled call and distort speed measurement). Re-add only for trace runs.
 
 # --- Halogen executable ---
 add_executable(halogen

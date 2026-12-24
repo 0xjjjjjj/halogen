@@ -881,12 +881,14 @@ int main(int argc, char* argv[])
                     // offline decoders can use the VRAM state AT each packet's
                     // frame (texture/CLUT streaming churns pages between frames;
                     // item 8 A2). Every 15 host frames in 4900-6200.
-                    if (frameNum >= 4900 && frameNum <= 6200 &&
-                        (frameNum % 15) == 0)
+                    // [tmp] round-3 item 2 A15: window moved pre-fade (3600-5000,
+                    // every 30) to observe pages 280/350 during live charcreate.
+                    if (frameNum >= 3600 && frameNum <= 5000 &&
+                        (frameNum % 30) == 0)
                     {
-                        std::filesystem::create_directories("/tmp/i39_vram");
+                        std::filesystem::create_directories("/tmp/i39_vram_a15");
                         std::ostringstream vp;
-                        vp << "/tmp/i39_vram/f_" << std::setfill('0')
+                        vp << "/tmp/i39_vram_a15/f_" << std::setfill('0')
                            << std::setw(6) << frameNum << ".bin";
                         const uint8_t *snap = runtime.memory().getGSVRAM();
                         if (snap != nullptr)
@@ -900,7 +902,19 @@ int main(int argc, char* argv[])
                     // dispatcher counters (ps2_runtime.cpp). Row N fills during frame
                     // N's guest execution, so the line for f=N is printed one late.
                     const int emitF = frameNum - 1;
+#if AGRESSIVE_LOGS
                     ps2_log::set_trace_current_frame(emitF); // [tmp] r3z42: frame-gated function trace
+#endif
+                    // [tmp] r3j (round 3 item 3): host heartbeat + timestamps on
+                    // RCC2 rows, HALOGEN_R3J=1, so IRQ/sema/engine-frame events
+                    // share one steady_clock timeline.
+                    const bool r3jOn = []() { static const bool b = std::getenv("HALOGEN_R3J") != nullptr; return b; }();
+                    const long long r3jUs = []() {
+                        return std::chrono::duration_cast<std::chrono::microseconds>(
+                                   std::chrono::steady_clock::now().time_since_epoch()).count();
+                    }();
+                    if (r3jOn && frameNum >= 4700 && frameNum <= 5750 && (frameNum % 8) == 0)
+                        std::cerr << "[tmp] r3j HB f=" << frameNum << " us=" << r3jUs << std::endl;
                     const uint32_t r2n = Rcc2CountN();
                     const uint32_t r2lo = Rcc2FrameLo();
                     const uint32_t r2span = Rcc2FrameSpan();
@@ -908,12 +922,34 @@ int main(int argc, char* argv[])
                         static_cast<uint32_t>(emitF) < r2lo + r2span)
                     {
                         std::ostringstream rcc;
-                        rcc << "[tmp] RCC2 f=" << emitF;
+                        if (r3jOn)
+                            rcc << "[tmp] RCC2 us=" << r3jUs;
+                        rcc << " f=" << emitF;
                         const uint32_t *row =
                             &Rcc2Frames()[(emitF - (int)r2lo) * (int)r2n];
                         for (uint32_t i = 0; i < r2n; ++i)
                             rcc << ' ' << Rcc2Name(i) << '=' << row[i];
                         std::cerr << rcc.str() << std::endl;
+                    }
+                    // [tmp] r3x (round 3 item 3): sample the vblank gate byte and
+                    // sema ids the engine waits/signals on, once per 128 host frames.
+                    if (frameNum >= 4800 && frameNum <= 5700 && (frameNum % 16) == 0)
+                    {
+                        const uint8_t *rd = runtime.memory().getRDRAM();
+                        uint32_t semA = 0, semB = 0;
+                        std::memcpy(&semA, rd + 0x486a5c, 4);
+                        std::memcpy(&semB, rd + 0x486a60, 4);
+                        std::cerr << "[tmp] r3x f=" << frameNum
+                                  << " vblankGate=" << (int)rd[0x486a64]
+                                  << " semaA=" << semA << " semaB=" << semB;
+                        for (int t = 0; t < 3; ++t)
+                        {
+                            const GuestThread *th = runtime.eeScheduler().thread(t);
+                            if (th != nullptr)
+                                std::cerr << " thr" << t << "=st" << (int)th->status
+                                          << ",pc0x" << std::hex << th->context.pc;
+                        }
+                        std::cerr << std::dec << std::endl;
                     }
                     if (frameNum == 5200 || frameNum == 5800)
                     {

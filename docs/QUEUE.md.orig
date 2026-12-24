@@ -1,0 +1,303 @@
+# Work queue
+
+The plan lives here, not in your head or in progress.md. progress.md is history; this file is what happens next.
+
+## Rules
+
+1. Work the **top item that is not ticked and not PARTIAL** (an item marked `REOPENED` by the owner counts as open).
+   Never reorder; the owner (j) orders the queue. Propose new items in your report; the owner adds them.
+2. Before any investigation, answer: **"which item's gate does this unblock?"** If none, add one line to
+   `docs/PARKING.md` and go back to the item.
+3. **Experiments, not time.** There is no timebox and no fixed attempt cap. Under each item keep an attempt log, one
+   line per attempt: `A<n> <date>: <hypothesis> -> <test: run name or offline check> -> <result> [score]`. An
+   attempt is a **distinct hypothesis** tested to a result. These do not count as attempts: fixing a bug in your own
+   probe or script and re-running it, a run lost to a crash or the sandbox, re-checking something already tested.
+   3a. **Score.** For any item whose gate is a score (round 3: `--ref` mode against the PCSX2 reference) the
+   measure is the owner's scorer, `~/.local/bin/halogen-score`: chance-corrected edge agreement, 1.0 = identical,
+   0 = nothing in common. Round 3 uses `halogen-score <dump dir> --ref docs/reference/pcsx2-charcreate-640x448.png
+   --emu display|scene --frames A-B` (our emulator's displayed page, or its scene buffer squeezed to 640x448, against
+   PCSX2). Item 3's gate is a frame-rate count instead. The scorer lives outside the repo:
+   **never edit, copy, reimplement or work around it**, and never tune a change to it on one frame only. Run it after
+   every scored attempt and append one row to `docs/results.tsv`:
+   `date<TAB>item<TAB>attempt<TAB>run<TAB>median<TAB>p90<TAB>keep|discard|crash<TAB>one-line description`.
+   3b. **Keep or discard.** A change is kept only if its median score beats the item's best so far **and** the gain
+   holds on a second run or a second frame range (one lucky range is not a gain). Otherwise revert it and log it as
+   discarded. The best kept state is always what is in the tree.
+   3c. **Plateau.** Stop working an item only after **6 attempts in a row with no kept score gain and no new finding**
+   (a cause identified, a hypothesis ruled out with evidence, a bug in the pipeline fixed, written under the item).
+   Any kept gain or new finding resets the count. Then write `PARTIAL:` (what is answered, what is missing) and
+   `PROVISIONAL: <best-supported assumption> because <evidence>`, and move to the next item. Before the plateau,
+   "I'm out of ideas" is not a reason to stop: re-read the item, its PARKING lines, the attempt log and
+   `docs/results.tsv`, and test the most promising untested hypothesis. Later items must state which PROVISIONAL
+   they rely on and say so loudly if their results contradict it.
+   3d. **Fresh start.** After an item is ticked or set aside, or after 2 compactions in one session, finish the
+   current attempt, make sure the item notes are current, and end the turn with `STOP-REASON: fresh session`. The
+   owner starts a new session that reads QUEUE.md, PARKING.md and results.tsv.
+4. An item is done when its **gate** passes, with evidence (log path, frame viewed, doc section), **and its Purpose
+   is served**. A gate that passes on an image showing nothing recognisable (a flat colour, black, noise) has not
+   passed. Tick it, add the date and evidence pointer, write a short checkpoint (3-5 lines) under the item, and
+   **continue with the next item in the same turn**.
+4a. **Only stop working** when: no open items are left; a decision needs the owner (deleting files, pushing,
+   changing a rule); every remaining item depends on a PROVISIONAL that has just been contradicted; or a fresh start is due
+   (rule 3d). Then report.
+5. Keep each run under ~4 minutes (the Codex sandbox kills long-running commands). Only compare `make boot-check`
+   runs of the same `SECONDS`.
+6. **Blockers:** you may work around something that stops you reaching the gate only if the workaround keeps
+   everything the gate is meant to measure or show. Write the workaround and what it costs under the item. If the
+   only way round drops part of what the gate measures, that counts as a failed attempt. Why the blocker happens
+   goes to `docs/PARKING.md` unless the gate itself needs that explanation.
+
+## Direction (why the queue looks like this)
+
+End game: a native port. The recompiled game logic stays; the PS2-specific layers (rendering, display, input,
+audio) are replaced by native code that runs on Windows, macOS, Linux and the Pi. Round 3 (2026-12-22) changes the
+order of getting there:
+
+1. **Make the game run correctly on the existing PS2Recomp runtime** by fixing the emulation bugs rounds 1-2 found
+   (character skinning spikes, a display page that never updates, a game that runs at ~1/13 speed). The oracle is
+   **PCSX2** (real hardware behaviour), not our own emulator. These fixes also belong upstream.
+2. **A fast GPU backend for the graphics chip** (owner decision, licence check first).
+3. **Native drawing one game draw path at a time** (`drawWorldPolyset`, `modelDraw`, ...) from the game's own meshes,
+   matrices and textures, with the now-correct emulator as the oracle. That is the `.text` draw code (`drawAddToList`,
+   `_drawRecord`, `_modelHeader`, ...), not the `VI*` classes in `.srs`, which never run offline (round 1, item 2).
+
+Re-rasterising captured GS packets ourselves (round 2) only re-implements the emulator's GS renderer and inherits its
+input bugs; `tools/native-raster/` and `src/native_raster.cpp` stay as debugging tools, not the destination.
+
+References:
+- `docs/reference/pcsx2-charcreate-640x448.png`: the correct character-creation scene (night village: thatched hut,
+  wooden palisade, log walkway, water; Barbarian Warrior on the right).
+- `docs/engine-architecture.md`: subsystem map and function classification (`tools/classify_functions.py`).
+- `docs/demon-stone-types.json`: struct layouts from the Demon Stone prototype (`Cl*` maps to CoN `VI*`).
+- Character creation (about frame 5000-5100) with the canonical run command. A fresh copy of
+  `tests/fixtures/mc-empty` is the default `--mc-root`, so no copy step is needed. Change only `NAME` and the dump range:
+  ```
+  cd ~/git/halogen/build-render && timeout 230 ./halogen-render ../bin/disc/SLUS_205.65 --max-calls 100000 \
+    --pad-script "1000:CROSS,1600:CROSS,2200:CROSS,2800:CROSS,3400:CROSS,4000:CROSS,4600:START" \
+    --dump-frames /tmp/frames_NAME --dump-frames-ranges "5000-5400" > /tmp/run_NAME.log 2>&1; echo EXIT=$?
+  ```
+
+- Display and scene dumps: `--dump-frames` writes the displayed page as `frame_N.ppm`; the [tmp] full-scene probe
+  (`HALOGEN_A12FULL=1`) writes the 1280x448 GS scene buffer (FBP 0) as `frame_N_S.ppm`.
+
+## Queue (round 3, reset 2026-12-22)
+
+Rounds 1-2 are archived in `docs/QUEUE-done.md` with every attempt log. What they established and round 3 builds on:
+the world renders correctly into the 1280x448 scene buffer (FBP 0), squeezed 2:1 for display (mapping B); the
+character is drawn by VU1 microprogram MSCAL 0x210 (skinning) and comes out as spikes, while the world programs
+(0x220/0x230) are fine; the displayed page (DISPFB 280/350) is written once around f4905-5085 and never again, and no
+GIF, BITBLT or display-copy transfer to it is seen; the game runs ~1 game frame per 11-14 host frames on character
+creation, mostly waiting in `reloadDMA`.
+
+Reference scores (owner's scorer, `--ref` mode, against `docs/reference/pcsx2-charcreate-640x448.png`, run i60b,
+frames 5000-6066): emulator display `--emu display` median **0.1295**; scene buffer squeezed `--emu scene` median
+**0.3423**; random noise 0.00; the reference against itself 1.00.
+
+- [ ] **1. Character skinning (the spikes).** The character's vertices from VU1 program 0x210 are wrong while the
+  world programs are right, on the same VU1 emulation. Start with a differential: list the VU1 opcodes and flag/stall
+  behaviours 0x210 uses that 0x220/0x230 do not, and the data it reads that they do not (bone matrices: where they are
+  uploaded, by which VIF commands). Then test the suspects one at a time.
+  **Purpose:** the character is half the scene and the main visible bug; skinning is used by every character in the
+  game.
+  **Gate:** the character is recognisable in the squeezed scene buffer, side by side with the PCSX2 reference,
+  viewed; `halogen-score <dir> --ref docs/reference/pcsx2-charcreate-640x448.png --emu scene` beats 0.3423 and the
+  gain holds on a second run.
+
+  Attempt log (round 3):
+  - A1 2026-12-22: hypothesis "0x210 uses opcodes/stalls our VU1 emu mishandles" -> offline differential of the
+    three programs decoded from the i43c VU1D/VU1DW code dumps (tools: /tmp/r3_vudiff.py mirrors
+    ps2_vu1_core.cpp decode; ELF cross-check: tools/extract-vu1.py RasterMicro overlays 1-8 == runtime image
+    byte-for-byte at VMAs 0x0-0x3A60) -> RESULT: char opcode set is a strict SUBSET of world's (no char-only
+    opcodes); no WAITQ/WAITP/RGET/RINIT in any program; I-flag counts 15/17/11, E-stops 2 each. Falsified as a
+    cause. All three programs share XGKICK/XTOP/XITOP output paths.
+  - A2 2026-12-22: hypothesis "spikes are created downstream (GS backend)" -> decoded i00a capture packets by
+    provenance and rendered single frame 5200-5204 of prov 0x210 only (/tmp/r3a_char_f5200.png, viewed) -> the
+    spike fans ARE in the game's own VU1 XGKICK output; corruption is upstream of the GS backend. Coordinate
+    ranges of 0x210/0x220/0x230 packets are identical and in-range (x[-1408,2688] y[-1824,2272]), so no
+    out-of-range vertices; the corruption is in shape/topology, not extent. Falsified as a cause (round-1
+    PARKING line "GS backend is the main suspect" does not apply to the char spikes).
+  - Finding: 0x210 reads vi0 as its base everywhere but contains NO instruction writing vi0; it branches on
+    persistent VI state (IBNE vi0,vi3 tag check at 0x1690; IBEQ/IBNE vi0,vi1/vi13 at 0x1810/0x18c8). Kick-time
+    VI/VF for 0x210 were never dumped before (VU1D hook prints VIF regs only); world 0x230 kick had vi0=0,
+    vi1=1 (i4e_full.txt). Run r3a adds [tmp] r3a hooks: kick vi/vf dump + 600-op bounded LSU trace per
+    first-seen 0x210/0x220 kick in f5000-5800 (vendor ps2_runtime.cpp, ps2_vu1_detail.h, ps2_vu1_lower.cpp,
+    ps2_vif1_interpreter.cpp; all tagged [tmp] r3a).
+  - A3 2026-12-22: hypothesis "char kick state is wrong" -> run r3a (/tmp/run_r3a.log): first-seen 0x210 kick
+    vi=[0,40,cc9,fb,c0,0,16a,109,ffff,200,0,0,ee90,1,f8,ff] vs worldmesh 0x220 kick
+    vi=[0,180,0,181,1ec,1e7,2da,294,294,391,0,0,181,1,8,ff]; char's first LSU ILW reads data[0x3fbc]=0 while
+    world's first ILW five frames later reads 0x43b02a68 from the same address, and neither equals the fill-block
+    word i43c showed there -> run-to-run VU data content is non-deterministic; cross-run value comparisons are
+    void. Same-run: no VIF write to 0x3fbc between the two kicks (V1UNP scan), so some VU execution between the kicks
+    writes it (pc attribution: A5). Inconclusive on cause; established that the tag/magic region is written by the
+    programs themselves.
+  - A4 2026-12-22: hypothesis "char executes a different control path than world" -> run r3b with a full
+    instruction-path trace (/tmp/run_r3b.log, /tmp/r3_path.py): char window executes 19996 pcs (prologue loop
+    0x1740-0x17e8 per mesh, body loops 0x18xx/0x19xx and 0x23xx/0x27xx), worldmesh 20000 pcs (tight triple loop
+    then 0x34xx-0x39xx body); LSU region histograms overlap (both read block_hi + content windows). No structural
+    divergence found; both programs run long loops and XGKICK. Inconclusive on cause.
+  - A5 2026-12-22: hypothesis "the repeated float fill-block is written by something other than the game's own
+    programs" -> run r3c (watch cap 400, exhausted by boot zero-fill) then r3d with g_tmpVuWatchN=8000
+    (/tmp/run_r3d.log): ALL non-zero writes into the block regions come from VU program pcs 0x12f0/0x12f8/0x1300/
+    0x1310 (SQI post-increment fills, ~5400 writes, lo <0x800 and hi >=0x1780) plus one VIF unpack at cyc 1760 to
+    0x27b0-0x27f0; the SQI source words equal the unpacked upload (e.g. 0x441b0cda/0xc44bb477/0xb8cb08bb) -> the
+    fill-block is game-generated (a default-data pass from VIF-uploaded VI values), benign; NOT corrupted input.
+    Remaining suspects: per-vertex/matrix read values wrong at read time, or XTOP/XITOP output-path semantics.
+  - A7 2026-12-22: hypothesis "char reads clobbered VU data in-window" -> runs r3f (watch all regions, cap
+    exhausted at boot cyc 57011) then r3g (watch re-armed at first-seen 0x210 kick, writes stamped with MSCAL
+    startPC; /tmp/run_r3g.log, /tmp/r3g_win.txt): in the char window every content/hi/lo read is preceded by an
+    expected writer (unp uploads, char/worldmesh own SQ scratch); ZERO clobbers, zero nowrite reads except 411
+    pre-window loads. In-window inputs are coherent. Falsified as a cause. Also: the tag check at 0x1698 is
+    run-dependent (r3d falls through with data[0x3fbc]=0=vi0; r3g branches to 0x21f0 after worldmesh ISW'd
+    0x43b02a68) - both paths reach the skinning loops; nondeterminism parked (see PARKING.md).
+  - A8 2026-12-22: hypothesis "char XGKICK packets are truncated/overflowed" -> run r3h with g_vifTmpLog=1 from
+    the char kick (/tmp/run_r3h.log): 86319 XGKICK issues, 0 overflow(copied)/overflow(tag) reports; all tags
+    register-format nreg=16, nloop 8-83; char kicks issue from src 0x1800/0x2fb0. Falsified as a cause.
+  - A9 2026-12-22: hypothesis "our VU1 interpreter misimplements ops" -> built vendor ps2xTest (/tmp/p2xtest,
+    PS2X_BUILD_TEST=ON) and ran it: 544/545 pass; the single failure is an unrelated memory-card test
+    (sceMcGetInfo). VU1/GS/float suites green. No lead.
+  - A10 2026-12-22: hypothesis "XTOP/XITOP viT==0 guard drops a write the char tag check needs" -> scanned the
+    full VU1 code image (r3g VU1D c dump) for funct2 0x68/0x69 under opHi 0x40/funct 0x3C-0x3F: 33 XTOP/XITOP,
+    none with viT==0; char executes T=1/2 only (0xfc0/0xfc8, 0x10f8, 0x1198, 0x1678/0x1680, 0x1be8/0x1bf0).
+    The guard can never fire for this game. Falsified as a cause.
+  - A11 2026-12-22: hypothesis "same-binary runs are reproducible, so earlier cross-run diffs were build
+    effects" -> det1/det2 (identical binary): instruction PATHS identical, tag value identical (0x43b02a68),
+    but work-area offsets shift by 0x30 and staging values at 0x27b0 differ, VU cyc at kick differs ~13M
+    (988.8M vs 1001.7M). Same-binary runs diverge -> the nondeterminism is in the runtime, parked. New fact from
+    the fresh det2 capture (/tmp/i0_det2.bin, 92-byte header, rendered with /tmp/r3_cap.py): char packets DO
+    exist at f5200-5204 (9 pkts, XYZF2 positions) but only 3/483 decoded vertices land on-screen (y cloud
+    stdev 1357px, spread +-2000) - the character is drawn almost entirely OFF-SCREEN and exploded, while world
+    packets from the same ctx0/offsets put 62% on-screen. The A2 "spike fans" were this off-screen exploded
+    cloud seen through the offline tool; the runtime symptom is a missing character, not spikes on screen.
+  - A12 2026-12-22: hypothesis "the exploded values char reads (e.g. 0x5ac94e09 at data[0x380]) are written by
+    an in-window writer" -> r3g window watch: NO write to 0x380-0x3ff before the read; only the fill program
+    (MSCAL 0xf0) writes sane floats (0xc2b75768/0x447ef8ff) there ~48k cyc AFTER char, i.e. next frame. So the
+    garbage predates the frame boundary: r3i re-arms the watch at f>=4985 to catch the full fill->char cycle.
+  - A13 2026-12-22: hypothesis "the garbage char reads is written between frames by a writer we can see" ->
+    run r3i (watch re-armed, but the f>=4985 MSCAL window missed because boot cap exhaustion timing differs;
+    kick re-arm still gave the cycle): /tmp/run_r3i.log shows MSCAL 0xf0's fill program storing a 4-word VI
+    pattern (e.g. 4424166f/44447f85/80000000/48e878cc) post-increment across all of VU data every ~1280 cyc,
+    and char's LQ reading vectors whose words match fill-pattern words from DIFFERENT frames (word0 matches
+    this frame's pattern, words 1-3 do not) - i.e. char reads memory mid-fill or filled with the previous
+    frame's pattern. Suspected feedback loop: char stores computed values back, fill copies them everywhere.
+    r3j arms the LSU trace on the first-seen 0xf0 kick to catch the fill program's own VI source loads.
+  - A14 2026-12-22: hypothesis "char's program is preempted mid-run by the 65536-cycle MSCAL budget, breaking
+    its state" -> run r3k with [tmp] r3k slice-exit instrumentation (/tmp/run_r3k.log): 6404 slice-exits, ALL
+    mscal=0xf0 (the fill program; resumed via MSCNT by design); ZERO on char 0x210 - char completes inside one
+    slice. Falsified as a cause.
+  - A15 2026-12-22: hypothesis "char executes a guarded op with VI field==0 and our vi0-write skip diverges" ->
+    static scan of the full 16KB code image (r3g VU1D dump) against every guarded write op (ILW/IADDIU/ISUBIU/
+    JALR, IADD/ISUB/IADDI/IAND/IOR, LQI/SQI/LQD/SQD increments, MTIR/ILWR/XTOP/XITOP; /tmp/r3_vi0scan.py) plus
+    r3b/r3g executed-PC windows: 0 flagged instructions anywhere in the image. Owner note (2026-12-22): vi0 is
+    hardwired to zero on real hardware, so the emulator's skip is correct - no vendor change made. Falsified.
+  - Lead (owner, 2026-12-22): the spikes fan out like bad bone matrices. Skin/bone matrices are computed on the
+    EE (likely VU0 macro/COP2 code in the recompiled game) and uploaded per mesh; the world only uses a camera
+    matrix. Test: at a char kick, dump the matrix block 0x210 reads and check sanity (rotation rows unit length,
+    determinant ~1, no NaN/huge values, translations within scene range). If garbage, follow it back to the EE
+    code that builds it (animation/matrix functions, COP2 ops) and compare those ops' emulation with the spec.
+  - A16 2026-12-22: hypothesis "the block char's table-walk reads is garbage bone-matrix data" -> offline mining of
+    the r3g log (/tmp/r3_mat.py, /tmp/r3_unp.py, /tmp/r3_wm.py): char walks an uploaded integer table (ILW <-
+    data[vi6], vi6 ~0x17a) producing indices vi10/vi11 (e.g. 56/52), then LQs two 4-vector blocks at
+    data[vi10*16..]/data[vi11*16..] = 0x380-0x3b0 / 0x340-0x370 and feeds them to MUL/MADD (matrix-like use).
+    Those blocks are: never VIF-uploaded (unp covers only 0x1000-0x3f00, ALL integer data except the one boot
+    staging write at 0x2700 = [620,-815,-9.7e-5,0]); written ZERO times during the char window; overwritten by
+    the 0xf0 fill sweep AFTER char reads (pattern [c2b75768,447ef8ff,0,4597ad00]); and the values char reads are
+    run-dependent (det1 != det2 != r3g) while matching no watched write in r3g at all - because the vu-write
+    watch budget exhausted at cyc 57011 (~frame 60) and only re-armed at the f=5000 char kick: the pre-window
+    writer (almost surely the previous frame's fill sweep) is in the blind spot. CAVEAT: the world program also
+    reads huge-float vectors (0x0-0x20, word3 ~1e16) and renders correctly, so "huge floats" alone does not prove
+    corruption - the role/format of these blocks needs one more instrumented run.
+  - A17 2026-12-22: hypothesis "char reads a stale fill-pattern block because its matrix data is never delivered;
+    the write->read relationship across kicks is the discriminator" -> run r3l: [tmp] r3l region-filtered write
+    watch (0x300-0x3ff + 0x3f80-0x3fff, filter BEFORE budget decrement so fill sweeps of other regions do not
+    exhaust it), kick re-arm budget 200k, LSU trace cap 16000 (multi-kick coverage). Result: the fill (MSCAL
+    0xf0) sweeps the block with vuSQI every frame writing data-dependent values; char's reads in r3l matched no
+    watched write (0/791), and the only writes of char's read value came AFTER the reads (pc=0x14f8 mscal=0x60
+    rewrite). Superseded by A18: the mismatch was a measurement artifact, not stale data.
+  - A18 2026-12-22: hypothesis "stores into the char block are dropped or wiped before they land (store
+    pipeline / MSCAL execute() wipe)" -> runs r3m + r3n: [tmp] r3m logs every store as it lands in the flush
+    path (F lines) plus a wipe counter in resetScheduler; r3n adds a region-filtered LSU read trace re-armed on
+    EVERY kick in f5000-5800 and unit/frame stamps on F. Result: ZERO wipes, ZERO store-pipeline drops (no
+    0xfffffffc reserved reports); 44,350/44,350 reads of 0x300-0x3ff equal the last commit before them (the
+    residual 2,024 "mismatches" are laneMask partial writes and ILW word offsets inside committed quads -
+    matcher artifacts). VU1 memory integrity is sound; the earlier "block never written / reads see stale
+    data" was watch-budget exhaustion plus a [tmp] hex-stream-state leak corrupting log numbers. Per-frame data
+    flow decoded: MSCAL 0x1d0 (pc 0x1420-0x1430) writes SANE unit-length matrix rows into 0x300-0x3e0; MSCAL
+    0x60 (pc 0x14f8-0x1510, no in-region reads) then overwrites 0x300-0x3f0 with a different value family;
+    char's skinning loop (pc 0x24c8-0x25e0) reads 100% the huge vectors (L>1e6) written by 0x60 and never the
+    sane rows, while pcs 0x828/0x830/0x838 and 0x1538-0x1548 read the sane rows. Store-drop falsified as a
+    cause; the corruption (if any) is in what program 0x60 computes or in char's use of those values.
+  - Lead (A19): program 0x60's store quads clobber the sane bone-matrix rows before char reads them, and its
+    quads repeat identical values at 0x380/0x3c0. Trace program 0x60's VF sources: its input reads are outside
+    the current LSU region filter; re-enable full-region tracing inside one of its runs and compare inputs to
+    outputs. Second lead: XGKICK overflow kills VU programs - 6,207 "reserved lower 0xfffffffb" reports in r3n
+    (pc 0x1ee0/0x1ef8/0x3400/0x3418; the only emitters of that code are the two XGKICK-overflow sites);
+    reportReservedInstruction sets m_stopRequested and resume() never clears it, so the program stays dead
+    until the next MSCAL execute(). Identify which MSCAL programs own those pcs and whether their truncated
+    output matters.
+  - A19 2026-12-22: hypothesis "program 0x60's clobber of the block is what explodes char's vertices" -> run
+    r3o ([tmp] r3o suppresses mscal 0x60 stores into 0x300-0x3ff; canonical command + HALOGEN_A12FULL; scored
+    0.3412/0.3487, logged in results.tsv): char's skinning loop then reads SANE unit-length rows at
+    0x340-0x3a0 (6,533 sane vs 2,178 huge reads), but the decoded XGKICK vertices are still exploded (spread
+    +-2000 px, same as baseline A11) and the scene still shows only the golden filament. Also decoded: 0x1d0's
+    sweep writes 0x300-0x320/0x340-0x360/0x380-0x3a0/0x3c0-0x3e0 and deliberately SKIPS the interleaved quads
+    0x330/0x370/0x3b0/0x3f0, which only the fill sweep (and before r3o, program 0x60) writes, with era junk.
+    Falsified as the sole cause; remaining poison is in those skipped quads and/or char's other inputs.
+  - Finding (2026-12-22, runs r3p/r3r) CORRECTED by owner note: there is no camera mismatch - the PCSX2
+    reference is the same wide village shot as our scene buffer with the warrior standing in it (owner checked
+    side by side). Close-up search stopped; the reference's warrior is the thing our filament stands in for.
+  - Lead (owner, 2026-12-22): no camera mismatch. The A18/A19 finding (0x60 overwriting the matrix rows 0x210
+    reads) points at VU1 double buffering: on hardware VIF BASE/OFFSET and TOPS swap on each MSCAL (DBF flag),
+    so consecutive programs and their uploads use alternate halves of VU1 memory. Test: log TOPS/TOP/DBF and the
+    UNPACK destination per MSCAL for 0x60 and 0x210 kicks; check whether our VIF swaps the double buffer like
+    the spec says. If not, fix it and score.
+  - A20 2026-12-22: hypothesis "our VIF does not swap the VU1 double buffer like the spec" (owner lead) -> runs
+    r3t ([tmp] r3t unconditional MSCAL/MSCNT TOPS/DBF lines + dbf on every V1UNP, f4900-5800; diagnostic only,
+    not scored) and r3s (all-region LSU trace while mscal 0x60 runs): REFUTED at the MSCAL level - our VIF does
+    swap: TOPS alternates 0x100 <-> 0x27b (base / base+ofst) on every MSCAL/MSCNT, DBF toggles evenly (4260/4261
+    in r3t), UNPACK TMA dest = imm + tops uses the post-swap value, and VU-internal LQ/SQ addressing never
+    involves TOPS/DBF. The swap is not where the divergence is.
+  - Finding (A20, run r3s analyzed 2026-12-22): in char frames the skinning loop (pcs 0x24c8-0x25e0) reads
+    SANE rotation rows at 0x300/0x310/0x320 but the ROW-3 quad of each bone matrix (0x330 + stride; also
+    0x2c0-0x2f0, outside the old watch region) holds tag-pattern junk: [0x488c5d08, 0x47817fa0, 0x606b4854,
+    0x43b02a68] instead of affine [0,0,0,1]. A 1e11-magnitude row-3 is by itself enough to explode every
+    skinned vertex (matches r3o's +-2000 px spread and z up to 1.7e7). The 0x1d0 sweep writes rows 0-2 and
+    deliberately skips exactly these row-3 quads; someone/something must put [0,0,0,1] (or sane data) there
+    and in our emulation it does not. r3s's W-line attribution was budget-starved early in the window (watch
+    armed only at f4985, region started at 0x300), so the row-3 writers were invisible.
+  - A21 2026-12-22: hypothesis "the row-3 quads and 0x2c0-0x2f0 are clobbered by a writer the old
+    instrumentation could not see" -> run r3u (watch widened to 0x2c0-0x3ff, armed f4895, re-armed on every
+    MSCAL; r3o suppression opt-in): NO hidden writer. In char frames the ONLY writers of the row-3 quads are
+    the fill sweep (mscal 0xf0, pcs 0x12f0-0x1310, time-varying constants incl. -1.0) and program 0x60;
+    0x1d0 writes rows 0-2 of each 64-byte grid slot (bases 0x2c0-0x3c0, skipping every row-3) and NOTHING
+    anywhere in the log ever writes affine [0,0,0,1] to a row-3 quad. Char's skinning LQs hit palettes at
+    bases 0x0/0x2c0/0x300/0x380 (~5k reads each in-window). The base-0x0 palette holds only fill constants.
+  - Finding (A21, oracle cross-check): compared our VIF1/VU1 path against PCSX2 master sources (Vif_Codes.cpp,
+    Vif_Transfer.cpp, Vif_Unpack.cpp, VUops.cpp, MTVU/VUmicroMem): MSCAL/MSCNT tops/DBF logic, startPC=imm*8
+    (SetStartPC(TPC<<3)), MPG->Micro at imm*8, UNPACK->Mem with TMA+tops and VN/VL from the LOW NIBBLE OF THE
+    OPCODE BYTE (vifX.cmd = word>>24; our decode matches), LQ/SQ (VI+imm11)*16 into the data buffer, XITOP =
+    itop&0x3ff: ALL MATCH. PCSX2 also splits VU1 into two 16KB buffers (VU1.Micro for code, VU1.Mem for data),
+    so PS2Recomp's split is oracle-faithful, not a bug. The VIF/VU plumbing is exonerated; the divergence is in
+    the DATA the game's own programs leave behind (row-3 never written).
+  - A22 2026-12-22: hypothesis "char's exploded vertices are caused by the unwritten row-3 quads" -> runs r3w/r3w2
+    ([tmp] r3v HALOGEN_R3V=1: [0,0,0,1] into all row-3 quads at every 0x210 kick): DISCARDED, 0.3443/0.3558 vs
+    baseline 0.3423 (noise), no warrior; rows 0-2 still fill junk -> row-3 alone is not the mechanism.
+  - A23 2026-12-22: hypothesis "rows 0-2 of the 16-slot matrix grid are also bad" -> run r3w3 (HALOGEN_R3V=2:
+    full identity in all 16 slots at 0x210 kicks): DISCARDED, 0.3310/0.3513 BELOW baseline; sky/geometry regress
+    (other consumers read the slots). Capture decode fixed (92-byte header; records are dicts): exploded vertex
+- [ ] **2. The display page.** Find why DISPFB pages 280/350 are written once and never again. Work from the game
+  side: the code around `engineFrameEnd`/`drawStart`/the vsync handler that flips DISPFB and copies or composites the
+  scene into the display page, and which hardware path that copy takes (it is not packed GIF, BITBLT or a full-screen
+  sprite in our capture). Fix the emulation of that path.
+  **Purpose:** what the screen shows must be what the game draws; every later comparison and the playable game
+  depend on it.
+  **Gate:** the display page changes every game frame, and `--emu display` scores within 0.02 of `--emu scene` on
+  the same run (the display then shows the live scene), viewed side by side with the PCSX2 reference.
+- [ ] **3. Game speed.** One game frame takes ~11-14 host frames on character creation, mostly in `reloadDMA` waits.
+  Measure where the wait comes from (which DMA channel or interrupt the game waits for, and what our runtime does or
+  does not signal), and fix it.
+  **Purpose:** a game at a few frames per second is not playable on any platform.
+  **Gate:** at least one game frame per 2 host frames on character creation (RCC2 FrameStart counts, two agreeing
+  runs), `make boot-check` not slower than before, and 0 exceptions.
+
+After round 3 (owner): choose the GPU path for the graphics chip (adapt an existing GS hardware renderer or write
+one; licences first), then start native drawing at `drawWorldPolyset`.
