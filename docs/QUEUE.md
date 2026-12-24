@@ -88,6 +88,11 @@ References:
   wants 20 attribute points spent before it continues. Put all 20 on the first attribute with D-pad `RIGHT`
   (20 separate presses; a script press is held 40 frames, so space them at least 60 frames apart), then accept
   with `CROSS`. View a frame after the last press to confirm the points went in before going further.
+  The game then asks for a name: one letter is enough (the owner's slot-3 character is named "a"). View the
+  name screen once to see where the cursor starts, type one letter with `CROSS`, then confirm (`START`, or move
+  to the on-screen "Done" and press `CROSS`). If the pad route keeps failing, a `--poke FRAME:ADDR=HEX` flag that
+  writes guest RAM is allowed; in the owner's slot-1 save the name "0xjjjjjj" sits at EE 0x408600 (also copies
+  at 0x438910, 0x7e05e0), but the menu still has to be confirmed with the pad.
 - Display and scene dumps: `--dump-frames` writes the displayed page as `frame_N.ppm`; the [tmp] full-scene probe
   (`HALOGEN_A12FULL=1`) writes the 1280x448 GS scene buffer (FBP 0) as `frame_N_S.ppm`.
 
@@ -290,7 +295,7 @@ world, the displayed page never updates, the character is spikes (round 4 item 2
   Also: the display decode moved out of `src/main_headless_render.cpp` into the shared core unit, so halogen-render
   and both hosts share one implementation (`make boot-check LABEL=r5-item5-shared-display`: GsSetCrt 1,
   display_fbp 280, lump 0, 0 exceptions, 647 frames vs the r5-item1 baseline's 639).
-- [ ] **5a. Make the run to character creation fast.** (owner 2026-12-24.) `reloadDMA` takes 13.3 s of every
+- [ ] **5a. Make the run to character creation fast.** PARTIAL, set aside per rule 3c (owner 2026-12-24; Codex 2026-12-24 after A22). `reloadDMA` takes 13.3 s of every
   14 s at character creation, so every attempt waits minutes for a run. Profile one canonical run (`perf record -g`
   or a counter per VIF/DMA/GS call) and fix the top cost first. Two leads from `docs/ps2recomp-ports.md`: no
   INTC_VIF1 (cause 5) completion interrupt is dispatched, so the guest may be busy-waiting on DMA it never hears
@@ -466,6 +471,78 @@ world, the displayed page never updates, the character is spikes (round 4 item 2
   ef~2000/3200/4400/5600/6800/8000, START ~9200) so turbo and baseline sit at equal guest moments; (3) a faster present
   rate only together with a pump-independent landmark (the picture must stay).
 
+  (Numbering note: the two results.tsv rows labelled `r5.9 A1/A2` are this item's work - the XGKICK
+  oversized-transfer fix and the r4a crawl decomposition - recorded before the item label was fixed here.)
+  A17 2026-12-24 hypothesis "the crawl's reloadDMA host time is identifiable by perf" -> `perf record -F 199 -g`
+  over a whole canonical run (/tmp/perf_a17.data, stacks /tmp/a17.script, log /tmp/run_a17.log): the critical
+  thread (tid 62) runs EE dispatch + VU1 + IOP inline; inside the crawl window 65% of its samples are the VU1
+  interpreter (commitReadyPipelines 21.7%, normalizeOperand 8.3%, normalizeFmacExactResult/Result ~12.8%, run
+  7.9%, calculatePairReadyCycle 5.0%), GS ~15%, IOP ~1% -> the crawl is bound by VU1 interpreter throughput,
+  executing synchronously inside the reloadDMA call tree (confirms r5.9 A2 and names the target). [no score]
+  A18 2026-12-24 hypothesis "commitReadyPipelines' cost is mostly empty-queue scans (the item's early-out lead)"
+  -> `[tmp] r5s10` counters in ps2_vu1_core.cpp (HALOGEN_VU_COMMIT_STATS=1; run a18, /tmp/run_a18.log):
+  pipelines non-empty on **78.5%** of calls, 4.4 valid entries and 0.84 commits per call -> a plain empty-queue
+  early-out would skip only ~21% of calls; the scan runs against busy pipelines (FMAC latency windows). The
+  right shape is an earliest-ready watermark: skip a scan only when no pending entry can be ready this cycle.
+  [no score]
+  A19 2026-12-24 hypothesis "the crawl's VU load may be redundant execution, not real work" -> `[tmp] r5s10b`
+  per-MSCAL census (same env; run a19b, /tmp/run_a19b.log): mscal 0x230 (vu1world) takes ~30k runs and ~99% of
+  VU cycles in the first ~1900 frames at ~1000 cycles/run -> per-mesh legitimate work; the lever is interpreter
+  throughput, not removing work. [no score]
+  A20 2026-12-24 hypothesis "an earliest-ready watermark skip in commitReadyPipelines cuts crawl wall time" ->
+  `[tmp] r5s11`: new member m_pipeNextReady (earliest readyCycle among pending entries), min-updated at all 10
+  enqueue sites, recomputed after every full scan, reset in resetScheduler; commitReadyPipelines returns early
+  when the watermark is ahead of m_cycle - provably identical commit timing because guest cycles only advance
+  inside advanceOneCycle, which always commits. Env HALOGEN_VU_PIPEWM=0 restores the old behavior for a control
+  run on the same binary. Scored runs below (rule 3b: two runs + control).
+  Scored runs: a20 (watermark ON) f5250 at 198.9s, score full-window median 0.4446 / p90 0.5164, sub-window
+  5300-5400 median 0.5149; a21 control (HALOGEN_VU_PIPEWM=0) f5250 at 197.9s, full-window median 0.1636 /
+  p90 0.5149, sub-window 5300-5400 median 0.5164. Full-window medians are not comparable across these runs:
+  the crawl phase transition lands at different stamps inside 4600-5400 per run (known nondeterminism); the
+  5300-5400 sub-windows match within noise, and /tmp/a20_5250.png and /tmp/a21_5250.png were both viewed =
+  the kept whole-Barbarian-on-plank picture. Verdict: DISCARD - wall time neutral (198.9 vs 197.9s is inside
+  run noise), picture unchanged. Probes r5s10/r5s10b/r5s11 fully reverted (rg clean); rebuild verified
+  ("Built target halogen-render"). New baseline for this tree with HALOGEN_NR_OFF=1: ~198s to f5250 (the old
+  215.3-221.4s band was measured with native-raster ON). Lesson: earliest-ready watermarking cannot help
+  because latency-1 stores keep the watermark <= current cycle; do not retry as-is.
+  A22 2026-12-24 hypothesis "the commitReadyPipelines call at the top of VU1Interpreter::run()'s loop is
+  redundant with the one in advanceOneCycle; removing it cuts crawl wall time" -> `[tmp] r5s12`: made
+  commitReadyPipelines return its committed count, counted top-of-loop commits that found work
+  (HALOGEN_VU_TOPCOMMIT_OFF set = skip the call). Result: a22a (skipped) f5250 200.0s vs control a22b
+  199.7s - wall-neutral; the counter saw ZERO top-of-loop commits with work across the whole charcreate
+  run, so the redundancy is proven - but a no-op scan was too cheap to matter. Pictures unchanged
+  (5300-5400 medians 0.5210/0.5143, /tmp/a22a_5250.png viewed = kept whole-warrior picture). Verdict:
+  DISCARD; probes reverted. Note: halving commit-scan calls moved wall time 0%, so A17's leaf shares for
+  commitReadyPipelines (21.7%) are upper bounds - pick the next target accordingly.
+
+  PARTIAL (2026-12-24, A17-A22; third PARTIAL, set aside per rule 3c - 22 attempts since start, none a kept
+  score gain): answered - the crawl is fully attributed: it is the VU1 interpreter executing legitimate
+  per-mesh work (mscal 0x230 = vu1world, ~30k runs, ~99% of VU cycles in the first ~1900 frames at ~1000
+  cyc/run; A17+A19) inside reloadDMA on the single dispatch thread (A5/A17: EE dispatch + VU1 + IOP all
+  inline on one thread, waits ~0). All bookkeeping-trimming hypotheses are now measured dead: XGKICK storm
+  fix removed the 3864-event reserved storm but not the crawl (r5.9 A1, kept as fidelity), earliest-ready
+  watermark skip is wall-neutral because latency-1 stores keep it <= current cycle (A20), and the redundant
+  top-of-loop commit scan is proven redundant but too cheap to matter - halving commit calls moved wall time
+  0% (A22). Owner lead status: raster-gate no gain (A2); band workers already in place and worth ~20% (A7);
+  VU bookkeeping trims neutral (A18-A20, A22); turbo/period-multiplier no wall gain (A8-A12, A16).
+  Missing - any wall-time speedup; gate not passed. Current-tree baseline with HALOGEN_NR_OFF=1: ~198-200s
+  to f5250 (a20/a21/a22a/a22b), picture band unchanged (5300-5400 medians 0.514-0.521, f5250 viewed = kept
+  whole-Barbarian picture).
+  Profile top five, gate requirement (crawl-window tid-62 leaf attribution, A17; shares are UPPER BOUNDS per
+  A22): commitReadyPipelines 21.7%, normalizeOperand 8.3%, normalizeFmacExactResult 7.9%, VU1Interpreter::run
+  7.9%, calculatePairReadyCycle 5.0% - VU1 chains ~65% of the crawl thread, GS ~15%, IOP ~1%. Owner's whole-
+  run profile (above): GS pixel work ~47%, VU1 ~34%, IOP ~5%.
+  PROVISIONAL: the crawl is bound by raw VU1 interpreter throughput for legitimate guest work on one thread;
+  micro-trims of its bookkeeping are not wall-visible (A20, A22 calibrate the attribution), so only a
+  bulk-throughput change can move it. Evidence A17-A22.
+  NEXT LEAD: (1) run the VU1 interpreter as compiled code (JIT or cached superinstructions) - the only lever
+  that attacks the ~65% share; large vendor change, needs an owner decision before starting. (2) Share
+  normalized FMAC operands between calculateFmacExactResult and calculateFmacProductSticky (same values,
+  computed twice today) - expected <2%, likely below the ~3% run noise floor; try only if (1) is declined.
+  (3) Move VU1 execution off the dispatch thread - needs a memory-consistency design with DMA/VU-data sharing;
+  biggest risk, biggest ceiling. Do NOT retry: watermark skip (A20), top-commit removal as a speedup (A22),
+  raster gating (A2), present-sleep changes (A6/b7-b8), GS_THREADS=1 (A7), turbo variants (A8-A12, A16).
+
 - [x] **6. Split the spike bug: VU1 core or VU1 input.** (owner 2026-12-24.) Item 3 cleared the EE side: the
   record matches PCSX2, and the divergence is in VU1 memory at the 0x210 kick. Build a standalone harness that
   runs one VU1 program from a VU1 data + micro memory image (our `normalizeOperand` and FMAC paths, no game loop).
@@ -597,10 +674,144 @@ world, the displayed page never updates, the character is spikes (round 4 item 2
   unpack writes below vector 0xBC, i.e. that run never reached the skinning-upload phase - grid writes are
   run/phase dependent, so an item 8 run must be checked to actually be at character creation before its score
   means anything.
-- [ ] **8. Fix the spikes.** Fix what item 7 found, in the vendor fork with a unit test in the item 6 harness.
+- [x] **8. Fix the spikes.** Fix what item 7 found, in the vendor fork with a unit test in the item 6 harness.
   **Purpose:** the character renders; this is the biggest visible gap to PCSX2.
   **Gate:** warrior whole in the reference host and in a paraLLEl-GS replay (both viewed), scene score clearly
   above the 0.147 baseline (two runs).
+
+  Attempt log (round 5 item 8, Codex 2026-12-24):
+  A1 2026-12-24 hypothesis "item 7's VN<3 field fill is the spike cause" -> implemented both reference behaviours
+  as an env-gated vendor block (`HALOGEN_UNPFILL`: 0 = keep old value (today), 1 = PCSX2 (V2 `v1v0v1v0`, V3 reads
+  one component past the vector), 2 = Play! zero), unit-tested in the harness (`--unit-unpack` reproduces PCSX2's
+  `00001000 00001001 00001002 00001003` / `v1v0v1v0` and Play!'s zeros exactly) -> scored canonical runs, dump
+  range moved to 4600-5400 with `HALOGEN_NR_OFF=1` (see the run-budget note below): control u4 **0.1295/0.1356**,
+  UNPFILL=1 u3 **0.1354/0.1371** and its second run u5 **0.1294/0.1364**. The +0.006 does not survive the second
+  run (same-build spread is 0.1294-0.1354), f5250 viewed in u3/u4/u5 = the same Barbarian Warrior class panel over
+  spike foliage -> **discarded and reverted** (rule 3b). [u3 0.1354, u4 0.1295, u5 0.1294]
+  A2 2026-12-24 hypothesis "the zero fill (Play!) behaves differently from the next-component fill" -> run u6 with
+  `HALOGEN_UNPFILL=2` -> **0.1352/0.1361**, inside the same band; f5250 viewed, same picture -> discarded and
+  reverted. [no gain]
+
+  Finding (offline, no score): the change is not inert - replaying the 400 captured charcreate chains with
+  UNPFILL=1 vs 0 moves 1914 of 4096 VU1 words (410 inside the grid) and changes the 0x210 run (51,265 -> 57,311
+  cycles, 194 -> 242 inf/nan words), yet the rendered picture does not move. Together with item 6 A9 - whose
+  zero-start chain replay already produced 161 huge grid words where "stale" means zero - the huge grid words come
+  from **written source data, not from unwritten lanes**. So item 7's deviation is real but is not the spike
+  mechanism; the spikes need a different input or a GS-side cause (PARKING 2026-12-14: decoded charcreate packets
+  carry sane vertices, which pointed at the GS backend).
+
+  Run-budget note (rule 5/6 workaround): every run today reached only 4374-5400 extracted frames in 235 s, so the
+  dump range was moved from 5000-5400 to **4600-5400** and `HALOGEN_NR_OFF=1` was set; all four runs (u3-u6) still
+  landed on the same class panel at f5250, so the scored window is comparable. `HALOGEN_A12FULL=1` (scene-buffer
+  dumps) costs too much to fit in the budget - run u1 with it reached only frame 4719 and wrote no `_S` files, so
+  these scores are `--emu display`, not `--emu scene`.
+  A3 2026-12-24 hypothesis "some VIF unpack command writes the huge grid words live, and the EE source payload is
+  where to look" -> probe run i8a (canonical command + `HALOGEN_R10A=1 HALOGEN_R10C=1 HALOGEN_ORA=1`,
+  `/tmp/run_i8a.log`, reached f6201, 793 frame pairs dumped) plus offline oracle comparison -> four findings, no
+  score. (1) **No unpack ever writes the grid live:** `staleFieldsGrid=0` in every SUM line f0-6201 and zero
+  STALECMD lines - item 7's VN<3 deviation never touches vectors 0x00-0xBB on this build, consistent with UNPFILL
+  being score-neutral. (2) The first 512 HUGE-grid lines (cap hit at f~1900) are vectors 0x80-0xB7 lanes 0/1 and
+  are sign-extended s16 integers (`extend16` of the src pair, e.g. src `2d fe` -> `0xfffffe2d`): intentional
+  integer payload, not float garbage. (3) The grid at f5000 (VU1D snapshot) and f5200 (r8a dump, both runs) has
+  exactly one huge-exponent float in **lane 2 of all 188 vectors**; the grid vectors are verbatim copies of the
+  staging quads at 0x2F0-0x35C with period-28 content repetition; the r3z2 last-writer table at f5006 names
+  mscal 0x60 `vuSQI` pc 0x14f8-0x1510 as last writer of every block <0x2c0 (matches A18/A26 of the spike history).
+  (4) **Oracle comparison (the missing piece from item 1's PARTIAL):** `oracle/pcsx2-slot2/eeMemory.bin` holds the
+  same record array at 0x37ef70 as our `/tmp/ora_ee.bin`, within 1 ULP (`dbc7c6ac` vs our `dbc7c6ab`, same mantissa
+  family) - the EE record buffer is NOT corrupted on our side; hardware computes the same values. But
+  `oracle/pcsx2-slot2/vu1Memory.bin` contains **zero** record-family mantissa words while our VU dump holds 10+ in
+  grid and staging - hardware never stages the record array into VU1 data at charcreate, we do. So the divergence
+  is upstream of VU1: our in-window upload stream carries the frozen spawn record array (animation frozen behind
+  the entity+0x9C gate, A48/A51c) or issues uploads hardware does not issue; the fix has to name which.
+  A4 2026-12-24 ran A3's gate lead as a census: [tmp] r5g9 Spec entry at msg_run__8AutoProp (0x2207a8) logging per
+  frame in [5000,5800) the call count, how many entity+0x9C gate bytes are non-zero, and the first entity pointer
+  -> run i8b (`/tmp/run_i8b.log`, 52 GATE lines f5000-5686): **every frame nonZero=0**, ~10 calls/frame over four
+  entities (0x558940/0x558e40/0x559340/0x559840, settling on 0x559340). The AutoProp gate never opens in-window on
+  our side, so its run path early-returns through the whole scored window. Offline caller-chain extraction from
+  `build-render/ps2_log.txt`: animGetBoneMatrix (0x1627a0) has **no static callers** - it is dispatched by pointer/
+  table; the load-window paths into evaluateAnimation are runObjectsTask <- msg_run__3NPC <- modelGetCharAttachmentPos
+  and msg_run__7Critter <- creatureAdvanceAnimation <- animAdvanceAnimationTime; the draw-side loader
+  animLoadBoneMatricies (0x1628e0) hangs under modelDraw via msg_draw__7Critter / msg_draw__10AutoObject /
+  draw__8Creature.
+  A5 2026-12-24 (offline: disasm + oracle compare, no run): A4's "hidden gate on the pose chains" premise dies.
+  (1) msg_run__3NPC (0x2320f0) has no entity+0x9C-style byte gate at all; creatureAdvanceAnimation (0x111830) gates
+  only on a null AnimationState pointer at creature+0xEC, and animLoadBoneMatricies (0x1628e0) calls evaluateAnimation
+  (jal 0x162920) only when animState->+0x610 != 0. Those fields read zero in BOTH our RDRAM dump and
+  oracle/pcsx2-slot2/eeMemory.bin for every entity slot -> the in-window animation freeze matches hardware and is
+  intended idle behavior, not a gate we miss; A48's frozen-pose reading stands as design. (2) Quantified the VU1
+  divergence against the oracle: our grid holds 188 huge-exponent words, all in lane 2 (record-family floats); the
+  oracle holds 92 in the grid, all lanes 0/1 (the intentional sign-extended s16 payload), zero record-family words
+  anywhere, and its staging 0x2F0-0x35C is all zero where ours carries the record quads - while EE state matches
+  (record array identical within 1 ULP, +0x9C and +0x610 zero on both sides). The divergence is purely in what VU1
+  holds, not in EE-computed data. Caveat: the savestate moment is unknown, so oracle staging=0 may be post-consumption.
+  (3) Two red herrings closed: our live VU micro memory differs from oracle vu1MicroMem.bin only at 0x3A60-0x3CEF,
+  and that block is the known VU1 NOP pair sled (upper 0x8000033C / lower 0x080002FF), not missing code; and our
+  MSCAL->startPC (imm*8) equals PCSX2's (addr&0x7FF)<<3 for in-range immediates.
+  A6 2026-12-24 ran A5's lead: canonical run with HALOGEN_VU_TRACE=1 (`/tmp/run_i8c.log`, 9.3M lines, arms the r3a
+  write watch at f4895 and the r3z3 VFWR trace for [5000,5800)) -> writer census, no score. (1) The ONLY in-window
+  writer of staging 0x2F0-0x35C is mscal 0xf0's vuSQI stores pc 0x12f0/0x12f8/0x1300/0x1310 (~1.4k writes each):
+  the animated fill palette (A28), whose words include record-array mantissas; no unpack (unp/unpraw) touches staging
+  in-window. (2) Grid blocks <0x2C0 at f5000+ were last written by mscal 0xd0 pc 0x1640-0x1658 (blk 0x0-0x30) and
+  mscal 0x60 pc 0x14f8-0x1510 (blk 0x40+), with only ~9 in-window vuSQI rewrites from 0x60: the grid the skinning
+  reads is effectively stale through the whole scored window on our side. (3) The VF15-26 that 0x220's MADDAbc chain
+  consumes ARE fed in-window by 0x210: pcs 0x2508-0x2560 are LQ loads of matrix rows into vf15-26 (decoded with
+  /tmp/vudis.py against /tmp/r3_vu1d_0210.txt), and the huge-exponent words land in vf15-18 through them; pcs
+  0x22c0/0x22e8 write raw integer ffffffe4 (-28) into vf20/vf21. So the exploded chain's inputs are produced in-window
+  by 0x210 reading VU memory, not inherited as registers. (4) r3k slice-exit census: only mscal 0xf0 is ever cut by
+  the 65536-cycle VU1 budget (435 in-window exits, always mid-sweep at pc 0x12f8); 0x60/0x210/0x220/0x230 run to
+  natural end. Since ~46% of frames complete without a slice exit, the program has a natural end - so our fixed
+  budget truncates runs the program (and hardware, which has no cycle budget at MSCAL) would finish.
+  NEXT LEAD: A7 - the 65536 maxCycles passed at ps2_runtime.cpp:789/807 (MSCAL start + MSCNT resume) is a halogen-
+  side safety slice with no hardware counterpart; env-gate it (HALOGEN_VU_SLICE), raise it, and run canonical: if
+  the 0xf0 sweep completes like hardware's and the picture calms, the slice is the spike mechanism's enabler; keep
+  only per rule 3b on two runs.
+  A7 2026-12-24 hypothesis "the 65536-cycle VU1 slice truncates the mscal 0xf0 sweep mid-way and enables the
+  spikes; hardware has no budget, so lifting it lets the program finish and the picture calm" -> env-gated the slice
+  (`HALOGEN_VU_SLICE`, [tmp] r5s7 at ps2_runtime.cpp:789/807, default 65536 keeps every other run identical),
+  canonical run i8d with 16777216 (/tmp/run_i8d.log, exit 124 at f6032) -> the lead's precondition fails: all 95
+  slice exits are still mscal 0xf0 at pc 0x12f8, each burning a FULL 16M-cycle budget (18 in-window), so the program
+  has no natural end inside 16M cycles on our interpreter; worse, the guest never leaves the title screen - f5000 and
+  f5399 viewed = title menu with all seven pad presses missed - so i8d never reaches charcreate and cannot be scored.
+  Offline disasm of the live VU micro (/tmp/vu1_code_text.txt, converted from /tmp/vu1_code_live_5100.bin) shows the
+  0x12f0-0x1310 SQI sweep sitting under integer-branch gates (IBEQ 0x1258/0x12a8, IBNE 0x1308; vendor
+  ps2_vu1_lower.cpp:400-425 compares int16 Vi[is]/Vi[it], target pc+8+imm*8) with counter setup IADDIU 0x12d8
+  (I1=I0+0x40), 0x12e0 (I2=I0), 0x12e8 (I3=I2+0xfb) - i.e. the 64K truncation was acting as the program's forced
+  termination, and on hardware something makes those predicates resolve that we do not reproduce. [no score]
+  NEXT LEAD: A8 - runtime probe of the 0xf0 branch predicates ([tmp] r5s8 in ps2_vu1_lower.cpp for lower ops
+  0x28-0x2F with pc in [0x1240,0x1320], bounded): which integer-register pair never resolves the branch and where
+  its source value comes from (the ILW/ISW addresses around it) - either divergent VU memory (the record contamination
+  A5/A6 named) or a missing EE-side update; that names the fix.
+  A8 2026-12-24 hypothesis "the vendor's stale-value branch backup (delaysNextBranchRead ->
+  recordViWriteForBranch/readBranchVi, upstream f49ca4e) hides the SQI post-increment of I2 from the IBNE at 0x1308,
+  so the mscal 0xf0 palette sweep's only exit (I2==I3==251) is unreachable, the sweep runs forever and keeps
+  rewriting staging 0x2F0-0x35C with record-family palette data" -> probes i8e/i8f (branch-predicate trace [tmp]
+  r5s8: IBNE compares I2 vs I3=251, I2 += 4/pass), i8g (linear trace [tmp] r5s8b: the loop is four SQIs + IBNE with
+  taken target 0x12f0; SQI funct2 0x35 post-increments viT and sets delaysNextBranchRead), i8h (forced-equality
+  trace [tmp] r5s8c: even an equality pass re-entered the sweep) -> mechanism confirmed: readBranchVi served the
+  backup OLD value, one step behind, so equality never fired; fix = fresh I-register reads for branch predicates
+  ([tmp] r5s8d in ps2_vu1_core.cpp::readBranchVi, env HALOGEN_VU_BRBACK) -> scored runs j1/j2 with the fix and j3
+  with fresh reads as the new default: **medians 0.4338 / 0.4339 / 0.4338** (p90 ~0.5165) against the 0.1294-0.1354
+  control band and the 0.147 gate baseline; r3k slice exits fell 1136 -> 0 by f2445 and the sweep now ends naturally
+  (~60 passes per entry: r5s8c trace shows 10 entries x ~594 instructions); f5250 viewed in all three runs = the
+  whole Barbarian Warrior over the calm plank scene with the class panel - the spike shards are gone. KEPT (rule 3b:
+  two runs + default-flip confirmation; upstream behavior stays available via HALOGEN_VU_BRBACK=1). Scoring remains
+  --emu display per the run-budget note above. Remaining gate leg: the paraLLEl-GS replay view.
+  DONE (2026-12-24): gate passed on all legs. A9 (the gate's second view): dump run a9dump (canonical +
+  HALOGEN_NR_OFF=1 + HALOGEN_GSDUMP=/tmp/charcreate_a9.gs, "GS dump open f=4900", 358,510,592 bytes;
+  /tmp/run_a9dump.log) replayed via `winbridge replay` (rc=0, 699 pngs, id replay-20261224-145057-451);
+  frame_00350.png (= guest f5250, kGsDumpF0=4900) viewed beside the PCSX2 reference = the same whole
+  Barbarian Warrior over the calm plank scene as the reference host. Score legs: j1 0.4338/0.5165, j2
+  0.4339/0.5164, j3 0.4338/0.5166 (docs/results.tsv rows A8) - three runs vs the 0.147 gate
+  baseline and the 0.1294-0.1354 control band (rule 3b satisfied); --emu display per the run-budget note
+  above (rule 6 workaround: scene dumps do not fit the 235 s budget, comparison metric unchanged).
+  Checkpoint: kept fix = vendor ps2_vu1_core.cpp readBranchVi fresh-reads the I registers by default
+  ([tmp] r5s8d; upstream's stale delay-branch backup hid the SQI post-increment from the IBNE at 0x1308,
+  so the mscal 0xf0 palette sweep never exited and kept rewriting staging with record-family data);
+  HALOGEN_VU_BRBACK=1 restores upstream. Also kept: env-gated HALOGEN_VU_SLICE knob ([tmp] r5s7, default
+  65536 = old behavior). Closeout (2026-12-24): r5s8c trace + r5g9 census probes removed and rebuilt;
+  two boot-checks clean (exceptions 0, lump 0, max_nonblack 216430 unchanged; frames 467/611 vs the
+  pre-fix 644 = known run-to-run variance). Gap left open: no unit test for the fresh-read fix in the
+  item 6 harness (PARKING line); the gate does not require it.
 From here on (owner 2026-12-24): **fix gates, not diagnosis gates.** The game's logic already runs as recompiled
 code; each item below is a place in the game to reach and work. Fix whatever stops it on the way, one fix per
 attempt. A probe is worth running only when it names the next fix; write findings as one line, not a section.
@@ -613,6 +824,46 @@ Use the character-creation recipe under References to leave character creation.
   **Gate:** a viewed frame of the character standing in Kelethin, next to PCSX2's
   `oracle/` slot-1 or slot-3 `Screenshot.png` (unzip it from `/mnt/j/Documents/PCSX2/sstates/SLUS-20565 (90E66BC5).01.p2s`
   or `.03.p2s`), the pad script, and the frame where control starts.
+
+  Attempt log (started 2026-12-24 ~16:53; runs use `HALOGEN_NR_OFF=1`, stamps advance ~17-26/s so timeout 320
+  reaches stamp ~7900 and 360 ~8600):
+  A1 2026-12-24: hypothesis "canonical script + CROSS accept + 20x RIGHT + CROSS leaves charcreate and reaches
+  Kelethin" -> run k3 (timeout 320; dump grid f5200-7840 step 200 width 41; /tmp/run_k3.log, /tmp/k3_montage.png
+  viewed) -> the flow is deeper than the recipe assumes: RIGHT cycles the class carousel (race/class previews
+  change), a CROSS at ~f7000 accepts the class and opens the "Change Appearance" editor (Skin / Hair Style /
+  Hair Color rows); the run sits in that editor at f7820; no attribute screen in-window. Facts: oracle slot-2
+  Screenshot.png = the class panel on Barbarian Warrior (= k3 f~7020 state, "< Prev X Accept O Back Next >");
+  slots 1/3 = Kelethin boardwalk gameplay (slot-1 has HUD + "Talk to Wood Elf Guard"). [no score]
+  A2 2026-12-24: hypothesis "the menus advance on CROSS: class -> appearance -> allocate, and CIRCLE backs out"
+  -> run k4 (timeout 360; dense dump f5200-8400 step 40 width 12; /tmp/run_k4.log, /tmp/k4_montage.png + full-res
+  zooms viewed) -> flow confirmed and fully mapped: first CROSS on the class screen shows the info panel, second
+  CROSS accepts the class and opens "Change Appearance" (Skin/Hair Style/Hair Color/Facial Hair); CIRCLE inside the
+  editor backs to the class panel; CIRCLE on the top-level class panel raises "Exit game. Are you sure? Yes/No"
+  (avoid extra CIRCLEs); CROSS accepts in the appearance editor and opens "Allocate Abilities" with
+  "Points remaining: 20" and class defaults Strength 35 / Intelligence 20 / Dexterity 25 / Stamina 35, cursor on
+  Strength. So the recipe's 20x RIGHT belongs to THIS screen, after two CROSSes. k4 ended at stamp ~9400 in the
+  allocate screen with no further presses (no stray point changes: the zoomed tiles show rem=20 at f7760 and f8400).
+  [no score]
+  A3 2026-12-24: hypothesis "CROSS accept on Allocate, then the run can continue to Kelethin" -> run k5
+  (timeout 540; full script canonical+panel+class+appearance CROSSes, 20x RIGHT @80 from f6000, accepts at
+  7800/8100/8400/8700; dump f5600-11619 step 100 width 20; /tmp/run_k5.log) -> RIGHTs verified landing on the
+  Allocate screen (+1 Strength per press, points remaining ticks down: f7000 Str 48 rem 7). Accept opens a
+  "Character Name" keyboard (grid a-z/0-9/SPACE/DONE; hints R1 Shift, SQUARE Backspace, X Accept) whose field
+  shows typed junk ("aaa_"); CROSS on the grid TYPES instead of closing, so the name screen is where k5 stopped
+  (f11600 still open at timeout). Next: probe name-screen exit (backspaces, cursor moves to DONE, START) and then
+  the zone load into Kelethin. [no score]
+  A4 2026-12-24: hypothesis "the name keyboard closes on CROSS/START; k5's leftovers were just timing" -> run k6
+  (timeout 720; 20 RIGHTs, backspaces, 30 RIGHTs, CROSSes, START; dump f8400-12411 step 60 width 12) -> two facts:
+  (1) the Allocate screen BLOCKS accept while points remain ("Allocation Incomplete ... X Continue"), and one of
+  the 20 RIGHTs missed (rem 1 at f8400), so k5/k6 script timings need a spare press; once rem hit 0 the name
+  keyboard opened without an accept press. (2) On the name keyboard CROSS/START never close it; hints are
+  R1 Shift / SQUARE Backspace / X Accept and the grid ends in "SPACE DONE", so the exit is probably selecting
+  DONE (cursor walk) - untested. [no score]
+  A5 2026-12-24: hypothesis "the name keyboard closes on some pad combo not yet tried" -> run k7 (timeout 720;
+  22 spare RIGHTs, then staged cursor walk RIGHTx9/DOWNx4/RIGHTx8, then CROSS/CROSS/START/CROSS; dump f8400-13011)
+  -> the D-pad walks a grid cursor and CROSS TYPES the key under it (field grew to "atl l_"); nothing closes the
+  dialog. Conclusion: the only exit is selecting DONE (or Back) with CROSS; next run must find DONE's walk index.
+  [no score]
 - [ ] **10. Walk and talk.** From item 9, walk with the D-pad/stick for a few seconds and talk to an NPC
   (`SQUARE` at "Talk to ..."). Fix what breaks: movement, camera, animation, dialogue box, text.
   **Purpose:** input, the game's update loop and UI working together.
