@@ -92,7 +92,7 @@ Rounds 1-4 are archived in `docs/QUEUE-done.md`; read an item's predecessors the
 State carried over: the EE clock charges real instruction counts (round 4 item 1); the GS scene buffer holds the
 world, the displayed page never updates, the character is spikes (round 4 item 2).
 
-- [ ] **1. Survey the working PS2Recomp ports.** Read the code and notes of the ports that render and play:
+- [x] **1. Survey the working PS2Recomp ports.** Read the code and notes of the ports that render and play:
   Saint Seiya: The Hades (github.com/matpdev/SaintSeiyaRecomp: Vulkan, 16:9, 60 Hz, LLE IOP + SPU2), MotorStorm:
   Arctic Edge (github.com/KushagraSingh78/MotorStormAEPS2Recomp: GS renderer, VU0/VU1 JIT + HLE, SPU2), Spy vs. Spy
   (github.com/BookerRues9/spy-vs.-spy-static-recomp: SPU2, IOP fixes). For each: EE timing and cycle model, VSYNC
@@ -102,10 +102,49 @@ world, the displayed page never updates, the character is spikes (round 4 item 2
   another round of guessing.
   **Gate:** `docs/ps2recomp-ports.md`: one section per port with links to the exact files, and a list of
   concrete changes worth trying here, each tied to one of our bugs.
-- [ ] **2. Clean the tree.** Strip or keep (with a one-line reason) every `[tmp]` probe from rounds 2-4, make the
+  DONE (owner, 2026-12-23): `docs/ps2recomp-ports.md`. Two MotorStorm fixes match gaps in our runtime: VU1 does host
+  IEEE float math (no PS2 clamping), and fromSPR DMA in chain mode is not performed. Both are item 1a.
+- [ ] **1a. Try the survey's two spike fixes.** (added by owner 2026-12-23, see `docs/ps2recomp-ports.md`.) One at a
+  time, each as its own scored attempt: (1) PS2 float semantics in VU1: no Inf/NaN, exponent 255 is finite, results
+  clamp to +-max (MotorStorm clamps non-vf0 inputs and ACC to [-FLT_MAX, +FLT_MAX]; the runtime already has
+  `ps2_to_double`/`ps2_from_double` in `ps2_runtime_macros.h`); (2) fromSPR (channel 0x1000D000) chain mode in
+  `tryProcessScratchpadDma` (`ps2_memory.cpp:1757`), which today returns `false` and skips the transfer. First log
+  whether the game issues fromSPR chain transfers and whether VU1 sees exponent-255 operands at character creation.
+  **Purpose:** the cheapest likely fix for the spikes, taken from a port that hit the same symptom.
+  **Gate:** the character recognisable in the squeezed scene buffer beside PCSX2, viewed; `--emu scene` beats 0.3423
+  on two runs. If neither change helps, write which was tested and move on to item 3.
+- [x] **2. Clean the tree.** Strip or keep (with a one-line reason) every `[tmp]` probe from rounds 2-4, make the
   default `make -j8` build every target again (`halogen-headless` and `halogen-gui` fail today), and run the tests.
   **Gate:** `make -j8` builds all targets; `pytest` passes; `make boot-check` boots with 0 exceptions; the kept
   probes are listed under this item.
+
+  Done 2026-12-23 (was round-5-rev1 item 1 when the work started). Build fixes: created `src/register_functions.h`
+  and added the regenerated `src/register_functions_gen.cpp` (16148 functions, from upstream's
+  ps2_recompiled_functions.h) to the halogen-headless target; updated `src/main_gui.cpp` to the current runtime API
+  (`eeScheduler().reset(rdram, ctx)` + `run()` replaces `dispatchLoop`, `initializeGuestKernelState(rdram, &runtime)`,
+  `GetCurrentVSyncTick(rt)`, dropped the dead `resetGsSyncVCallbackState`/`EnsureVSyncWorkerRunning` calls).
+  `make -j8` builds all four binaries; `pytest` 88 passed; `make boot-check LABEL=r5-item1-final` matches the r4
+  baseline (639 frames, GsSetCrt 1, display_fbp 280, lump 0, 0 exceptions).
+
+  Kept probes (one line each; all env-gated and OFF by default unless noted):
+  - vendor `[tmp]` instrumentation from the required halogen-upstream branch (rcc2 counters, arglog/alias/region
+    dumps, VU1DW one-shot kick snapshots, GSVIEW): halogen's src links against these symbols; stripping breaks builds.
+  - EE timing probes `HALOGEN_R4A/R4B/R4C`, `R3I/R3J/R3K/R3Q/R3N/R3M` (EeScheduler.cpp, ps2_runtime.cpp): the
+    round-4 clock instrumentation, still the only way to measure charged MHz / engine-frame rate.
+  - GS display-page probes `HALOGEN_R3P/R3S/R3R` (R5C/E/G draw histograms), `R5J` (MMIO reg writes), `R5A/R5I`
+    (upload dbp histograms), GSCAP* per-frame register snapshots: kept for the deferred display-page item.
+  - VU1 traces (r3a/r3m/r3n/r3z3/r3w/r3v/r3z40/r3z41, ps2_vu1_*.cpp, ps2_vif1_interpreter.cpp): CHANGED here -
+    now opt-in via `HALOGEN_VU_TRACE=1`; they were armed by default and wrote ~700 MB of log per canonical run.
+  - i6 GIF packet capture (gs_frontend.cpp sig-scan/ring/dump): CHANGED - opt-in via `HALOGEN_I6CAP=1`; it ran a
+    register scan on every packed packet by default.
+  - VRAM snapshots (i7/i38 one-shot + i39/r6a periodic, main_headless_render.cpp): CHANGED - opt-in via
+    `HALOGEN_VRAMSNAP=1`; they wrote 4 MiB to /tmp on every run by default.
+  - native rasteriser knobs `HALOGEN_NR_*`/`NR_OFF` (src/native_raster.cpp) and `HALOGEN_A12FULL` scene dumps
+    (gs_cpu_backend.cpp): items 4-5 score against the scene buffer (`--emu scene`), these stay.
+  - main_headless_render.cpp per-window logs (r3j etc.): env-gated, cheap, kept.
+  Stripped: `[tmp] r6b` page-trigger packet capture (inert - the display-page bursts ride VU1 XGKICK and bypass the
+  hook; insight in docs/PARKING.md). `git -C vendor/PS2Recomp diff --stat` shows only gs_frontend.cpp (i6 gate) and
+  ps2_runtime.cpp (trace opt-in) beyond the branch's own instrumentation.
 - [ ] **3. PCSX2 memory oracle for the character.** With PCSX2 running on save-state slot 2 (character creation;
   the owner started it), read EE memory over PINE (port 28011; helpers `C:\Users\j\Downloads\pine.ps1` and
   `pine-load.ps1`, run with Windows PowerShell from WSL): the character's record that round 3 found at 0x37ef70
