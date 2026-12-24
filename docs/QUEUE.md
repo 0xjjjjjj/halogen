@@ -104,7 +104,7 @@ world, the displayed page never updates, the character is spikes (round 4 item 2
   concrete changes worth trying here, each tied to one of our bugs.
   DONE (owner, 2026-12-23): `docs/ps2recomp-ports.md`. Codex's survey replaced the owner's first draft; it corrected the owner's VU1-clamping claim
   (already handled by `normalizeOperand`). Leads for the spikes are item 1a.
-- [ ] **1a. Try the survey's spike leads.** (owner 2026-12-23; see `docs/ps2recomp-ports.md`, Codex's survey.) One at
+- [x] **1a. Try the survey's spike leads.** (owner 2026-12-23; see `docs/ps2recomp-ports.md`, Codex's survey.) One at
   a time, each as its own scored attempt: (1) fromSPR (channel 0x1000D000) chain mode in `tryProcessScratchpadDma`
   (`ps2_memory.cpp:1757`), which returns `false` today; MotorStorm's version walks tags and payloads in SPR. First log
   whether the game starts fromSPR chain transfers at character creation. (2) If (1) is clean: Saint Seiya's VU1
@@ -113,6 +113,21 @@ world, the displayed page never updates, the character is spikes (round 4 item 2
   **Purpose:** the cheapest likely fix for the spikes, taken from ports that hit the same symptom.
   **Gate:** the character recognisable in the squeezed scene buffer beside PCSX2, viewed; `--emu scene` beats 0.3423
   on two runs. If neither change helps, write which was tested and move on to item 3.
+
+  Probe result 2026-12-23 (run r7a, `[tmp] r7a` counters, HALOGEN_R7A=1): (1) from-SPR chain DMA on 0x1000D000:
+  **0 starts** in the whole canonical run (boot + intro + charcreate), so the chain-mode port can never fire for
+  CoN - ruled out with evidence, no code change. Operand clamping re-confirmed already handled (~50M exp-255
+  operands seen by VU1 and all clamped by normalizeOperand). (2) The SS-style latency model is **already in our
+  tree**: `queueQ` with 7/13-cycle DIV/SQRT/RSQRT latency (ps2_vu1_lower.cpp:620-651), the EFU scalar pipeline
+  (`queueP`, throughput-tracked), `queueClip`/`queueFcset`, and `kFmacLatency = 4` with pending store/VF/VI/ACC
+  writeback queues (ps2_vu1.h:194-215, ps2_vu1_core.cpp:660-740). All three survey leads are therefore moot for
+  CoN; per the gate, noted and moving to item 3. Spikes are not VU1 float semantics or scheduling - the leads
+  that remain are the bone-matrix/skinning data comparison (item 3's oracle) and the GS backend.
+
+  A1 2026-12-23: CoN may start fromSPR chain transfers -> HALOGEN_R7A=1 canonical run r7a -> 0 starts, fix inapplicable;
+  exp255 operands ~50M but clamped [no score]
+  A2 2026-12-23: pair-at-a-time interpreter may read CLIP/Q/P too early (SS latency model absent) -> offline check
+  of vendor scheduler -> already implemented (queueQ 7/13, queueP EFU, queueClip/Fcset, kFmacLatency=4) [no score]
 - [x] **2. Clean the tree.** Strip or keep (with a one-line reason) every `[tmp]` probe from rounds 2-4, make the
   default `make -j8` build every target again (`halogen-headless` and `halogen-gui` fail today), and run the tests.
   **Gate:** `make -j8` builds all targets; `pytest` passes; `make boot-check` boots with 0 exceptions; the kept
@@ -145,17 +160,32 @@ world, the displayed page never updates, the character is spikes (round 4 item 2
   Stripped: `[tmp] r6b` page-trigger packet capture (inert - the display-page bursts ride VU1 XGKICK and bypass the
   hook; insight in docs/PARKING.md). `git -C vendor/PS2Recomp diff --stat` shows only gs_frontend.cpp (i6 gate) and
   ps2_runtime.cpp (trace opt-in) beyond the branch's own instrumentation.
-- [ ] **3. PCSX2 memory oracle for the character.** With PCSX2 running on save-state slot 2 (character creation;
-  the owner started it), read EE memory over PINE (port 28011; helpers `C:\Users\j\Downloads\pine.ps1` and
-  `pine-load.ps1`, run with Windows PowerShell from WSL): the character's record that round 3 found at 0x37ef70
-  (follow the same pointer chain rather than trusting the address) and the bone matrices it feeds; compare with ours
-  at the same game point. If PINE does not answer, stop with `STOP-REASON: owner needed: PCSX2/PINE`.
-  **Purpose:** one comparison settles whether the skinning bug is in our EE code path or in VU1 handling; it also
-  proves the sandbox can run Windows programs, which item 4 needs.
+- [ ] **3. PCSX2 memory oracle for the character.** (owner update 2026-12-23: no PINE needed.) The PCSX2 save state
+  for slot 2 (character creation) is unpacked in `oracle/pcsx2-slot2/` (gitignored: copyrighted game memory, never
+  commit it): `eeMemory.bin` (32 MB EE RAM, offset = EE address), `vu1Memory.bin` + `vu1MicroMem.bin`,
+  `Scratchpad.bin`, `GS.bin` (GS state incl. 4 MB VRAM), `iopMemory.bin`, `Screenshot.png`. Compare the character's
+  record (round 3 found it at 0x37ef70; follow the same pointer chain from the entity, the slot is reused heap) and
+  the bone matrices it feeds against ours at the same game point, and VU1 data memory at a 0x210 kick.
+  **Purpose:** one comparison settles whether the skinning bug is in our EE code path or in VU1 handling; 
   **Gate:** both dumps under `docs/oracle/` with how they were read, and a one-paragraph verdict.
+
+  BLOCKED 2026-12-23: PINE does not answer from this sandbox, by two independent routes.
+  (a) Windows interop is broken here: `powershell.exe -NoProfile -Command "Write-Output hello"` exits rc=1 with
+  no output and WSL `UtilBindVsockAnyPort: socket failed 1` / `UtilGetPpid: Failed to parse /proc/1/stat (codex)`
+  errors - the sandbox's PID/vsock setup prevents launching any Windows binary (this also blocks item 4's
+  parallel-gs-replayer.exe). `.wslconfig` has `localhostForwarding=true`, but that forwards Windows->WSL only.
+  (b) Direct TCP: 127.0.0.1:28011 refused; gateway 172.31.192.1 and nameserver 100.100.100.100 on 28011
+  refused/timeout - PINE's Windows loopback is not routable from this WSL NAT namespace even if PCSX2 runs.
+  Needs the owner: either run the PINE reads themselves (scripts are ready at C:\Users\j\Downloads\pine.ps1 /
+  pine-load.ps1, slot 2) or give the sandbox a working Windows interop / a routed path to port 28011.
+
+  A1 2026-12-23: PINE may answer over PowerShell interop -> ran pine.ps1 and a raw python PINE client from WSL ->
+  interop rc=1 with vsock errors; 28011 unreachable on loopback/gateway/nameserver -> blocked, owner needed [no score]
 - [ ] **4. Our GS stream through paraLLEl-GS.** Write a GS dump (PCSX2 format, as `src/main_gui.cpp` did for the
   `C:\parallel-gs\dumps\halogen-*.gs` files) from a character-creation run, replay it with the Windows
   `parallel-gs-replayer.exe`, and turn its output into `frame_N_H.png`.
+  The sandbox cannot run Windows programs (item 3 found WSL interop fails inside it); if the replayer cannot be run,
+  stop with `STOP-REASON: owner needed: Windows bridge` rather than working around it.
   **Purpose:** the GPU renderer, driven from our build and measurable by the agent.
   **Gate:** the village rendered by paraLLEl-GS from our stream, viewed beside the PCSX2 reference;
   `halogen-score <dir> --ref docs/reference/pcsx2-charcreate-640x448.png --emu host` logged for two runs (no target;
