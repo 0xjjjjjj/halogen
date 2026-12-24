@@ -265,6 +265,15 @@ world, the displayed page never updates, the character is spikes (round 4 item 2
   **Purpose:** every later item runs to character creation many times; this is the cheapest way to speed all of them.
   **Gate:** wall time from launch to frame 5250 on the canonical run, before and after, as a results row; the
   character-creation picture scores the same within noise (two runs); the profile's top five entries written here.
+  Owner profile 2026-12-24 (`perf record -F 299 -g`, canonical run, reached f6712 in 280 s; perf is in
+  `/usr/lib/linux-tools-6.8.0-149/perf`, not `/usr/bin/perf`): the main game thread holds 61% of samples and is the
+  critical path. Of all samples, GS pixel work is ~47% (`WritePixelFor` 14.7%, `SampleTextureAxes` 5.9%,
+  `DrawSprite`/`DrawTriangle` lambdas ~8%, texture fetch/combine ~5%) and it runs ON the main thread; the GS band
+  worker threads sit nearly idle. VU1 interpreter ~34% (`commitReadyPipelines` 11.1%, `run` 6.1%,
+  `normalizeOperand` 4.6%, `calculatePairReadyCycle` 2.7%, `execUpper` 2.3%, FMAC normalize ~3.8%). IOP ~5%,
+  recompiled EE code small. Leads in order: rasterize only from a given frame (keep GS register, transfer and
+  VRAM-upload handling; skip pixel writes before it), move rasterization onto the band workers, then trim the
+  VU1 latency bookkeeping (`commitReadyPipelines` early-out when nothing is pending).
 - [ ] **6. Split the spike bug: VU1 core or VU1 input.** (owner 2026-12-24.) Item 3 cleared the EE side: the
   record matches PCSX2, and the divergence is in VU1 memory at the 0x210 kick. Build a standalone harness that
   runs one VU1 program from a VU1 data + micro memory image (our `normalizeOperand` and FMAC paths, no game loop).
