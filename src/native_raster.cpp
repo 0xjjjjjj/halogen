@@ -430,9 +430,21 @@ bool writePng(const char *path, const uint32_t *px)
 }
 } // namespace
 
+// [tmp] round 4 item 1 (2026-12-23): HALOGEN_NR_OFF=1 disables the whole
+// observe-only rasteriser. It runs inside the GS transfer path and writes a PNG
+// per frame, so it is host overhead that has nothing to do with what the
+// engine-frame-rate gate measures; timing runs set it to get a clean rate.
+bool rasterDisabled()
+{
+    static const bool off = std::getenv("HALOGEN_NR_OFF") != nullptr;
+    return off;
+}
+
 void observeTransfer(const uint8_t *data, uint32_t sizeBytes, uint32_t frame,
                      uint32_t ofx, uint32_t ofy)
 {
+    if (rasterDisabled())
+        return;
     // [tmp] round-2 item 7 (2026-12-21): world-only feed. The item-0 provenance
     // stamp (VU1 MSCAL startPC, gs_frontend.cpp global) marks the skinned
     // character pass at 0x210; item 6/7 draw the world without it.
@@ -452,6 +464,8 @@ void setDir(const char *dir)
 
 void endFrame(uint32_t frame, const char *dir)
 {
+    if (rasterDisabled())
+        return;
     std::lock_guard<std::mutex> lk(g_mtx);
     auto it = g_byFrame.find(frame);
     if (it == g_byFrame.end())
