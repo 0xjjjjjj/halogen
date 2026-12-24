@@ -16,6 +16,9 @@ task. After a compaction, re-read the queue's top item before continuing.
 - **Never background a run** (`nohup`, `&`, `setsid`): the Codex sandbox kills it when the launching command
   ends, often seconds in, with a truncated log. Run it in the foreground with `timeout` and wait on it with
   `write_stdin`. Lost runs this way: i20 (2026-12-21), i43, i43b and a Python render (2026-12-22).
+- **Keep frame dumps small.** A full `--dump-frames` range costs 4-6 GB in `/tmp`, and the sandbox cannot delete
+  files there. Dump the fewest frames the gate needs (100 or less unless the item says otherwise) and reuse an
+  existing dump when it answers the question. `/tmp` reached 461 GB on 2026-12-23.
 - **Poll runs with short waits** (`write_stdin` yield of 30 s or less). Several runs died at ~f1100 during
   long polls on 2026-12-22 while short-poll runs survived.
 - **Game ELF:** `bin/disc/SLUS_205.65`. 32-bit MIPS ELF, not stripped. The rest of the disc is under `bin/disc/`.
