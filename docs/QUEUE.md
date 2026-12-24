@@ -19,7 +19,8 @@ The plan lives here, not in your head or in progress.md. progress.md is history;
    a platform host's `frame_N_H.png`, against PCSX2). The scorer lives outside the repo:
    **never edit, copy, reimplement or work around it**, and never tune a change to it on one frame only. Run it after
    every scored attempt and append one row to `docs/results.tsv`:
-   `date<TAB>item<TAB>attempt<TAB>run<TAB>median<TAB>p90<TAB>keep|discard|crash<TAB>one-line description`.
+   `date<TAB>item<TAB>attempt<TAB>run<TAB>median<TAB>p90<TAB>keep|discard|crash<TAB>one-line description`, with item
+   written as round.item (`r5.3`), since item numbers restart each round.
    3b. **Keep or discard.** A change is kept only if its median score beats the item's best so far **and** the gain
    holds on a second run or a second frame range (one lucky range is not a gain). Otherwise revert it and log it as
    discarded. The best kept state is always what is in the tree.
@@ -160,7 +161,7 @@ world, the displayed page never updates, the character is spikes (round 4 item 2
   Stripped: `[tmp] r6b` page-trigger packet capture (inert - the display-page bursts ride VU1 XGKICK and bypass the
   hook; insight in docs/PARKING.md). `git -C vendor/PS2Recomp diff --stat` shows only gs_frontend.cpp (i6 gate) and
   ps2_runtime.cpp (trace opt-in) beyond the branch's own instrumentation.
-- [ ] **3. PCSX2 memory oracle for the character.** (owner update 2026-12-23: no PINE needed.) The PCSX2 save state
+- [x] **3. PCSX2 memory oracle for the character.** (owner update 2026-12-23: no PINE needed.) The PCSX2 save state
   for slot 2 (character creation) is unpacked in `oracle/pcsx2-slot2/` (gitignored: copyrighted game memory, never
   commit it): `eeMemory.bin` (32 MB EE RAM, offset = EE address), `vu1Memory.bin` + `vu1MicroMem.bin`,
   `Scratchpad.bin`, `GS.bin` (GS state incl. 4 MB VRAM), `iopMemory.bin`, `Screenshot.png`. Compare the character's
@@ -183,7 +184,21 @@ world, the displayed page never updates, the character is spikes (round 4 item 2
 
   A1 2026-12-23: PINE may answer over PowerShell interop -> ran pine.ps1 and a raw python PINE client from WSL ->
   interop rc=1 with vsock errors; 28011 unreachable on loopback/gateway/nameserver -> blocked, owner needed [no score]
-- [ ] **4. Our GS stream through paraLLEl-GS.** Write a GS dump (PCSX2 format, as `src/main_gui.cpp` did for the
+  A2 2026-12-23: PINE not needed - the unpacked slot-2 save state is the oracle -> offline struct compare of
+  eeMemory.bin @0x37ef70 vs our f5200 dumps (runs or8a/or8b, HALOGEN_ORA=1, [tmp] r8a probe) -> our two runs
+  byte-identical; oracle has the same 64-word layout and the same huge lane-2 exponent family within LSB jitter;
+  no pointer refs to the array on either side (reused heap, runtime-computed bases) [no score]
+  A3 2026-12-23: if EE inputs match, divergence is VU-side -> compare VU1 data mem at the 0x210 kick vs oracle
+  vu1Memory.bin -> our grid units 0x0-0x3f hold 64 huge MAC products; oracle's same region has 0 huge words,
+  bounded bone-matrix rows + zeroed units; oracle's huge data confined to >=0xbc0 (totals 660 vs our 644/667) ->
+  verdict: EE path exonerated, spikes come from VU1 consumption of genuine game data [no score]
+
+  DONE (2026-12-23): `docs/oracle-notes.md` with side-by-side decoded values and the one-paragraph verdict:
+  record array @0x37ef70 identical in structure/exponents to the oracle (huge lane-2 words are real game data
+  PCSX2 holds while rendering the warrior correctly), our skinning grid instead of the oracle's sane rows is
+  filled with their MAC products -> bug is VU1 handling, not the EE code path. Evidence: docs/oracle-notes.md,
+  /tmp/run_or8a.log + /tmp/run_or8b.log (both `[tmp] r8a dump written f=5200`), oracle/pcsx2-slot2/.
+- [x] **4. Our GS stream through paraLLEl-GS.** Write a GS dump (PCSX2 format, as `src/main_gui.cpp` did for the
   `C:\parallel-gs\dumps\halogen-*.gs` files) from a character-creation run, replay it with the Windows
   `parallel-gs-replayer.exe`, and turn its output into `frame_N_H.png`.
   The sandbox cannot run Windows programs, so use the owner's bridge: `~/.local/bin/winbridge replay DUMP.gs --out DIR`
@@ -194,6 +209,32 @@ world, the displayed page never updates, the character is spikes (round 4 item 2
   **Gate:** the village rendered by paraLLEl-GS from our stream, viewed beside the PCSX2 reference;
   `halogen-score <dir> --ref docs/reference/pcsx2-charcreate-640x448.png --emu host` logged for two runs (no target;
   it is the baseline for the GPU path).
+
+  A1 2026-12-23: PCSX2-format v9 dump writer (zero priv) via weak `gsGifTransferObserve` hook -> run r9a +
+  `winbridge replay /tmp/cc_r9a.gs` -> rc=0 but every vsync logs "Unknown video format" and all 656 outputs are
+  VRAM fallbacks (`/tmp/rb_test1/`): zero priv gives paraLLEl no scanout [no score]
+  A2 2026-12-23: v2 priv (DISPFB1 from `getPreferredDisplaySource`/`getContextFrame(0)`, DISPLAY1 hardcoded
+  1280x448) -> run r9b + replay -> the live read returned fbp=0 fbw=0 psm=0 at dump open (have=0), so DISPFB1 was
+  still zero and scanout stayed null (`/tmp/rb_r9b/`, 140 vram fallbacks) [no score]
+  A3 2026-12-23: v3 priv built from the live guest `GSRegisters` (15 raw u64 slots in paraLLEl order), SMODE1
+  forced to CMOD_NTSC|LC_ANALOG because the guest's smode1=0 matches no paraLLEl video format, plus type-3
+  per-frame priv updates tracking the game's DISPFB page flips -> run r9c + replay: 635 real scanouts f4900-5535;
+  UI text crisp, village planks/huts present, warrior and scene as spike shards (the known VU1 skinning bug, now
+  visible on the GPU path); viewed `/tmp/rb_r9c/frame_00634.png` and `frame_00300.png` beside the reference;
+  score median 0.1284 p90 0.1471 (635 frames) [A3]
+  A4 2026-12-23: same build, run r9d + replay -> 698 scanouts f4900-5598, identical look; viewed
+  `/tmp/rb_r9d/frame_00697.png`; score median 0.1357 p90 0.1470 (698 frames) [A4]
+
+  DONE (2026-12-23): gate passed. `HALOGEN_GSDUMP=path` on `build-render/halogen-render` writes a v9 dump in frames
+  [4900,5600); priv v3 maps guest GS registers into paraLLEl's PrivRegisterState slots and re-emits them as type-3
+  packets when the game flips DISPFB/DISPLAY (pmode=2/EN2, smode2=3 both runs); forced SMODE1 is a documented
+  presentation-mapping choice (guest smode1=0 has no paraLLEl video format). Scored baseline for the GPU path:
+  r9c 0.1284/0.1471, r9d 0.1357/0.1470 (`docs/results.tsv` A3/A4); scanouts show the charcreate UI and village
+  planks with the warrior as spike shards - paraLLEl renders our stream faithfully, corruption is in the stream.
+  Kept vendor edit: weak `gsGifTransferObserve` hook + call in `vendor/.../gs/gs_frontend.cpp` (TEMP `[tmp] item 4`,
+  strong side in `src/main_headless_render.cpp`, env-gated, off by default). Frame->guest mapping via the ordered
+  `[tmp] item 4 vs closed f=` log; note vendor logs leave std::hex sticky on stderr (vsync lines were hex/dec mixed
+  in r9c/r9d; source now prints std::dec explicitly).
 - [ ] **5. Platform contract v1.** `include/halogen_platform.h` (`extern "C"`): each frame the host gives the core pad
   state and time; the core gives the host its GS stream, a present request, audio and file/save requests. The core
   includes no OS or graphics-API header. Two hosts: `hosts/reference/` (PS2Recomp's CPU GS backend, writes PNGs)
