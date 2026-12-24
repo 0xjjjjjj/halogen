@@ -186,8 +186,10 @@ world, the displayed page never updates, the character is spikes (round 4 item 2
 - [ ] **4. Our GS stream through paraLLEl-GS.** Write a GS dump (PCSX2 format, as `src/main_gui.cpp` did for the
   `C:\parallel-gs\dumps\halogen-*.gs` files) from a character-creation run, replay it with the Windows
   `parallel-gs-replayer.exe`, and turn its output into `frame_N_H.png`.
-  The sandbox cannot run Windows programs (item 3 found WSL interop fails inside it); if the replayer cannot be run,
-  stop with `STOP-REASON: owner needed: Windows bridge` rather than working around it.
+  The sandbox cannot run Windows programs, so use the owner's bridge: `~/.local/bin/winbridge replay DUMP.gs --out DIR`
+  (also `pine-status`, `pine-load SLOT`, `rebuild-replayer`; see `winbridge --help`). It unloads the LLM, replays on
+  the RTX 4090 with the PNG-dump patch (`tools/parallel-gs-replayer.md`) and blocks until done. Do not work around it;
+  if it fails, stop with `STOP-REASON: owner needed: winbridge`.
   **Purpose:** the GPU renderer, driven from our build and measurable by the agent.
   **Gate:** the village rendered by paraLLEl-GS from our stream, viewed beside the PCSX2 reference;
   `halogen-score <dir> --ref docs/reference/pcsx2-charcreate-640x448.png --emu host` logged for two runs (no target;
