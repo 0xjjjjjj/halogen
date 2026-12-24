@@ -256,6 +256,15 @@ world, the displayed page never updates, the character is spikes (round 4 item 2
   Two fixes found on the way: the core's strong `gsGifTransferObserve`/`g_vifLogFrame` must live OUTSIDE the
   anonymous namespace or they do not override the vendor's weak definitions (run wh_a1 wrote a header-only
   dump); and the guest pad word is active-low, inverted in the core.
+- [ ] **5a. Make the run to character creation fast.** (owner 2026-12-24.) `reloadDMA` takes 13.3 s of every
+  14 s at character creation, so every attempt waits minutes for a run. Profile one canonical run (`perf record -g`
+  or a counter per VIF/DMA/GS call) and fix the top cost first. Two leads from `docs/ps2recomp-ports.md`: no
+  INTC_VIF1 (cause 5) completion interrupt is dispatched, so the guest may be busy-waiting on DMA it never hears
+  finish; and DMAC completions are not buffered during in-flight chains. Keep each speedup only if the scorer and
+  a viewed frame show the same picture as before.
+  **Purpose:** every later item runs to character creation many times; this is the cheapest way to speed all of them.
+  **Gate:** wall time from launch to frame 5250 on the canonical run, before and after, as a results row; the
+  character-creation picture scores the same within noise (two runs); the profile's top five entries written here.
 - [ ] **6. Split the spike bug: VU1 core or VU1 input.** (owner 2026-12-24.) Item 3 cleared the EE side: the
   record matches PCSX2, and the divergence is in VU1 memory at the 0x210 kick. Build a standalone harness that
   runs one VU1 program from a VU1 data + micro memory image (our `normalizeOperand` and FMAC paths, no game loop).
@@ -292,6 +301,6 @@ world, the displayed page never updates, the character is spikes (round 4 item 2
   Survey side items to fold in when a level needs them: INTC_VIF1 (cause 5) dispatch, texture cache invalidation.
 
 Deferred (in order): the emulated display page (MotorStorm's display mirror, see `docs/ps2recomp-ports.md`),
-`reloadDMA` speed (13.3 s of 14 s at character creation; gate 60 fps there), the Windows paraLLEl-GS host as a
+full speed (60 fps at character creation, after item 5a), the Windows paraLLEl-GS host as a
 playable window with pad input, audio (LLE IOP + SPU2), bring-your-own-disc packaging + CI, HLE of the VU1
 programs (`docs/vu1-programs.md`), the Pi.
