@@ -84,6 +84,10 @@ References:
     --dump-frames /tmp/frames_NAME --dump-frames-ranges "5000-5400" > /tmp/run_NAME.log 2>&1; echo EXIT=$?
   ```
 
+- Past character creation (only when an item needs the game beyond it): after the class is accepted the game
+  wants 20 attribute points spent before it continues. Put all 20 on the first attribute with D-pad `RIGHT`
+  (20 separate presses; a script press is held 40 frames, so space them at least 60 frames apart), then accept
+  with `CROSS`. View a frame after the last press to confirm the points went in before going further.
 - Display and scene dumps: `--dump-frames` writes the displayed page as `frame_N.ppm`; the [tmp] full-scene probe
   (`HALOGEN_A12FULL=1`) writes the 1280x448 GS scene buffer (FBP 0) as `frame_N_S.ppm`.
 
@@ -359,6 +363,15 @@ world, the displayed page never updates, the character is spikes (round 4 item 2
   charging plus the synchronous VU1/GS/IOP work inside `reloadDMA`) - worth up to ~17%; (2) decoupling vblank
   delivery from real time so the guest runs faster than 60 Hz, which b7/b8 show changes which stamp is
   character creation and therefore needs the canonical pad script re-tuned (owner decision).
+
+  REOPENED (owner 2026-12-24) with both NEXT LEAD decisions made:
+  (a) **Turbo is allowed for headless runs:** deliver vblanks when the guest reaches them in EE cycles, not when
+  real time does, behind a flag (default off in the hosts meant for play). Landmarks become engine frames (the
+  vblank count), not present-loop stamps; retime the canonical pad script in engine frames if needed, and update
+  the run command under References once the same character-creation picture is reached (scored, viewed).
+  (b) **The pad script may be tightened:** earlier presses are fine if the same character-creation picture
+  results. Lead (1), the 86-88% cycle rate, is allowed too but comes after (a).
+  Gate unchanged: wall time to character creation before and after, picture the same within noise (two runs).
 
 - [ ] **6. Split the spike bug: VU1 core or VU1 input.** (owner 2026-12-24.) Item 3 cleared the EE side: the
   record matches PCSX2, and the divergence is in VU1 memory at the 0x210 kick. Build a standalone harness that
