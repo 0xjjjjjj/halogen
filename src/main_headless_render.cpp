@@ -883,12 +883,16 @@ int main(int argc, char* argv[])
                     // item 8 A2). Every 15 host frames in 4900-6200.
                     // [tmp] round-3 item 2 A15: window moved pre-fade (3600-5000,
                     // every 30) to observe pages 280/350 during live charcreate.
-                    if (frameNum >= 3600 && frameNum <= 5000 &&
-                        (frameNum % 30) == 0)
+                    // [tmp] r6a item 3 (2026-12-23): window moved to just after
+                    // the charcreate fade, every 5 frames, so pages 280/350 can be
+                    // decoded across a compositor burst frame (i3a2: bursts at
+                    // f5212/f5495 left the displayed page essentially unchanged).
+                    if (frameNum >= 5180 && frameNum <= 5560 &&
+                        (frameNum % 5) == 0)
                     {
-                        std::filesystem::create_directories("/tmp/i39_vram_a15");
+                        std::filesystem::create_directories("/tmp/i39_vram_r6a");
                         std::ostringstream vp;
-                        vp << "/tmp/i39_vram_a15/f_" << std::setfill('0')
+                        vp << "/tmp/i39_vram_r6a/f_" << std::setfill('0')
                            << std::setw(6) << frameNum << ".bin";
                         const uint8_t *snap = runtime.memory().getGSVRAM();
                         if (snap != nullptr)

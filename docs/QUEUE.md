@@ -217,12 +217,30 @@ Reference scores (unchanged): PCSX2 reference vs our display `--emu display` 0.1
   period of cycles per engine frame, 50-57 engine frames/s for the first ~3100 engine frames, boot-check clean with
   0 exceptions). The rate clause moves to item 6: what blocks it is host throughput inside `reloadDMA`, not the
   clock.
-- [ ] **2. Re-check round 3's bugs under correct timing.** With item 1's build: does the display page now update
+- [x] **2. Re-check round 3's bugs under correct timing.** With item 1's build: does the display page now update
   every game frame (round 3 item 2's gate), and is the character still spiked (round 3 item 1's gate)? Two runs,
   score both modes against PCSX2, view the frames.
   **Purpose:** decide which bugs were timing all along, so items 3-4 only work on what is left.
   **Gate:** a short result per bug under this item ("fixed by item 1" or "still broken" with run names, scores and
   viewed frames). This item never changes emulation.
+
+  Attempt log:
+  - A1 2026-12-23: hypothesis "either display staleness or the skin spikes were timing artifacts of the 19x-slow
+    clock" -> two canonical runs r2a/r2b (HALOGEN_R4A=1 HALOGEN_NR_OFF=1 HALOGEN_A12FULL=1, dump 5000-5400),
+    0 exceptions each -> BOTH BUGS STILL BROKEN, and the display symptom changed. Display: static near-black tree
+    silhouette across the whole window (mean luminance 1.81/max 100; frame_005000 vs 005400 mean abs diff 0.01),
+    `--emu display` median 0.0015 on both runs vs round-3 baseline 0.1295. Scene: animated (mean frame diff 6.6)
+    but shows scattered/overlapping wooden structures, a hanging sword prop, purple sky - no character and no
+    thatched hut; `--emu scene` median 0.2924 / p90 0.3378 on both runs vs baseline 0.3423 (no gain). r2b matched
+    r2a bucket for bucket. Scores in results.tsv (item 2 A1).
+
+  Checkpoint (2026-12-23, TICKED): display-page bug = still broken, symptom shifted from "stale forest close-up"
+  to "near-black static page" - the scene buffer has content every frame but the displayed page gets little or no
+  of it after ~f5000 (item 3). Character/skinning bug = still broken: no recognisable character in the squeezed
+  scene on either run, scene score not improved over baseline (items 4 and 6 territory). Neither was a timing
+  artifact. Evidence: /tmp/run_r2a.log, /tmp/run_r2b.log, frames in /tmp/frames_r2a and /tmp/frames_r2b; viewed
+  /tmp/r2a_005250.png, /tmp/r2a_005400.png, /tmp/r2a_005250_S.png, /tmp/r2a_005400_S.png,
+  /tmp/r2b_005300.png, /tmp/r2b_005300_S.png beside docs/reference/pcsx2-charcreate-640x448.png.
 - [ ] **3. The display page (if item 2 says it is still broken).** Round 3 item 2's NEXT LEAD: probe GIF image
   transfers (IMAGE mode / direct VRAM writes) whose destination falls inside the page-280/350 span, and find the
   game-state gate around `engineSyncVBlank` (0x191180) that stops the per-frame feed.
