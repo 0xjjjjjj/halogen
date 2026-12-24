@@ -13,6 +13,7 @@
 #include "gs_dump_parser.hpp"
 
 #include "ps2_runtime.h"
+#include "runtime/ee_scheduler.h"
 #include "ps2_syscalls.h"
 #include "ps2_stubs.h"
 #include "Stubs/Audio.h"
@@ -357,7 +358,6 @@ static int run_guest_dispatch(const GuestArgs &args)
 
     ps2_stubs::resetSifState();
     ps2_stubs::resetAudioStubState();
-    ps2_stubs::resetGsSyncVCallbackState();
     ps2_stubs::resetMpegStubState();
 
     // halogen bypasses PS2Runtime::initialize, so wire raylib audio here for lgAudInit
@@ -375,19 +375,21 @@ static int run_guest_dispatch(const GuestArgs &args)
     std::cerr << "[gui/guest] shimmed sceSifCallRpc + lgAudInit -> rc=0" << std::endl;
 
     uint8_t *rdram = runtime.memory().getRDRAM();
-    ps2_syscalls::initializeGuestKernelState(rdram);
+    ps2_syscalls::initializeGuestKernelState(rdram, &runtime);
 
     R5900Context &ctx = runtime.cpu();
     ctx.r[4] = _mm_setzero_si128();
     ctx.r[5] = _mm_setzero_si128();
     ctx.r[29] = _mm_set_epi64x(0, static_cast<int64_t>(PS2_RAM_SIZE - 0x10u));
 
-    ps2_syscalls::EnsureVSyncWorkerRunning(rdram, &runtime);
 
     int exitCode = 0;
     try
     {
-        runtime.dispatchLoop(rdram, &ctx);
+        // dispatchLoop is gone from the upgraded runtime: the EE scheduler owns
+        // thread creation, vblank timing and preemption now (same as main_headless).
+        runtime.eeScheduler().reset(rdram, ctx);
+        runtime.eeScheduler().run();
     }
     catch (const std::exception &e)
     {
@@ -538,7 +540,7 @@ int main(int argc, char **argv)
 
             if (rt != nullptr)
             {
-                uint64_t curTick = ps2_syscalls::GetCurrentVSyncTick();
+                uint64_t curTick = ps2_syscalls::GetCurrentVSyncTick(rt);
                 static std::atomic<int> _pc{0}; int nc=++_pc; if(nc<=5||nc%60==0){std::fprintf(stderr,"[VSYNC-POLL] #%d cur=%llu last=%llu\n",nc,(unsigned long long)curTick,(unsigned long long)lastVsyncTick);std::fflush(stderr);}
                 if (curTick != lastVsyncTick)
                 {

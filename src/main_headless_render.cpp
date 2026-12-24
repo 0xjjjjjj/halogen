@@ -848,7 +848,10 @@ int main(int argc, char* argv[])
                     // dump during charcreate, so the walkway texture (located
                     // offline from the GSCAPTEX log) can be decoded without a
                     // second run. Assets are uploaded at level load and stay.
-                    if (frameNum >= 4950 && frameNum <= 6200)
+                    // [tmp] round 5 item 2 (clean tree): VRAM snapshots are opt-in (HALOGEN_VRAMSNAP=1);
+                    // they wrote 4 MiB to /tmp on every run by default.
+                    static const bool vramSnapOn = std::getenv("HALOGEN_VRAMSNAP") != nullptr;
+                    if (vramSnapOn && frameNum >= 4950 && frameNum <= 6200)
                     {
                         // [tmp] item 8 A2: two dumps - f4950 (early) and f6150
                         // (late), so texels/CLUTs can be matched to the packet
@@ -887,7 +890,7 @@ int main(int argc, char* argv[])
                     // the charcreate fade, every 5 frames, so pages 280/350 can be
                     // decoded across a compositor burst frame (i3a2: bursts at
                     // f5212/f5495 left the displayed page essentially unchanged).
-                    if (frameNum >= 5180 && frameNum <= 5560 &&
+                    if (vramSnapOn && frameNum >= 5180 && frameNum <= 5560 &&
                         (frameNum % 5) == 0)
                     {
                         std::filesystem::create_directories("/tmp/i39_vram_r6a");

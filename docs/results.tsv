@@ -109,3 +109,6 @@ date	item	attempt	run	median	p90	status	description
 2026-12-23	2	A1	r2a	0.2924	0.3378	diagnostic	item 2 recheck run 1: scene buffer animated (frame diff 6.6) but scattered wood, no hut, no character; vs baseline 0.3423 -> skinning/assembly bug still broken
 2026-12-23	2	A1	r2b	0.0015	0.0015	diagnostic	item 2 recheck run 2: identical to r2a (display static near-black, /tmp/r2b_005300.png viewed); two-run agreement
 2026-12-23	2	A1	r2b	0.2924	0.3378	diagnostic	item 2 recheck run 2: scene matches r2a bucket-for-bucket (median 0.2924, max 0.3647); /tmp/r2b_005300_S.png viewed
+2026-12-23	1a	A1	r7a	-	-	diagnostic	[tmp] r7a probe: ~50M exp-255 VU1 operands but already clamped like MSAE fastNorm; 0 fromSPR chain DMAs - both item-1a fixes inapplicable, no code change (/tmp/run_r7a.log)
+2026-12-23	1a	A2	-	-	-	diagnostic	SS-style VU1 latency model already in vendor (queueQ 7/13, queueP, queueClip/Fcset, kFmacLatency=4) - item 1a closed with all leads moot, no code change
+2026-12-23	3	A1	-	-	-	diagnostic	PINE unreachable: powershell.exe interop broken in sandbox (vsock errors, rc=1 on hello); 28011 refused/timeout on loopback+gateway+nameserver - item 3 blocked, owner needed

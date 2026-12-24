@@ -97,6 +97,7 @@ endif()
 # with function tracing, crash dumps, and call limits.
 add_executable(halogen-headless
     src/main_headless.cpp
+    src/register_functions_gen.cpp
     
 
     
