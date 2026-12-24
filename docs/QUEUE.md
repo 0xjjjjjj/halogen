@@ -67,7 +67,7 @@ pre-mortem) takes the known-good route first and keeps the bets small:
   plus present, input, audio and file requests. Hosts: a reference host (PS2Recomp's CPU GS backend) and a Windows
   host (paraLLEl-GS in a Vulkan window). HLE of the VU1 programs into a draw list is deferred: only where it buys
   something the GS cannot (widescreen, resolution, speed on the Pi).
-- **PCSX2 is the oracle** for pictures (`docs/reference/`) and for data (PINE reads EE memory).
+- **PCSX2 is the oracle** for pictures (`docs/reference/`) and for data (save states unpacked in the gitignored `oracle/`).
 - Later rounds: audio (the game's own LIBSD/IRX on an emulated IOP plus SPU2 emulation, as other PS2Recomp ports
   do), playing past character creation, packaging (bring your own disc), the Pi.
 
@@ -242,10 +242,56 @@ world, the displayed page never updates, the character is spikes (round 4 item 2
   **Purpose:** the shape the playable port grows from; new platforms are new hosts.
   **Gate:** the same character-creation frame through both hosts, scored against each other (0.9 or more) and
   viewed; a test that fails if a graphics-API header appears in the core.
+
+  Attempt log (round 5 item 5):
+  A1 2026-12-23: contract v1 + core + reference host can carry a real frame -> new `include/halogen_platform.h`
+  (plain C), `src/core/halogen_core.cpp` (boot + stub table + per-step present), `src/core/halogen_display.cpp`
+  (display decode moved out of main_headless_render.cpp), `hosts/reference/` (PNG per present) -> run rh_a3:
+  charcreate reached, frame_005250_H.png viewed (Barbarian Warrior panel + spike shards + planks),
+  score 0.1047/0.1355 over 501 frames [A1]
+  A2 2026-12-23: same build, second run -> run rh_a4 -> 0.1021/0.1348; two-run agreement, keep [A2]
+  Notes: an unpaced host runs ~900 presents/s and its frame stamps race ahead of the guest (run rh_a1 wrote the
+  4900-5400 window before the guest left the intro) - hosts own pacing, so the reference host has `--fps`
+  (default 30, matching halogen-render's EGL loop). Frame stamps are zero-padded `frame_NNNNNN_H.png`.
+  Two fixes found on the way: the core's strong `gsGifTransferObserve`/`g_vifLogFrame` must live OUTSIDE the
+  anonymous namespace or they do not override the vendor's weak definitions (run wh_a1 wrote a header-only
+  dump); and the guest pad word is active-low, inverted in the core.
 - [ ] **6. Probe past character creation.** Extend the pad script through character creation into the first level,
   run it, and list what breaks (crashes, hangs, missing screens, exceptions), with frame numbers.
   **Purpose:** nobody knows how much of the game runs; this sets the next round's work.
   **Gate:** a list under this item: how far the run got and every failure with its frame and log line.
+- [ ] **7. Split the spike bug: VU1 core or VU1 input.** (owner 2026-12-24.) Item 3 cleared the EE side: the
+  record matches PCSX2, and the divergence is in VU1 memory at the 0x210 kick. Build a standalone harness that
+  runs one VU1 program from a VU1 data + micro memory image (our `normalizeOperand` and FMAC paths, no game loop).
+  Feed it the oracle's `vu1Memory.bin` / `vu1MicroMem.bin`, and our `/tmp/ora_vu1.bin`. The save state is not
+  taken at a 0x210 kick, so first find which oracle region is 0x210 input; if none is usable, run the VIF1
+  packets that feed 0x210 (EE RAM, equal on both sides) through our VIF1 unpack and diff the result against the
+  oracle's VU1 memory instead.
+  **Purpose:** one experiment decides where the spike fix goes.
+  **Gate:** a verdict in `docs/oracle-notes.md`: "core" (correct input, our core makes huge output) or "input"
+  (our VIF1 unpack writes values the oracle does not), with the harness command and the first diverging word.
+- [ ] **8. Find the first wrong instruction or unpack.** If item 7 says core: step 0x210 one instruction at a
+  time and report the first instruction whose result leaves the oracle-plausible range (flags, clamp path,
+  register read, latency). If input: the first VIF1 command (unpack mode, mask, CL/WL, offset, TOPS/double
+  buffering) whose output differs.
+  **Purpose:** turns "spikes" into one line of code.
+  **Gate:** the instruction or VIF command, its address, inputs and our vs expected output, written under this item.
+- [ ] **9. Fix the spikes.** Fix what item 8 found, in the vendor fork with a unit test in the item 7 harness.
+  **Purpose:** the character renders; this is the biggest visible gap to PCSX2.
+  **Gate:** warrior whole in the reference host and in a paraLLEl-GS replay (both viewed), scene score clearly
+  above the 0.147 baseline (two runs), and no new break in the item 6 list.
+- [ ] **10. Check the other VU1 programs.** Run the item 7 harness (or the VU1 memory diff) for the world
+  programs 0x220/0x230 and the others that run at character creation (0x60, 0xf0/0x120, 0x1d0, 0xb8/0xc0).
+  **Purpose:** catch the same class of bug before levels show it on props and terrain.
+  **Gate:** a table in `docs/oracle-notes.md`, one row per program: matches, diverges (first word), or not testable.
+- [ ] **11. Second oracle in the first level.** Run the item 6 pad script into the first level, write the frame
+  numbers and screens here, and list what the owner should save in PCSX2 at the same place (slot 3; the owner
+  makes it). When the state exists, repeat the item 3 comparison for the level's main character and world data.
+  **Purpose:** the next round's work starts from known-good data, as character creation did.
+  **Gate:** the pad script and frame list; then (once the owner has saved slot 3) a section in `docs/oracle-notes.md`.
+  Survey side items to fold in when a level needs them: INTC_VIF1 (cause 5) dispatch, texture cache invalidation.
 
-Deferred: HLE of the VU1 programs (`docs/vu1-programs.md` when it is needed), the emulated display page and
-`reloadDMA` profiling (round 4), audio, packaging, the Pi.
+Deferred (in order): the emulated display page (MotorStorm's display mirror, see `docs/ps2recomp-ports.md`),
+`reloadDMA` speed (13.3 s of 14 s at character creation; gate 60 fps there), the Windows paraLLEl-GS host as a
+playable window with pad input, audio (LLE IOP + SPU2), bring-your-own-disc packaging + CI, HLE of the VU1
+programs (`docs/vu1-programs.md`), the Pi.
