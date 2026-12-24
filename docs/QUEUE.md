@@ -102,15 +102,15 @@ world, the displayed page never updates, the character is spikes (round 4 item 2
   another round of guessing.
   **Gate:** `docs/ps2recomp-ports.md`: one section per port with links to the exact files, and a list of
   concrete changes worth trying here, each tied to one of our bugs.
-  DONE (owner, 2026-12-23): `docs/ps2recomp-ports.md`. Two MotorStorm fixes match gaps in our runtime: VU1 does host
-  IEEE float math (no PS2 clamping), and fromSPR DMA in chain mode is not performed. Both are item 1a.
-- [ ] **1a. Try the survey's two spike fixes.** (added by owner 2026-12-23, see `docs/ps2recomp-ports.md`.) One at a
-  time, each as its own scored attempt: (1) PS2 float semantics in VU1: no Inf/NaN, exponent 255 is finite, results
-  clamp to +-max (MotorStorm clamps non-vf0 inputs and ACC to [-FLT_MAX, +FLT_MAX]; the runtime already has
-  `ps2_to_double`/`ps2_from_double` in `ps2_runtime_macros.h`); (2) fromSPR (channel 0x1000D000) chain mode in
-  `tryProcessScratchpadDma` (`ps2_memory.cpp:1757`), which today returns `false` and skips the transfer. First log
-  whether the game issues fromSPR chain transfers and whether VU1 sees exponent-255 operands at character creation.
-  **Purpose:** the cheapest likely fix for the spikes, taken from a port that hit the same symptom.
+  DONE (owner, 2026-12-23): `docs/ps2recomp-ports.md`. Codex's survey replaced the owner's first draft; it corrected the owner's VU1-clamping claim
+  (already handled by `normalizeOperand`). Leads for the spikes are item 1a.
+- [ ] **1a. Try the survey's spike leads.** (owner 2026-12-23; see `docs/ps2recomp-ports.md`, Codex's survey.) One at
+  a time, each as its own scored attempt: (1) fromSPR (channel 0x1000D000) chain mode in `tryProcessScratchpadDma`
+  (`ps2_memory.cpp:1757`), which returns `false` today; MotorStorm's version walks tags and payloads in SPR. First log
+  whether the game starts fromSPR chain transfers at character creation. (2) If (1) is clean: Saint Seiya's VU1
+  latency model (results of pipelined CLIP/Q/P read too early by a pair-at-a-time interpreter). Not a candidate:
+  operand clamping, which VU1 already does (`normalizeOperand`, `ps2_vu1_core.cpp:135`).
+  **Purpose:** the cheapest likely fix for the spikes, taken from ports that hit the same symptom.
   **Gate:** the character recognisable in the squeezed scene buffer beside PCSX2, viewed; `--emu scene` beats 0.3423
   on two runs. If neither change helps, write which was tested and move on to item 3.
 - [x] **2. Clean the tree.** Strip or keep (with a one-line reason) every `[tmp]` probe from rounds 2-4, make the
