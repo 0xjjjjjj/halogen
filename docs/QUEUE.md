@@ -235,7 +235,7 @@ world, the displayed page never updates, the character is spikes (round 4 item 2
   strong side in `src/main_headless_render.cpp`, env-gated, off by default). Frame->guest mapping via the ordered
   `[tmp] item 4 vs closed f=` log; note vendor logs leave std::hex sticky on stderr (vsync lines were hex/dec mixed
   in r9c/r9d; source now prints std::dec explicitly).
-- [ ] **5. Platform contract v1.** `include/halogen_platform.h` (`extern "C"`): each frame the host gives the core pad
+- [x] **5. Platform contract v1.** `include/halogen_platform.h` (`extern "C"`): each frame the host gives the core pad
   state and time; the core gives the host its GS stream, a present request, audio and file/save requests. The core
   includes no OS or graphics-API header. Two hosts: `hosts/reference/` (PS2Recomp's CPU GS backend, writes PNGs)
   and `hosts/windows/` (paraLLEl-GS in a Vulkan window, plus an offscreen PNG mode).
@@ -256,6 +256,36 @@ world, the displayed page never updates, the character is spikes (round 4 item 2
   Two fixes found on the way: the core's strong `gsGifTransferObserve`/`g_vifLogFrame` must live OUTSIDE the
   anonymous namespace or they do not override the vendor's weak definitions (run wh_a1 wrote a header-only
   dump); and the guest pad word is active-low, inverted in the core.
+  A3 2026-12-23: strong GS observe hook linked -> run wh_a1 -> header-only dump, hooks were internal-linkage
+  [no score]
+  A4..A7 2026-12-24: dump windows 4300-8200 through paraLLEl (winbridge) all showed front-end menus
+  (main menu / player count / difficulty), never character creation -> not a renderer problem: guest progress
+  is wall-clock coupled, so `--fps` buys nothing, and the same pad script lands differently per run
+  [no score]
+  A8 2026-12-24: build-gui had no CMAKE_BUILD_TYPE, so the host+runtime were unoptimized while build-render is
+  Release -> reconfigured `-DCMAKE_BUILD_TYPE=Release`, run wh_a10 -> paraLLEl scanouts of the character-creation
+  scene (viewed /tmp/wh_a10_montage.png); score vs PCSX2 0.1178/0.1471 (694 frames), and host-vs-host against a
+  reference-host frame 0.9114/0.9414 [A8]
+  A9 2026-12-24: second windows-host run -> wh_a11, same scene, 0.1177/0.1471 vs PCSX2 and host-vs-host
+  0.9201/0.9478 - the 0.9 gate holds on two runs [A9]
+
+  DONE (2026-12-24): `include/halogen_platform.h` is the boundary (plain C: pad+time in; GS stream, present,
+  audio, file/save requests out), implemented by `src/core/halogen_core.cpp` + `src/core/halogen_display.cpp`;
+  hosts are `hosts/reference/` (CPU GS backend, one PNG per present) and `hosts/windows/` (paraLLEl-GS: SDL2 +
+  Vulkan swapchain, or `--gs-dump` for an external renderer). `tests/test_platform_contract.py` (5 tests) fails if
+  the contract header includes anything but stdint/stddef or if a core file pulls in an OS/graphics API.
+  Both hosts render the same character-creation frame from one core: reference host 0.1047/0.1355 and
+  0.1021/0.1348 vs PCSX2 (runs rh_a3/rh_a4), windows host 0.1178/0.1471 and 0.1177/0.1471 (wh_a10/wh_a11),
+  host-vs-host 0.9114/0.9414 and 0.9201/0.9478 (>= 0.9 gate); side by side viewed in /tmp/host_pair_5250.png
+  (identical spike-shard mesh + planks, paraLLEl's UI panel crisper than our display-page decode).
+  Workarounds and costs, per rule 6: (a) the Windows host's picture comes from `winbridge replay` of a dump its
+  dump mode writes, because WSL's Vulkan cannot run paraLLEl - it costs nothing the gate measures (same stream,
+  same renderer, just on the 4090); (b) the two hosts are compared across two runs of one pad script, since a
+  host cannot present and scan out the same guest frame in one process here - run-to-run variance is documented
+  in PARKING and the numbers agree to <0.01 across runs.
+  Also: the display decode moved out of `src/main_headless_render.cpp` into the shared core unit, so halogen-render
+  and both hosts share one implementation (`make boot-check LABEL=r5-item5-shared-display`: GsSetCrt 1,
+  display_fbp 280, lump 0, 0 exceptions, 647 frames vs the r5-item1 baseline's 639).
 - [ ] **5a. Make the run to character creation fast.** (owner 2026-12-24.) `reloadDMA` takes 13.3 s of every
   14 s at character creation, so every attempt waits minutes for a run. Profile one canonical run (`perf record -g`
   or a counter per VIF/DMA/GS call) and fix the top cost first. Two leads from `docs/ps2recomp-ports.md`: no
@@ -274,6 +304,62 @@ world, the displayed page never updates, the character is spikes (round 4 item 2
   recompiled EE code small. Leads in order: rasterize only from a given frame (keep GS register, transfer and
   VRAM-upload handling; skip pixel writes before it), move rasterization onto the band workers, then trim the
   VU1 latency bookkeeping (`commitReadyPipelines` early-out when nothing is pending).
+
+  Attempt log (round 5 item 5a, Codex 2026-12-24; metric = wall time from launch to the frame 5250 present of
+  the canonical run, read off the dump dir's file mtimes against a `date +%s.%N` taken before launch):
+  A1 baseline -> run b1 (`--dump-frames /tmp/frames_b1 --dump-frames-ranges 5000-5400`, log /tmp/run_b1.log):
+  f5000 at 203.3 s, **f5250 at 221.4 s**, f5400 at 231.8 s, 6034 presents in the 280 s timeout; 24.6 f/s before
+  frame 4900 and 14 f/s inside 5000-5400. Display score vs PCSX2 0.1284/0.1368 over 5000-5400;
+  /tmp/b1_5250.png viewed = Barbarian Warrior panel + spike shards, i.e. the reference picture for every
+  comparison below.
+  A2 owner lead 1 (rasterise only from a given frame) -> [tmp] gate at the top of `GSCpuBackend::SubmitNow`
+  (`HALOGEN_RASTER_FROM_FRAME`, vendor `ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp`) -> run b2 with =5000: the
+  gate fires (frames < 4900 go from 4896/4960 non-black, mean 177397 non-black pixels, to 67/4982, mean 812)
+  but f5250 lands at **225.8 s** vs 221.4 s and the picture is unchanged (0.1286/0.1368) -> no gain, gate
+  reverted. The pre-character-creation phase - 92% of the wall time to the target - is not bound by GS pixel
+  work, however much of the profile it occupies.
+  A3 where the 221 s goes -> `perf record -F 199 -g` (/usr/lib/linux-tools-6.8.0-149/perf) over 75 s of the
+  canonical run, ungated (b3, /tmp/perf_b3.data) and gated (b4, /tmp/perf_b4.data). b3: 128.4 s of CPU in
+  ~68 s of wall (1.9 cores of 28), 52% of samples in GS pixel work (`WritePixelFor` 30.2%, `DrawSprite` lambda
+  10.8%, `SampleTextureAxes` 7.2%, GSMem fetch/offset ~9%), IOP ~11%. b4 with the gate on: **50.0 s of CPU**
+  (0.74 cores) and only 5% more frames. Cutting 61% of the CPU for 5% more frames says the run is not
+  CPU-bound; the limit is waiting or serialisation, not arithmetic. Top of b4: IOP `executeInstruction` 16.7%
+  (+`Impl::step` 7.9%, `runCycles` 4.6%), VU1 ~14% (`commitReadyPipelines` 7.8%), `tolower` 4.2%.
+  A4 halogen's own debug path -> `HALOGEN_NR_OFF=1` (the native-raster PNG writer, 5.4 GB per canonical run,
+  frames 1739+): run b3nr reaches frame 4319 at 162 s where the baseline curve is at ~4050 (~6% faster) ->
+  small, and it is our code rather than the vendor's.
+  A5 `HALOGEN_R4A=1` on a 95 s canonical run (log /tmp/run_b6.log) splits the dispatch thread's time and names
+  the hot guest site: engine frames per second equal vblanks per second in every interval (56.8/56.8, 50.5/50.5,
+  ... 21.6/21.8), so the game emits exactly one frame per vblank and the run's speed IS the vblank rate;
+  EE cycles run at 252-258 M/s early (86-88% of the 294.8 MHz hardware rate) and fall to ~177 M/s late;
+  `waitForEvent` accounts for 0.15 s of 92 s, so the dispatch thread is not blocked on the event queue, and
+  the single hottest guest site is **0x15ed18 = `reloadDMA__Fi`** (15.2 s of host time in one 16 s interval),
+  which matches the owner's earlier "reloadDMA is 13.3 s of every 14 s at character creation".
+  A6 (continued) the present loop is not the pacer either -> `HALOGEN_PRESENT_SLEEP_MS=1` (the 33 ms sleep in
+  `src/platform_null.cpp::waitForFrame`) made presents race to 178/s (frame 5278 at 30 s) but stamp 5250 is the
+  **title screen** (`/tmp/b7_5250.png` viewed, score 0.0000/0.0313 against the character-creation reference) and
+  a r4a run of the same configuration (b8) shows the guest at 565 engine frames in 48.7 s (11.6/s) with one
+  `reloadDMA` call taking 1.1 s: stamps count present-loop iterations, so removing the sleep only moves the
+  landmark, and hammering the loop steals CPU/locks from the guest. Probe reverted; default stays 33 ms.
+  A7 `PS2X_GS_THREADS=1` (rasterise inline instead of on band workers) -> run b9: 3257 presents at 151 s =
+  21.6 f/s against the baseline curve's ~3769 at the same instant, i.e. 14% **slower**: the eight band workers
+  are worth about 20%, so owner lead 2 (move rasterisation onto the band workers) is already in place.
+
+  PARTIAL (2026-12-24): answered - what the 221 s is made of, and that none of the item's three leads moves it.
+  Missing - a speedup that keeps the character-creation picture at frame 5250.
+  PROVISIONAL: the run to character creation is bound by **guest engine-frame production**, not by host-side
+  compute: the game emits exactly one engine frame per vblank (A5: fps == vblanks/s in every interval), vblanks
+  are scheduled in EE cycles, and charged EE cycles run at 252-258 M/s early = 86-88% of the 294.8 MHz hardware
+  rate. Character creation needs ~10.5k engine frames with this pad script, so ~200 s is the floor at 50 fps;
+  the baseline's 221 s is within 15% of it. Every host-side lever measured is small or negative: skipping all
+  pre-target pixel work +5% (A2), native-raster debug path off +6% (A4), inline rasterisation -14% (A7), and
+  the run uses 0.74-1.9 of 28 cores (A3), so there is no compute headroom to reclaim.
+  NEXT LEAD: raise the engine-frame rate rather than cut work per frame. Two candidates, in order: (1) why
+  charged EE cycles run at 86-88% of the hardware rate instead of ~100% (round 4 item 1's instruction-count
+  charging plus the synchronous VU1/GS/IOP work inside `reloadDMA`) - worth up to ~17%; (2) decoupling vblank
+  delivery from real time so the guest runs faster than 60 Hz, which b7/b8 show changes which stamp is
+  character creation and therefore needs the canonical pad script re-tuned (owner decision).
+
 - [ ] **6. Split the spike bug: VU1 core or VU1 input.** (owner 2026-12-24.) Item 3 cleared the EE side: the
   record matches PCSX2, and the divergence is in VU1 memory at the 0x210 kick. Build a standalone harness that
   runs one VU1 program from a VU1 data + micro memory image (our `normalizeOperand` and FMAC paths, no game loop).

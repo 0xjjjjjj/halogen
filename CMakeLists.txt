@@ -167,6 +167,7 @@ endif()
 # On Windows/macOS: would use native window platform via platform_raylib.cpp.
 add_executable(halogen-render
     src/main_headless_render.cpp
+    src/core/halogen_display.cpp  # shared display decode (round 5 item 5)
     src/platform_null.cpp
     src/native_raster.cpp
     # Game-specific memory layout override for SLUS_205.65 (game_overrides):
@@ -176,6 +177,7 @@ add_executable(halogen-render
     vendor/PS2Recomp/ps2xRuntime/src/lib/game_overrides_champions_of_norrath.cpp
 )
 target_include_directories(halogen-render PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
     ${CMAKE_SOURCE_DIR}/vendor/PS2Recomp/ps2xRuntime/include
     ${CMAKE_SOURCE_DIR}/vendor/PS2Recomp/ps2xRuntime/src/lib/Kernel
     ${CMAKE_SOURCE_DIR}/vendor/PS2Recomp/ps2xIOP/include
@@ -192,4 +194,71 @@ target_link_libraries(halogen-render PRIVATE
 )
 if(MSVC)
     target_compile_options(halogen-render PRIVATE /Z7)
+endif()
+
+# --- Halogen platform hosts (round 5 item 5) ---
+# The core (include/halogen_platform.h + src/core/) is free of OS and graphics
+# headers; hosts may use whatever their platform gives them.
+add_library(halogen_core STATIC
+    src/core/halogen_core.cpp
+    src/core/halogen_display.cpp
+)
+target_include_directories(halogen_core PUBLIC
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/vendor/PS2Recomp/ps2xRuntime/include
+    ${CMAKE_SOURCE_DIR}/vendor/PS2Recomp/ps2xRuntime/src/lib/Kernel
+    ${CMAKE_SOURCE_DIR}/vendor/PS2Recomp/ps2xIOP/include
+    ${RECOMP_DIR}
+)
+
+find_package(ZLIB REQUIRED)
+
+add_executable(halogen-reference-host
+    hosts/reference/main.cpp
+    hosts/shared/halogen_gs_dump.cpp
+    # CoN memory-layout override: compiled into the executable so its static
+    # AutoRegister runs (same reason halogen-render lists it).
+    vendor/PS2Recomp/ps2xRuntime/src/lib/game_overrides_champions_of_norrath.cpp
+)
+target_include_directories(halogen-reference-host PRIVATE
+    ${CMAKE_SOURCE_DIR}/hosts/shared
+)
+target_link_libraries(halogen-reference-host PRIVATE
+    -Wl,--start-group
+    halogen_core
+    recompiled_game
+    ps2_runtime
+    -Wl,--end-group
+    ZLIB::ZLIB
+)
+
+if(HALOGEN_HAVE_PARALLEL_GS)
+    add_executable(halogen-windows-host
+        hosts/windows/main.cpp
+        hosts/shared/halogen_gs_dump.cpp
+        vendor/PS2Recomp/ps2xRuntime/src/lib/game_overrides_champions_of_norrath.cpp
+    )
+    target_include_directories(halogen-windows-host PRIVATE
+        ${CMAKE_SOURCE_DIR}/hosts/shared
+        ${CMAKE_SOURCE_DIR}/vendor/parallel-gs/gs
+        ${CMAKE_SOURCE_DIR}/vendor/parallel-gs/dump
+        ${CMAKE_SOURCE_DIR}/vendor/parallel-gs/Granite/vulkan
+        ${CMAKE_SOURCE_DIR}/vendor/parallel-gs/Granite/util
+        ${CMAKE_SOURCE_DIR}/vendor/parallel-gs/Granite/math
+        ${CMAKE_SOURCE_DIR}/vendor/parallel-gs/Granite/third_party/volk
+        ${CMAKE_SOURCE_DIR}/vendor/parallel-gs/Granite/third_party/khronos/vulkan-headers/include
+    )
+    target_link_libraries(halogen-windows-host PRIVATE
+        -Wl,--start-group
+        halogen_core
+        recompiled_game
+        ps2_runtime
+        -Wl,--end-group
+        parallel-gs
+        parallel-gs-dump
+        granite-vulkan
+        granite-util
+        granite-volk
+        SDL2::SDL2
+    )
 endif()
