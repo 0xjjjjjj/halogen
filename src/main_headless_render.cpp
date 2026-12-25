@@ -865,6 +865,12 @@ int main(int argc, char* argv[])
                                 fwrite(gv, 1, 4u * 1024u * 1024u, gf);
                                 fclose(gf);
                             }
+                        if (frameNum == gsoVf)
+                            if (FILE *ef = fopen(("/tmp/frames_gso_ee_f" + std::to_string(frameNum) + ".bin").c_str(), "wb"))
+                            {
+                                fwrite(runtime.memory().getRDRAM(), 1, 32u * 1024u * 1024u, ef);
+                                fclose(ef);
+                            }
                     }
                     static const bool vramSnapOn = std::getenv("HALOGEN_VRAMSNAP") != nullptr;
                     if (vramSnapOn && frameNum >= 4950 && frameNum <= 6200)
