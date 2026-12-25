@@ -514,11 +514,17 @@ profiles and item 6's VU1 harness are described there. Done so far: the VU1 bran
   savepoint is quest-gated, item 12's offer-node hunt must run first. Alternatively reach faydark1 by the lift
   (item 16 territory) and look for its savepoints there. Plateau-closed: no more item-13 runs this session
   unless the owner REOPENs it.
-- [ ] **14. Textures right in Kelethin.** The platforms show smeared streaks where PCSX2 shows planks. Leads:
-  texture cache invalidation on VRAM writes and CLUT reload when dirty (`docs/ps2recomp-ports.md`), then sampling.
-  **Purpose:** the biggest visible gap left.
-  **Gate:** a frame at the spot of the owner's slot-1 or slot-3 `Screenshot.png`, scored against it (higher than
-  before, two runs) and viewed: planks, not streaks.
+- [ ] **14. Character creation matches PCSX2.** (owner 2026-12-25: one fixed frame, no exploring.) Make frame
+  5250 of the canonical character-creation run look like `docs/reference/pcsx2-charcreate-640x448.png`: textures
+  (the hut's striping), colours, the lighting on the warrior. The game logic is already right; what is left is the
+  GS/VU layer, and its bugs show in any frame, so fixing this one fixes them everywhere. Data oracle:
+  `oracle/pcsx2-slot2/GS.bin` holds PCSX2's GS state with its 4 MB VRAM at the same screen. Decode its layout once
+  (PCSX2's GS freeze code), then diff our GS VRAM at f5250 against it, texture page by texture page (TBP0/PSM)
+  and CLUT by CLUT, to name the wrong texture or palette; fix it; re-score. No gameplay runs for this item.
+  **Purpose:** the picture right everywhere, from the one frame we can compare exactly.
+  **Gate:** scene score at f5250 well above the 0.43 baseline (each fix kept on two runs) and viewed beside the
+  reference; the VRAM diff method written in `docs/oracle-notes.md`.
+  Attempts A1-A7 below were on the earlier Kelethin version of this item; their texture-probe findings still apply.
   Attempt log (round 5 item 14; scored refs: /tmp/sst/slot1/Screenshot.png 640x480 resized to slot1_448.png, and
   docs/reference/pcsx2-charcreate-640x448.png; scorer refuses nothing but chance-correction clamps sub-chance to 0):
   A1 2026-12-25: baseline on run s15's play-mode frames (no new run needed) -> halogen-score frames_s15 --ref
@@ -603,34 +609,19 @@ profiles and item 6's VU1 harness are described there. Done so far: the VU1 bran
   (/tmp/a7_vs_a8_16372.png viewed); skipping 13716 changes nothing at the facet - ruled out. The burst-end
   frames are mid-fade (dark) with planks already on the bottom-right facet; the held bright olive state at
   f17400 is a later render state. [no score]
-- [ ] **15. Pad behaviour matches PCSX2.** Item 10 saw the D-pad do nothing and dialogue open only with `R3` then
-  `SQUARE`. Check analog/digital mode, D-pad mapping and pressure-sensitive buttons against the game's pad reads.
-  **Purpose:** players will press what they press on a real PS2.
-    Note (2026-12-25, from item 13 runs s7/s8): held digital RIGHT in play mode opens a radial slot-wheel UI and
-  does NOT walk (/tmp/s7_v018200.png); left-stick S* tokens chained at 40-frame spacing walk (run s8), the same
-  tokens tapped at 80-frame spacing do not. The gate's "D-pad walks" premise may need revisiting against PCSX2.
-**Gate:** D-pad walks, `SQUARE` alone talks at "Talk to ...", both viewed on two runs.
-- [ ] **16. Area transitions.** Go from Kelethin into the next area and back, then into a second area. Fix
-  loading screens, streaming, hangs.
-  **Purpose:** the game is many areas; one working transition is not all of them.
-  **Gate:** viewed frames inside each area and back in Kelethin.
-- [ ] **17. The rest of the combat loop.** Use an ability or spell, pick up loot, open inventory and character
-  screens, level up and spend the points.
-  **Purpose:** the game's core systems beyond one hit.
-  **Gate:** a viewed frame of each working.
+- [ ] **19. Full speed in gameplay.** Profile a Kelethin run (not the intro) and fix the top cost. Expected
+  first target: recompile the VU1 microprograms ahead of time into C++ (one function per program and entry point,
+  keeping the interpreter as fallback and as the reference: same VU1 memory and GS output per kick, checked with the
+  item 6 harness). Start with 0x210 and the world programs; item 5a/11 profiles are in `docs/QUEUE-done.md` and above.
+  **Purpose:** console speed on the 4090 box, and headroom for weaker machines.
+  **Gate:** engine frames per second at or above the vblank rate (no slowdown) for 60 s in Kelethin play mode
+  (the References pad script, no exploring) and through the loading stretch, two runs.
 - [ ] **18. Playable Windows build.** `hosts/windows/` as a live paraLLEl-GS window with a real controller (XInput
   or SDL) and 60 Hz pacing. The sandbox cannot run Windows programs; ask the owner to add a winbridge command to
   launch it (STOP-REASON owner needed is fine for that one step).
   **Purpose:** the port the owner can play.
   **Gate:** an offscreen PNG from the Windows host matches the reference host's frame (0.9 or more); then the
   owner plays it for 10 minutes and ticks the item.
-- [ ] **19. Full speed in gameplay.** Profile a Kelethin run (not the intro) and fix the top cost. Expected
-  first target: recompile the VU1 microprograms ahead of time into C++ (one function per program and entry point,
-  keeping the interpreter as fallback and as the reference: same VU1 memory and GS output per kick, checked with the
-  item 6 harness). Start with 0x210 and the world programs; item 5a/11 profiles are in `docs/QUEUE-done.md` and above.
-  **Purpose:** console speed on the 4090 box, and headroom for weaker machines.
-  **Gate:** engine frames per second at or above the vblank rate (no slowdown) for 60 s in Kelethin and in a
-  second area, two runs.
 - [ ] **20. Audio.** The game's own LIBSD/IRX on an emulated IOP plus SPU2 emulation, as other PS2Recomp ports do;
   the host gets audio buffers through the platform contract.
   **Purpose:** the game has music and sound.
@@ -646,5 +637,9 @@ profiles and item 6's VU1 harness are described there. Done so far: the VU1 bran
   **Purpose:** something other people can build and run.
   **Gate:** the soak passes on two OSes and CI builds from a clean clone.
 
-Deferred (in order): the emulated display page if it is still stale (MotorStorm's display mirror, see
-`docs/ps2recomp-ports.md`), HLE of the VU1 programs (`docs/vu1-programs.md`), widescreen and upscaling, the Pi.
+Deferred (owner 2026-12-25): exploring the game waits until the port is playable and the owner can play it
+(item 18). Then, in order: items 12 and 13 above (first fight, save/load; PARTIAL), area transitions, the rest
+of the combat loop, and pad fidelity (item 13 runs found held D-pad opens the quick-slot wheel, which is likely
+the real game's behaviour, so check against PCSX2 before "fixing" it). After that: the emulated display page if
+it is still stale (MotorStorm's display mirror, see `docs/ps2recomp-ports.md`), HLE of the VU1 programs
+(`docs/vu1-programs.md`), widescreen and upscaling, the Pi.
