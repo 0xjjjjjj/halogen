@@ -43,9 +43,10 @@ The plan lives here, not in your head or in progress.md. progress.md is history;
    is served**. A gate that passes on an image showing nothing recognisable (a flat colour, black, noise) has not
    passed. Tick it, add the date and evidence pointer, write a short checkpoint (3-5 lines) under the item, and
    **continue with the next item in the same turn**.
-4a. **Only stop working** when: no open items are left; a decision needs the owner (deleting files, pushing,
-   changing a rule); every remaining item depends on a PROVISIONAL that has just been contradicted; or a fresh start is due
-   (rule 3d). Then report.
+4a. **Only stop working** when: no open items are left; a decision needs the owner that blocks EVERY open item
+   (deleting files, pushing, changing a rule); every remaining item depends on a PROVISIONAL that has just been
+   contradicted; or a fresh start is due (rule 3d). Then report. If only the current item needs the owner, write
+   `WAITS ON OWNER: <the decision>` under it and go on to the next open item; the owner answers there.
 5. Keep each run under ~4 minutes (the Codex sandbox kills long-running commands). Only compare `make boot-check`
    runs of the same `SECONDS`.
 6. **Blockers:** you may work around something that stops you reaching the gate only if the workaround keeps
@@ -127,6 +128,34 @@ profiles and item 6's VU1 harness are described there. Done so far: the VU1 bran
   T(f5250) = 197.4/197.1 s; crawl interval ef3250->3500 = 66.3/66.6 s; scores 0.5161/0.5158 (window 5300-5400),
   f5350 viewed = kept whole-warrior picture. Band matches 5a's kept baseline (198-200 s to f5250 with NR_OFF).
   [no score change]
+  A2 stage-1 FMAC flag elision probe (`[tmp] r5s13`, HALOGEN_VUFLAG=1: skip the sticky recompute and the
+  flag-pipeline push for code images without MAC/STATUS consumers) -> run f1: T(f5000)=186.2 s = baseline, score
+  0.5161 identical; but the census never printed (<1024 decode-cache rebuilds) - first probe bug: execute() calls
+  resetScheduler which reset the scan flag every execution, so elision was inert. [no score]
+  A3 same probe with the scan moved to per-execute/resume -> run f3: census noCons=25478 cons=695418
+  skips=1151066 - the heavy programs all DO contain MAC/STATUS consumers (the live mscal 0x60 image holds opHi
+  0x16/0x1A = FSAND/FMAND; /tmp/vu1_code_live_5100.bin histogram), elision fires only on a minority of executions
+  and T(f5000)=186.4 s = baseline band, score 0.5165 identical. Premise refuted with evidence: CoN's VU microcode
+  reads the flags; probe reverted. Also checked this turn: compiler flags are already -O3 -flto (no free lever).
+  [no score]
+  A4 hoist of normalized FMAC operands shared between calculateFmacExactResult and
+  calculateFmacProductSticky (5a lever (2), `[tmp] r5s14`) -> run g1a: T(f5000)=186.3 s, crawl ef3250->3750 =
+  101.1 s vs baseline ~101.5 s, scores 0.5161/0.5168 identical to base1 - wall-neutral, exactly what lever (2)'s
+  own <2% prediction said; discarded and reverted. Also noted this turn: the owner's vendor commit cc4d6ba
+  contained the A2/A3 `[tmp] r5s13` probe code; this tree removes it again, so `git -C vendor/PS2Recomp diff`
+  is exactly that removal (flagged to owner). [no score change]
+  STOP (2026-12-24, rule 4a - owner decision needed): A1-A4 exhaust the experiment-sized levers. The baseline
+  crawl is measured (66.3-66.6 s per 250 ef), FMAC-flag elision refuted (A3), operand hoist neutral (A4), and
+  the build is already -O3 -flto. Per 5a's PROVISIONAL ("only a bulk-throughput change can move it") its NEXT
+  LEAD leaves two, both large vendor changes: (1) run VU1 as compiled code (JIT or cached superinstructions) -
+  the only lever attacking the ~65% crawl share, explicitly "needs an owner decision before starting";
+  (2) move VU1 execution off the dispatch thread - needs a DMA/VU memory-consistency design; 5a calls it
+  biggest-risk/biggest-ceiling. No experiment-sized hypothesis remains untested (PARKING and the 5a do-not-retry
+  list checked). Owner decision needed: green-light (1), green-light (2), or accept the crawl and set this item
+  aside.
+  SET ASIDE (owner 2026-12-24): the crawl is accepted for now. Decision on the two large levers: (1) is approved
+  as **static recompilation of the VU1 microprograms** (ahead of time, like the EE; not a runtime JIT), and it
+  moves into item 19; (2) off-thread VU1 is declined for now. Go on to item 12.
 - [ ] **12. First level and first fight.** From Kelethin, enter the first combat area and fight one enemy (attack
   with `CROSS`). Fix what breaks: loading, enemies, hit effects, death, drops.
   **Purpose:** the core loop of the game.
@@ -162,8 +191,10 @@ profiles and item 6's VU1 harness are described there. Done so far: the VU1 bran
   **Purpose:** the port the owner can play.
   **Gate:** an offscreen PNG from the Windows host matches the reference host's frame (0.9 or more); then the
   owner plays it for 10 minutes and ticks the item.
-- [ ] **19. Full speed in gameplay.** Profile a Kelethin run (not the intro) and fix the top cost; the VU1
-  interpreter's bookkeeping is the expected first target (item 5a profiles).
+- [ ] **19. Full speed in gameplay.** Profile a Kelethin run (not the intro) and fix the top cost. Expected
+  first target: recompile the VU1 microprograms ahead of time into C++ (one function per program and entry point,
+  keeping the interpreter as fallback and as the reference: same VU1 memory and GS output per kick, checked with the
+  item 6 harness). Start with 0x210 and the world programs; item 5a/11 profiles are in `docs/QUEUE-done.md` and above.
   **Purpose:** console speed on the 4090 box, and headroom for weaker machines.
   **Gate:** engine frames per second at or above the vblank rate (no slowdown) for 60 s in Kelethin and in a
   second area, two runs.
