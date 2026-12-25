@@ -985,7 +985,53 @@ A15 2026-12-24: hypothesis "play-mode idle vs stick-hold frames separate in a fi
   Survey side items to fold in when a level needs them: INTC_VIF1 (cause 5) dispatch, texture cache invalidation.
   Item 6's harness also covers other VU1 programs if props or terrain break the way the character did.
 
-Deferred (in order): the emulated display page (MotorStorm's display mirror, see `docs/ps2recomp-ports.md`),
-full speed (60 fps at character creation, after item 5a), the Windows paraLLEl-GS host as a
-playable window with pad input, audio (LLE IOP + SPU2), bring-your-own-disc packaging + CI, HLE of the VU1
-programs (`docs/vu1-programs.md`), the Pi.
+- [ ] **13. Save and load in our build.** In Kelethin, save the game to our build's own memory card (`--mc-root`
+  folder under the gitignored `oracle/` or `/tmp`), then start a new run that loads it from the main menu.
+  **Purpose:** a real feature, and every later item can start in Kelethin instead of replaying character creation.
+  **Gate:** a run that loads the save and shows the same character in Kelethin (viewed); the short load pad
+  script written under References as the new default start for gameplay items.
+- [ ] **14. Textures right in Kelethin.** The platforms show smeared streaks where PCSX2 shows planks. Leads:
+  texture cache invalidation on VRAM writes and CLUT reload when dirty (`docs/ps2recomp-ports.md`), then sampling.
+  **Purpose:** the biggest visible gap left.
+  **Gate:** a frame at the spot of the owner's slot-1 or slot-3 `Screenshot.png`, scored against it (higher than
+  before, two runs) and viewed: planks, not streaks.
+- [ ] **15. Pad behaviour matches PCSX2.** Item 10 saw the D-pad do nothing and dialogue open only with `R3` then
+  `SQUARE`. Check analog/digital mode, D-pad mapping and pressure-sensitive buttons against the game's pad reads.
+  **Purpose:** players will press what they press on a real PS2.
+  **Gate:** D-pad walks, `SQUARE` alone talks at "Talk to ...", both viewed on two runs.
+- [ ] **16. Area transitions.** Go from Kelethin into the next area and back, then into a second area. Fix
+  loading screens, streaming, hangs.
+  **Purpose:** the game is many areas; one working transition is not all of them.
+  **Gate:** viewed frames inside each area and back in Kelethin.
+- [ ] **17. The rest of the combat loop.** Use an ability or spell, pick up loot, open inventory and character
+  screens, level up and spend the points.
+  **Purpose:** the game's core systems beyond one hit.
+  **Gate:** a viewed frame of each working.
+- [ ] **18. Playable Windows build.** `hosts/windows/` as a live paraLLEl-GS window with a real controller (XInput
+  or SDL) and 60 Hz pacing. The sandbox cannot run Windows programs; ask the owner to add a winbridge command to
+  launch it (STOP-REASON owner needed is fine for that one step).
+  **Purpose:** the port the owner can play.
+  **Gate:** an offscreen PNG from the Windows host matches the reference host's frame (0.9 or more); then the
+  owner plays it for 10 minutes and ticks the item.
+- [ ] **19. Full speed in gameplay.** Profile a Kelethin run (not the intro) and fix the top cost; the VU1
+  interpreter's bookkeeping is the expected first target (item 5a profiles).
+  **Purpose:** console speed on the 4090 box, and headroom for weaker machines.
+  **Gate:** engine frames per second at or above the vblank rate (no slowdown) for 60 s in Kelethin and in a
+  second area, two runs.
+- [ ] **20. Audio.** The game's own LIBSD/IRX on an emulated IOP plus SPU2 emulation, as other PS2Recomp ports do;
+  the host gets audio buffers through the platform contract.
+  **Purpose:** the game has music and sound.
+  **Gate:** a WAV of 20 s in Kelethin from our build next to one from PCSX2 at the same place: music audible,
+  same tempo and pitch (spectrogram compared, owner listens).
+- [ ] **21. Movies and cutscenes.** Check the intro and story movies (MPEG through the IPU) play instead of being
+  skipped; fix what is missing.
+  **Purpose:** part of the game, and IPU bugs hide here.
+  **Gate:** viewed frames from the middle of a movie.
+- [ ] **22. Soak, packaging, other hosts.** A 30-minute scripted run with no crash and no memory growth; a
+  bring-your-own-disc build script (the player's ISO in, the build out, no game data in the repo) and CI; Linux
+  and macOS hosts behind the same contract.
+  **Purpose:** something other people can build and run.
+  **Gate:** the soak passes on two OSes and CI builds from a clean clone.
+
+Deferred (in order): the emulated display page if it is still stale (MotorStorm's display mirror, see
+`docs/ps2recomp-ports.md`), HLE of the VU1 programs (`docs/vu1-programs.md`), widescreen and upscaling, the Pi.
