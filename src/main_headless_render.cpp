@@ -654,10 +654,13 @@ int main(int argc, char* argv[])
 
     replace_range(0x191310u, 0x19136cu, _engineCheckStack_noop, "_engineCheckStack");
     replace_range(0x194158u, 0x1942b8u, _listCheckAllIntegrity_noop, "_listCheckAllIntegrity");
-    // [r5s20-A2] audio experiment: commenting these out let real lgAudInit run
-    // (bind 0x50494C42 fails, VoiceTrans drops to 0). Restored for baseline; see
-    // docs/QUEUE.md item 20. The noops now log their calls ([tmp] r5s20).
-    replace_range(0x2e03d0u, 0x2e03d0u, sceSdTransToIOP_noop, "sceSdTransToIOP");
+    // [r5s20-A5] sceSdTransToIOP noop removed: the four sceSd* names are no longer
+    // name-stubbed (ps2_call_list.h) and ps2_syscalls::sceSifSendCmd now delivers
+    // RPCs to the emulated IOP, so the real DMA-to-IOP staging path must run.
+    // lgAudInit/InitialiseIopDriver noops stay: real lgAudInit's bind of
+    // 0x50494C42 fails (LGAUD sid never registers; modload:18 unhandled) and that
+    // degrades VoiceTrans to 0 (A2), while InitialiseIopDriver's real body can
+    // starve threads on an IOP status mismatch. See docs/QUEUE.md item 20.
     replace_range(0x2e9098u, 0x2e9548u, lgAudInit_noop, "lgAudInit");
     replace_range(0x2d4fe0u, 0x2d4fe0u, ReferThreadStatus_alive, "ReferThreadStatus");
     // No power-off thread in headless: its busy loop would starve the
