@@ -203,6 +203,20 @@ or runs to its budget, as 0xf0 did in item 8 - find and fix it); (2) play-mode f
   400 presents, clean exit, 4.2 MB header dump (transfers=0 expected: range starts f4900). Window path is
   untestable in this sandbox (WSL Vulkan cannot drive paraLLEl - item 4 finding); stick Y sign is an assumption
   to verify on the first playtest.
+  A2 2026-12-25 (agent/winhost): mingw-w64 GCC cross build (`make winhost-configure winhost-build
+  winhost-deploy`, DXGI interop off, weak symbols given single owners on _WIN32) -> exe runs on the 4090;
+  `winbridge run-host` added. Offscreen run to f5250: 5251 presents/vsyncs but gif=0 and black PNGs
+  (/tmp/winhost_gate1): the guest boot diverges from Linux right after the first PutDispEnv (Linux calls
+  SetupHeap/GsSetCrt/scePrintf then SifInitRpc; Windows calls sceSifSendCmd and stalls) [no score].
+  Window mode: swapchain create fails VK_ERROR_OUT_OF_DEVICE_MEMORY while the LLM is loaded.
+  Cause of the stall: -upstream was regenerated at 15:34 for in-progress audio work; rebuilt against
+  output/champions-of-norrath-stable (now the Makefile default) -> gif=23550 by f1200, memory-card screen.
+  Scores (`halogen-score DIR --ref <reference-host frame> --emu host`): memory-card screen f1195-1199 vs
+  reference host f1199 median 0.997 (/tmp/winhost_smoke7 vs /tmp/winhost_ref3). f5250 does not line up:
+  host stamps are wall-clock presents, so the same stamp lands on different menus run to run (Windows
+  f5250 = player-count menu, /tmp/winhost_gate2; reference runs: difficulty menu 0.63-0.67, or black).
+  Window mode cannot be tested from WSL: its processes sit in the Services session (no desktop), where
+  swapchain creation fails even with VRAM free; the owner launches play.bat from his desktop.
 WAITS ON OWNER (2026-12-25): the gate needs a Windows-side run, but winbridge has no command to launch
 halogen-windows-host.exe (only replay / pine-status / pine-load / rebuild-replayer) - the item text anticipates
 asking for one. Owner must add the launch command and run the exe there; the first hardware run also validates
