@@ -119,6 +119,8 @@ Items 11-13 (PARTIAL: loading-stretch speed, first fight, save/load) are archive
 their logs; their PROVISIONAL and NEXT LEAD lines are there for when exploring resumes (see Deferred).
 
 - [ ] **14. Character creation matches PCSX2.** (owner 2026-12-25: one fixed frame, no exploring.) Make frame
+  OWNER AGENTS (2026-12-25): the owner's agents are working this item in separate worktrees; skip it until this
+  line is removed. Work items 20 and 21 meanwhile.
   5250 of the canonical character-creation run look like `docs/reference/pcsx2-charcreate-640x448.png`: textures
   (the hut's striping), colours, the lighting on the warrior. The game logic is already right; what is left is the
   GS/VU layer, and its bugs show in any frame, so fixing this one fixes them everywhere. Data oracle:
@@ -152,6 +154,8 @@ their logs; their PROVISIONAL and NEXT LEAD lines are there for when exploring r
   ordering (which upload a draw sees: PATH3 vs PATH1/2, MSKPATH3 buffering, FLUSHA) - chase that.
 
 - [ ] **19. Full speed in gameplay.** Profile a Kelethin run (not the intro) and fix the top cost. Expected
+  OWNER AGENTS (2026-12-25): the owner's agents are working this item in separate worktrees; skip it until this
+  line is removed. Work items 20 and 21 meanwhile.
   first target: recompile the VU1 microprograms ahead of time into C++ (one function per program and entry point,
   keeping the interpreter as fallback and as the reference: same VU1 memory and GS output per kick, checked with the
   item 6 harness). Start with 0x210 and the world programs; item 5a/11 profiles are in `docs/QUEUE-done.md` and above.
