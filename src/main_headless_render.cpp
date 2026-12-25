@@ -654,6 +654,9 @@ int main(int argc, char* argv[])
 
     replace_range(0x191310u, 0x19136cu, _engineCheckStack_noop, "_engineCheckStack");
     replace_range(0x194158u, 0x1942b8u, _listCheckAllIntegrity_noop, "_listCheckAllIntegrity");
+    // [r5s20-A2] audio experiment: commenting these out let real lgAudInit run
+    // (bind 0x50494C42 fails, VoiceTrans drops to 0). Restored for baseline; see
+    // docs/QUEUE.md item 20. The noops now log their calls ([tmp] r5s20).
     replace_range(0x2e03d0u, 0x2e03d0u, sceSdTransToIOP_noop, "sceSdTransToIOP");
     replace_range(0x2e9098u, 0x2e9548u, lgAudInit_noop, "lgAudInit");
     replace_range(0x2d4fe0u, 0x2d4fe0u, ReferThreadStatus_alive, "ReferThreadStatus");
@@ -661,7 +664,7 @@ int main(int argc, char* argv[])
     // main thread before cdInit (see main_headless_stubs.cpp).
     replace_range(0x2cc230u, 0x2cc230u, preparePowerOff_noop, "PreparePowerOff");
     replace_range(0x2cc2c0u, 0x2cc2c0u, unpreparePowerOff_noop, "UnpreparePowerOff");
-    replace_range(0x2e8898u, 0x2e8898u, initialiseIopDriver_noop, "InitialiseIopDriver");
+    replace_range(0x2e8898u, 0x2e8898u, initialiseIopDriver_noop, "InitialiseIopDriver"); // [r5s20-A2] restored; see item 20
     replace_range(0x2e6ed0u, 0x2e6ed0u, lgKbMInit_noop, "lgKbMInit");
     replace_range(0x2e3d90u, 0x2e3d90u, sceCdReadDvdDualInfo_noop, "sceCdReadDvdDualInfo");
     replace_range(0x100008u, 0x100244u, start_skip_init, "_start");

@@ -32,6 +32,16 @@ static void worldClipCubeToFrustum_internal_noop(uint8_t *rdram, R5900Context *c
 static void lgAudInit_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     (void)rdram; (void)ctx; (void)runtime;
+    // [tmp] r5s20: count calls to see when the game tries the LGAUD backend.
+    static int n = 0;
+    if (n < 8)
+    {
+        std::fprintf(stderr, "[tmp][r5s20] lgAudInit_noop call #%d\n", ++n);
+    }
+    else
+    {
+        ++n;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -40,6 +50,15 @@ static void lgAudInit_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtim
 static void sceSdTransToIOP_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     (void)rdram; (void)runtime;
+    // [tmp] r5s20: log args of the (noop'd) DMA-based streaming call so a
+    // Kelethin play-mode run shows whether BGM goes through here.
+    static int n = 0;
+    ++n;
+    if (n <= 32 || n % 1000 == 0)
+    {
+        std::fprintf(stderr, "[tmp][r5s20] sceSdTransToIOP_noop #%d a0=0x%08x a1=0x%08x a2=0x%08x a3=0x%08x\n",
+                     n, getRegU32(ctx, 4), getRegU32(ctx, 5), getRegU32(ctx, 6), getRegU32(ctx, 7));
+    }
     ctx->r[2] = _mm_setzero_si128();
 }
 
@@ -389,6 +408,16 @@ static void unpreparePowerOff_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime
 static void initialiseIopDriver_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     (void)rdram; (void)runtime;
+    // [tmp] r5s20: count calls.
+    static int n = 0;
+    if (n < 8)
+    {
+        std::fprintf(stderr, "[tmp][r5s20] initialiseIopDriver_noop call #%d\n", ++n);
+    }
+    else
+    {
+        ++n;
+    }
     ctx->r[2] = _mm_setzero_si128(); // $v0 = 0 (success)
     uint32_t ra = getRegU32(ctx, 31);
     ctx->pc = ra;

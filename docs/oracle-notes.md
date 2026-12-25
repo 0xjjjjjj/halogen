@@ -158,3 +158,150 @@ not have (huge exp>=0xB0 words in the skinning grid region; first diverging word
 (245/245 oracle grid words through a 0x210 run). The spike fix belongs in the VIF1 unpack /
 placement path - unpack mode, mask, CL/WL, offset, TOPS/double buffering - i.e. item 7's input
 branch, not the VU1 arithmetic core.
+
+## 6. GS.bin (PCSX2 GS savestate) layout and the VRAM diff method (item 14, 2026-12-25)
+
+`oracle/pcsx2-slot2/GS.bin` is 4194813 bytes and splits exactly as:
+
+| file range | size | content |
+|---|---|---|
+| `0x0..0x1a9` | 425 B | GS state header; carries register values (XYOFFSET OFX=0x5800/OFY=0x7200 = 1408,1824 px at `0x7c`/`0x80`, repeated for the second context at `0xdc`/`0xe0`; not fully decoded past that) |
+| `0x1a9..0x4001a9` | 4 MiB | **raw GS VRAM, linear, offset = GS VRAM address** |
+| `0x4001a9..0x4001fd` | 84 B | trailer state (scattered values incl. one 1.0f); not used here |
+
+Evidence for the split: the three content boundaries land on round numbers only at VRAM base
+0x1a9 - a uniform `c4 9c` alternating canary over VRAM[0,0x118000), zeros over [0x118000,0x230000),
+dense texture data over [0x230000, ~0x3FFEFFF) (last nonzero byte file 0x4000a8); and RGBA8 tiles
+decoded from the dense region show real scene textures (plank striping at 0x2b0000, leafy noise at
+0x3b0000). Extract with:
+`python3 -c "open('/tmp/pcsx2_vram.bin','wb').write(open('oracle/pcsx2-slot2/GS.bin','rb').read()[0x1a9:0x1a9+0x400000])"`.
+
+Our side: `HALOGEN_VRAMSNAP=1 HALOGEN_R5S14_VRAMF=<frame>` writes /tmp/r5s14_vram_f<frame>.bin
+(4 MiB, same linear layout; the periodic i39 snapshots cover 5180-5560 %5 as well).
+
+Diff method: compare the two 4 MiB buffers in 4 KiB blocks, merge adjacent unequal blocks.
+**Ignore canary regions on both sides** - our runtime fills unused VRAM with a per-block `c4 1c`/
+`c5 1c` alternating pattern and PCSX2 with uniform `c4 9c`; neither is guest data, so differences
+there mean nothing. For every remaining region that is structured on both sides, decode RGBA8
+tiles from each side at the same offset and view them side by side; when the draw log says the
+draw uses PSM8/PA16 with a CLUT (cbp), also decode and compare the CLUT page. Name wrong pages
+with the tbp0/cbp/psm/tfx values from the [tmp] r5s14 draw log at the same frame
+(HALOGEN_R5S14_RECT in raw offset-inclusive px, MINF, OUT).
+
+First diff (our f5250 run r14a1 vs this save): 3325198/4194304 bytes differ; 29 regions. The
+structured content sits at the SAME offsets on both sides (plank striping at 0x2b0000 on both),
+but with different palettes/brightness, and our low VRAM [0,0x220000) is not canary (entropy
+3.7-4.9 per 128 KiB) while PCSX2's is pure canary/zeros there. So placement agrees at least for
+the dense texture region; the divergence is in page content/palettes and in what lives low.
+
+## 7. Scene-buffer decode and the f5250 picture state (item 14, 2026-12-25)
+
+The displayed page (`--dump-frames` frame_N.ppm) can be stale: r14a1's frame_005250.ppm showed a
+different camera (warrior larger/closer, hut cropped) than both the reference and the scene buffer.
+The scene buffer itself is easy to get offline from a VRAM snapshot - no A12FULL run needed:
+charcreate draws with fbp=0, fbw=20, fpsm=CT16(2), so decode PSMCT16 straight out of the 4 MiB
+dump. The block/column/page arithmetic is the vendor's own (ps2_gs_memory.h PixelStorageTraits<C16>:
+page 64x64 px, block grid 4x8, column 16x8; address = PageId*4096 + (block+BlockId)*128 + ColumnId,
+byte = 2*pixel; CT16 unpack r=(c&31)<<3 g=((c>>5)&31)<<3 b=((c>>10)&31)<<3). Working script:
+tools/native-raster/r5s14_scene.py (arg1 = 4 MiB VRAM bin, arg2 = output PPM); it wrote
+/tmp/frames_r14a4/frame_005250_S.ppm from /tmp/r5s14_vram_f5250.bin.
+
+Scored that frame with `halogen-score --emu scene`: median 0.4765 (single frame; results.tsv A2).
+Viewed beside the reference: same camera, so the display page was the stale view. Picture gaps vs
+reference at fixed sample points (ours / ref): sky (32,48,56)/(34,50,54) ok; hut wall (16,15,8)/(34,34,18)
+dark; walkway (41,38,19)/(60,52,34) dark; palisade (26,26,19)/(81,83,75) much darker; warrior tunic
+(40,44,36)/(17,15,12) inverted-bright. Linear fit ours = 0.15*ref + 33: our picture is contrast-
+compressed per surface, not globally dimmed.
+
+VRAM page content state at those snapshots (byte diffs vs GS.bin, pages named by tbp0 from the r5s14
+draw log): cbp 13712 / tbp0 13716 match exactly (0/1024, 0/2048); cbp 14097 nearly (64/1024);
+14232/14482/14867 and their textures diverge ~fully. The same pages changed between our f4950 and
+f5250 snapshots and are identical again at f6150 - uploads stream through that window and finish
+by f5250, leaving some pages with content PCSX2 does not have. So the divergence is in what reaches
+VRAM (transfer path or asset data), not in capture timing. Run r14a5 (HALOGEN_GSDUMP 4900-5260)
+captures the GIF transfer stream to name the failing transfers.
+
+## 8. State oscillation, page decodes and the upload payloads (r14a7/a8, 2026-12-25)
+
+The i39 5-frame VRAM series (/tmp/i39_vram_r6a, run r14a7) shows the texture pages **oscillating
+between states**: 13712/13716 alternate between byte-exact GS.bin match (diff 0) and full
+divergence (~8k/8KiB), the failing pages cycle through 2-3 states every 5 frames. A3's "pages
+stable by f5250, identical at f6150" was an artifact of two snapshots landing in the same phase;
+treat single-snapshot page states as phase samples, not truth. The two f5250 dumps of one run
+(r5s14 probe vs i39 probe) differ by ~180 KiB in scattered regions even though both fire at
+frameNum 5250, so VRAM is also mutated around the dump points.
+
+The f5250 *scene* state is nondeterministic across runs: r14a4's decoded scene had the warrior and
+UI panel; r14a7's has neither (viewed /tmp/r14a4_S_view.png vs /tmp/r14a7_vs_ref.png). Any score
+change must therefore be kept on two runs, and a single frame can swing wildly for state reasons.
+
+T8+CLUT decode of the failing pages with tools/native-raster/i7_tex (addr_p8 + palette at cbp):
+GS.bin pages 14236/14486 decode to coherent foliage textures; our f5250 pages decode to noise with
+repeating glyph artefacts (/tmp/r14_t8pal_cmp.png). So our VRAM does not hold those textures in the
+layout the reader expects. 64-byte chunk search inverts it: GS.bin 14486+2048 IS present at its
+exact hardware offset in our dump, +0/+256 are absent everywhere - a mixed state, not a permutation
+of one payload. Byte histograms of page vs GS.bin page differ strongly (shared ~60%), so it is not
+the same bytes rearranged either.
+
+PIDB (full r14a7 log): every failing page receives stable repeated uploads - 14101/14486/14871 get
+78208-byte payloads with one identical hash x285 from f4025 to log end, their CLUTs 1024-byte
+payloads x285; 14236 gets mixed sizes from f2542. The GSDUMP (r14a5) has no 78208-byte transfer at
+all (max ~4 KiB): PIDB's big chunks are merged GIF packets. Transfers in f4900-4906 carry neither
+GS.bin-exact nor our-VRAM-matching 64 B chunks (only the single f4902 probe hit of A4), and their
+heads look like raw VIF codes, so packet-level parsing here is unreliable.
+
+Open fork: guest source data differs (asset decompression / CD path) vs our GS write path mangles
+identical data. r14a8 (HALOGEN_ORA=1, same pad script) dumps 32 MB rdram at f5200 to /tmp/ora_ee.bin;
+compare with oracle/pcsx2-slot2/eeMemory.bin at the region feeding these uploads to settle it.
+
+Result of that fork test (r14a8, log /tmp/run_r14a8.log, dump written f=5214): the GS.bin texture
+index bytes are contiguous in NEITHER eeMemory.bin nor our rdram, so the game does not keep these
+textures as plain index arrays in EE RAM (compressed/swizzled source, or the two states simply
+diverge). The whole-rdram diff is 19.4 MB / 32 MB with whole 64 KiB blocks differing from 0x8f0000
+on - too broad to attribute to one asset path. The fork stays open; the next discriminator would be
+capturing the upload payload bytes themselves (a [tmp] probe dumping one full payload for dbp in
+the charcreate block range) and comparing them against GS.bin's page under both mappings.
+
+No-code-change score spread at f5250 (scene decode of each run's VRAM dump): r14a4 0.4765 (warrior,
+no UI), r14a7 0.1528 (no warrior/UI), r14a8 0.5573 (warrior + UI). The single-frame gate is
+dominated by run-state variance; note /tmp/r5s14_vram_f5250.bin and /tmp/i39_vram_r6a were
+overwritten by r14a8, so they are now that run's state.
+
+## 9. Windowed scoring and the upload-payload forensics (item 14 A7-A9, 2026-12-25)
+
+Measurement protocol (A7): two canonical runs with `HALOGEN_A12FULL=1` and
+`--dump-frames-ranges "5246-5258"` score scene plateaus reproducibly: f5250 = 0.4778 / 0.4775,
+window medians 0.3781 / 0.4343. Per-frame scores rise 5246->5252 then crash at 5253 in both runs
+(streaming phase inside the window), so the window median is phase-dependent while the plateau is not.
+Brute-force scale/shift edge alignment of our f5250 scene vs the reference finds nothing
+(best coverage 0.111) => the remaining gap is content/camera, not a framing offset.
+
+Upload forensics (A8/A9): the PIDB log shows every failing page (14101/14236/14486/14871) receiving a
+repeated ~78 KB "image" upload with one identical hash x285 (f4025-f5629). The r5s14c payload dump
+(`HALOGEN_R5S14_PAY`, /tmp/r14a8_pay/) shows those payloads differ from GS.bin by ~2040/2048 bytes at
+`dbp*256` and from our f5250 VRAM the same; their heads occur in the raw GSDUMP stream (the guest sent
+them) but exist nowhere in GS VRAM at any offset, and no endianness/XOR/nibble transform of GS matches.
+One 13716 payload is a 0xfe filler run. Yet 13716's final region is byte-exact vs GS.bin. So the big
+payloads are not the texture writes that decide page state; the failing pages cycle between GS-matching
+and foreign content (A5 oscillation), and GS.bin cannot be used as the co-incident oracle for those
+pages. The fork "guest source vs write path" collapses into: the streamed bytes are foreign to the
+oracle entirely - either a streaming phase difference or non-image traffic misrouted into image writes.
+
+## 10. What the f5250 picture is made of (item 14 A10/A11, 2026-12-25)
+
+The r5s14 RECT draw log (note: vertex coords are RAW GS space including XYOFFSET
+ofx=1408/ofy=1824; a post-offset rect like "0,0,1279,447" matches nothing - use a huge rect)
+shows frame 5250 = 39986 draws, every one a textured triangle (type 4, tme=1), from exactly two
+texture pages: tbp0 14500 (34377 draws, cbp 14496) and tbp0 14632 (5609 draws, cbp 14628), both
+tpsm 0x13. No stray or full-screen draws: the torn/cluttered look of our f5250 scene is the CONTENT
+of those two pages, not extra geometry. In the r14a8 state both pages diverge from GS.bin
+(1067/2048 and 2014/2048 in the first 2 KiB); i7_tex T8+CLUT decode of our 14632 gives glyph noise
+while GS.bin's gives coherent foliage.
+
+The repeated large payloads previously treated as "foreign" are real disc bytes: their heads occur
+verbatim in bin/disc/BG/DATA/KELETHIN.GOB, D_KELETH.LMP, KELSEL.GOB, KELSEL2.GOB and in the r14a8 EE
+dump (~0x108xxxx). So the guest streams genuine asset data into those dbps while the f5250 draw uses
+pages that are still mid-stream (A5 oscillation; pages identical again at f6150 per A3). The remaining
+score gap at the fixed stamp f5250 is therefore dominated by streaming-phase state (and run-to-run
+guest pacing), not by a single writable-path bug; a texture fix that completes the pages before the
+measurement stamp would be the lever, and item 19 (speed) is the related queue item.

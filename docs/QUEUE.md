@@ -130,6 +130,27 @@ their logs; their PROVISIONAL and NEXT LEAD lines are there for when exploring r
   reference; the VRAM diff method written in `docs/oracle-notes.md`.
   Attempts A1-A7 (Kelethin version) are archived in `docs/QUEUE-done.md`; its finding: the olive facet is not
   painted by tbp0 13728/14112/13440/13716 (sampled or suppressed); 15904/16100/14492/320/13876 were not checked.
+  Attempt log (details in docs/results.tsv r5.14 and docs/oracle-notes.md sections 6-10):
+  A1 2026-12-25: GS.bin decodes as [425B hdr][4MiB VRAM @0x1a9]; diff names divergent pages 14101/14236/14486/14871 -> r14a1
+  A2 2026-12-25: scene buffer (not display page) is the true view; camera matches ref; score 0.4765 single frame
+  A3 2026-12-25: pages diverge at every snapshot; 13716 byte-exact; i39 series oscillates ~15-frame period, never converges
+  A4 2026-12-25: GS.bin-exact bytes DID pass our stream at f4902 yet final VRAM differs => write lands wrong or is overwritten
+  A5 2026-12-25: failing pages DO get stable repeated uploads; our decode = glyph noise vs coherent foliage in GS.bin
+  A6 2026-12-25: run-state variance dominates single-frame gate (0.1528/0.5573 no-code-change); need state-stable metric
+  A7 2026-12-25: plateau frames reproduce (+-0.002), window medians don't; no scale/shift alignment exists vs ref [0.4778]
+  A8 2026-12-25: repeated 78KB uploads are not the corrupting writes (13716 same stream, ends exact)
+  A9 2026-12-25: failing dbps receive non-texture payloads absent from GS VRAM; no byte transform matches
+  A10 2026-12-25: all f5250 draws from tbp0 14500/14632 only; clutter is those pages' content, not stray geometry
+  A11 2026-12-25: streamed bytes are verbatim Kelethin disc assets (KELETHIN.GOB etc.) => different asset phase than GS.bin
+  WAITS ON OWNER (2026-12-25): the fixed-stamp picture gap is guest streaming-state divergence, not a GS/upload bug
+  (A10: no stray geometry; i39: pages never converge; A11: real disc bytes streamed). Owner must choose: (a) re-capture
+  oracle/reference comparable to our f5250 or move the gate stamp, (b) accept 0.478 reproducible + documented method as
+  the round-5 ceiling, (c) open a guest-streaming-fidelity item. Renderer fixes cannot raise the f5250 score otherwise.
+  REOPENED (owner 2026-12-25): (a), move the stamp. Idle at character creation (no presses after START) until the
+  background uploads into the drawn pages stop, and score that settled window; PCSX2's slot 2 was saved long after
+  loading ended. If the hut striping is gone there, tick with the new stamp; if it stays, the bug is upload/draw
+  ordering (which upload a draw sees: PATH3 vs PATH1/2, MSKPATH3 buffering, FLUSHA) - chase that.
+
 - [ ] **19. Full speed in gameplay.** Profile a Kelethin run (not the intro) and fix the top cost. Expected
   first target: recompile the VU1 microprograms ahead of time into C++ (one function per program and entry point,
   keeping the interpreter as fallback and as the reference: same VU1 memory and GS output per kick, checked with the
@@ -137,17 +158,72 @@ their logs; their PROVISIONAL and NEXT LEAD lines are there for when exploring r
   **Purpose:** console speed on the 4090 box, and headroom for weaker machines.
   **Gate:** engine frames per second at or above the vblank rate (no slowdown) for 60 s in Kelethin play mode
   (the References pad script, no exploring) and through the loading stretch, two runs.
+  Attempt log (round 5 item 19; metric = engine fps = VBlankStart/s from HALOGEN_R4A lines inside the play-mode
+  window; runs: reference pad script, HALOGEN_NR_OFF=1, timeout 950, foreground+short polls; perf -F 199 -g on A1/A2
+  for apples-to-apples; gate vblank rate = 60/s):
+  A1 2026-12-25: baseline -> run p1 (log /tmp/run_p1.log, perf /tmp/perf_p1.data) -> Kelethin play mode reached and
+  viewed (/tmp/p1_18500.png: boardwalk, HUD, guard prompt); engine fps ~1.5/s = 40x below gate; ~93% of dispatch wall
+  time inside reloadDMA (0x15ed18); leaf profile: uncached-probe getenv 12.9% + strncmp 6.7%, VU1 interpreter ~39%,
+  GS raster ~23%; EE executes ~7.5/294.9 MHz => CPU-bound interpreted work, waits ~0
+  A2 2026-12-25: hypothesis "per-batch probe getenv/strncmp (r5s19 statics) is ~20% of play CPU" -> run p2 same command
+  -> NO GAIN: play-window fps 1.61 vs 1.58 (p1); p2 leaves show getenv/strncmp gone yet dispatch still ~92% in
+  reloadDMA, VU1Interpreter ~50% of leaves, GS raster ~30% => probe overhead not the constraint; A1 attribution was
+  misleading; r5s19 reverted (details results.tsv r5.19 A2). Next: A3 = item's expected target, VU1 precompile;
+  calibrate win size first (harness throughput / opcode mix), since VU ~50% means a compiled VU caps at ~2x total
+  A3 2026-12-25: calibration of that win before building it -> per-thread perf p2 (window 79931-80211) + window-wide
+  leaves -> dispatch tid saturated (53244 samples = 79.6%; machine ~1.05 of 28 cores); VU1 ~50% of all samples
+  (~63% of the dispatch thread), GS raster ~30%, workers ~2% each; compiled-VU-to-zero ceiling ~2.7x => ~4 fps;
+  phase fps: boot first ~6 s ~50/s, charcreate ~3/s, loading 2.3/s, play 1.6/s => nothing sustains 60/s
+WAITS ON OWNER (2026-12-25): the >=60/s gate is out of reach of component fixes: perfect compiled VU ceilings at
+~4 fps (A3), and even boot's first ~6 s only reaches ~50/s. Console speed needs an architecture change: move VU +
+GS raster off the saturated EE/dispatch thread onto the ~27 idle cores (GS band workers exist but take ~2% each),
+plus compiled VU and faster recompiled-EE execution - a large vendor/PS2Recomp threading change affecting every
+game. Owner must choose: (a) lower/rephase the gate (accept measured baseline + calibration as the round-5 ceiling),
+(b) open a parallel-runtime item, (c) redirect. Evidence: results.tsv r5.19 A1-A3; /tmp/run_p1.log, /tmp/run_p2.log,
+/tmp/perf_p2.data (window 79931-80211).
+REOPENED (owner 2026-12-25): neither (a) nor the threading change yet. First two measurements: (1) VU1 cycles
+executed per engine frame in play mode vs the hardware ceiling (~2.5M at 150 MHz/60 Hz; more means a program spins
+or runs to its budget, as 0xf0 did in item 8 - find and fix it); (2) play-mode fps with the CPU GS rasterizer off
+(the playable host rasterizes on the GPU via paraLLEl-GS). Strip the per-batch [tmp] probe costs from timing runs.
 - [ ] **18. Playable Windows build.** `hosts/windows/` as a live paraLLEl-GS window with a real controller (XInput
   or SDL) and 60 Hz pacing. The sandbox cannot run Windows programs; ask the owner to add a winbridge command to
   launch it (STOP-REASON owner needed is fine for that one step).
   **Purpose:** the port the owner can play.
   **Gate:** an offscreen PNG from the Windows host matches the reference host's frame (0.9 or more); then the
   owner plays it for 10 minutes and ticks the item.
+  Attempt log (round 5 item 18):
+  A1 2026-12-25: window mode never presented anything (blit() defined but never called; pad-script-only input;
+  30 Hz default pacing) -> present path added from the src/main_gui.cpp pattern (begin_frame -> clear + blit
+  scanout -> submit -> end_frame), SDL gamecontroller polling (buttons + sticks, ~30% dead zone, hot-plug rescan
+  every 120 steps), --fps default 60 -> builds clean (build-gui halogen-windows-host); dump-mode smoke run:
+  400 presents, clean exit, 4.2 MB header dump (transfers=0 expected: range starts f4900). Window path is
+  untestable in this sandbox (WSL Vulkan cannot drive paraLLEl - item 4 finding); stick Y sign is an assumption
+  to verify on the first playtest.
+WAITS ON OWNER (2026-12-25): the gate needs a Windows-side run, but winbridge has no command to launch
+halogen-windows-host.exe (only replay / pine-status / pine-load / rebuild-replayer) - the item text anticipates
+asking for one. Owner must add the launch command and run the exe there; the first hardware run also validates
+the never-executed present path. Cross-building here is blocked too: build-mingw's toolchain file
+/tmp/llvm-mingw-toolchain.cmake and its SDK are gone (only GNU mingw remains), so owner-side build or a
+toolchain restore is needed for an .exe artifact.
+  Owner 2026-12-25: the owner is adding the winbridge launch command and a Windows build; skip this item until
+  this note says it is ready.
 - [ ] **20. Audio.** The game's own LIBSD/IRX on an emulated IOP plus SPU2 emulation, as other PS2Recomp ports do;
   the host gets audio buffers through the platform contract.
   **Purpose:** the game has music and sound.
   **Gate:** a WAV of 20 s in Kelethin from our build next to one from PCSX2 at the same place: music audible,
   same tempo and pitch (spectrogram compared, owner listens).
+  Attempt log (round 5 item 20; baseline run /tmp/run_p2.log has aggressive logs ON):
+  A1 2026-12-25: recon -> code + run_p2.log -> game's LIBSD.IRX(id7)/SDRDRV.IRX(id8)/LGAUD.IRX(id12) already load
+  and run on the emulated IOP; vendor has real SPU2 (IopSpu2, "the disc's own libsd drives it"), frame output via
+  host.audioOutput -> Spu2AudioOutput, and a PS2X_AUDIO_CAPTURE=<file.wav> capture hook. Gaps: EE-side
+  sceSdRemote_0x2e0478 is recompiled to ps2_stubs::sceSdRemote, a pure state machine that absorbed all 857
+  VoiceTrans commands (757 in the first 5% of the log, none in play mode; data never copied to IOP RAM);
+  halogen noops sceSdTransToIOP(0x2e03d0)/lgAudInit(0x2e9098)/InitialiseIopDriver(0x2e8898) so the game's audio
+  system never initializes; halogen_host_ops.audio_samples declared but consumed nowhere. Real lgAudInit does
+  sceSifInitRpc + sceSifBindRpc(id 0x50494C42) + 2x sceSifCallRpc + CreateSema - all syscalls exist and dispatch
+  to real IRX code first (IopSubsystem::handleRpc tries emulator before HLE routes).
+  A2 2026-12-25: noops-out gets audio? -> [r5s20-A2] commented out the 3 replace_range lines, charcreate run w/ PS2X_AUDIO_CAPTURE -> survives to f6154, VoiceTrans=0 (baseline 857), WAV 208 s all zero. Real lgAudInit runs but sceSifBindRpc(id=0x50494C42) returns server=NULL every time (32+ retries).
+  A3 2026-12-25: why is bind NULL / what RPC path exists? -> IOP RegisterRpc probe + disasm -> no lgaud sid registered; SDRDRV registers 0x80000701 func=0x5c088; lgaud calls unhandled import modload:18 @pc=0x7bfa4; CoN's recompiled sceSifCallRpc branches to real sceSifSendCmd 0x2d7690 -> ps2_syscalls::sceSifSendCmd returns 1 delivering nothing (IopTransport::handleRpc only called from ps2_syscalls::SifCallRpc, which CoN never uses). Two gaps: bind unresolvable + sendCmd fake.
 - [ ] **21. Movies and cutscenes.** Check the intro and story movies (MPEG through the IPU) play instead of being
   skipped; fix what is missing.
   **Purpose:** part of the game, and IPU bugs hide here.

@@ -3,6 +3,8 @@
 // Two modes:
 //   window   - SDL2 + Vulkan swapchain; every core present drives one
 //              GSInterface::vsync() and blits the scanout to the backbuffer.
+//              A live SDL game controller drives the pad (first controller
+//              wins); presents are paced at --fps (default 60 Hz).
 //   --gs-dump P - no GPU needed: the core's GS stream is written as a PCSX2
 //              v9 dump for an external paraLLEl-GS renderer (the owner's
 //              parallel-gs-replayer.exe on the 4090, driven by winbridge).
@@ -54,6 +56,9 @@ struct WinHost
     std::mutex scanoutMutex;
     ScanoutResult latestScanout;
     bool haveScanout = false;
+    // Live controllers (SDL game controller API), opened at startup and
+    // rescanned every 120 steps so hot-plug works without extra events.
+    std::vector<SDL_GameController *> controllers;
 };
 
 WinHost *g_host = nullptr;
@@ -111,6 +116,76 @@ void doVsync(GSInterface &iface, const halogen_gs_regs &regs, WinHost &host)
         host.haveScanout = true;
     }
     host.vsyncs.fetch_add(1);
+}
+
+// Live-controller support (item 18): the first connected SDL game controller
+// drives the pad. Buttons follow the standard gamecontroller layout; stick
+// axes map to the 0x80-centred bytes halogen_pad_state wants, with a ~30%
+// dead zone. Y is inverted so "stick up" reads above centre - an assumption
+// to verify on the first playtest; the guest stub only forwards the byte.
+void rescanControllers(WinHost &host)
+{
+    for (SDL_GameController *c : host.controllers)
+        SDL_GameControllerClose(c);
+    host.controllers.clear();
+    for (int i = 0; i < SDL_NumJoysticks(); ++i)
+    {
+        if (!SDL_IsGameController(i))
+            continue;
+        if (SDL_GameController *c = SDL_GameControllerOpen(i))
+            host.controllers.push_back(c);
+    }
+    if (!host.controllers.empty())
+        std::cerr << "[windows-host] gamepad: "
+                  << SDL_GameControllerName(host.controllers.front()) << std::endl;
+}
+
+void pollController(WinHost &host, halogen_pad_state &pad)
+{
+    if (host.controllers.empty())
+        return;
+    SDL_GameController *c = host.controllers.front();
+    uint32_t b = 0;
+    const auto btn = [&](SDL_GameControllerButton gb, uint32_t bit)
+    {
+        if (SDL_GameControllerGetButton(c, gb))
+            b |= bit;
+    };
+    btn(SDL_CONTROLLER_BUTTON_START, HALOGEN_PAD_START);
+    btn(SDL_CONTROLLER_BUTTON_BACK, HALOGEN_PAD_SELECT);
+    btn(SDL_CONTROLLER_BUTTON_LEFTSTICK, HALOGEN_PAD_L3);
+    btn(SDL_CONTROLLER_BUTTON_RIGHTSTICK, HALOGEN_PAD_R3);
+    btn(SDL_CONTROLLER_BUTTON_DPAD_UP, HALOGEN_PAD_DUP);
+    btn(SDL_CONTROLLER_BUTTON_DPAD_RIGHT, HALOGEN_PAD_DRIGHT);
+    btn(SDL_CONTROLLER_BUTTON_DPAD_DOWN, HALOGEN_PAD_DDOWN);
+    btn(SDL_CONTROLLER_BUTTON_DPAD_LEFT, HALOGEN_PAD_DLEFT);
+    btn(SDL_CONTROLLER_BUTTON_Y, HALOGEN_PAD_TRIANGLE);
+    btn(SDL_CONTROLLER_BUTTON_B, HALOGEN_PAD_CIRCLE);
+    btn(SDL_CONTROLLER_BUTTON_A, HALOGEN_PAD_CROSS);
+    btn(SDL_CONTROLLER_BUTTON_X, HALOGEN_PAD_SQUARE);
+    btn(SDL_CONTROLLER_BUTTON_LEFTSHOULDER, HALOGEN_PAD_L1);
+    btn(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, HALOGEN_PAD_R1);
+    // Triggers are axes on SDL's standard mapping; past-half pull counts.
+    if (SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 8000)
+        b |= HALOGEN_PAD_L2;
+    if (SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 8000)
+        b |= HALOGEN_PAD_R2;
+    const auto stick = [](int raw) -> uint8_t
+    {
+        if (raw < -32767) raw = -32767;
+        if (raw > 32767) raw = 32767;
+        if (raw > -9830 && raw < 9830)
+            return 0x80; // centred inside the dead zone
+        int v = 128 + (raw * 127) / 32767;
+        if (v < 1) v = 1; // the core maps a literal 0 back to centre anyway
+        if (v > 255) v = 255;
+        return static_cast<uint8_t>(v);
+    };
+    pad.buttons |= b;
+    pad.lx = stick(SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTX));
+    pad.ly = stick(-static_cast<int>(SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTY)));
+    pad.rx = stick(SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_RIGHTX));
+    pad.ry = stick(-static_cast<int>(SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_RIGHTY)));
 }
 
 class SdlPlatform : public WSIPlatform
@@ -191,7 +266,9 @@ void usage(const char *prog)
 {
     std::cerr << "Usage: " << prog << " ELF [--cd-root DIR] [--mc-root DIR]\n"
               << "           [--max-frames N] [--fps N] [--pad-script SPEC]\n"
-              << "           [--gs-dump PATH] [--dump-range A-B]\n";
+              << "           [--gs-dump PATH] [--dump-range A-B]\n"
+              << "Window mode: a live SDL game controller drives the pad (first\n"
+              << "controller wins); --fps sets present pacing (default 60).\n";
 }
 
 } // namespace
@@ -201,7 +278,7 @@ int main(int argc, char **argv)
     std::string elf, cdRoot, mcRoot, padSpec, framesSpec;
     std::string dumpPath;
     uint64_t maxFrames = 0;
-    int fps = 30;
+    int fps = 60;
     uint32_t dumpLo = 4900, dumpHi = 5600;
     for (int i = 1; i < argc; ++i)
     {
@@ -251,7 +328,7 @@ int main(int argc, char **argv)
     GSInterface iface;
     if (dumpPath.empty())
     {
-        if (SDL_Init(SDL_INIT_VIDEO) < 0)
+        if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) < 0)
         {
             std::cerr << "[windows-host] SDL_Init failed: " << SDL_GetError() << std::endl;
             return 1;
@@ -280,6 +357,7 @@ int main(int argc, char **argv)
             return 1;
         }
         host.iface = &iface;
+        rescanControllers(host);
     }
     else if (!host.dump.open(dumpPath.c_str(), nullptr))
     {
@@ -308,7 +386,8 @@ int main(int argc, char **argv)
     uint64_t steps = 0;
     while (halogen_core_step(core, &pad, steps * frameNs) == 0)
     {
-        // Scripted input, then one scanout per presented frame when we have a GPU.
+        // Scripted input first, then the live controller ORs onto it; one
+        // scanout per step when we have a GPU, blitted into the swapchain.
         const uint64_t next = steps + 1;
         for (const auto &e : host.padScript)
         {
@@ -316,13 +395,42 @@ int main(int argc, char **argv)
             else if (e.first + 40 == next) host.heldButtons &= ~e.second;
         }
         pad.buttons = host.heldButtons;
+        pad.lx = pad.ly = pad.rx = pad.ry = 0x80;
+        if (!host.controllers.empty())
+            pollController(host, pad);
         halogen_gs_regs regs{};
         halogen_core_gs_regs(core, &regs);
         host.dump.setRegs(&regs);
         if (host.iface && device)
+        {
             doVsync(*host.iface, regs, host);
+            if (wsi.begin_frame())
+            {
+                ScanoutResult local;
+                bool have = false;
+                {
+                    std::lock_guard<std::mutex> lk(host.scanoutMutex);
+                    local = host.latestScanout;
+                    have = host.haveScanout;
+                }
+                auto cmd = device->request_command_buffer();
+                auto rp = device->get_swapchain_render_pass(SwapchainRenderPass::ColorOnly);
+                rp.clear_color[0].float32[0] = 0.0f;
+                rp.clear_color[0].float32[1] = 0.0f;
+                rp.clear_color[0].float32[2] = 0.0f;
+                rp.clear_color[0].float32[3] = 1.0f;
+                cmd->begin_render_pass(rp);
+                cmd->end_render_pass();
+                if (have && local.image)
+                    blit(*cmd, device->get_swapchain_view().get_image(), *local.image, 0, 0);
+                device->submit(cmd);
+                wsi.end_frame();
+            }
+        }
 
         ++steps;
+        if (!host.controllers.empty() && (steps % 120) == 0)
+            rescanControllers(host); // hot-plug
         if (maxFrames && halogen_core_frame_count(core) >= maxFrames)
             break;
         if (frameNs)
@@ -340,7 +448,11 @@ int main(int argc, char **argv)
                                      " vsyncs(gs)=" + std::to_string(host.dump.vsyncs())))
               << std::endl;
     halogen_core_destroy(core);
+    for (SDL_GameController *c : host.controllers)
+        SDL_GameControllerClose(c);
     if (!dumpPath.empty())
         host.dump.close();
+    else
+        SDL_Quit();
     return 0;
 }
