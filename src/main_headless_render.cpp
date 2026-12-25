@@ -265,6 +265,64 @@ static uint8_t g_padLx = 0x80;
 static uint8_t g_padLy = 0x80;
 static const int kPadScriptHoldFrames = 40;
 
+// --warp mirrors newLevel__FPc: levelName = zone, levelName[0x50] = entry (-1 default).
+struct PokeEntry
+{
+    int frame;
+    uint32_t addr;
+    std::vector<uint8_t> bytes;
+    bool done = false;
+    bool deref = false;  // addr is "*PTR+OFF": write at (u32 at PTR) + OFF
+    uint32_t off = 0;
+};
+static std::vector<PokeEntry> g_pokes;
+static const uint32_t kLevelNameAddr = 0x34b660;
+
+static bool parsePoke(const std::string &s)
+{
+    const size_t c = s.find(':'), e = s.find('=');
+    if (c == std::string::npos || e == std::string::npos || e < c) return false;
+    PokeEntry p;
+    p.frame = std::atoi(s.substr(0, c).c_str());
+    std::string a = s.substr(c + 1, e - c - 1);
+    if (!a.empty() && a[0] == '*') {
+        p.deref = true;
+        const size_t plus = a.find('+');
+        if (plus != std::string::npos)
+            p.off = static_cast<uint32_t>(std::strtoul(a.substr(plus + 1).c_str(), nullptr, 16));
+        a = a.substr(1, plus == std::string::npos ? std::string::npos : plus - 1);
+    }
+    p.addr = static_cast<uint32_t>(std::strtoul(a.c_str(), nullptr, 16));
+    const std::string hex = s.substr(e + 1);
+    if (hex.empty() || hex.size() % 2) return false;
+    for (size_t i = 0; i < hex.size(); i += 2)
+        p.bytes.push_back(static_cast<uint8_t>(std::strtoul(hex.substr(i, 2).c_str(), nullptr, 16)));
+    g_pokes.push_back(p);
+    return true;
+}
+
+static bool parseWarp(const std::string &s)
+{
+    const size_t c = s.find(':');
+    if (c == std::string::npos) return false;
+    const int frame = std::atoi(s.substr(0, c).c_str());
+    std::string zone = s.substr(c + 1);
+    int entry = -1;
+    const size_t c2 = zone.find(':');
+    if (c2 != std::string::npos) {
+        entry = std::atoi(zone.substr(c2 + 1).c_str());
+        zone = zone.substr(0, c2);
+    }
+    if (zone.empty() || zone.size() > 0x4f) return false;
+    // gameLoop polls levelName[0], so write that trigger byte last.
+    g_pokes.push_back({frame, kLevelNameAddr + 0x50, {static_cast<uint8_t>(entry)}});
+    std::vector<uint8_t> tail(zone.begin() + 1, zone.end());
+    tail.push_back(0);
+    g_pokes.push_back({frame, kLevelNameAddr + 1, tail});
+    g_pokes.push_back({frame, kLevelNameAddr, {static_cast<uint8_t>(zone[0])}});
+    return true;
+}
+
 // Round 5 item 5a decision (a): engine-frame mode keys the pad script to the
 // GS vsyncTick (engine frames / vblanks) instead of present-loop stamps, so
 // presses land at the same guest moment under any host pacing. Landmarks log
@@ -373,6 +431,10 @@ static void printUsage(const char* prog)
               << "  --pad-script-engine Key --pad-script numbers to engine frames\n"
               << "                         (GS vsyncTick) instead of present-loop stamps.\n"
               << "  --landmark-vblank A,B,C Log wall time when vsyncTick reaches each A.\n"
+              << "  --poke F:ADDR=HEX Write hex bytes to EE RAM at present-loop frame F;\n"
+              << "                         ADDR may be *PTR+OFF (write at [PTR] + OFF).\n"
+              << "  --warp F:ZONE[:ENTRY] At frame F request level ZONE (e.g. faydark1),\n"
+              << "                         as the debug warp menu does (newLevel).\n"
               << "  --dump-frames DIR Write each frame to PPM in this directory\n"
               << "  --help           Show this message\n"
               << std::endl;
@@ -482,6 +544,17 @@ int main(int argc, char* argv[])
             std::cout << "[render] pad-script: " << g_padScript.size()
                       << " entry(ies), presses held " << kPadScriptHoldFrames << " frames"
                       << std::endl;
+        } else if (arg == "--poke" && i + 1 < argc) {
+            if (!parsePoke(argv[++i])) {
+                std::cerr << "poke: expected FRAME:ADDR=HEXBYTES" << std::endl;
+                return 1;
+            }
+        } else if (arg == "--warp" && i + 1 < argc) {
+            if (!parseWarp(argv[++i])) {
+                std::cerr << "warp: expected FRAME:ZONE[:ENTRY]" << std::endl;
+                return 1;
+            }
+            std::cout << "[render] warp: " << argv[i] << std::endl;
         } else if (arg == "--pad-script-engine") {
             g_padScriptEngine = true;
             std::cout << "[render] pad-script: engine-frame mode (vsyncTick)" << std::endl;
@@ -1061,6 +1134,22 @@ int main(int argc, char* argv[])
                                 std::fclose(rpm);
                             }
                         }
+                    }
+
+                    for (PokeEntry &p : g_pokes) {
+                        if (p.done || frameNum < p.frame) continue;
+                        p.done = true;
+                        uint8_t *ram = runtime.memory().getRDRAM();
+                        uint32_t dst = p.addr;
+                        if (p.deref) {
+                            uint32_t ptr = 0;
+                            std::memcpy(&ptr, ram + (p.addr & 0x1FFFFFCu), 4);
+                            dst = ptr + p.off;
+                        }
+                        for (size_t k = 0; k < p.bytes.size(); ++k)
+                            ram[(dst + k) & 0x1FFFFFFu] = p.bytes[k];
+                        std::cerr << "[render] poke f=" << frameNum << " addr=0x" << std::hex
+                                  << dst << std::dec << " n=" << p.bytes.size() << std::endl;
                     }
 
                     // Apply scripted pad input for the next frame: entry F is
