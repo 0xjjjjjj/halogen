@@ -1567,3 +1567,84 @@ entry), r3k slice exits fell 1136 -> 0, and character creation renders whole: me
 paraLLEl-GS replay (frame_00350.png of replay-20261224-145057-451). Also kept: the env-gated
 HALOGEN_VU_SLICE knob (`[tmp] r5s7`) replacing the hard-coded 65536-cycle VU1 slice; default unchanged.
 Item ticked in docs/QUEUE.md; scored rows j1-j3 in docs/results.tsv; probes r5s8c/r5g9 removed at close.
+
+## Item 20 (2026-12-25): audio RPC path - un-stub sceSd*, deliver SIF SendCmd RPCs
+
+Round 5 item 20 (audio). Two vendor changes, verified by regeneration + boot-check
+(`r5s20-A5-unstub-sendscmd`: 644 frames / 588 non-black / 0 exceptions / 0 lump-not-found,
+dispatch profile identical to the previous run):
+
+1. **ps2_call_list.h:** removed `sceSdCallBack`, `sceSdRemote`, `sceSdRemoteInit`,
+   `sceSdTransToIOP` from PS2_STUB_LIST. Champions of Norrath defines all four locally
+   (0x2e0320 / 0x2e03d0 / 0x2e0458 / 0x2e0478), so the stub list replaced real game code
+   with no-ops: `sceSdRemoteInit` never bound sid 0x80000701 (SDRDRV) and every
+   `sceSdRemote` command died in the stub ("unhandled cmd", 9 kinds in the obs2 run).
+   The recompiler's guard against stubbing locally defined functions
+   (ps2_recompiler.cpp:970 builds m_localFunctionStarts with `!sym.isExported`) never
+   fires for these, because elf_parser.cpp:2699 sets
+   `isExported = !isImported && bind == STB_GLOBAL` - every global T symbol counts as
+   "exported", including locally defined ones like memcpy/sceGs*/sceCd*. 329 of the 553
+   stub-list names are locally defined in this ELF; a general guard fix would un-stub all
+   of them at once (boot-regression risk - candidate for its own future item), so these
+   four were removed surgically. **Caveat for other games:** a game that imports these
+   names without defining them would now lose its HLE audio stubs; revisit with the proper
+   guard fix or a config exclusion list. The ps2xTest tests call ps2_stubs::sceSdRemote
+   directly and are unaffected (implementations remain in Kernel/Stubs/Audio.cpp).
+
+2. **RPC.cpp (`ps2_syscalls::sceSifSendCmd`):** now delivers SIF RPC packets. For
+   cid==0x8000000A with a valid packet it parses the RPC header the guest
+   `sceSifCallRpc` (0x2d8270) builds - client ptr +0x1c, rpcNum +0x20, sendSize +0x24,
+   recvBuf +0x28, recvSize +0x2c - resolves the bound sid via g_rpc_clients, builds a
+   `ps2x::iop::RpcRequest` (endFunction/endParameter from the client descriptor) and calls
+   `PS2IopTransport::handleRpc`, then signals the completion sema when the client asked
+   for it. Previously the syscall only copied extras and logged; RPCs never reached the
+   IOP. This is a real PS2Recomp gap (the EE-side RPC entry point had no delivery), not a
+   CoN hack - CoN's guest code reaches this path because its `sceSifCallRpc` ends in
+   `sceSifSendCmd`. Non-RPC cids keep the old extras-copy+log path. The IOP side already
+   works: SDRDRV.IRX registers func 0x5c088 on sid 0x80000701 in the emulated IOP and
+   IopRpcBridge executes guest functions against its server buffer.
+
+Halogen side (not vendor): src/main_headless_render.cpp no longer replace_range's
+sceSdTransToIOP to a noop (the address now runs recompiled game code). The lgAudInit
+(0x2e9098-0x2e9548) and InitialiseIopDriver (0x2e8898) noops STAY: an earlier attempt (A2)
+showed real lgAudInit binds NULL forever and drops Audio:VoiceTrans to 0, and
+InitialiseIopDriver was never called in the obs2 run (inert either way).
+
+Continuation (same day, later attempts - A6 through A8e):
+
+3. **ps2_call_list.h:** removed `X(sceSifInitRpc)`. The guest `sceSifInitRpc` (0x2d7908)
+   builds the RPC control block at 0x8E0440 (pool ptr +4, count 32 at +8, uncached mirrors);
+   with it stubbed, `[0x8E0448]=0` and every `sceSifCallRpc` bailed before SendCmd.
+
+A6/A7 (kept, two runs): with the pool live, RPCs flow (~32 SendCmds: HELLO funcs
+0x20/0x30/0x50/0x80, SDRDRV 0x8000/0x8010/0x8030, EZNET 0x1) and the obs2 pad-script run
+reaches kelethin play mode ("to level intro") - but silent, WAV peak 0. The ~32 ceiling is
+pool exhaustion: our cid-0xA delivery never freed the packet, so `_sceRpcGetPacket` ran dry.
+Logs /tmp/run_r5s20_a6.log, /tmp/run_r5s20_a7.log.
+
+A8: free the packet after handleRpc in the cid-0xA path (clear busy bit at packet+0x10,
+zero packet+0x18, `client->hdr.pkt_addr = 0`; writes re-verified against the guest's own
+`_request_end` 0x2d7c08: sema signal then `_sceRpcFreePacket`). First version wrote a host
+pointer into guest memory -> SIGSEGV; fixed. Result: deterministic BLACK boot (boot-check
+logs 20261225-160433/160748/161219) with RPC retries flowing.
+
+A8e: the black boot is NOT slow - a 300 s obs2-script run (/tmp/run_r5s20_a8e.log, EXIT=124)
+showed a livelock: 0 non-black frames, and two HELLO RPC funcs retried endlessly with
+IDENTICAL payloads and zero-filled responses - func 0xb0 x236 (payload
+`00000080 00000080 00000080 7c49d13f`, handler = CancelAlarm(0,0) no-op) and func 0xc0 x234
+(payload "GLOBSND.LMP;1", handler schedules an alarm via USec2SysClock+SetAlarm then returns
+the zeroed ret table at 0x1640). EE dispatch samples land in initLump's bounded loops
+(0x164420/0x164578) - the retry is game-level, one attempt per lump iteration.
+
+Root cause candidate: HELLO.IRX's SetAlarm/CancelAlarm/DelayThread-style thread imports are
+intercepted by `IopKernel::dispatchThreadImport` and cases 35-38 (SetAlarm/CancelAlarm) are
+SILENT no-ops (`setV0(0); return true;`) - that is why no "unhandled import" log appears.
+Seven disc IRXs import these ords (ATAD, EZNETCTL, HELLO, INET, LGKBM, SMAP, SPDUART), so a
+real IOP alarm implementation would be a cross-game vendor fix. The 0xc0 handler's alarm is
+presumably what eventually fills the sound-lump state the EE waits for; with the no-op, the
+game polls/retries forever.
+
+Open contradiction to resolve with runtime probes (A8f): the HELLO RPC handler (vaddr 0x9d8)
+dispatches on `$3 = $16 & 0xfff0`, but `callFunction` zero-initializes CpuState and sets only
+gpr[4..7],[28],[29],[31], so $16 should be 0 (dispatch key 0) - yet the right cases execute.
+Probes: handleRpc args, gpr[16] at RPC-server entry, SetAlarm call args.
