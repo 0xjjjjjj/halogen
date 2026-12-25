@@ -50,8 +50,8 @@ Evidence (2026-12-25, build on output/champions-of-norrath-stable, `HALOGEN_A12F
   still loading at f17400.
 - FAYDARK1.TEX is 110 MB against KELETHIN.TEX at 7 MB, so with the known slow loading stretch
   (round 5 item 11) the faydark1 load takes far longer than Kelethin's ~3000 frames.
-  Run e (same as b2, dumps every 1000 frames from f18000): still LOADING PLEASE WAIT at f28000
-  (17000 frames after the warp). b2's trace shows `megatileGenerate__FP12_worldHeader` (ra
+  Run e (same as b2, dumps every 1000 frames from f18000): still LOADING PLEASE WAIT at f33000
+  (22000 frames after the warp; stopped there). b2's trace shows `megatileGenerate__FP12_worldHeader` (ra
   0x25e810) printing `level is faydark1_...` hundreds of times, i.e. the load is busy building
   megatiles, not hung at a fixed PC. A frame inside faydark1 is not yet seen; the warp is
   verified up to the game starting the faydark1 load. Speeding up the loading stretch (item 11)
