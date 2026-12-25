@@ -6,6 +6,7 @@
 #include "runtime/ps2_memory.h"
 #include "runtime/ps2_vu1.h"
 
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -54,7 +55,8 @@ namespace
 
 int main(int argc, char **argv)
 {
-    std::string microPath, dataPath, eePath, dumpDataPath;
+    std::string microPath, dataPath, eePath, dumpDataPath, dumpVramPath;
+    uint32_t loops = 0;
     uint32_t pc = 0x210, cycles = 200000, top = 0, itop = 0;
     uint32_t replayOff = 0, replayBytes = 0;
     std::vector<std::string> replayFiles;
@@ -75,6 +77,8 @@ int main(int argc, char **argv)
         else if (a == "--itop" && i + 1 < argc) itop = std::strtoul(argv[++i], nullptr, 0);
         else if (a == "--dump-data" && i + 1 < argc) dumpDataPath = argv[++i];
         else if (a == "--regs") dumpRegs = true;
+        else if (a == "--dump-vram" && i + 1 < argc) dumpVramPath = argv[++i];
+        else if (a == "--loops" && i + 1 < argc) loops = std::strtoul(argv[++i], nullptr, 0);
         else if (a == "--replay-file") { while (i + 1 < argc && argv[i + 1][0] != '-') replayFiles.push_back(argv[++i]); }
         else if (a == "--run-pcs" && i + 1 < argc) runPcs = argv[++i];
         else if (a == "--replay-list" && i + 1 < argc)
@@ -237,6 +241,26 @@ int main(int argc, char **argv)
         return 0;
     }
 
+    if (loops > 0)
+    { // timing: rerun the program from the same input image, report host time per run
+        std::vector<uint8_t> data0(mem.getVU1Data(), mem.getVU1Data() + PS2_VU1_DATA_SIZE);
+        VU1Interpreter tv;
+        unsigned long long cyc = 0;
+        const auto t0 = std::chrono::steady_clock::now();
+        for (uint32_t n = 0; n < loops; ++n)
+        {
+            std::memcpy(mem.getVU1Data(), data0.data(), PS2_VU1_DATA_SIZE);
+            const uint64_t c0 = tv.state().cycles;
+            tv.execute(mem.getVU1Code(), PS2_VU1_CODE_SIZE, mem.getVU1Data(), PS2_VU1_DATA_SIZE,
+                       gs, &mem, pc, top, itop, cycles);
+            cyc += tv.state().cycles - c0;
+        }
+        const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
+        std::fprintf(stderr, "[harness] loops=%u us/run=%.2f vuCycles/run=%llu MHz=%.1f\n", loops, us / loops,
+                     cyc / loops, cyc / us);
+        std::memcpy(mem.getVU1Data(), data0.data(), PS2_VU1_DATA_SIZE);
+    }
+
     VU1Interpreter vu1;
     vu1.execute(mem.getVU1Code(), PS2_VU1_CODE_SIZE, mem.getVU1Data(), PS2_VU1_DATA_SIZE,
                 gs, &mem, pc, top, itop, cycles);
@@ -271,6 +295,14 @@ int main(int argc, char **argv)
         if (FILE *f = std::fopen(dumpDataPath.c_str(), "wb"))
         {
             std::fwrite(mem.getVU1Data(), 1, PS2_VU1_DATA_SIZE, f);
+            std::fclose(f);
+        }
+    }
+    if (!dumpVramPath.empty())
+    { // GS output of the run's XGKICKs, for interpreter-vs-candidate comparison
+        if (FILE *f = std::fopen(dumpVramPath.c_str(), "wb"))
+        {
+            std::fwrite(mem.getGSVRAM(), 1, PS2_GS_VRAM_SIZE, f);
             std::fclose(f);
         }
     }
