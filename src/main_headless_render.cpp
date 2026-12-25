@@ -22,6 +22,8 @@
 #include <cstdio>
 #include <cstring>
 #include <mutex>
+#include <condition_variable>
+#include <algorithm>
 #include <chrono>
 #include <thread>
 #include <fstream>
@@ -273,6 +275,27 @@ static bool g_padScriptEngine = false;
 static std::vector<uint64_t> g_landmarkVblanks;
 static std::vector<bool> g_landmarkFired;
 
+// Deterministic mode (--deterministic / HALOGEN_DET): the EE thread stops at every Nth VBlankStart
+// and the main loop runs exactly one present iteration (stamp, dump, pad) while the guest is frozen.
+static bool g_det = false;
+static uint64_t g_detEvery = 2;   // vblanks per present stamp (the free-running loop is ~30 Hz)
+static std::mutex g_detMu;
+static std::condition_variable g_detCv;
+static uint64_t g_detPosted = 0;  // last vsyncTick the EE thread parked on
+static uint64_t g_detDone = 0;    // last vsyncTick the main loop released
+static bool g_detQuit = false;
+static bool g_detDispatchDone = false;
+
+static void detVblankHook(uint64_t tick)
+{
+    if (tick % g_detEvery != 0)
+        return;
+    std::unique_lock<std::mutex> lock(g_detMu);
+    g_detPosted = tick;
+    g_detCv.notify_all();
+    g_detCv.wait(lock, [tick]() { return g_detQuit || g_detDone >= tick; });
+}
+
 // ---------------------------------------------------------------------------
 // CPU state dump
 // ---------------------------------------------------------------------------
@@ -373,6 +396,8 @@ static void printUsage(const char* prog)
               << "  --pad-script-engine Key --pad-script numbers to engine frames\n"
               << "                         (GS vsyncTick) instead of present-loop stamps.\n"
               << "  --landmark-vblank A,B,C Log wall time when vsyncTick reaches each A.\n"
+              << "  --deterministic   Guest-cycle clock only; one stamp per 2 vblanks (env HALOGEN_DET=N).\n"
+              << "  --det-every N     Deterministic mode with one stamp per N vblanks.\n"
               << "  --dump-frames DIR Write each frame to PPM in this directory\n"
               << "  --help           Show this message\n"
               << std::endl;
@@ -482,6 +507,13 @@ int main(int argc, char* argv[])
             std::cout << "[render] pad-script: " << g_padScript.size()
                       << " entry(ies), presses held " << kPadScriptHoldFrames << " frames"
                       << std::endl;
+        } else if (arg == "--deterministic") {
+            g_det = true;
+            setenv("HALOGEN_DET", "2", 0);
+        } else if (arg == "--det-every" && i + 1 < argc) {
+            g_det = true;
+            g_detEvery = std::max<uint64_t>(1, std::strtoull(argv[++i], nullptr, 10));
+            setenv("HALOGEN_DET", std::to_string(g_detEvery).c_str(), 1);
         } else if (arg == "--pad-script-engine") {
             g_padScriptEngine = true;
             std::cout << "[render] pad-script: engine-frame mode (vsyncTick)" << std::endl;
@@ -706,6 +738,19 @@ int main(int argc, char* argv[])
 
     auto startTime = std::chrono::steady_clock::now();
 
+    if (eeDeterministicMode())
+        g_det = true;
+    if (g_det) {
+        if (const char *e = std::getenv("HALOGEN_DET"); e && std::atoi(e) > 0)
+            g_detEvery = static_cast<uint64_t>(std::atoi(e));
+        g_eeVblankHostHook = detVblankHook;
+        std::cout << "[render] deterministic mode: one stamp per " << g_detEvery
+                  << " vblank(s), EE-cycle clock only" << std::endl;
+    }
+    int detLastDumpFrame = -1;
+    for (const auto &r : g_dumpRanges)
+        detLastDumpFrame = std::max(detLastDumpFrame, r.second);
+
     uint8_t* rdram = runtime.memory().getRDRAM();
     int exitCode = 0;
 
@@ -722,6 +767,9 @@ int main(int argc, char* argv[])
                 std::cerr << "[render] UNKNOWN EXCEPTION in dispatch" << std::endl;
                 dumpCPUState(ctx, "unknown exception");
             }
+            std::lock_guard<std::mutex> lock(g_detMu);
+            g_detDispatchDone = true;
+            g_detCv.notify_all();
         });
 
         // Main thread: pump frames and handle display
@@ -731,6 +779,20 @@ int main(int argc, char* argv[])
         while (!platform->shouldClose() && !g_signalReceived) {
             // Check call limit
             if (g_maxCalls && g_callCount >= g_maxCalls) break;
+
+            // det mode: release the vblank handled last iteration, then wait for the next one.
+            if (g_det) {
+                std::unique_lock<std::mutex> lock(g_detMu);
+                g_detDone = g_detPosted;
+                g_detCv.notify_all();
+                if (detLastDumpFrame >= 0 && g_frameCount > detLastDumpFrame) {
+                    std::cout << "[render] deterministic mode: last dump frame written, stopping" << std::endl;
+                    break;
+                }
+                while (!g_detDispatchDone && !g_signalReceived && g_detPosted <= g_detDone)
+                    g_detCv.wait_for(lock, std::chrono::milliseconds(200));
+                if (g_detDispatchDone || g_signalReceived) break;
+            }
 
             // Round 5 item 5a decision (a): engine-frame landmarks and a pacing
             // log (t, stamp, ef) so wall-time measurements are not stamp-coupled.
@@ -1124,9 +1186,15 @@ int main(int argc, char* argv[])
                 platform->endFrame();
             }
 
-            platform->waitForFrame();
+            if (!g_det)
+                platform->waitForFrame();
         }
 
+        {
+            std::lock_guard<std::mutex> lock(g_detMu);
+            g_detQuit = true;
+            g_detCv.notify_all();
+        }
         runtime.requestStop();
         dispatchThread.join();
 
