@@ -96,3 +96,65 @@ opcode semantics oracle-identical), the remaining suspect window is how our VIF1
 record data to the char microprograms - i.e. item-3's answer is "VU1 handling, not EE" - and the next concrete
 step is comparing our VIF unpack destinations against the addresses the 0x60/0x210 microprograms' LQs actually
 read, against this oracle's VU-memory layout.
+
+## 5. Item 6 verdict: input, not core (2026-12-24)
+
+Harness: `tools/vu1_harness.cpp` - a standalone VU1 runner linked against the vendor
+`libps2_runtime.a`, using the same `VU1Interpreter::execute`/`normalizeOperand`/FMAC paths as
+halogen-render. Build:
+
+```
+g++ -std=c++20 -O2 -msse4.1 -I vendor/PS2Recomp/ps2xRuntime/include tools/vu1_harness.cpp \
+  build-render/vendor/PS2Recomp/ps2xRuntime/libps2_runtime.a \
+  -lavcodec -lavformat -lswscale -lavutil -ldl -o /tmp/vu1_harness
+```
+
+**Experiment 1 - core fidelity (QUEUE item 6 A8): the oracle's own images through our core.**
+
+```
+/tmp/vu1_harness --micro oracle/pcsx2-slot2/vu1MicroMem.bin --data oracle/pcsx2-slot2/vu1Memory.bin \
+  --pc 0x210 --cycles 200000 --dump-data /tmp/vu1_a7_out.bin
+```
+
+Input 342 inf/nan words -> output 387 (+51 new, -6 lost); the run stopped at pc=0x1908 via
+`reportReservedInstruction` (instruction=0xfffffffb - the XGKICK-overflow or reserved-opcode
+signature; both log the same word). Grid region (bytes < 0xbc0, the zone section 3 found clean on
+the oracle side): **all 245 finite-nonzero oracle words stay bit-exact (245/245); zero huge words
+are created.** The only new inf/nan inside the grid are 4 (0x530/0x538/0x540/0x548, NaN patterns
+written over zeros). The other 47 new inf/nan are staging (>= 0xbc0), where finite inputs became
+NaN (`4303ee70` ~131.9 -> `fffffecf`, `3f761c43` ~0.96 -> `ffffe0da`) - a secondary finding,
+parked; not the spike mechanism (staging is not the rendered grid). So "correct input, our core
+makes huge output" is FALSE for the spike mechanism: the core leaves correctly placed data alone.
+
+**Experiment 2 - transfer side (QUEUE item 6 A9): chain-only replay, no VU program run at all.**
+
+```
+ls /tmp/r9a_chain_*.bin | sort -V > /tmp/r9a_files.txt   # 400 chains captured live at frames
+                                                         # 4900-5600 by the [tmp] r9a probe
+dd if=/dev/zero of=/tmp/vu1_zero16k.bin bs=1024 count=16
+/tmp/vu1_harness --micro oracle/pcsx2-slot2/vu1MicroMem.bin --data /tmp/vu1_zero16k.bin \
+  --replay-list /tmp/r9a_files.txt --dump-data /tmp/vu1_replay_all.bin
+```
+
+Two runs byte-identical (`/tmp/vu1_replay_all.bin` == `/tmp/vu1_replay_all2.bin`): the unpack path
+is deterministic. Result: 325 inf/nan words; in the grid region (< 0xbc0) 161 words with
+exp >= 0xB0, of which **88 diverge from the clean-finite oracle** (first divergence @0x0000: replay
+`ffffff8a` vs oracle `00000010`). Same-moment live comparison: our f5200 VU dump
+(`/tmp/ora_vu1.bin`) has 188 grid words with exp >= 0xB0, of which **81 diverge from the
+oracle**; first diverging grid word **@0x0008: live `db1b36cf` (-4.37e16) vs oracle `00000000`**.
+Live rows u03 and u07 are identical repetitions (`47c0c4d8 46757710 60870421 4303ee90` = 98698,
+15710, 7.78e19, 131.9) where the oracle holds zeros (u03) and a sane bounded row (u07
+`becccccd bf1dddde bf088889 3f155555` = -0.4, -0.617, -0.533, 0.583): identical repeated rows are
+an unpack repeat/mask-write signature, not program output.
+
+Caveats: the zero-start replay lacks prior VIF1 state (mask/mode registers, TOPS double buffering)
+and the oracle snapshot is not taken at a kick, so exact-match counts alone would be weak. The
+verdict does not rest on them: the live run independently shows the same grid divergence at the
+same game moment, and the chain-only replay reproduces it with no program executed.
+
+**Verdict: `input`.** Our VIF1 unpack/data path writes values into VU memory that the oracle does
+not have (huge exp>=0xB0 words in the skinning grid region; first diverging word @0x0008, live
+`db1b36cf` vs oracle `00000000`), while our VU1 core leaves correctly placed data bit-exact
+(245/245 oracle grid words through a 0x210 run). The spike fix belongs in the VIF1 unpack /
+placement path - unpack mode, mask, CL/WL, offset, TOPS/double buffering - i.e. item 7's input
+branch, not the VU1 arithmetic core.

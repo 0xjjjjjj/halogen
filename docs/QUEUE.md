@@ -817,7 +817,7 @@ code; each item below is a place in the game to reach and work. Fix whatever sto
 attempt. A probe is worth running only when it names the next fix; write findings as one line, not a section.
 Use the character-creation recipe under References to leave character creation.
 
-- [ ] **9. Into Kelethin with control.** Leave character creation (20 points with `RIGHT`, accept) and reach the
+- [x] **9. Into Kelethin with control.** Leave character creation (20 points with `RIGHT`, accept) and reach the
   first moment the player controls the character in Kelethin. Fix what stops it (hang, crash, black screen,
   missing screen).
   **Purpose:** the first gameplay the port runs.
@@ -864,10 +864,105 @@ Use the character-creation recipe under References to leave character creation.
   -> the D-pad walks a grid cursor and CROSS TYPES the key under it (field grew to "atl l_"); nothing closes the
   dialog. Conclusion: the only exit is selecting DONE (or Back) with CROSS; next run must find DONE's walk index.
   [no score]
-- [ ] **10. Walk and talk.** From item 9, walk with the D-pad/stick for a few seconds and talk to an NPC
+  A6 2026-12-24: hypothesis "a RIGHT walk maps the grid and exposes DONE" -> run k8 (timeout 720; 60 RIGHTs at 50
+  spacing; dense dump f8500-11712 step 25 width 13) -> RIGHT walks the cursor ~1 column/press to a row's right edge;
+  later tiles show it mid-row again (wrap geometry unresolved); the highlight is alpha-blended over the moving scene
+  so both centroid and run-length pixel detection failed; no CROSS = field stayed empty. Conclusion: frame-pixel
+  cursor tracking is not worth more probes; test pad-button exits directly instead. [no score]
+  A7 2026-12-24: hypothesis "some untried button closes the name dialog; LEFT wraps to the key-list end" -> run k9
+  (timeout 720; LEFTx2, CROSSes, TRIANGLE, SELECT, UP, L2, CIRCLE in separate windows; dump f8500-12011) ->
+  two findings: (1) UP from the first row lands the cursor on DONE (highlight visible at f10250-10550); (2) the
+  dialog closed between f10550 and f10900 - i.e. L2@10400 or CIRCLE@10700 exited it - and returned to Allocate
+  (rem 0). The game then sat on Allocate without pressing for the remaining minutes (no auto-advance). Which of
+  L2/CIRCLE closed it is unresolved; next run repeats k9 and probes CROSS/START on Allocate after the close.
+  [no score]
+  A8 2026-12-24: hypothesis "DONE+X closes the wizard and the game proceeds toward Kelethin" -> run k10
+  (timeout 900; panel/class/appearance CROSSes + 22 RIGHTs + name walk + UP/CROSS DONE at 10300; dump f10400-11605)
+  -> the wizard closes by f10505 to a UI-less plank-boardwalk scene (character animating, same environment as the
+  charcreate backdrop); no HUD, no new level load, no dialogue through f12238 where the run ended on its 900 s
+  timeout; /tmp/k10_win.png viewed. The world was already loaded: the game's scePrintf trace shows "to level intro",
+  "to level kelsel" and "to level kelsel2" (Kelethin) all BEFORE charcreate, each ending in preLevelStart; after the
+  close only the "still running %d min" heartbeat remains, so the control handoff never happens [no score]
+  A9 2026-12-24: hypothesis "post-close CROSS/START probes advance the stalled state" -> run k11 (same script plus
+  probes at 11000-13200; dump f10400-12207; /tmp/k11_montage.png viewed) -> this run diverged one UI step behind:
+  the 22 RIGHTs landed on the class carousel (Points remaining stayed 20) and the run ended stuck on Allocate with
+  "Allocation Incomplete" toggling open/closed with each CROSS probe; proves fixed-stamp pad scripts are not stable
+  run-to-run. Also: the MC stub ([MC] GetInfo result=-1 at boot) is never retried after creation, so a memory-card
+  save is not the gate either [no score]
+  A10 2026-12-24: hypothesis "post-close the game hands over control but the display page hides it" -> run k12
+  (k10 script + RIGHT/UP/LEFT/DOWN probes at 10500-12100; dumps f10400-12451 step 60 width 12; ran to f24021)
+  -> two findings: (1) the movement probes did nothing in the pre-transition window: the display page keeps the
+  idle charcreate character, the scene buffer (_R) drifts a cinematic camera with no input correlation; (2) at
+  stamp ~f12446 - AFTER the probes - the game reloads the world itself: scePrintf "to level kelsel" #2 + full
+  qa..qi load + "preLevelStart", i.e. a post-creation transition into a gameplay Kelethin load, then async CD
+  streaming (sceCdStRead lbn 0x122633+) to ~f15745. k10 (died f12238) and k11 (f12207) stopped just BEFORE this
+  transition, which is why they looked like dead ends. Next: probe movement after ~f12600 with dumps across the
+  transition. [no score]
+  A11 2026-12-24: hypothesis "the post-transition scene hands over control within ~3000 stamps" -> run k14
+  (k12 script + CROSS-free movement probes RIGHT/UP/LEFT/DOWN at 12600-14200 after the transition; dumps dense
+  f12300-12500 plus f12600-14940; --max-calls 100000 ended it at f15611) -> the transition is real and repeatable
+  (f~12450-12611 again): LOADING PLEASE WAIT screen at f12600, fade at f12660, then a fresh Kelethin-side scene:
+  robed staff-bearing figure before spiked wooden structures; from ~f14160 an NPC greeting scrolls in the display
+  page ("Ah, a welcome sight indeed! My heart rejoices! ...") and the text is still unchanged at f15600; no HUD;
+  the movement probes changed nothing visible; the character model differs from k10's (the carousel RIGHTs picked
+  another class). The run ended before the greeting could be seen to finish. Next: CROSS/SQUARE/movement probes
+  after the transition with a longer horizon (--max-calls 250000, run k15). [no score]
+A12 2026-12-24: hypothesis "the post-transition scene hands over control within ~8k stamps and the greeting ends on its own" -> run k15 (post-transition probes CROSS@12800/13600, SQUARE@14400, RIGHT@15200, UP@15600, LEFT@16000, DOWN@16400, CROSS@17200; --max-calls 250000; dumps f12300-19891; /tmp/run_k15.log, /tmp/k15_prog.png + /tmp/k15_end.png viewed) -> from ~f15600 the camera pulls to an over-the-shoulder view of a leather-armored character on a Kelethin boardwalk (banners/torches; robed NPC ahead, spear guard left); the NPC greeting text is unchanged f14160 through f19880 despite every probe; no HUD anywhere; after the last probe there is no further "to level"/"preLevelStart" for ~11k more frames (only "still running 1/2 min"); run ended on timeout at f31167. Control handoff still not observed; movement itself remains unconfirmed. Next: k16 = same wizard prefix, then continuous held RIGHT walks (chained 40-frame holds) at 16800-17600 and 18200-19360 with dense dumps across both windows.
+A13 2026-12-24: hypothesis "held D-pad RIGHT after the transition walks the character" -> run k16 (same wizard prefix; SQUARE@16000, CROSS@16400; continuous RIGHT holds 16800-17600 and 18200-19360 via chained 40-frame presses; --max-calls 400000; dumps f12300-19891; /tmp/run_k16.log, /tmp/k16_load.png + k16_14840.png viewed) -> transition and greeting identical to k15 (same text at f14840); within-run walk-window change equals the idle change in k15 (MAD 7.17/7.67 vs 7.15/7.64; segment 2: 11.30 vs 11.39) and cross-run same-stamp deltas are only 2.11-3.73 -> digital movement input has zero visible effect; the idle scene is near-deterministic. Control is not active, or movement needs the analog stick. Also: --pad-script gained SLEFT/SRIGHT/SUP/SDOWN stick tokens (setPadOverrideState already takes axes); a leftover duplicate mask==0 check initially rejected stick-only entries, fixed and re-verified [no score]
+A14 2026-12-24: hypothesis "START skips the clock-driven greeting and hands over play mode" -> run k17 (prefix + START@16000 + SRIGHT holds 17000-18160 + SLEFT 19000-20160 + SDOWN/TRIANGLE; --pad-script gained stick tokens SLEFT/SRIGHT/SUP/SDOWN driving setPadOverrideState's lx/ly) -> CONFIRMED for the handoff: at f16360 the greeting is gone and the frame shows the HUD bars, a top-down gameplay camera and (f17160, viewed) the quest line "Talk to Wood elf guard" - the slot-1 oracle scene; the guest pad reads show lx=255 while SRIGHT is held; the scene changes 3x more during the hold than idle (MAD 17.07 vs 5.97) but the diff map is global edge glow, so walk vs camera pan is not yet attributed; run died on an unexplained SIGTERM at f17519 (before its 1150 s timeout). Next k18: START, SRIGHT hold 17000-18200, idle 18200-19800, SLEFT hold 19800-21000 with step-20 dumps to attribute the motion [no score]
+A15 2026-12-24: hypothesis "play-mode idle vs stick-hold frames separate in a fine-step dump" -> run k18 (prefix + START@16000 + SRIGHT 17000-18200 + SLEFT 19800-21000, step-20 dumps 15900-21100) -> START skip reproduced in a second run (play-mode HUD + quest text at f16440, viewed /tmp/k18_post_start.png), but the run took the same unexplained SIGTERM as k17 at 628 s, before any stick entry fired; and MAD is useless as a motion discriminator here - idle play-mode pairs drift 17-25 (ambient torches/NPCs/fade), >= the hold-window 17. The walk-vs-pan question moves to item 10 with silhouette tracking. Item 9's gate does not need it [no score]
+  DONE (2026-12-24): gate passed. The blocker was the post-creation greeting: a clock-driven dialogue that never ends on our build (lgAudInit stubbed; input reaches the guest - btn0/lx confirmed in [tmp] pad logs - but nothing happens) and ignores the digital D-pad. START skips it into play mode: first control frame f16360 (k17) / f16440 (k18), i.e. HUD bars + top-down gameplay camera + the quest line "Talk to Wood elf guard", reproduced on two runs; viewed /tmp/k17_vs_slot1.png = our frame_017160 beside oracle slot-1 Screenshot.png (same boardwalk, same HUD, same quest line). Pad script: /tmp/k18_args.txt line 1 - the A1-A13 wizard prefix, then START@16000 and SRIGHT/SLEFT left-stick holds via the new --pad-script stick tokens (SLEFT/SRIGHT/SUP/SDOWN) that drive setPadOverrideState's lx/ly; guest pad reads show lx=255 while held. What was fixed this item: the stick tokens (src/main_headless_render.cpp; a leftover duplicate mask==0 check first rejected stick-only entries, removed). Item 10 inherits: attributing walk vs camera pan (MAD is useless - ambient drift 17-25) and talking to the NPC.
+- [x] **10. Walk and talk.** From item 9, walk with the D-pad/stick for a few seconds and talk to an NPC
   (`SQUARE` at "Talk to ..."). Fix what breaks: movement, camera, animation, dialogue box, text.
   **Purpose:** input, the game's update loop and UI working together.
   **Gate:** viewed frames showing the character in a different place than at the start, and a dialogue box.
+
+  Attempt log (started 2026-12-24 ~20:05; runs use `HALOGEN_NR_OFF=1`; play mode arrives ~f16400 at ~620-650 s
+  wall, and runs k17/k18 took unexplained SIGTERMs at 628-652 s, so experiment horizons stay <= ~f17900):
+  A1 2026-12-24: hypothesis "HALOGEN_TURBO compresses the pre-play-mode prefix so item-10 runs fit safe wall time"
+  -> probe k19t (HALOGEN_TURBO=8, wizard prefix, 200 s, no dumps; /tmp/run_k19t.log) -> NO: 5584 stamps in 200 s
+  (~28/s) vs ~21-25/s non-turbo baselines - the prefix is CPU-bound (the item 5a stretch), turbo does not compress it;
+  gate runs stay at normal pace and short horizons [no score]
+  A2 2026-12-24: hypothesis "play-mode SRIGHT hold walks the character (camera follows) and SQUARE near the
+  starting NPC opens a dialogue" -> run k20 (prefix + START@16000 + chained SRIGHT 16520-17280 + SQUARE@
+  17400/17640/17880; dumps 16360-17925 step 40 width 6; /tmp/run_k20.log, /tmp/k20_montage.png +
+  /tmp/k20_zoom2x2.png viewed) -> WALK CONFIRMED: the dark-red armoured figure stays screen-locked at frame
+  centre while the robed NPC, spearman and platform seams slide left during the hold, its pose cycles stand->
+  stride->stand with the stick (walk animation), and the scene re-settles after release - a follow camera on a
+  walking character, not a free pan; the end frame stands the same figure beside different landmarks (start:
+  spearman+robed NPC within a body length; end: both off-screen left) -> gate part 1 viewed. SQUARE x3 produced
+  NO dialogue box, and unlike k17/k18 the quest line "Talk to Wood elf guard" never appears in this run at all
+  (bottom strips 16720/17440/17920 checked) - run-to-run state variance; talk still unproven [no score]
+  A3 2026-12-24: hypothesis "SQUARE opens the dialogue when the character stands beside the quest NPC" ->
+  run k21 (prefix + START@16000 + SLEFT 16480-17240 toward the guard side + SQUARE@17400/CROSS@17600/
+  SQUARE@17480... /TRIANGLE@17720; dumps 16440-17955; /tmp/run_k21.log, /tmp/k21_montage.png +
+  k21_charzoom2.png + k21_holdzoom.png viewed) -> the walk-left reached the spear-guard cluster and the quest
+  line appeared and faded, but SQUARE/CROSS/TRIANGLE beside them produced NO dialogue and no pose change inside
+  the hold windows; guest pad reads confirm the presses arrived (held=0x8000 at f17400, btn0 bit cleared) ->
+  input delivery proven, reaction absent [no score]
+  A4 2026-12-24: hypothesis "the dialogue needs target-select (R3) before the interact button, or a different
+  stopping spot" -> run k22 (prefix + START@16000 + SLEFT 16480-17040 + R3@17160, SQUARE@17280, CIRCLE@17520,
+  L1@17760, R1@18000, SQUARE@18240; dumps 16900-18399 step 20 width 4; /tmp/run_k22.log,
+  /tmp/mont_frames_k22.png viewed) -> DIALOG BOX OPENED: from ~f17400 a framed panel titled "Wood Elf Guard"
+  types "Thank you for your help. Good luck." with an "End." choice (tiles 17480-18280). Open followed
+  R3@17160 + SQUARE@17280 (tile 17320 still clean, 17480 open); k21's SQUARE-alone at similar adjacency did not
+  open, so target-select-then-interact or the stop offset is part of the trigger. Gate part 2 has a viewed frame;
+  part 1 (different place) rests on k20. Reproducing the k22 script verbatim as k23 for a second run [no score]
+  A5 2026-12-24: hypothesis "the k22 dialogue open reproduces on a second run" -> run k23 (verbatim k22 script,
+  dumps /tmp/frames_k23, log /tmp/run_k23.log, /tmp/mont_frames_k23.png viewed) -> REPRODUCED: same
+  R3@17160+SQUARE@17280 trigger opens the framed "Wood Elf Guard" panel with typed text and the "End."
+  choice between f17320 and f17480, second run in a row [no score]
+
+  DONE (2026-12-24): gate passed on two runs. WALK: play-mode stick holds move the character under a follow
+  camera - k20 shows the armoured figure screen-locked while torches/NPCs/platform seams slide past, with a
+  stand->stride->stand pose cycle over the hold and a re-settled scene after release; its end frame stands at
+  different landmarks than the start frame (viewed /tmp/k20_zoom2x2.png). TALK: after walking toward the guard
+  side, R3 (target-select) + SQUARE beside the NPC opens a framed dialogue box - title "Wood Elf Guard", typed
+  text "Thank you for your help. Good luck.", "End." choice - on two consecutive runs (k22, k23; viewed
+  /tmp/mont_frames_k22.png and /tmp/mont_frames_k23.png). Pad script: /tmp/k22_args.txt line 1; dumps
+  /tmp/frames_k20..k23. Notes left for later items: SQUARE alone at similar adjacency did not open the box once
+  (k21), the quest hint's presence varies run to run, and our play-mode camera sits farther/tilted versus the
+  PCSX2 slot-1 close top-down (camera parity is not part of this gate).
 - [ ] **11. Make the slow loading stretch fast.** Item 5a found the guest crawling for 130-170 s around engine
   frames 1750-3750 while the host is busy (the one CPU-bound stretch). Profile only that stretch and fix the top
   cost (VU1 interpreter, GS pixel work, IOP; see the 5a profiles).

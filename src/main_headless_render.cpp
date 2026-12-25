@@ -238,10 +238,24 @@ struct PadScriptEntry
 {
     int frame;
     uint16_t mask;
+    uint8_t lx = 0x80;     // left-stick axis while held (0x80 = centered)
+    uint8_t ly = 0x80;
+    bool fired = false;    // engine mode: press applied once vsyncTick reaches frame
+    bool released = false; // engine mode: hold expired
 };
 static std::vector<PadScriptEntry> g_padScript;
 static uint16_t g_padHeld = 0;
+static uint8_t g_padLx = 0x80;
+static uint8_t g_padLy = 0x80;
 static const int kPadScriptHoldFrames = 40;
+
+// Round 5 item 5a decision (a): engine-frame mode keys the pad script to the
+// GS vsyncTick (engine frames / vblanks) instead of present-loop stamps, so
+// presses land at the same guest moment under any host pacing. Landmarks log
+// wall time when vsyncTick crosses each requested value.
+static bool g_padScriptEngine = false;
+static std::vector<uint64_t> g_landmarkVblanks;
+static std::vector<bool> g_landmarkFired;
 
 // ---------------------------------------------------------------------------
 // CPU state dump
@@ -340,6 +354,9 @@ static void printUsage(const char* prog)
               << "                         Buttons: UP DOWN LEFT RIGHT START SELECT L1 L2 R1 R2\n"
               << "                         L3 R3 SQUARE CROSS CIRCLE TRIANGLE. Each press is\n"
               << "                         held 10 frames, first visible at its frame number.\n"
+              << "  --pad-script-engine Key --pad-script numbers to engine frames\n"
+              << "                         (GS vsyncTick) instead of present-loop stamps.\n"
+              << "  --landmark-vblank A,B,C Log wall time when vsyncTick reaches each A.\n"
               << "  --dump-frames DIR Write each frame to PPM in this directory\n"
               << "  --help           Show this message\n"
               << std::endl;
@@ -394,12 +411,23 @@ static bool parsePadScript(const std::string &spec)
             return false;
         }
         uint16_t mask = 0;
+        uint8_t lx = 0x80, ly = 0x80;
+        // [tmp] r5.9 stick tokens: left-stick directions while the entry is held
+        static const std::pair<std::string, std::pair<uint8_t, uint8_t>> kStickDirs[] = {
+            {"SLEFT", {0x00, 0x80}}, {"SRIGHT", {0xFF, 0x80}},
+            {"SUP", {0x80, 0x00}},   {"SDOWN", {0x80, 0xFF}},
+        };
         size_t bpos = colon + 1;
         while (bpos <= entry.size()) {
             size_t plus = entry.find('+', bpos);
             std::string btn = entry.substr(bpos, plus == std::string::npos ? std::string::npos : plus - bpos);
             bpos = plus == std::string::npos ? entry.size() + 1 : plus + 1;
             if (btn.empty()) continue;
+            bool isStick = false;
+            for (const auto &sd : kStickDirs) {
+                if (btn == sd.first) { lx = sd.second.first; ly = sd.second.second; isStick = true; break; }
+            }
+            if (isStick) continue;
             uint16_t bit = 0;
             if (!parsePadButton(btn, bit)) {
                 std::cerr << "pad-script: unknown button " << btn << "\n";
@@ -407,11 +435,11 @@ static bool parsePadScript(const std::string &spec)
             }
             mask |= bit;
         }
-        if (mask == 0) {
+        if (mask == 0 && lx == 0x80 && ly == 0x80) {
             std::cerr << "pad-script: no buttons in entry " << entry << "\n";
             return false;
         }
-        g_padScript.push_back({frame, mask});
+        g_padScript.push_back({frame, mask, lx, ly});
         any = true;
     }
     return any;
@@ -438,6 +466,21 @@ int main(int argc, char* argv[])
             std::cout << "[render] pad-script: " << g_padScript.size()
                       << " entry(ies), presses held " << kPadScriptHoldFrames << " frames"
                       << std::endl;
+        } else if (arg == "--pad-script-engine") {
+            g_padScriptEngine = true;
+            std::cout << "[render] pad-script: engine-frame mode (vsyncTick)" << std::endl;
+        } else if (arg == "--landmark-vblank" && i + 1 < argc) {
+            const std::string list = argv[++i];
+            size_t p0 = 0;
+            while (p0 <= list.size()) {
+                size_t p1 = list.find(',', p0);
+                const std::string tok = list.substr(p0, p1 == std::string::npos ? std::string::npos : p1 - p0);
+                p0 = p1 == std::string::npos ? list.size() + 1 : p1 + 1;
+                if (tok.empty()) continue;
+                g_landmarkVblanks.push_back(std::strtoull(tok.c_str(), nullptr, 10));
+            }
+            g_landmarkFired.assign(g_landmarkVblanks.size(), false);
+            std::cout << "[render] landmarks: " << g_landmarkVblanks.size() << " vblank point(s)" << std::endl;
         } else if (arg == "--dump-frames-ranges" && i + 1 < argc) {
             // [tmp] "A-B,A-B" — only write frames inside these inclusive ranges
             const std::string ranges = argv[++i];
@@ -670,6 +713,32 @@ int main(int argc, char* argv[])
             // Check call limit
             if (g_maxCalls && g_callCount >= g_maxCalls) break;
 
+            // Round 5 item 5a decision (a): engine-frame landmarks and a pacing
+            // log (t, stamp, ef) so wall-time measurements are not stamp-coupled.
+            if (!g_landmarkVblanks.empty() || g_padScriptEngine) {
+                const uint64_t efNow =
+                    runtime.memory().gs().vsyncTick.load(std::memory_order_acquire);
+                for (size_t li = 0; li < g_landmarkVblanks.size(); ++li) {
+                    if (!g_landmarkFired[li] && efNow >= g_landmarkVblanks[li]) {
+                        const double tSec = std::chrono::duration<double>(
+                            std::chrono::steady_clock::now() - startTime).count();
+                        std::cerr << "[render] landmark vblank=" << g_landmarkVblanks[li]
+                                  << " ef=" << efNow << " stamp=" << g_frameCount
+                                  << " t=" << tSec << " s" << std::endl;
+                        g_landmarkFired[li] = true;
+                    }
+                }
+                static uint64_t lastEfBucket = 0;
+                const uint64_t bucket = efNow / 250;
+                if (bucket != lastEfBucket) {
+                    lastEfBucket = bucket;
+                    const double tSec = std::chrono::duration<double>(
+                        std::chrono::steady_clock::now() - startTime).count();
+                    std::cerr << "[render] eflog ef=" << efNow << " stamp=" << g_frameCount
+                              << " t=" << tSec << " s" << std::endl;
+                }
+            }
+
             // Poll dispatch progress via runtime debug state
             static int pollCounter = 0;
             if (++pollCounter % 30 == 0) {
@@ -896,6 +965,7 @@ int main(int argc, char* argv[])
                             const uint16_t btn1 = static_cast<uint16_t>(ps.ports[1][0].lastData[2] | (ps.ports[1][0].lastData[3] << 8));
                             std::cerr << "[tmp] pad f=" << frameNum
                                       << " held=0x" << std::hex << std::setw(4) << std::setfill('0') << g_padHeld << std::dec
+                                      << " lx=" << (int)ps.overrideLx << " ly=" << (int)ps.overrideLy
                                       << " rc0=" << rc0 << (newRead0 ? " new" : "")
                                       << " btn0=0x" << std::hex << std::setw(4) << std::setfill('0') << btn0 << std::dec
                                       << " rc1=" << rc1 << (newRead1 ? " new" : "")
@@ -949,20 +1019,51 @@ int main(int argc, char* argv[])
                     // Apply scripted pad input for the next frame: entry F is
                     // held for kPadScriptHoldFrames frames, first visible at F.
                     if (!g_padScript.empty()) {
+                        if (g_padScriptEngine) {
+                            // Engine-frame mode: fire when vsyncTick reaches the entry,
+                            // release kPadScriptHoldFrames engine frames later. Survives
+                            // ef jumps between pump iterations (turbo pacing).
+                            const uint64_t efNow =
+                                runtime.memory().gs().vsyncTick.load(std::memory_order_acquire);
+                            for (PadScriptEntry &e : g_padScript) {
+                                if (!e.fired && efNow >= static_cast<uint64_t>(e.frame)) {
+                                    e.fired = true;
+                                    g_padHeld |= e.mask;
+                                    g_padLx = e.lx;
+                                    g_padLy = e.ly;
+                                    std::cerr << "[render] pad-script(ef): vblank " << e.frame
+                                              << " press mask=0x" << std::hex << std::setw(4)
+                                              << std::setfill('0') << e.mask << std::dec
+                                              << " ef=" << efNow << " (held "
+                                              << kPadScriptHoldFrames << " engine frames)" << std::endl;
+                                } else if (e.fired && !e.released &&
+                                           efNow >= static_cast<uint64_t>(e.frame) + kPadScriptHoldFrames) {
+                                    e.released = true;
+                                    g_padHeld &= ~e.mask;
+                                    g_padLx = 0x80;
+                                    g_padLy = 0x80;
+                                }
+                            }
+                        } else {
                         const int nextFrame = frameNum + 1;
                         for (const PadScriptEntry &e : g_padScript) {
                             if (e.frame == nextFrame) {
                                 g_padHeld |= e.mask;
+                                g_padLx = e.lx;
+                                g_padLy = e.ly;
                                 std::cerr << "[render] pad-script: frame " << e.frame
                                           << " press mask=0x" << std::hex << e.mask << std::dec
                                           << " (held " << kPadScriptHoldFrames << " frames)" << std::endl;
                             } else if (e.frame + kPadScriptHoldFrames == nextFrame) {
                                 g_padHeld &= ~e.mask;
+                                g_padLx = 0x80;
+                                g_padLy = 0x80;
                             }
+                        }
                         }
                         // Active-low mask: pressed bits are cleared; sticks centered.
                         ps2_stubs::setPadOverrideState(
-                            static_cast<uint16_t>(0xFFFFu & ~g_padHeld), 0x80, 0x80, 0x80, 0x80);
+                            static_cast<uint16_t>(0xFFFFu & ~g_padHeld), g_padLx, g_padLy, 0x80, 0x80);
                     }
                 }
             } else {

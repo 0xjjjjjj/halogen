@@ -1553,3 +1553,17 @@ system (drawStart 0x15faf0 -> reloadDMA 0x15ed18); per-frame counts for its 13 e
 opened the window in three runs (t2g/t2h/t2i stalled pre-intro, black; /tmp/t2i_004400/005180/005800
 viewed), so the item is timeboxed per the queue rules. Gap cause parked: boot/panel pacing
 non-determinism. Doc: docs/render-calls-charcreate.md. Item 2 annotated (not ticked) in QUEUE.md.
+
+## Item 8 (2026-12-24): the spike fix - fresh I-register reads for VU1 branch predicates
+
+Round 5 item 8 kept one vendor change: `ps2_vu1_core.cpp::readBranchVi` now reads the live I registers
+for branch predicates by default (`[tmp] r5s8d`; env `HALOGEN_VU_BRBACK=1` restores upstream). Upstream's
+stale delay-branch backup served the IBxx predicates the pre-increment value, so the SQI post-increment of
+I2 in the mscal 0xf0 palette sweep stayed invisible to the IBNE at pc 0x1308: the loop's only exit
+(I2==I3==251) was unreachable, the sweep ran forever and kept rewriting VU staging 0x2F0-0x35C with
+record-family palette words - the spike shards. With fresh reads the sweep ends naturally (~60 passes per
+entry), r3k slice exits fell 1136 -> 0, and character creation renders whole: medians 0.4338/0.4339/
+0.4338 (p90 ~0.5165) over three runs vs the 0.1294-0.1354 control band, in both the reference host and a
+paraLLEl-GS replay (frame_00350.png of replay-20261224-145057-451). Also kept: the env-gated
+HALOGEN_VU_SLICE knob (`[tmp] r5s7`) replacing the hard-coded 65536-cycle VU1 slice; default unchanged.
+Item ticked in docs/QUEUE.md; scored rows j1-j3 in docs/results.tsv; probes r5s8c/r5g9 removed at close.
