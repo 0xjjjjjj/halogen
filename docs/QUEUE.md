@@ -82,10 +82,17 @@ References:
 - Character creation (about frame 5000-5100) with the canonical run command. A fresh copy of
   `tests/fixtures/mc-empty` is the default `--mc-root`, so no copy step is needed. Change only `NAME` and the dump range:
   ```
-  cd ~/git/halogen/build-render && timeout 230 ./halogen-render ../bin/disc/SLUS_205.65 --max-calls 100000 \
+  cd ~/git/halogen/build-render && timeout 1400 ./halogen-render ../bin/disc/SLUS_205.65 --det-every 1 \
     --pad-script "1000:CROSS,1600:CROSS,2200:CROSS,2800:CROSS,3400:CROSS,4000:CROSS,4600:START" \
-    --dump-frames /tmp/frames_NAME --dump-frames-ranges "5000-5400" > /tmp/run_NAME.log 2>&1; echo EXIT=$?
+    --dump-frames /tmp/frames_det_cc --dump-frames-ranges "4800-4850" > /tmp/run_det_cc.log 2>&1; echo EXIT=$?
   ```
+
+  Det-mode charcreate (item 13a, 2026-12-25): `--det-every 1` numbers frames by vblank; the landmark is the
+  character-creation wizard at vblank ~4750-5410 (the owner's older "near vblank 2300-2400" note measured the
+  menu, not the wizard: under det the difficulty/player-count menus sit at ~2300-3000 and a letterboxed intro
+  cinematic runs ~4050-4700). Two parallel runs gave byte-identical dumps over 4800-4850 (102 files), matching a
+  third independent run at the overlap (f4800/f4810); f4825 viewed = Barbarian Warrior + village. Adjust the
+  dump range as needed; the run stops itself once the last dumped frame is written.
 
 - Past character creation (only when an item needs the game beyond it): after the class is accepted the game
   wants 20 attribute points spent before it continues. Put all 20 on the first attribute with D-pad `RIGHT`
@@ -127,6 +134,11 @@ their logs; their PROVISIONAL and NEXT LEAD lines are there for when exploring r
   and Kelethin pad scripts in vblank units (character creation is near vblank 2300-2400) and replace both commands
   under References. **Gate:** each new command, run twice, gives identical frame hashes over a 50-frame window at
   its landmark, and the landmark frame is viewed (character creation; Kelethin play mode with the HUD).
+  Attempt log (agent session 2026-12-25/26):
+  A1 detcalib: lockstep works - stamp lags vblank by ~5, 46 vb/s to ef1500 then crawl 1.5-3/s; agent's earlier g/h runs (/tmp/run_det_g|h.log) byte-identical over f2280-2480 (md5 diff empty), e f1550 = MC-init dialog -> old stamp-keyed script stale under det clock.
+  A2 detmap (/tmp/run_r5_13a_a2.log, windows viewed): MC dialog ~ef1550, difficulty menu ~2320, player count ~3005 (CROSSes ping-pong the menus), letterboxed intro cinematic from ~4050, CHARCREATE WIZARD ef~4750-5410 (f4805/f5405 = Barbarian Warrior + village, matches ref). Owner's "charcreate ~vblank 2300-2400" is stale; landmark is ~4800.
+  A3/A4 cc1/cc2: final det charcreate command (dump 4800-4850) run twice (parallel): md5 diff EMPTY over all 102 files; f4800/f4810 also match the independent A2 run; f4825 viewed = wizard. CHARCREATE GATE PASSED (two runs identical + landmark viewed); References charcreate command replaced with the --det-every 1 version.
+  Kelethin remap: pending - det ef positions of allocate/name/transition/play unknown; exploration run next.
 - [ ] **14. Character creation matches PCSX2.** (owner 2026-12-25: one fixed frame, no exploring.) Make frame
   Owner agents 2026-12-25 (branch agent/gsorder, probes only): the data is right. The EE source buffers equal
   PCSX2's eeMemory.bin (+0x800), our VRAM equals the uploads exactly, world textures (13716 exact; 15898/16094
