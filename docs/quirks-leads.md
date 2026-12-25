@@ -4,7 +4,7 @@ Owner research, checked against our vendor runtime where noted. Each lead names 
 
 ## Item 14 (wrong texture data at character creation)
 
-1. **CD reads complete instantly.** Our `sceCdRead` stub (`Stubs/CD.cpp`) copies sectors into RDRAM inside the
+1. **CD reads complete instantly (closed for item 14, 2026-12-25: sources match PCSX2; CoN streams via the paced sceCdStRead).** Our `sceCdRead` stub (`Stubs/CD.cpp`) copies sectors into RDRAM inside the
    call; a real drive takes milliseconds and completes later. Sub Rebellion's port found that unpaced CD reads
    "replaced 3D data while still in use" and made VU1 kick garbage packets; limiting CD requests to 4 per
    displayed frame fixed it. This fits our symptom: texture pages hold other Kelethin asset bytes, and PCSX2's

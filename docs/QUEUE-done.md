@@ -3224,3 +3224,80 @@ A15 2026-12-24: hypothesis "play-mode idle vs stick-hold frames separate in a fi
   (pool ptr +4, count=32 +8, uncached-mirror bases; 0x20000000+ is the RAM mirror per ps2_memory.cpp translateAddress)
   - but X(sceSifInitRpc) was still HLE-stubbed, so [0x8E0448]=0 and every CallRpc bails before SendCmd. (Earlier
   "client+0x440" reading was wrong: CallRpc reloads $4=lui 0x8e; the client stays in $17.)
+
+## Round 5 attempt logs, items 14/18/19/20 (archived 2026-12-25)
+
+### Item 14 attempts (archived 2026-12-25)
+  A1 2026-12-25: GS.bin decodes as [425B hdr][4MiB VRAM @0x1a9]; diff names divergent pages 14101/14236/14486/14871 -> r14a1
+  A2 2026-12-25: scene buffer (not display page) is the true view; camera matches ref; score 0.4765 single frame
+  A3 2026-12-25: pages diverge at every snapshot; 13716 byte-exact; i39 series oscillates ~15-frame period, never converges
+  A4 2026-12-25: GS.bin-exact bytes DID pass our stream at f4902 yet final VRAM differs => write lands wrong or is overwritten
+  A5 2026-12-25: failing pages DO get stable repeated uploads; our decode = glyph noise vs coherent foliage in GS.bin
+  A6 2026-12-25: run-state variance dominates single-frame gate (0.1528/0.5573 no-code-change); need state-stable metric
+  A7 2026-12-25: plateau frames reproduce (+-0.002), window medians don't; no scale/shift alignment exists vs ref [0.4778]
+  A8 2026-12-25: repeated 78KB uploads are not the corrupting writes (13716 same stream, ends exact)
+  A9 2026-12-25: failing dbps receive non-texture payloads absent from GS VRAM; no byte transform matches
+  A10 2026-12-25: all f5250 draws from tbp0 14500/14632 only; clutter is those pages' content, not stray geometry
+  A11 2026-12-25: streamed bytes are verbatim Kelethin disc assets (KELETHIN.GOB etc.) => different asset phase than GS.bin
+  WAITS ON OWNER (2026-12-25): the fixed-stamp picture gap is guest streaming-state divergence, not a GS/upload bug
+  (A10: no stray geometry; i39: pages never converge; A11: real disc bytes streamed). Owner must choose: (a) re-capture
+  oracle/reference comparable to our f5250 or move the gate stamp, (b) accept 0.478 reproducible + documented method as
+  the round-5 ceiling, (c) open a guest-streaming-fidelity item. Renderer fixes cannot raise the f5250 score otherwise.
+
+### Item 19 attempts (archived 2026-12-25)
+  A1 2026-12-25: baseline -> run p1 (log /tmp/run_p1.log, perf /tmp/perf_p1.data) -> Kelethin play mode reached and
+  viewed (/tmp/p1_18500.png: boardwalk, HUD, guard prompt); engine fps ~1.5/s = 40x below gate; ~93% of dispatch wall
+  time inside reloadDMA (0x15ed18); leaf profile: uncached-probe getenv 12.9% + strncmp 6.7%, VU1 interpreter ~39%,
+  GS raster ~23%; EE executes ~7.5/294.9 MHz => CPU-bound interpreted work, waits ~0
+  A2 2026-12-25: hypothesis "per-batch probe getenv/strncmp (r5s19 statics) is ~20% of play CPU" -> run p2 same command
+  -> NO GAIN: play-window fps 1.61 vs 1.58 (p1); p2 leaves show getenv/strncmp gone yet dispatch still ~92% in
+  reloadDMA, VU1Interpreter ~50% of leaves, GS raster ~30% => probe overhead not the constraint; A1 attribution was
+  misleading; r5s19 reverted (details results.tsv r5.19 A2). Next: A3 = item's expected target, VU1 precompile;
+  calibrate win size first (harness throughput / opcode mix), since VU ~50% means a compiled VU caps at ~2x total
+  A3 2026-12-25: calibration of that win before building it -> per-thread perf p2 (window 79931-80211) + window-wide
+  leaves -> dispatch tid saturated (53244 samples = 79.6%; machine ~1.05 of 28 cores); VU1 ~50% of all samples
+  (~63% of the dispatch thread), GS raster ~30%, workers ~2% each; compiled-VU-to-zero ceiling ~2.7x => ~4 fps;
+  phase fps: boot first ~6 s ~50/s, charcreate ~3/s, loading 2.3/s, play 1.6/s => nothing sustains 60/s
+WAITS ON OWNER (2026-12-25): the >=60/s gate is out of reach of component fixes: perfect compiled VU ceilings at
+~4 fps (A3), and even boot's first ~6 s only reaches ~50/s. Console speed needs an architecture change: move VU +
+GS raster off the saturated EE/dispatch thread onto the ~27 idle cores (GS band workers exist but take ~2% each),
+plus compiled VU and faster recompiled-EE execution - a large vendor/PS2Recomp threading change affecting every
+game. Owner must choose: (a) lower/rephase the gate (accept measured baseline + calibration as the round-5 ceiling),
+(b) open a parallel-runtime item, (c) redirect. Evidence: results.tsv r5.19 A1-A3; /tmp/run_p1.log, /tmp/run_p2.log,
+/tmp/perf_p2.data (window 79931-80211).
+
+### Item 18 attempts (archived 2026-12-25)
+  A1 2026-12-25: window mode never presented anything (blit() defined but never called; pad-script-only input;
+  30 Hz default pacing) -> present path added from the src/main_gui.cpp pattern (begin_frame -> clear + blit
+  scanout -> submit -> end_frame), SDL gamecontroller polling (buttons + sticks, ~30% dead zone, hot-plug rescan
+  every 120 steps), --fps default 60 -> builds clean (build-gui halogen-windows-host); dump-mode smoke run:
+  400 presents, clean exit, 4.2 MB header dump (transfers=0 expected: range starts f4900). Window path is
+  untestable in this sandbox (WSL Vulkan cannot drive paraLLEl - item 4 finding); stick Y sign is an assumption
+  to verify on the first playtest.
+  A2 2026-12-25 (agent/winhost): mingw-w64 GCC cross build (`make winhost-configure winhost-build
+  winhost-deploy`, DXGI interop off, weak symbols given single owners on _WIN32) -> exe runs on the 4090;
+  `winbridge run-host` added. Offscreen run to f5250: 5251 presents/vsyncs but gif=0 and black PNGs
+  (/tmp/winhost_gate1): the guest boot diverges from Linux right after the first PutDispEnv (Linux calls
+  SetupHeap/GsSetCrt/scePrintf then SifInitRpc; Windows calls sceSifSendCmd and stalls) [no score].
+  Window mode: swapchain create fails VK_ERROR_OUT_OF_DEVICE_MEMORY while the LLM is loaded.
+  Cause of the stall: -upstream was regenerated at 15:34 for in-progress audio work; rebuilt against
+  output/champions-of-norrath-stable (now the Makefile default) -> gif=23550 by f1200, memory-card screen.
+  Scores (`halogen-score DIR --ref <reference-host frame> --emu host`): memory-card screen f1195-1199 vs
+  reference host f1199 median 0.997 (/tmp/winhost_smoke7 vs /tmp/winhost_ref3). f5250 does not line up:
+  host stamps are wall-clock presents, so the same stamp lands on different menus run to run (Windows
+  f5250 = player-count menu, /tmp/winhost_gate2; reference runs: difficulty menu 0.63-0.67, or black).
+  Window mode cannot be tested from WSL: its processes sit in the Services session (no desktop), where
+  swapchain creation fails even with VRAM free; the owner launches play.bat from his desktop.
+WAITS ON OWNER (2026-12-25): the gate needs a Windows-side run, but winbridge has no command to launch
+halogen-windows-host.exe (only replay / pine-status / pine-load / rebuild-replayer) - the item text anticipates
+asking for one. Owner must add the launch command and run the exe there; the first hardware run also validates
+the never-executed present path. Cross-building here is blocked too: build-mingw's toolchain file
+/tmp/llvm-mingw-toolchain.cmake and its SDK are gone (only GNU mingw remains), so owner-side build or a
+toolchain restore is needed for an .exe artifact.
+
+### Item 20 attempts (archived 2026-12-25)
+  A4 2026-12-25: obs2 canonical pad script -> kelethin play mode until the 1400 s timeout; ZERO RPCs issued
+  (stub config), 857 VoiceTrans absorbed by stubs, WAV peak 0 (/tmp/run_r5s20_obs2.log).
+  A5 2026-12-25: un-stubbed the 4 sceSd* names + real cid-0xA RPC delivery in ps2_syscalls::sceSifSendCmd ->
+  binds succeed, TransToIOP runs (784 SetDma), but ZERO SendCmds: X(sceSifInitRpc) still stubbed, so the guest
+  pool at 0x8E0440 is never built and CallRpc bails before SendCmd. Kept (progress.md Item 20).
