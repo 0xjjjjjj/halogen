@@ -50,8 +50,8 @@ Evidence (2026-12-25, build on output/champions-of-norrath-stable, `HALOGEN_A12F
   still loading at f17400.
 - FAYDARK1.TEX is 110 MB against KELETHIN.TEX at 7 MB, so with the known slow loading stretch
   (round 5 item 11) the faydark1 load takes far longer than Kelethin's ~3000 frames.
-  Run e (same as b2, dumps every 1000 frames from f18000): still LOADING PLEASE WAIT at f25000
-  (14000 frames after the warp). b2's trace shows `megatileGenerate__FP12_worldHeader` (ra
+  Run e (same as b2, dumps every 1000 frames from f18000): still LOADING PLEASE WAIT at f28000
+  (17000 frames after the warp). b2's trace shows `megatileGenerate__FP12_worldHeader` (ra
   0x25e810) printing `level is faydark1_...` hundreds of times, i.e. the load is busy building
   megatiles, not hung at a fixed PC. A frame inside faydark1 is not yet seen; the warp is
   verified up to the game starting the faydark1 load. Speeding up the loading stretch (item 11)
@@ -90,8 +90,8 @@ Kelethin (`KELETHIN.GOB`, objects.ob; world units, z up):
 | MSpawn goblins | 67.. | x -500..600, y 1100..1400 and around x -2000 | `type=1,goblinrecruit` etc. |
 
 Everything important sits on the x = -1260 line running north from the start (y -2900) through the
-lift (y -1265), the portal (y 61) to the first save point (y 656). Codex's on-foot loops stayed
-around the start octagon; the save point is about 3550 units north of the start position.
+lift (y -1265), the portal (y 61) to the first save point (y 656), about 3550 units north of the
+start position and one level down (z 60 vs the boardwalk at z 120).
 
 First fight. The Kelethin script (script.scr, AMX) uses these game-state flags: `ke_talkedToGuard`,
 `ke_goblinQuestDone`, `ke_talkedToShopk`, `ke_enteredWeShop`, and has publics `goblinInitScript`,
