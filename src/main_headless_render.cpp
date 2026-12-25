@@ -1136,6 +1136,17 @@ int main(int argc, char* argv[])
                         }
                     }
 
+                    {
+                        static std::string lastLevel = "?";
+                        const char *ln = reinterpret_cast<const char *>(
+                            runtime.memory().getRDRAM() + kLevelNameAddr);
+                        const std::string cur(ln, strnlen(ln, 0x50));
+                        if (cur != lastLevel) {
+                            std::cerr << "[render] levelName f=" << frameNum << " '" << cur
+                                      << "'" << std::endl;
+                            lastLevel = cur;
+                        }
+                    }
                     for (PokeEntry &p : g_pokes) {
                         if (p.done || frameNum < p.frame) continue;
                         p.done = true;
