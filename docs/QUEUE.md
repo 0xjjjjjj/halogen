@@ -211,6 +211,12 @@ or runs to its budget, as 0xf0 did in item 8 - find and fix it); (2) play-mode f
   Window mode: swapchain create fails VK_ERROR_OUT_OF_DEVICE_MEMORY while the LLM is loaded.
   Cause of the stall: -upstream was regenerated at 15:34 for in-progress audio work; rebuilt against
   output/champions-of-norrath-stable (now the Makefile default) -> gif=23550 by f1200, memory-card screen.
+  Scores (`halogen-score DIR --ref <reference-host frame> --emu host`): memory-card screen f1195-1199 vs
+  reference host f1199 median 0.997 (/tmp/winhost_smoke7 vs /tmp/winhost_ref3). f5250 does not line up:
+  host stamps are wall-clock presents, so the same stamp lands on different menus run to run (Windows
+  f5250 = player-count menu, /tmp/winhost_gate2; reference runs: difficulty menu 0.63-0.67, or black).
+  Window mode cannot be tested from WSL: its processes sit in the Services session (no desktop), where
+  swapchain creation fails even with VRAM free; the owner launches play.bat from his desktop.
 WAITS ON OWNER (2026-12-25): the gate needs a Windows-side run, but winbridge has no command to launch
 halogen-windows-host.exe (only replay / pine-status / pine-load / rebuild-replayer) - the item text anticipates
 asking for one. Owner must add the launch command and run the exe there; the first hardware run also validates

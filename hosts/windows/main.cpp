@@ -621,12 +621,19 @@ int main(int argc, char **argv)
               << (dumpPath.empty() ? "" : (" transfers=" + std::to_string(host.dump.transfers()) +
                                           " vsyncs(gs)=" + std::to_string(host.dump.vsyncs())))
               << std::endl;
-    halogen_core_destroy(core);
+    // The guest thread does not always honour requestStop (join hung after f5250): give the core
+    // 3 s to stop, then leave without static destructors (they also race the EE thread).
+    g_host = nullptr;
+    std::atomic<bool> stopped{false};
+    std::thread([core, &stopped] { halogen_core_destroy(core); stopped = true; }).detach();
+    for (int i = 0; i < 30 && !stopped; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
     if (device)
         device->wait_idle();
     for (SDL_GameController *c : host.controllers)
         SDL_GameControllerClose(c);
     if (windowed)
         SDL_Quit();
-    return 0;
+    std::fflush(nullptr);
+    std::_Exit(0);
 }
