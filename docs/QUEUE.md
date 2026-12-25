@@ -968,6 +968,16 @@ A15 2026-12-24: hypothesis "play-mode idle vs stick-hold frames separate in a fi
   cost (VU1 interpreter, GS pixel work, IOP; see the 5a profiles).
   **Purpose:** the playable port must load at console speed; every later attempt gets faster too.
   **Gate:** wall time for that stretch before and after (two runs each), character creation picture unchanged.
+
+  Attempt log (round 5 item 11, Codex 2026-12-24; per-run metrics: T(f5000) = wall from launch to the first
+  charcreate dump frame (mtime delta); slow eflog intervals before vsyncTick freezes at ef3750 in this tree state -
+  m2b/base1/base2 all freeze there while stamps keep crawling and frames keep changing, so past ~3750 ef is not a
+  landmark; picture = window 5300-5400 score + f5350 viewed):
+  A1 baseline -> runs m1 (no landmark flag; score 0.5161/0.5166), m2 (SIGTERM at ef~2000/t~40 s, same unexplained
+  kill as k17/k18), m2b, base1, base2 (timestamped, --landmark-vblank 0): T(f5000) = 186.6/186.3 s,
+  T(f5250) = 197.4/197.1 s; crawl interval ef3250->3500 = 66.3/66.6 s; scores 0.5161/0.5158 (window 5300-5400),
+  f5350 viewed = kept whole-warrior picture. Band matches 5a's kept baseline (198-200 s to f5250 with NR_OFF).
+  [no score change]
 - [ ] **12. First level and first fight.** From Kelethin, enter the first combat area and fight one enemy (attack
   with `CROSS`). Fix what breaks: loading, enemies, hit effects, death, drops.
   **Purpose:** the core loop of the game.
