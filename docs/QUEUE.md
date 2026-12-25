@@ -212,6 +212,9 @@ toolchain restore is needed for an .exe artifact.
   Owner 2026-12-25: the owner is adding the winbridge launch command and a Windows build; skip this item until
   this note says it is ready.
 - [ ] **20. Audio.** The game's own LIBSD/IRX on an emulated IOP plus SPU2 emulation, as other PS2Recomp ports do;
+  Owner 2026-12-25: your in-place regen of `output/champions-of-norrath-upstream` (SIF RPC un-stubbed) stops boot
+  until the IOP side works; that copy is yours. Never write `output/champions-of-norrath-stable` (the owner's agents
+  build from it).
   the host gets audio buffers through the platform contract.
   **Purpose:** the game has music and sound.
   **Gate:** a WAV of 20 s in Kelethin from our build next to one from PCSX2 at the same place: music audible,
@@ -228,6 +231,27 @@ toolchain restore is needed for an .exe artifact.
   to real IRX code first (IopSubsystem::handleRpc tries emulator before HLE routes).
   A2 2026-12-25: noops-out gets audio? -> [r5s20-A2] commented out the 3 replace_range lines, charcreate run w/ PS2X_AUDIO_CAPTURE -> survives to f6154, VoiceTrans=0 (baseline 857), WAV 208 s all zero. Real lgAudInit runs but sceSifBindRpc(id=0x50494C42) returns server=NULL every time (32+ retries).
   A3 2026-12-25: why is bind NULL / what RPC path exists? -> IOP RegisterRpc probe + disasm -> no lgaud sid registered; SDRDRV registers 0x80000701 func=0x5c088; lgaud calls unhandled import modload:18 @pc=0x7bfa4; CoN's recompiled sceSifCallRpc branches to real sceSifSendCmd 0x2d7690 -> ps2_syscalls::sceSifSendCmd returns 1 delivering nothing (IopTransport::handleRpc only called from ps2_syscalls::SifCallRpc, which CoN never uses). Two gaps: bind unresolvable + sendCmd fake.
+  A4 2026-12-25: obs2 canonical pad script (/tmp/run_r5s20_obs2.log, EXIT=124 @1400 s) -> kelethin at log line
+  3729575, play mode until timeout; [sceSifSendCmd] count 0 (the stub config issues no RPCs at all); probes:
+  TransToIOP_noop 32 (cap), lgAudInit_noop 1, InitialiseIopDriver_noop 0 (never called), unhandled sceSdRemote cmds
+  25 lines / 9 kinds (same set as obs1: 0x8000/0x8030/0x8040/0x8050/0x8070/0x80b0/0x8190/0x81a0/0x81b0);
+  VoiceTrans 857 total (782 pre-kelethin, 75 after), BlockTrans 0; WAV /tmp/r5s20_obs2.wav valid 104.9 s peak 0.
+  Root cause of the missing bind: recompiled sceSdRemoteInit/sceSdRemote call ps2_stubs:: because the recompiler's
+  "never name-stub locally defined functions" guard (fd5271f) is dead - elf_parser.cpp:2699 marks every STB_GLOBAL
+  symbol isExported, so m_localFunctionStarts (ps2_recompiler.cpp:970) never contains them; 329/553 stub-list names
+  are locally defined in this ELF. Real sceSdRemoteInit (0x2e0320) binds sid 0x80000701 = the sid SDRDRV.IRX already
+  registers on the emulated IOP (RegisterRpc probe), so un-stubbing the 4 sceSd* names + a real
+  ps2_syscalls::sceSifSendCmd (packet layout mapped from guest CallRpc 0x2d8270 disasm) is the path.
+  A5 2026-12-25: un-stubbed the 4 sceSd* names (ps2_call_list.h) + real RPC delivery in ps2_syscalls::sceSifSendCmd
+  (cid 0x8000000A packets -> PS2IopTransport::handleRpc + completion sema) + dropped the sceSdTransToIOP render noop;
+  boot-check r5s20-A5-unstub-sendscmd clean (644 frames/588 non-black/0 exceptions). Charcreate run
+  /tmp/run_r5s20_a5.log (EXIT=124 @400 s): binds now succeed ([tmp][BindRpc] id=0x80000701 client=0x8e5a40
+  server=found), real TransToIOP runs (784 sceSifSetDma calls, list=0x8e59c0) - but ZERO SendCmd RPCs, zero
+  VoiceTrans, WAV 35.8 s peak 0 (/tmp/r5s20_a5_charcreate.wav). Root cause: guest sceSifCallRpc (0x2d8270) gets its
+  packet via _sceRpcGetPacket(0x8E0440) - the global control block the real guest sceSifInitRpc (0x2d7908) builds
+  (pool ptr +4, count=32 +8, uncached-mirror bases; 0x20000000+ is the RAM mirror per ps2_memory.cpp translateAddress)
+  - but X(sceSifInitRpc) was still HLE-stubbed, so [0x8E0448]=0 and every CallRpc bails before SendCmd. (Earlier
+  "client+0x440" reading was wrong: CallRpc reloads $4=lui 0x8e; the client stays in $17.)
 - [ ] **21. Movies and cutscenes.** Check the intro and story movies (MPEG through the IPU) play instead of being
   skipped; fix what is missing.
   **Purpose:** part of the game, and IPU bugs hide here.
