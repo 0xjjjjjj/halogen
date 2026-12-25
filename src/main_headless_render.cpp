@@ -63,8 +63,24 @@ void gsNativeRasterObserve(const uint8_t *data, uint32_t sizeBytes,
 // register-state block 425 B at v9, priv state 8192 B. Observe-only: it
 // writes no control flow back into the runtime.
 namespace {
-constexpr uint32_t kGsDumpF0 = 4900u;
-constexpr uint32_t kGsDumpF1 = 5600u;
+// [tmp] r5s14 (item 14): dump window from env so play-mode runs can capture a
+// Kelethin stretch; defaults keep the item-4 charcreate window.
+uint32_t gsDumpF0()
+{
+    static const uint32_t v = [] {
+        const char *s = std::getenv("HALOGEN_GSDUMP_F0");
+        return s ? static_cast<uint32_t>(std::strtoul(s, nullptr, 10)) : 4900u;
+    }();
+    return v;
+}
+uint32_t gsDumpF1()
+{
+    static const uint32_t v = [] {
+        const char *s = std::getenv("HALOGEN_GSDUMP_F1");
+        return s ? static_cast<uint32_t>(std::strtoul(s, nullptr, 10)) : 5600u;
+    }();
+    return v;
+}
 struct GsDumpWriter
 {
     FILE *f = nullptr;
@@ -152,7 +168,7 @@ struct GsDumpWriter
     bool m_knownFormat = false;
     void packet(const uint8_t *data, uint32_t size, uint32_t frame)
     {
-        if (frame < kGsDumpF0 || frame >= kGsDumpF1)
+        if (frame < gsDumpF0() || frame >= gsDumpF1())
             return;
         if (lastFrame != 0xFFFFFFFFu && lastFrame != frame)
         {
@@ -206,7 +222,7 @@ void gsGifTransferObserve(const uint8_t *data, uint32_t sizeBytes, uint32_t fram
         return;
     static std::mutex mu;
     std::lock_guard<std::mutex> lk(mu);
-    if (frame < kGsDumpF0 || frame >= kGsDumpF1)
+    if (frame < gsDumpF0() || frame >= gsDumpF1())
         return;
     if (!g_gsDumpWriter.f && !g_gsDumpWriter.open(path))
     {
@@ -863,6 +879,34 @@ int main(int argc, char* argv[])
                                 fclose(vf);
                                 std::cerr << "[tmp] I7VRAM f=" << frameNum
                                           << " dumped 4MiB -> " << path
+                                          << std::endl;
+                            }
+                        }
+                    }
+                    // [tmp] r5s14 A4 (item 14): one 4 MiB VRAM snapshot at a chosen
+                    // play-mode frame (HALOGEN_R5S14_VRAMF=<frame>), so the Kelethin
+                    // texture pages the flat-grey fills sample (tbp0 13440-15492) can be
+                    // decoded against a dumped frame. Writes once per process.
+                    static const int r5s14VramF = [] {
+                        const char *f = std::getenv("HALOGEN_R5S14_VRAMF");
+                        return f ? std::atoi(f) : -1;
+                    }();
+                    static bool r5s14VramDone = false;
+                    if (vramSnapOn && !r5s14VramDone && r5s14VramF >= 0 &&
+                        frameNum == r5s14VramF)
+                    {
+                        const uint8_t *r5s14Snap = runtime.memory().getGSVRAM();
+                        if (r5s14Snap != nullptr)
+                        {
+                            std::ostringstream vp;
+                            vp << "/tmp/r5s14_vram_f" << frameNum << ".bin";
+                            if (FILE *vf = fopen(vp.str().c_str(), "wb"))
+                            {
+                                fwrite(r5s14Snap, 1, 4u * 1024u * 1024u, vf);
+                                fclose(vf);
+                                r5s14VramDone = true;
+                                std::cerr << "[tmp] r5s14 VRAM f=" << frameNum
+                                          << " dumped 4MiB -> " << vp.str()
                                           << std::endl;
                             }
                         }
