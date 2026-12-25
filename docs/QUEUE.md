@@ -153,7 +153,7 @@ profiles and item 6's VU1 harness are described there. Done so far: the VU1 bran
   biggest-risk/biggest-ceiling. No experiment-sized hypothesis remains untested (PARKING and the 5a do-not-retry
   list checked). Owner decision needed: green-light (1), green-light (2), or accept the crawl and set this item
   aside.
-  SET ASIDE (owner 2026-12-24): the crawl is accepted for now. Decision on the two large levers: (1) is approved
+  PARTIAL, SET ASIDE (owner 2026-12-24): the crawl is accepted for now. Decision on the two large levers: (1) is approved
   as **static recompilation of the VU1 microprograms** (ahead of time, like the EE; not a runtime JIT), and it
   moves into item 19; (2) off-thread VU1 is declined for now. Go on to item 12.
 - [ ] **12. First level and first fight.** From Kelethin, enter the first combat area and fight one enemy (attack
