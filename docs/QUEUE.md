@@ -203,6 +203,12 @@ or runs to its budget, as 0xf0 did in item 8 - find and fix it); (2) play-mode f
   400 presents, clean exit, 4.2 MB header dump (transfers=0 expected: range starts f4900). Window path is
   untestable in this sandbox (WSL Vulkan cannot drive paraLLEl - item 4 finding); stick Y sign is an assumption
   to verify on the first playtest.
+  A2 2026-12-25 (agent/winhost): mingw-w64 GCC cross build (`make winhost-configure winhost-build
+  winhost-deploy`, DXGI interop off, weak symbols given single owners on _WIN32) -> exe runs on the 4090;
+  `winbridge run-host` added. Offscreen run to f5250: 5251 presents/vsyncs but gif=0 and black PNGs
+  (/tmp/winhost_gate1): the guest boot diverges from Linux right after the first PutDispEnv (Linux calls
+  SetupHeap/GsSetCrt/scePrintf then SifInitRpc; Windows calls sceSifSendCmd and stalls) [no score].
+  Window mode: swapchain create fails VK_ERROR_OUT_OF_DEVICE_MEMORY while the LLM is loaded.
 WAITS ON OWNER (2026-12-25): the gate needs a Windows-side run, but winbridge has no command to launch
 halogen-windows-host.exe (only replay / pine-status / pine-load / rebuild-replayer) - the item text anticipates
 asking for one. Owner must add the launch command and run the exe there; the first hardware run also validates

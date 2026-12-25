@@ -211,6 +211,8 @@ target_include_directories(halogen_core PUBLIC
     ${RECOMP_DIR}
 )
 
+# The reference host needs zlib; Windows cross builds only ship the Windows host.
+if(NOT WIN32)
 find_package(ZLIB REQUIRED)
 
 add_executable(halogen-reference-host
@@ -231,6 +233,7 @@ target_link_libraries(halogen-reference-host PRIVATE
     -Wl,--end-group
     ZLIB::ZLIB
 )
+endif()
 
 if(HALOGEN_HAVE_PARALLEL_GS)
     add_executable(halogen-windows-host

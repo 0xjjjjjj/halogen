@@ -4,7 +4,11 @@ SDL2_DIR  := /tmp/SDL2-2.32.10/x86_64-w64-mingw32
 DEPLOY_TO ?= /mnt/c/halogen-run
 LLVM_MINGW := /tmp/llvm-mingw-20250910-ucrt-ubuntu-22.04-x86_64
 
-.PHONY: win-configure win-build win-package win-deploy win-run win-all clean-win render boot-check
+WINHOST_BUILD := build-win
+WINHOST_DEPLOY ?= /mnt/c/halogen-winhost
+RECOMP_DIR ?= $(HOME)/git/halogen/output/champions-of-norrath-upstream
+
+.PHONY: winhost-configure winhost-build winhost-deploy win-configure win-build win-package win-deploy win-run win-all clean-win render boot-check
 
 LABEL ?= run
 SECONDS ?= 25
@@ -53,3 +57,23 @@ win-all: win-configure win-build win-deploy
 
 clean-win:
 	rm -rf $(BUILD_DIR)
+
+# Windows host (item 18): Ubuntu mingw-w64 GCC cross build, deployed to C:\halogen-winhost.
+winhost-configure:
+	cmake -S . -B $(WINHOST_BUILD) -G Ninja \
+		-DCMAKE_TOOLCHAIN_FILE=$(CURDIR)/hosts/windows/mingw-w64-gcc.cmake \
+		-DCMAKE_BUILD_TYPE=Release -DSDL2_DIR=/mnt/c/SDL2-2.32.10/cmake \
+		-DRECOMP_DIR=$(RECOMP_DIR) -DGRANITE_VULKAN_DXGI_INTEROP=OFF \
+		-DPS2X_ENABLE_FFMPEG=OFF -DPS2X_ENABLE_DEBUG_UI=OFF -DPS2X_ENABLE_LTO=OFF \
+		-DPS2X_ENABLE_SCCACHE=OFF -DPS2X_ENABLE_AGRESSIVE_LOGS=OFF \
+		-DFETCHCONTENT_SOURCE_DIR_RAYLIB=$(HOME)/git/halogen/build-render/_deps/raylib-src \
+		-DFETCHCONTENT_FULLY_DISCONNECTED=ON
+
+winhost-build:
+	ninja -C $(WINHOST_BUILD) -j16 halogen-windows-host
+
+winhost-deploy:
+	mkdir -p $(WINHOST_DEPLOY)/tests/fixtures
+	cp $(WINHOST_BUILD)/halogen-windows-host.exe /mnt/c/SDL2-2.32.10/lib/x64/SDL2.dll $(WINHOST_DEPLOY)/
+	cp hosts/windows/play.bat $(WINHOST_DEPLOY)/
+	cp -r tests/fixtures/mc-empty $(WINHOST_DEPLOY)/tests/fixtures/
