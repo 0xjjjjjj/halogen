@@ -6,7 +6,7 @@ LLVM_MINGW := /tmp/llvm-mingw-20250910-ucrt-ubuntu-22.04-x86_64
 
 WINHOST_BUILD := build-win
 WINHOST_DEPLOY ?= /mnt/c/halogen-winhost
-RECOMP_DIR ?= $(HOME)/git/halogen/output/champions-of-norrath-upstream
+RECOMP_DIR ?= $(HOME)/git/halogen/output/champions-of-norrath-stable
 
 .PHONY: winhost-configure winhost-build winhost-deploy win-configure win-build win-package win-deploy win-run win-all clean-win render boot-check
 

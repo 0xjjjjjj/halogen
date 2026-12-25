@@ -209,6 +209,8 @@ or runs to its budget, as 0xf0 did in item 8 - find and fix it); (2) play-mode f
   (/tmp/winhost_gate1): the guest boot diverges from Linux right after the first PutDispEnv (Linux calls
   SetupHeap/GsSetCrt/scePrintf then SifInitRpc; Windows calls sceSifSendCmd and stalls) [no score].
   Window mode: swapchain create fails VK_ERROR_OUT_OF_DEVICE_MEMORY while the LLM is loaded.
+  Cause of the stall: -upstream was regenerated at 15:34 for in-progress audio work; rebuilt against
+  output/champions-of-norrath-stable (now the Makefile default) -> gif=23550 by f1200, memory-card screen.
 WAITS ON OWNER (2026-12-25): the gate needs a Windows-side run, but winbridge has no command to launch
 halogen-windows-host.exe (only replay / pine-status / pine-load / rebuild-replayer) - the item text anticipates
 asking for one. Owner must add the launch command and run the exe there; the first hardware run also validates
