@@ -179,6 +179,10 @@ their logs; their PROVISIONAL and NEXT LEAD lines are there for when exploring r
   logs "Failed map, reseeding" hundreds of times (ra 0x25e7f4; `HALOGEN_R9A=1`), so the level never loads. Find
   which check fails (float maths, rand(), a table read) and fix it. **Gate:** faydark1 loads and renders (viewed).
 - [ ] **24. Native layer: draw lists from the VU1 programs.** OWNER AGENTS. For each VU1 program (world 0x220/0x230
+  Progress (owner agent, merged opt-in): 0x230 and 0x220 run natively (`src/native/vu_world.cpp`,
+  `HALOGEN_NATIVE_VU=0x230,0x220`), byte-exact against the interpreter on 7,000 recorded kicks, 20-40x faster;
+  charcreate scores the same (0.9308) but frames differ by up to 8 levels in ~15% of pixels (unmirrored MAC/status
+  flags, PATH1 chunking, or VU1 cycle count). Next: find that difference, run Kelethin, then 0x210 (skinning).
   first, then skinning 0x210, then the rest), read the batch the game uploads and produce the same triangles
   (positions, UV/ST/Q, colours, TEX0/state) natively in C++, without the VU1 interpreter. **Gate per program:**
   vertex-exact against the interpreter's GS output over a recorded stream (`tools/gs_draw_stats.py`), then the
