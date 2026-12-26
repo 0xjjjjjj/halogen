@@ -402,16 +402,30 @@ void matUntransform34Vec(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 
 } // namespace
 
-HALOGEN_GAME_FUNC(0x1590c0, matIdent, Void);
-HALOGEN_GAME_FUNC(0x159700, matScale, Void);
-HALOGEN_GAME_FUNC(0x1595d8, matScaleM44, Void);
-HALOGEN_GAME_FUNC(0x15a1d0, distanceToPlane, Float);
-HALOGEN_GAME_FUNC(0x157668, matMakeTransYaw, Void);
-HALOGEN_GAME_FUNC(0x1577d0, matMakeTransYawScale, Void);
-HALOGEN_GAME_FUNC(0x15a248, matMakeTrans, Void);
-HALOGEN_GAME_FUNC(0x159ae0, matTransformM34, Void);
-HALOGEN_GAME_FUNC(0x159920, matTransformM44, Void);
-HALOGEN_GAME_FUNC(0x159648, matTrans, Void);
+// [det-skip batch15] 2026-12-26: det charcreate frames 4800-4850 diverge from generated-only
+// iff one override of the five below (1590c0..157668) and one of {0x1577d0, 0x15a248,
+// 0x159ae0, 0x159920, 0x159648} are both installed (bisect I/J match gen with either set
+// off; every single-function skip fails). Pair not isolated; all ten disabled per README.
+// HALOGEN_GAME_FUNC(0x1590c0, matIdent, Void);
+
+// HALOGEN_GAME_FUNC(0x159700, matScale, Void);
+
+// HALOGEN_GAME_FUNC(0x1595d8, matScaleM44, Void);
+
+// HALOGEN_GAME_FUNC(0x15a1d0, distanceToPlane, Float);
+
+// HALOGEN_GAME_FUNC(0x157668, matMakeTransYaw, Void);
+
+// HALOGEN_GAME_FUNC(0x1577d0, matMakeTransYawScale, Void);
+
+// HALOGEN_GAME_FUNC(0x15a248, matMakeTrans, Void);
+
+// HALOGEN_GAME_FUNC(0x159ae0, matTransformM34, Void);
+
+// HALOGEN_GAME_FUNC(0x159920, matTransformM44, Void);
+
+// HALOGEN_GAME_FUNC(0x159648, matTrans, Void);
+
 // Batch-15 det bisect, 2026-12-26: round 1 cleared the 4 matrices above; round 2
 // (runs/grind/20261226-122121_grind-13b-bisect2, 259 installed) still FAILED over
 // frames 4800-4850, so the culprit is NOT in the [bisect2] lines below (also in
