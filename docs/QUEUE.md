@@ -180,6 +180,10 @@ their logs; their PROVISIONAL and NEXT LEAD lines are there for when exploring r
   (the References pad script, no exploring) and through the loading stretch, two runs.
   Attempt log: archived in `docs/QUEUE-done.md` (item 19, 2026-12-25); results rows are in `results.tsv`.
 - [ ] **18. Playable Windows build.** `hosts/windows/` as a live paraLLEl-GS window with a real controller (XInput
+  Progress (owner agent, merged): contract v2 adds `load_save_card/slot` and `halogen_core_engine_frames()`; both
+  hosts take `--load-save CARD:SLOT`; queued GS feed (title 60 efps). In-game ~8 efps on Windows (Kelethin 8.0,
+  faydark1 7.2, gnomehub 2P 8.5): the EE thread is CPU-bound on emulation (VU1 interpreter ~32%, IOP ~13%, CPU GS
+  bookkeeping ~12%), not on paraLLEl-GS. Measured before native IOP was merged.
   or SDL) and 60 Hz pacing. The sandbox cannot run Windows programs; ask the owner to add a winbridge command to
   launch it (STOP-REASON owner needed is fine for that one step).
   **Purpose:** the port the owner can play.
