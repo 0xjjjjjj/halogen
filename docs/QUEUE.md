@@ -181,6 +181,7 @@ their logs; their PROVISIONAL and NEXT LEAD lines are there for when exploring r
 
   Attempt log: archived in `docs/QUEUE-done.md` (item 14, 2026-12-25); results rows are in `results.tsv`.
 - [ ] **19. Full speed in gameplay.** Make Kelethin play mode run at the vblank rate.
+  OWNER AGENTS (2026-12-25): an owner agent is building the host-clock mode; skip this item until this line is removed.
   Owner agents 2026-12-25 (merged): the VU1 interpreter is 15-20x faster in the harness (byte-identical output)
   but play-mode fps did not move; VU1 does ~2.38M cycles per engine frame (hardware ceiling ~2.5M), zero budget
   exits; CPU raster costs ~25% (`HALOGEN_GS_NORASTER=1`). Engine fps equals vblanks/s, so the limit is how vblanks
