@@ -930,8 +930,6 @@ namespace
                     maddBc(vf18, vf26, vf14.l[1]);
                     ++g_paths[zSum ? 5 : 6];
                     lastVi13 = zSum ? 1 : 0;
-                    if (!zSum && !std::getenv("HALOGEN_NATIVE_VU_UNVERIFIED"))
-                        return kUnverified; // 0x210 3-4 bone blend: faydark kicks differ, not solved yet
                     if (!zSum)
                     { // third and fourth bones
                         const int32_t vi14 = m.iw(vi7 - 1u, 0);
