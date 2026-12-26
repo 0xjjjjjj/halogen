@@ -1,5 +1,6 @@
 // Native VU1 world programs 0x230 and 0x220: same memory writes and XGKICK bytes as the microcode.
 #include "vu_world.h"
+#include "engine_draw.h"
 #include "runtime/ps2_vu1.h"
 
 #include <cfenv>
@@ -1148,6 +1149,7 @@ bool decode(const uint8_t *gif, size_t bytes, DrawList &out)
 bool HalogenNativeVu1(uint32_t startPC, VU1State &st, uint8_t *data, uint32_t dataSize, std::vector<uint8_t> &gif)
 {
     static uint64_t counts[vuworld::kFallbackCount]{};
+    if (startPC == enginedraw::kNativePc) return enginedraw::emit(st, data, gif);
     static const bool verbose = std::getenv("HALOGEN_NATIVE_VU_STAT") != nullptr;
     const vuworld::Fallback r = vuworld::run(startPC, st, data, dataSize, gif);
     ++counts[r];
