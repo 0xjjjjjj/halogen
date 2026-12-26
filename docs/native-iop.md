@@ -79,6 +79,8 @@ perf at t=230-270 s (`perf record -F 499 -g -p`), machine also running a det run
 
 IOP interpreter: 4.4e9 instructions in 600 s before, 1.4e5 after (all HELLO calls route `H`).
 Kelethin frame 9000 with native IOP matches the baseline frame (mean abs diff 0.9/255).
+Det character creation (QUEUE References command, frames 4800-4850) with native IOP: two runs
+byte-identical, and identical to a baseline det run (all 102 files); f4825 is the wizard.
 
 ## Sound data seen so far (step 3, partial)
 
