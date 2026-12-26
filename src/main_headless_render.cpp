@@ -991,22 +991,6 @@ int main(int argc, char* argv[])
                     // second run. Assets are uploaded at level load and stay.
                     // [tmp] round 5 item 2 (clean tree): VRAM snapshots are opt-in (HALOGEN_VRAMSNAP=1);
                     // they wrote 4 MiB to /tmp on every run by default.
-                    { // [tmp] gso: one VRAM dump at HALOGEN_GSO_VRAMF to /tmp/frames_gso_vram_f<N>.bin
-                        static const int gsoVf = std::getenv("HALOGEN_GSO_VRAMF") ? std::atoi(std::getenv("HALOGEN_GSO_VRAMF")) : -1;
-                        const uint8_t *gv = runtime.memory().getGSVRAM();
-                        if (frameNum == gsoVf && gv != nullptr)
-                            if (FILE *gf = fopen(("/tmp/frames_gso_vram_f" + std::to_string(frameNum) + ".bin").c_str(), "wb"))
-                            {
-                                fwrite(gv, 1, 4u * 1024u * 1024u, gf);
-                                fclose(gf);
-                            }
-                        if (frameNum == gsoVf)
-                            if (FILE *ef = fopen(("/tmp/frames_gso_ee_f" + std::to_string(frameNum) + ".bin").c_str(), "wb"))
-                            {
-                                fwrite(runtime.memory().getRDRAM(), 1, 32u * 1024u * 1024u, ef);
-                                fclose(ef);
-                            }
-                    }
                     static const bool vramSnapOn = std::getenv("HALOGEN_VRAMSNAP") != nullptr;
                     if (vramSnapOn && frameNum >= 4950 && frameNum <= 6200)
                     {
