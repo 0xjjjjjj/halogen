@@ -25,6 +25,8 @@ namespace
     constexpr uint32_t kDrawWaitFinished = 0x15faa0u; // frame end
     constexpr uint32_t kRetWorldPolyset = 0x17a5f4u;  // return address of drawWorldPolyset's call
     constexpr uint32_t kRetWorldObject = 0x179b14u;   // return address of drawWorldObject's call
+    constexpr uint32_t kRetModelDraw = 0x16b5dcu;     // modelDraw (characters)
+    constexpr uint32_t kRetAttachment = 0x16c210u;    // modelDrawAttachment (worn and held parts)
     constexpr uint32_t kMscal230 = 0x46u;            // MSCAL imm of VU1 program 0x230 (startPC = imm*8)
 
     PS2Runtime::RecompiledFunction g_addToList = nullptr, g_waitFinished = nullptr;
@@ -287,8 +289,9 @@ namespace
     uint32_t g_nextSlot = 0;
     bool g_replace = false;
     uint64_t g_eframe = 0, g_replaced = 0, g_emitted = 0, g_lit = 0, g_culled = 0, g_replacedObj = 0, g_variant = 0;
-    uint64_t g_refs[8][3]; // chains by REF count and kind
-    uint32_t g_kinds = 3;   // HALOGEN_ENGINE_DRAW_KINDS: 1 polysets, 2 world objects
+    uint64_t g_refs[8][5]; // chains by REF count and kind
+    uint64_t g_kindReplaced[5], g_kindRefs[5];
+    uint32_t g_kinds = 15;  // HALOGEN_ENGINE_DRAW_KINDS bits: 1 polysets, 2 objects, 4 models, 8 attachments
 
     bool replaceable(const Mesh &m)
     {
@@ -334,13 +337,13 @@ namespace
         }
         std::vector<VifOp> ops;
         walkVif(setup.data(), static_cast<uint32_t>(setup.size()), ops);
-        static int listed[3] = {};
+        static int listed[5] = {};
         if (g_list && listed[kind]++ < 2)
         {
             listOps(kind == 1 ? "setup" : "object setup", GPR_U32(ctx, 4), setup.data(), ops);
             std::vector<VifOp> pops;
-            if (kind == 2 && it.packet) walkVif(rdram + (it.packet & kRamMask), it.qwc * 16u, pops);
-            if (kind == 2 && it.packet) listOps("object packet", it.packet, rdram + (it.packet & kRamMask), pops);
+            if (kind >= 2 && it.packet) walkVif(rdram + (it.packet & kRamMask), it.qwc * 16u, pops);
+            if (kind >= 2 && it.packet) listOps("model packet", it.packet, rdram + (it.packet & kRamMask), pops);
         }
         for (const VifOp &o : ops)
         {
@@ -369,7 +372,10 @@ namespace
         {
             if (!r.qwc) continue;
             const Mesh &m = mesh(r.addr, r.qwc);
-            if (!g_replace || !replaceable(m) || m.prog != (kind == 1 ? 0x230u : 0x210u) || !(g_kinds & kind)) continue;
+            ++g_kindRefs[kind];
+            const bool want = g_kinds & (1u << (kind - 1u));
+            if (!g_replace || !replaceable(m) || m.prog != (kind == 1 ? 0x230u : 0x210u) || !want) continue;
+            ++g_kindReplaced[kind];
             const uint32_t id = g_nextSlot++ & 1023u;
             g_slots[id].mesh = &m;
             std::memcpy(g_slots[id].row, it.row, 12);
@@ -431,11 +437,16 @@ namespace
                          static_cast<unsigned long long>(g_replacedObj),
                          static_cast<unsigned long long>(g_emitted), static_cast<unsigned long long>(g_lit),
                          static_cast<unsigned long long>(g_culled), static_cast<unsigned long long>(g_variant));
-            std::fprintf(stderr, "[enginedraw] refs per chain (n:polyset/object):");
+            std::fprintf(stderr, "[enginedraw] refs per chain (n:polyset/object/model/attach):");
             for (int k = 0; k < 8; ++k)
-                if (g_refs[k][1] || g_refs[k][2])
-                    std::fprintf(stderr, " %d:%llu/%llu", k, static_cast<unsigned long long>(g_refs[k][1]),
-                                 static_cast<unsigned long long>(g_refs[k][2]));
+                if (g_refs[k][1] || g_refs[k][2] || g_refs[k][3] || g_refs[k][4])
+                    std::fprintf(stderr, " %d:%llu/%llu/%llu/%llu", k, static_cast<unsigned long long>(g_refs[k][1]),
+                                 static_cast<unsigned long long>(g_refs[k][2]), static_cast<unsigned long long>(g_refs[k][3]),
+                                 static_cast<unsigned long long>(g_refs[k][4]));
+            std::fprintf(stderr, " | replaced/refs by kind:");
+            for (int k = 1; k < 5; ++k)
+                std::fprintf(stderr, " %llu/%llu", static_cast<unsigned long long>(g_kindReplaced[k]),
+                             static_cast<unsigned long long>(g_kindRefs[k]));
             std::fprintf(stderr, "\n");
         }
         if (frame >= g_f0 && frame <= g_f1 && !g_items.empty())
@@ -460,6 +471,8 @@ namespace
             ++g_callers[GPR_U32(ctx, 31)];
             if (GPR_U32(ctx, 31) == kRetWorldPolyset) recordWorld(rdram, ctx, 1);
             else if (GPR_U32(ctx, 31) == kRetWorldObject) recordWorld(rdram, ctx, 2);
+            else if (GPR_U32(ctx, 31) == kRetModelDraw) recordWorld(rdram, ctx, 3);
+            else if (GPR_U32(ctx, 31) == kRetAttachment) recordWorld(rdram, ctx, 4);
         }
         g_addToList(rdram, ctx, rt);
     }
@@ -631,13 +644,21 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
             clip[c] = acc + m4[c];
         }
         if (lit)
-        { // 4 point lights (SoA vf6-8), colours vf9-12, falloff clamp((d^2 - vf5) * vf15, 0, 1); no N.L yet
+        { // 4 point lights (SoA vf6-8), colours vf9-12, falloff (d^2 - vf5) * vf15, N.L for vi13 lanes
             float att[4];
+            const float n0 = m.nrm[i * 3] / 32768.0f, n1 = m.nrm[i * 3 + 1] / 32768.0f, n2 = m.nrm[i * 3 + 2] / 32768.0f;
             for (int l = 0; l < 4; ++l)
             {
                 const float dx = st.vf[6][l] - p[0], dy = st.vf[7][l] - p[1], dz = st.vf[8][l] - p[2];
-                const float a = (dx * dx + dy * dy + dz * dz - st.vf[5][l]) * st.vf[15][l];
-                att[l] = std::min(std::max(a, 0.0f), 1.0f);
+                const float d2 = dx * dx + dy * dy + dz * dz;
+                float a = std::max((d2 - st.vf[5][l]) * st.vf[15][l], 0.0f);
+                if ((st.vi[13] & (0x80 >> l)) && d2 > 0.0f)
+                { // light vector scaled to 255 (RSQRT 255), dot with the s8/32768 normal, floor vf18
+                    const float k = 255.0f / std::sqrt(d2);
+                    const float dot = (dx * k) * n0 + (dy * k) * n1 + (dz * k) * n2;
+                    a *= std::min(std::max(dot, st.vf[18][l]), 1.0f);
+                }
+                att[l] = std::min(a, 1.0f);
             }
             for (int c = 0; c < 4; ++c)
             {

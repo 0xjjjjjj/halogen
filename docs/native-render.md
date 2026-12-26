@@ -229,6 +229,43 @@ two runs each): t 80-160 s 13.85 / 13.00 -> 14.64 / 14.63; t 225-300 s 9.47 / 9.
 Default path: the det charcreate command (QUEUE References) with HALOGEN_ENGINE_DRAW unset gives
 102 frames (4800-4850) byte-identical to the native-IOP agent's det baseline /tmp/frames_io_detbase.
 
+## 3d. Characters, N.L, program 0x240 (2026-12-26)
+
+- modelDraw (drawAddToList $ra 0x16b5dc) and modelDrawAttachment (0x16c210) chains are handled
+  like world objects: each REF to an all-0x210 packet is answered from the cache, with the pose
+  palette the chain's setup left in VU memory, so no pose decoding is needed. Kelethin (one run):
+  models 6786 of 8600 REFs replaced, attachments 255 of 1780; the rest hold 0x220 (env-mapped)
+  batches and stay on the exact path. `HALOGEN_ENGINE_DRAW_KINDS` bits: 1 polysets, 2 objects,
+  4 models, 8 attachments (default 15).
+- Lit 0x230 N.L (run230Lit 0x2c90): for the lights in vi13's lane mask, the light vector is
+  scaled to length 255 (RSQRT 255), dotted with the s8/32768 normal, clamped to [vf18, 1] and
+  multiplied into the falloff before the final min 1. The light pool by the player now matches.
+- Program 0x240 (B 0x3100, read with tools/vudis.py): the lit 0x230 loop plus UVs computed
+  per vertex (FTOI4 of rows vf14/vf17 times the position, plus 0.07 * position.xy) and a second
+  pass: XGKICK of the records, XGKICK of a stored packet at 0x3f6, then the same records again
+  with a second tag (two-layer chunks). Not native yet.
+
+Gate (HOSTCLOCK, present f5000, both runs in play mode):
+
+| pair | mean abs | pixels > 16 | pixels > 48 |
+|---|---|---|---|
+| Kelethin exact vs exact (noise) | 0.52 | 1.04% | 0.41% |
+| Kelethin exact vs replace | 1.38 | 1.65% | 0.50% |
+| faydark1 exact vs replace | 1.50 | 1.75% | 0.63% |
+
+Remaining differences: 1-3 level rounding, NPCs that moved (an NPC on the Kelethin stairs, the
+faydark1 orcs), the HUD bars. VU1 interpreter per engine frame (Kelethin, HALOGEN_VUSTAT):
+0x230 280 -> 0, 0x210 710 -> 12.5, 0x220 171 -> 167; cycles 1.59M -> 0.49M; engine frames per
+500 present frames 43-49 -> 135-154.
+
+Engine fps (HOSTCLOCK + NATIVE_IOP + NATIVE_VU=0x230,0x220,0x210,0x3ce0,0xf0,0x20,0x10,0x180,
+0x1d0,0x60 + GS_NORASTER, Kelethin, two runs each): t 80-160 s 14.72 / 14.51 -> 18.63 / 18.54;
+t 225-300 s 10.23 / 10.28 -> 14.54 / 14.54 (+42% in the slower phase).
+Det charcreate with replace unset (ff660b5): 4800-4850 byte-identical to /tmp/frames_io_detbase.
+Open: character packets fail the cache's identity check often (9906 builds for 211 live meshes
+in 300 s): their packets are rewritten in place, so they are decoded again; a cheaper key
+(model header + LOD) would avoid the rebuilds.
+
 ## 4. Next
 
 - Characters: modelDraw (0x16ae78; Bozos hook 0x16b21c after the pose is built). The 0x210/0x220
