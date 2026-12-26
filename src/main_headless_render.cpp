@@ -3,6 +3,7 @@
 //
 // Usage: halogen-render [--max-calls N] <elf_file> [--cd-root DIR] [--mc-root DIR] [--dump-frames DIR]
 
+#include "halogen_grind.h"
 #include "ps2_runtime.h"
 #include "native_raster.h"
 #include "runtime/ee_scheduler.h"
@@ -669,6 +670,7 @@ int main(int argc, char* argv[])
     }
 
     std::cout << "[render] ELF loaded. Entry: 0x" << std::hex << runtime.cpu().pc << std::dec << std::endl;
+    halogen::grind::install(runtime);
 
     if (!cdRoot.empty()) {
         auto paths = PS2Runtime::getIoPaths();

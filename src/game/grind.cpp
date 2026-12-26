@@ -1,0 +1,319 @@
+// Function grind runtime: override registry, install switch, and the per-call trace recorder.
+#include "halogen_grind.h"
+#include "grind_trace.h"
+
+#include <algorithm>
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <iostream>
+#include <map>
+#include <string>
+#include <sys/mman.h>
+
+// m_eeCycle has no public getter; reading it here avoids touching headers the generated code uses.
+#define private public
+#include "runtime/ee_scheduler.h"
+#undef private
+
+namespace halogen::grind {
+
+std::vector<Override> &overrides()
+{
+    static std::vector<Override> list;
+    return list;
+}
+
+const Override *findOverride(uint32_t address)
+{
+    for (const Override &o : overrides())
+        if (o.address == address)
+            return &o;
+    return nullptr;
+}
+
+static bool tableSlot(uint32_t address, uint32_t &slot)
+{
+    if (address < g_ps2RecompiledFunctionTableBase || address >= g_ps2RecompiledFunctionTableEnd ||
+        (address & 3u) != 0u)
+        return false;
+    slot = (address - g_ps2RecompiledFunctionTableBase) >> 2;
+    return true;
+}
+
+static std::map<uint32_t, GameFn> &generatedSnapshot()
+{
+    static std::map<uint32_t, GameFn> snap;
+    return snap;
+}
+
+GameFn generatedFunction(uint32_t address)
+{
+    auto &snap = generatedSnapshot();
+    if (auto it = snap.find(address); it != snap.end())
+        return it->second;
+    uint32_t slot = 0;
+    return tableSlot(address, slot) ? g_ps2RecompiledFunctionTable[slot] : nullptr;
+}
+
+uint64_t eeCycles(PS2Runtime &runtime)
+{
+    return runtime.eeScheduler().m_eeCycle;
+}
+
+void resetIopBatch(PS2Runtime &runtime)
+{
+    runtime.eeScheduler().m_iopPendingEeCycles = 0;
+}
+
+ShadowMemory &ShadowMemory::instance()
+{
+    static ShadowMemory s;
+    return s;
+}
+
+static struct sigaction g_prevSegv;
+
+static void segvHandler(int sig, siginfo_t *info, void *uc)
+{
+    ShadowMemory &sh = ShadowMemory::instance();
+    uint8_t *addr = static_cast<uint8_t *>(info->si_addr);
+    if (sh.base && addr >= sh.base && addr < sh.base + kShadowSize && sh.onFault(addr))
+        return;
+    if (g_prevSegv.sa_flags & SA_SIGINFO)
+    {
+        if (g_prevSegv.sa_sigaction)
+            g_prevSegv.sa_sigaction(sig, info, uc);
+        return;
+    }
+    if (g_prevSegv.sa_handler == SIG_DFL || g_prevSegv.sa_handler == SIG_IGN)
+    {
+        signal(sig, SIG_DFL);
+        raise(sig);
+        return;
+    }
+    g_prevSegv.sa_handler(sig);
+}
+
+bool ShadowMemory::init()
+{
+    if (base)
+        return true;
+    void *p = mmap(nullptr, kShadowSize, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (p == MAP_FAILED)
+        return false;
+    base = static_cast<uint8_t *>(p);
+    struct sigaction sa {};
+    sa.sa_sigaction = segvHandler;
+    sa.sa_flags = SA_SIGINFO | SA_NODEFER;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGSEGV, &sa, &g_prevSegv);
+    return true;
+}
+
+bool ShadowMemory::onFault(uint8_t *addr)
+{
+    const uint32_t off = static_cast<uint32_t>(addr - base) & ~(kPage - 1u);
+    if (mprotect(base + off, kPage, PROT_READ | PROT_WRITE) != 0)
+        return false;
+    // Replay has no source: a touched page outside the trace is zeroed and reported.
+    if (source)
+        std::memcpy(base + off, source + off, kPage);
+    else
+    {
+        std::memset(base + off, 0, kPage);
+        outside.push_back(off);
+    }
+    pages.push_back(off);
+    return true;
+}
+
+void ShadowMemory::reset()
+{
+    for (uint32_t off : pages)
+        mprotect(base + off, kPage, PROT_NONE);
+    pages.clear();
+    outside.clear();
+}
+
+void ShadowMemory::mapPage(uint32_t off, const uint8_t *data)
+{
+    mprotect(base + off, kPage, PROT_READ | PROT_WRITE);
+    std::memcpy(base + off, data, kPage);
+    pages.push_back(off);
+}
+
+namespace {
+
+struct TraceTarget {
+    uint32_t address = 0;
+    GameFn fn = nullptr;
+    uint32_t seen = 0;
+    uint32_t recorded = 0;
+    FILE *out = nullptr;
+};
+
+std::map<uint32_t, TraceTarget> g_targets;
+uint32_t g_traceN = 32;
+bool g_inTrace = false;
+uint8_t g_scratchBefore[kScratchSize];
+
+bool shouldRecord(const TraceTarget &t)
+{
+    if (t.recorded >= g_traceN)
+        return false;
+    // First half of the budget goes to the first calls, the rest to every 61st call for variety.
+    return t.seen <= g_traceN / 2 || (t.seen % 61u) == 0u;
+}
+
+void traceWrapper(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    auto it = g_targets.find(ctx->pc);
+    if (it == g_targets.end())
+    {
+        std::cerr << "[grind] trace wrapper hit for unknown pc 0x" << std::hex << ctx->pc << std::dec << "\n";
+        std::abort();
+    }
+    TraceTarget &t = it->second;
+    ++t.seen;
+    if (g_inTrace || !shouldRecord(t))
+    {
+        t.fn(rdram, ctx, runtime);
+        return;
+    }
+
+    ShadowMemory &sh = ShadowMemory::instance();
+    g_inTrace = true;
+    sh.reset();
+    sh.source = rdram;
+
+    static TraceCallHeader hdr;
+    hdr = TraceCallHeader{};
+    hdr.seq = t.seen;
+    hdr.vsync = static_cast<uint32_t>(runtime->eeScheduler().currentVSyncTick());
+    std::memcpy(static_cast<void *>(&hdr.before), ctx, sizeof(R5900Context));
+    uint8_t *scratch = runtime->memory().getScratchpad();
+    if (scratch)
+        std::memcpy(g_scratchBefore, scratch, kScratchSize);
+    const uint32_t ra = GPR_U32(ctx, 31);
+    const uint64_t c0 = eeCycles(*runtime);
+
+    t.fn(sh.base, ctx, runtime);
+
+    hdr.cycles = eeCycles(*runtime) - c0;
+    std::memcpy(static_cast<void *>(&hdr.after), ctx, sizeof(R5900Context));
+    if (scratch && std::memcmp(g_scratchBefore, scratch, kScratchSize) != 0)
+        hdr.flags |= kFlagScratchpadWrite;
+    if (ctx->pc != ra)
+        hdr.flags |= kFlagNotReturned;
+    hdr.pageCount = static_cast<uint32_t>(sh.pages.size());
+
+    // rdram still holds the pre-image; write both images, then apply the function's byte writes.
+    std::fwrite(&hdr, sizeof(hdr), 1, t.out);
+    for (uint32_t off : sh.pages)
+    {
+        uint8_t *post = sh.base + off;
+        uint8_t *real = rdram + off;
+        std::fwrite(&off, sizeof(off), 1, t.out);
+        std::fwrite(real, 1, kPage, t.out);
+        std::fwrite(post, 1, kPage, t.out);
+        for (uint32_t i = 0; i < kPage; ++i)
+            if (post[i] != real[i])
+                real[i] = post[i];
+    }
+    std::fflush(t.out);
+    sh.source = nullptr;
+    sh.reset();
+    g_inTrace = false;
+    ++t.recorded;
+    if (t.recorded >= g_traceN)
+    {
+        std::cerr << "[grind] trace 0x" << std::hex << t.address << std::dec << ": " << t.recorded
+                  << " calls recorded (of " << t.seen << " seen)\n";
+    }
+}
+
+void installRecorder()
+{
+    const char *list = std::getenv("HALOGEN_TRACE_FUNCS");
+    if (!list || !*list)
+        return;
+    if (const char *n = std::getenv("HALOGEN_TRACE_N"))
+        g_traceN = static_cast<uint32_t>(std::max(1, std::atoi(n)));
+    const char *dirEnv = std::getenv("HALOGEN_TRACE_DIR");
+    const std::string dir = dirEnv ? dirEnv : "../oracle/traces";
+    std::filesystem::create_directories(dir);
+    if (!ShadowMemory::instance().init())
+    {
+        std::cerr << "[grind] shadow mmap failed; tracing disabled\n";
+        return;
+    }
+    const std::string s(list);
+    size_t pos = 0;
+    while (pos < s.size())
+    {
+        size_t comma = s.find(',', pos);
+        if (comma == std::string::npos)
+            comma = s.size();
+        const std::string tok = s.substr(pos, comma - pos);
+        pos = comma + 1;
+        if (tok.empty())
+            continue;
+        const uint32_t addr = static_cast<uint32_t>(std::strtoul(tok.c_str(), nullptr, 0));
+        uint32_t slot = 0;
+        GameFn fn = generatedFunction(addr);
+        if (!tableSlot(addr, slot) || !fn)
+        {
+            std::cerr << "[grind] no generated function at " << tok << "\n";
+            continue;
+        }
+        const std::string name = dir + "/" + tok + ".bin";
+        FILE *f = std::fopen(name.c_str(), "wb");
+        if (!f)
+        {
+            std::cerr << "[grind] cannot open " << name << "\n";
+            continue;
+        }
+        TraceFileHeader fh{};
+        fh.address = addr;
+        fh.ctxSize = sizeof(R5900Context);
+        std::fwrite(&fh, sizeof(fh), 1, f);
+        std::fflush(f);
+        TraceTarget &t = g_targets[addr];
+        t.address = addr;
+        t.fn = fn;
+        t.out = f;
+        g_ps2RecompiledFunctionTable[slot] = traceWrapper;
+        std::cerr << "[grind] tracing 0x" << std::hex << addr << std::dec << " -> " << name << "\n";
+    }
+}
+
+} // namespace
+
+void install(PS2Runtime &runtime)
+{
+    auto &snap = generatedSnapshot();
+    for (const Override &o : overrides())
+    {
+        uint32_t slot = 0;
+        if (tableSlot(o.address, slot))
+            snap[o.address] = g_ps2RecompiledFunctionTable[slot];
+    }
+    const char *genOnly = std::getenv("HALOGEN_GENERATED_ONLY");
+    if (genOnly && std::atoi(genOnly) != 0)
+    {
+        std::cerr << "[grind] HALOGEN_GENERATED_ONLY=1: " << overrides().size() << " overrides skipped\n";
+    }
+    else
+    {
+        size_t n = 0;
+        for (const Override &o : overrides())
+            n += runtime.replaceFunction(o.address, o.fn) ? 1 : 0;
+        std::cerr << "[grind] " << n << " game-function overrides installed\n";
+    }
+    // Tracing records the generated function even when an override is installed.
+    installRecorder();
+}
+
+} // namespace halogen::grind
