@@ -4,10 +4,12 @@
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
 
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <iostream>
+#include <random>
 #include <string>
 
 namespace halogen::load_save {
@@ -121,22 +123,51 @@ std::string copyCard(const std::string &card)
         std::cerr << "[load-save] " << card << " has no mc0/" << std::endl;
         return "";
     }
-    std::string tmpl = (fs::temp_directory_path() / "halogen-ls-XXXXXX").string();
-    if (!::mkdtemp(tmpl.data())) return "";
-    fs::copy(card, tmpl, fs::copy_options::recursive, ec);
-    // The browser shows the file times, so keep them.
-    for (auto it = fs::recursive_directory_iterator(card, ec); !ec && it != fs::recursive_directory_iterator();
-         it.increment(ec)) {
-        std::error_code tec;
-        const fs::path dst = fs::path(tmpl) / fs::relative(it->path(), card, tec);
-        fs::last_write_time(dst, fs::last_write_time(it->path(), tec), tec);
+    // create_directory fails on an existing name, so a random suffix plus retry is mkdtemp without POSIX.
+    std::string tmpl;
+    std::random_device rd;
+    for (int tries = 0; tmpl.empty() && tries < 16; ++tries) {
+        char suffix[16];
+        std::snprintf(suffix, sizeof(suffix), "%08x", static_cast<unsigned>(rd()));
+        const fs::path dir = fs::temp_directory_path(ec) / ("halogen-ls-" + std::string(suffix));
+        if (!ec && fs::create_directory(dir, ec) && !ec) tmpl = dir.string();
     }
-    if (ec) {
-        std::cerr << "[load-save] copy of " << card << " failed: " << ec.message() << std::endl;
+    if (tmpl.empty()) return "";
+    // Entry by entry (fs::copy recursive copied nothing on mingw), then the file times: the
+    // browser shows them, and adding files changes a folder's time.
+    const fs::path src(card);
+    size_t files = 0;
+    for (int pass = 0; pass < 2 && !ec; ++pass) {
+        for (auto it = fs::recursive_directory_iterator(src, ec); !ec && it != fs::recursive_directory_iterator();
+             it.increment(ec)) {
+            const fs::path dst = fs::path(tmpl) / it->path().lexically_relative(src);
+            if (pass == 1) { // best effort: Windows refuses folder times (permission denied)
+                std::error_code tec;
+                fs::last_write_time(dst, fs::last_write_time(it->path(), tec), tec);
+            } else if (it->is_directory(ec))
+                fs::create_directories(dst, ec);
+            else if (!ec && fs::copy_file(it->path(), dst, fs::copy_options::overwrite_existing, ec))
+                ++files;
+            if (ec) std::cerr << "[load-save] " << it->path().string() << ": " << ec.message() << std::endl;
+        }
+    }
+    if (ec || files == 0) {
+        std::cerr << "[load-save] copy of " << card << " failed (" << files << " files)" << std::endl;
+        removeCard(tmpl);
         return "";
     }
-    std::cerr << "[load-save] card " << card << " -> " << tmpl << ", " << g_slotName << std::endl;
+    std::cerr << "[load-save] card " << card << " -> " << tmpl << " (" << files << " files)" << std::endl;
     return tmpl;
+}
+
+void removeCard(const std::string &copy)
+{
+    namespace fs = std::filesystem;
+    // Only ever a copyCard() result: refuse anything that is not a halogen-ls-* folder.
+    if (copy.empty() || fs::path(copy).filename().string().rfind("halogen-ls-", 0) != 0) return;
+    std::error_code ec;
+    fs::remove_all(copy, ec);
+    std::cerr << "[load-save] removed " << copy << (ec ? " (failed: " + ec.message() + ")" : "") << std::endl;
 }
 
 } // namespace halogen::load_save

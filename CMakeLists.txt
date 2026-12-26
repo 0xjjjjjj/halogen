@@ -231,6 +231,7 @@ endif()
 add_library(halogen_core STATIC
     src/core/halogen_core.cpp
     src/core/halogen_display.cpp
+    src/load_save.cpp  # config load_save_card / load_save_slot
 )
 target_include_directories(halogen_core PUBLIC
     ${CMAKE_SOURCE_DIR}/include
@@ -247,6 +248,7 @@ find_package(ZLIB REQUIRED)
 add_executable(halogen-reference-host
     hosts/reference/main.cpp
     hosts/shared/halogen_gs_dump.cpp
+    src/native/vu_world.cpp  # strong HalogenNativeVu1: HALOGEN_NATIVE_VU works in this host
     # CoN memory-layout override: compiled into the executable so its static
     # AutoRegister runs (same reason halogen-render lists it).
     vendor/PS2Recomp/ps2xRuntime/src/lib/game_overrides_champions_of_norrath.cpp
@@ -268,6 +270,7 @@ if(HALOGEN_HAVE_PARALLEL_GS)
     add_executable(halogen-windows-host
         hosts/windows/main.cpp
         hosts/shared/halogen_gs_dump.cpp
+        src/native/vu_world.cpp  # strong HalogenNativeVu1: HALOGEN_NATIVE_VU works in this host
         vendor/PS2Recomp/ps2xRuntime/src/lib/game_overrides_champions_of_norrath.cpp
     )
     target_include_directories(halogen-windows-host PRIVATE

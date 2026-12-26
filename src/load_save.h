@@ -12,5 +12,7 @@ bool parse(const std::string &arg, std::string &card, int &slot);
 void install(PS2Runtime &runtime, int slot);
 // Fresh temp copy of the card (the game writes to it), file times kept; "" on failure.
 std::string copyCard(const std::string &card);
+// Delete a copyCard() folder (anything else is refused).
+void removeCard(const std::string &copy);
 
 } // namespace halogen::load_save

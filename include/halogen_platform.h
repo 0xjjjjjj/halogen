@@ -1,5 +1,5 @@
 /*
- * Halogen platform contract v1.
+ * Halogen platform contract v2 (v2: load_save_card/slot, engine frame count).
  *
  * The single boundary between the game core and a platform host. The core owns
  * the recompiled guest and the PS2 hardware emulation; the host owns the
@@ -25,7 +25,7 @@
 extern "C" {
 #endif
 
-#define HALOGEN_CONTRACT_VERSION 1u
+#define HALOGEN_CONTRACT_VERSION 2u
 
 /* PS2 DualShock button bits, host order. The core inverts to the active-low
  * word the guest's pad stub expects. */
@@ -96,6 +96,10 @@ typedef struct halogen_core_config {
   uint64_t max_frames;  /* stop after this many presents; 0 = unlimited */
   int width;            /* present size hint (0 = guest default) */
   int height;
+  /* Boot straight into a save: a folder card holding mc0/ (NULL = title screen).
+   * The core runs on a temp copy (it replaces mc_root) and deletes it on destroy. */
+  const char *load_save_card;
+  int load_save_slot;   /* slot file number 0-3 */
 } halogen_core_config;
 
 typedef struct halogen_core halogen_core;
@@ -110,6 +114,8 @@ int halogen_core_step(halogen_core *core, const halogen_pad_state *pad,
                       uint64_t now_ns);
 
 uint64_t halogen_core_frame_count(const halogen_core *core);
+/* Engine frames: guest drawWaitFinished calls, the game's own frame count. */
+uint64_t halogen_core_engine_frames(const halogen_core *core);
 const char *halogen_core_error(const halogen_core *core);
 /* Snapshot of the guest GS display registers (safe between steps). */
 void halogen_core_gs_regs(const halogen_core *core, halogen_gs_regs *out);

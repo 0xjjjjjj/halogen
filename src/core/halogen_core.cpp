@@ -9,12 +9,14 @@
 #include "halogen_platform.h"
 
 #include "halogen_display.h"
+#include "../load_save.h"
 #include "ps2_runtime.h"
 #include "runtime/ee_scheduler.h"
 #include "Stubs/Pad.h"
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <iostream>
@@ -39,7 +41,10 @@ struct CoreState
     uint8_t *rdram = nullptr;
     std::atomic<uint64_t> presents{0};
     std::atomic<bool> stopping{false};
+    std::atomic<bool> dispatchDone{false};
     std::string error;
+    std::string loadSaveCopy; // temp card copy for load_save_card, removed on destroy
+    std::string freshMcDir;   // temp empty-card copy, removed on destroy
     // GS traffic observed by the vendor's weak observe hook (any origin).
     std::mutex gsMutex;
     std::vector<std::pair<uint8_t *, uint32_t>> pendingGs; // owned until flushed
@@ -84,6 +89,16 @@ std::string freshMcRoot()
         return (dir / "mc0").string();
     }
     return {};
+}
+
+// Engine frames: one per guest drawWaitFinished (0x15faa0), the game's frame boundary.
+std::atomic<uint64_t> g_engineFrames{0};
+PS2Runtime::RecompiledFunction g_drawWaitFinished = nullptr;
+void countDrawWaitFinished(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
+{
+    if (ctx->pc == 0x15faa0u)
+        g_engineFrames.fetch_add(1, std::memory_order_relaxed);
+    g_drawWaitFinished(rdram, ctx, rt);
 }
 
 void installStubTable(PS2Runtime &runtime, CoreState &st)
@@ -155,21 +170,6 @@ extern "C" halogen_core *halogen_core_create(const halogen_core_config *config,
     g_observeCore = &st;
     g_vifLogFrame = 0; // vendor's frame stamp for observed transfers
 
-    { // io paths: disc root and memory card
-        PS2Runtime::IoPaths paths = PS2Runtime::getIoPaths();
-        if (config->cd_root && *config->cd_root)
-            paths.cdRoot = config->cd_root;
-        if (config->mc_root && *config->mc_root)
-            paths.mcRoot = config->mc_root;
-        else
-        {
-            const std::string mc = freshMcRoot();
-            if (!mc.empty())
-                paths.mcRoot = mc;
-        }
-        PS2Runtime::setIoPaths(paths);
-    }
-
     if (!runtime.loadELF(config->elf_path))
     {
         st.error = "loadELF failed: ";
@@ -180,12 +180,53 @@ extern "C" halogen_core *halogen_core_create(const halogen_core_config *config,
     }
     st.log("ELF loaded, entry=0x" + std::to_string(runtime.cpu().pc));
 
+    // io paths after loadELF: it resets cdRoot/mcRoot to the ELF's folder
+    {
+        PS2Runtime::IoPaths paths = PS2Runtime::getIoPaths();
+        if (config->cd_root && *config->cd_root)
+            paths.cdRoot = config->cd_root;
+        if (config->load_save_card && *config->load_save_card)
+        {
+            if (config->load_save_slot < 0 || config->load_save_slot > 3 ||
+                (st.loadSaveCopy = halogen::load_save::copyCard(config->load_save_card)).empty())
+            {
+                st.error = std::string("load_save: cannot use card ") + config->load_save_card;
+                g_observeCore = nullptr;
+                delete core;
+                return nullptr;
+            }
+            paths.mcRoot = (std::filesystem::path(st.loadSaveCopy) / "mc0").string();
+        }
+        else if (config->mc_root && *config->mc_root)
+        { // a container holding mc0/ (as halogen-render takes it) or the mc0 folder itself
+            std::error_code ec;
+            const std::filesystem::path mc = config->mc_root;
+            paths.mcRoot = std::filesystem::is_directory(mc / "mc0", ec) ? mc / "mc0" : mc;
+        }
+        else
+        {
+            const std::string mc = freshMcRoot();
+            if (!mc.empty())
+            {
+                paths.mcRoot = mc;
+                st.freshMcDir = std::filesystem::path(mc).parent_path().string();
+            }
+        }
+        PS2Runtime::setIoPaths(paths);
+    }
+
     R5900Context &ctx = runtime.cpu();
     ctx.r[4] = _mm_setzero_si128();
     ctx.r[5] = _mm_setzero_si128();
     ctx.r[29] = _mm_set_epi64x(0, static_cast<int64_t>(PS2_RAM_SIZE - 0x10u));
 
     installStubTable(runtime, st);
+    if (!st.loadSaveCopy.empty())
+        halogen::load_save::install(runtime, config->load_save_slot);
+    g_engineFrames = 0;
+    g_drawWaitFinished = runtime.lookupFunction(0x15faa0u);
+    if (g_drawWaitFinished)
+        runtime.registerFunction(0x15faa0u, countDrawWaitFinished);
     runtime.setMissingFunctionPolicy(PS2Runtime::MissingFunctionPolicy::Stop);
 
     st.rdram = runtime.memory().getRDRAM();
@@ -205,6 +246,7 @@ extern "C" halogen_core *halogen_core_create(const halogen_core_config *config,
             st.error = "dispatch unknown exception";
             st.stopping = true;
         }
+        st.dispatchDone = true;
     });
     return core;
 }
@@ -214,11 +256,27 @@ extern "C" void halogen_core_destroy(halogen_core *core)
     if (!core)
         return;
     g_observeCore = nullptr;
-    core->st.stopping = true;
-    core->st.runtime.requestStop();
-    if (core->st.dispatch.joinable())
-        core->st.dispatch.join();
-    delete core;
+    CoreState &st = core->st;
+    st.stopping = true;
+    st.runtime.requestStop();
+    // The guest does not always honour requestStop: wait 3 s, then leak the core (the EE thread
+    // still uses it) rather than hang the host. The temp cards go either way.
+    for (int i = 0; i < 300 && !st.dispatchDone; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    const bool joined = st.dispatchDone && st.dispatch.joinable();
+    if (joined)
+        st.dispatch.join();
+    else if (st.dispatch.joinable())
+        st.dispatch.detach();
+    if (!st.loadSaveCopy.empty())
+        halogen::load_save::removeCard(st.loadSaveCopy);
+    if (!st.freshMcDir.empty())
+    {
+        std::error_code ec;
+        std::filesystem::remove_all(st.freshMcDir, ec);
+    }
+    if (joined)
+        delete core;
 }
 
 extern "C" int halogen_core_step(halogen_core *core, const halogen_pad_state *pad,
@@ -258,6 +316,11 @@ extern "C" int halogen_core_step(halogen_core *core, const halogen_pad_state *pa
 extern "C" uint64_t halogen_core_frame_count(const halogen_core *core)
 {
     return core->st.presents.load();
+}
+
+extern "C" uint64_t halogen_core_engine_frames(const halogen_core *)
+{
+    return g_engineFrames.load(std::memory_order_relaxed);
 }
 
 extern "C" const char *halogen_core_error(const halogen_core *core)

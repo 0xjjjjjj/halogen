@@ -67,8 +67,16 @@ struct WinHost
     int joystickCount = -1;
     // gs_transfer arrives on the core's EE thread; vsync runs on the host thread.
     std::mutex gsMutex;
+    // Default: the EE thread only appends to gsQueue (path, size, bytes) and the host thread feeds
+    // paraLLEl, so a long vsync never stalls the guest. HALOGEN_WINHOST_GSLOCK=1: the old direct path.
+    bool directGs = false;
+    std::mutex queueMutex;
+    std::vector<uint8_t> gsQueue, gsDrain;
     // Present stamps, as the reference host counts them (pad script keys on these).
     std::atomic<uint64_t> transfers{0};
+    // HALOGEN_FPLOG profile, EE thread side: ns spent in gs_transfer (lock wait, then gif_transfer).
+    bool profile = false;
+    std::atomic<uint64_t> gsWaitNs{0}, gsWorkNs{0};
     uint64_t lastPresent = ~0ull;
     bool newPresent = false;
 };
@@ -80,7 +88,37 @@ void onGsTransfer(void *user, uint8_t path, const uint8_t *data, uint32_t size,
 {
     auto *host = static_cast<WinHost *>(user);
     host->transfers.fetch_add(1, std::memory_order_relaxed);
-    if (host->iface)
+    if (host->iface && !host->directGs)
+    {
+        using clk = std::chrono::steady_clock;
+        const auto t0 = clk::now();
+        std::lock_guard<std::mutex> lk(host->queueMutex);
+        const auto t1 = clk::now();
+        std::vector<uint8_t> &q = host->gsQueue;
+        const size_t at = q.size();
+        q.resize(at + 8 + size);
+        const uint32_t hdr[2] = {path, size};
+        std::memcpy(q.data() + at, hdr, 8);
+        std::memcpy(q.data() + at + 8, data, size);
+        if (host->profile)
+        {
+            const auto t2 = clk::now();
+            host->gsWaitNs.fetch_add(uint64_t((t1 - t0).count()), std::memory_order_relaxed);
+            host->gsWorkNs.fetch_add(uint64_t((t2 - t1).count()), std::memory_order_relaxed);
+        }
+    }
+    else if (host->iface && host->profile)
+    {
+        using clk = std::chrono::steady_clock;
+        const auto t0 = clk::now();
+        std::lock_guard<std::mutex> lk(host->gsMutex);
+        const auto t1 = clk::now();
+        host->iface->gif_transfer(path, data, size);
+        const auto t2 = clk::now();
+        host->gsWaitNs.fetch_add(uint64_t((t1 - t0).count()), std::memory_order_relaxed);
+        host->gsWorkNs.fetch_add(uint64_t((t2 - t1).count()), std::memory_order_relaxed);
+    }
+    else if (host->iface)
     {
         std::lock_guard<std::mutex> lk(host->gsMutex);
         host->iface->gif_transfer(path, data, size);
@@ -88,6 +126,25 @@ void onGsTransfer(void *user, uint8_t path, const uint8_t *data, uint32_t size,
     else
         host->dump.packet(data, size, static_cast<uint32_t>(frame), host->dumpLo,
                           host->dumpHi);
+}
+
+// Queued mode: hand everything the EE thread queued so far to paraLLEl (host thread only).
+void drainGs(WinHost &host)
+{
+    {
+        std::lock_guard<std::mutex> lk(host.queueMutex);
+        host.gsDrain.swap(host.gsQueue);
+    }
+    const std::vector<uint8_t> &d = host.gsDrain;
+    std::lock_guard<std::mutex> gsLock(host.gsMutex);
+    for (size_t off = 0; off + 8 <= d.size();)
+    {
+        uint32_t hdr[2];
+        std::memcpy(hdr, d.data() + off, 8);
+        host.iface->gif_transfer(hdr[0], d.data() + off + 8, hdr[1]);
+        off += 8 + hdr[1];
+    }
+    host.gsDrain.clear();
 }
 
 // The scanout needs the guest's current display registers; the core hands them
@@ -388,8 +445,10 @@ void onPresent(void *user, const uint8_t *, uint32_t, uint32_t, uint64_t frame)
 void usage(const char *prog)
 {
     std::cerr << "Usage: " << prog << " ELF [--cd-root DIR] [--mc-root DIR]\n"
-              << "           [--max-frames N] [--fps N] [--pad-script SPEC]\n"
+              << "           [--max-frames N] [--max-seconds S] [--fps N] [--pad-script SPEC]\n"
               << "           [--png-dir DIR [--png-frames A-B]] [--gs-dump PATH] [--dump-range A-B]\n"
+              << "           [--load-save CARD:SLOT]  boot into slot 0-3 of folder card CARD (holds mc0/)\n"
+              << "HALOGEN_FPLOG=1: every 5 s, engine fps and where the host and EE threads spent it.\n"
               << "Window mode (default): a live SDL game controller drives the pad (first\n"
               << "controller wins); --fps sets present pacing (default 60).\n"
               << "--png-dir: offscreen, no window; use --fps 30 to match reference-host stamps.\n";
@@ -409,10 +468,11 @@ bool parseRange(const std::string &r, uint64_t &lo, uint64_t &hi)
 int main(int argc, char **argv)
 {
     std::string elf, cdRoot, mcRoot, padSpec;
-    std::string dumpPath, pngDir;
+    std::string dumpPath, pngDir, loadSave;
     uint64_t maxFrames = 0;
     uint64_t pngLo = 0, pngHi = ~0ull;
     int fps = 60;
+    int maxSeconds = 0; // wall-clock stop, so a slow scene still ends with its log
     uint64_t dumpLo = 4900, dumpHi = 5600;
     for (int i = 1; i < argc; ++i)
     {
@@ -423,6 +483,7 @@ int main(int argc, char **argv)
         else if (a == "--pad-script") padSpec = next();
         else if (a == "--gs-dump") dumpPath = next();
         else if (a == "--png-dir") pngDir = next();
+        else if (a == "--load-save") loadSave = next();
         else if (a == "--png-frames")
         {
             if (!parseRange(next(), pngLo, pngHi)) { usage(argv[0]); return 1; }
@@ -432,6 +493,7 @@ int main(int argc, char **argv)
             if (!parseRange(next(), dumpLo, dumpHi)) { usage(argv[0]); return 1; }
         }
         else if (a == "--max-frames") maxFrames = std::strtoull(next(), nullptr, 10);
+        else if (a == "--max-seconds") maxSeconds = std::atoi(next());
         else if (a == "--fps") fps = std::atoi(next());
         else if (a == "--help" || a == "-h") { usage(argv[0]); return 0; }
         else if (!a.empty() && a[0] == '-') { usage(argv[0]); return 1; }
@@ -534,6 +596,21 @@ int main(int argc, char **argv)
     cfg.cd_root = cdRoot.empty() ? nullptr : cdRoot.c_str();
     cfg.mc_root = mcRoot.empty() ? nullptr : mcRoot.c_str();
     cfg.max_frames = 0; // the host stops itself, after the last present is scanned out
+    std::string loadSaveCard; // CARD:SLOT; rfind keeps a drive colon in CARD
+    if (!loadSave.empty())
+    {
+        const size_t c = loadSave.rfind(':');
+        if (c == std::string::npos || c == 0 || c + 2 != loadSave.size())
+        {
+            std::cerr << "[windows-host] bad --load-save: expected CARD:SLOT" << std::endl;
+            return 1;
+        }
+        loadSaveCard = loadSave.substr(0, c);
+        cfg.load_save_card = loadSaveCard.c_str();
+        cfg.load_save_slot = loadSave[c + 1] - '0';
+    }
+    host.profile = std::getenv("HALOGEN_FPLOG") != nullptr;
+    host.directGs = std::getenv("HALOGEN_WINHOST_GSLOCK") != nullptr;
 
     halogen_host_ops ops{};
     ops.gs_transfer = &onGsTransfer;
@@ -549,8 +626,40 @@ int main(int argc, char **argv)
     auto frameStart = std::chrono::steady_clock::now();
     halogen_pad_state pad{};
     uint64_t steps = 0, written = 0;
+    // HALOGEN_FPLOG profile, host thread side: ns in core step, vsync+flush, PNG readback, sleep.
+    using clk = std::chrono::steady_clock;
+    const auto runStart = clk::now();
+    auto lastLog = runStart, loopMark = runStart;
+    uint64_t stepNs = 0, vsyncNs = 0, pngNs = 0, sleepNs = 0, gifNs = 0;
+    uint64_t lastEf = 0, lastPr = 0, lastWait = 0, lastWork = 0;
     while (halogen_core_step(core, &pad, steps * frameNs) == 0 && (!platform || platform->alive(wsi)))
     {
+        if (host.profile)
+        {
+            const auto now = clk::now();
+            stepNs += uint64_t((now - loopMark).count());
+            if (now - lastLog >= std::chrono::seconds(5))
+            {
+                const double dt = std::chrono::duration<double>(now - lastLog).count();
+                const uint64_t ef = halogen_core_engine_frames(core), pr = halogen_core_frame_count(core);
+                const uint64_t wait = host.gsWaitNs.load(), work = host.gsWorkNs.load();
+                const auto pct = [dt](uint64_t ns) { return 100.0 * double(ns) / (dt * 1e9); };
+                std::fprintf(stderr,
+                             "[windows-host] fplog t=%.1f present=%llu ef=%llu efps=%.2f pps=%.2f"
+                             " host%%: step=%.0f gif=%.0f vsync=%.0f png=%.0f sleep=%.0f"
+                             " ee%%: gs_wait=%.1f gs_gif=%.1f\n",
+                             std::chrono::duration<double>(now - runStart).count(),
+                             (unsigned long long)pr, (unsigned long long)ef, (ef - lastEf) / dt,
+                             (pr - lastPr) / dt, pct(stepNs), pct(gifNs), pct(vsyncNs), pct(pngNs), pct(sleepNs),
+                             pct(wait - lastWait), pct(work - lastWork));
+                lastLog = now;
+                lastEf = ef;
+                lastPr = pr;
+                lastWait = wait;
+                lastWork = work;
+                stepNs = vsyncNs = pngNs = sleepNs = gifNs = 0;
+            }
+        }
         // Scripted input first, then the live controller ORs onto it.
         pad.buttons = host.heldButtons;
         pad.lx = pad.ly = pad.rx = pad.ry = 0x80;
@@ -561,9 +670,17 @@ int main(int argc, char **argv)
         host.dump.setRegs(&regs);
         const bool presented = host.newPresent;
         host.newPresent = false;
+        if (host.iface && !host.directGs)
+        {
+            const auto d0 = clk::now();
+            drainGs(host);
+            gifNs += uint64_t((clk::now() - d0).count());
+        }
         if (host.iface && presented)
         {
+            const auto v0 = clk::now();
             doVsync(*host.iface, regs, host);
+            vsyncNs += uint64_t((clk::now() - v0).count());
             ScanoutResult local;
             {
                 std::lock_guard<std::mutex> lk(host.scanoutMutex);
@@ -574,11 +691,13 @@ int main(int argc, char **argv)
                 const uint64_t f = host.lastPresent;
                 if (f >= pngLo && f <= pngHi && local.image)
                 {
+                    const auto p0 = clk::now();
                     char name[32];
                     std::snprintf(name, sizeof(name), "frame_%06llu_H.png",
                                   static_cast<unsigned long long>(f));
                     if (saveScanout(*device, *local.image, (std::filesystem::path(pngDir) / name).string()))
                         ++written;
+                    pngNs += uint64_t((clk::now() - p0).count());
                 }
                 device->next_frame_context();
             }
@@ -605,13 +724,20 @@ int main(int argc, char **argv)
             rescanControllers(host);
         if (maxFrames && halogen_core_frame_count(core) >= maxFrames)
             break;
+        if (maxSeconds && clk::now() - runStart >= std::chrono::seconds(maxSeconds))
+            break;
         if (frameNs)
         {
             frameStart += std::chrono::nanoseconds(frameNs);
             const auto now = std::chrono::steady_clock::now();
-            if (now < frameStart) std::this_thread::sleep_until(frameStart);
+            if (now < frameStart)
+            {
+                std::this_thread::sleep_until(frameStart);
+                sleepNs += uint64_t((clk::now() - now).count());
+            }
             else frameStart = now;
         }
+        loopMark = clk::now();
     }
 
     std::cerr << "[windows-host] presents=" << halogen_core_frame_count(core)
@@ -621,12 +747,12 @@ int main(int argc, char **argv)
               << (dumpPath.empty() ? "" : (" transfers=" + std::to_string(host.dump.transfers()) +
                                           " vsyncs(gs)=" + std::to_string(host.dump.vsyncs())))
               << std::endl;
-    // The guest thread does not always honour requestStop (join hung after f5250): give the core
-    // 3 s to stop, then leave without static destructors (they also race the EE thread).
+    // destroy removes the temp cards, then frees the runtime, which can hang: bound it at 5 s, then
+    // leave without static destructors (they also race an EE thread that ignored requestStop).
     g_host = nullptr;
     std::atomic<bool> stopped{false};
     std::thread([core, &stopped] { halogen_core_destroy(core); stopped = true; }).detach();
-    for (int i = 0; i < 30 && !stopped; ++i)
+    for (int i = 0; i < 50 && !stopped; ++i)
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     if (device)
         device->wait_idle();
