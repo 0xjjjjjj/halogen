@@ -52,6 +52,8 @@ task. After a compaction, re-read the queue's top item before continuing.
   Flags: `--cd-root`, `--dump-frames`, `--max-calls`, `--help`.
 - **Python tests:** `python3 -m pytest tests -q` (88 tests). The `TestRealData` tests read `output/champions-of-norrath-upstream/`.
 - **Upgrade history:** `docs/ps2recomp-upgrade/progress.md` (what changed, root causes found, current boot state).
+- **Function grind:** hand-written replacements for generated functions live in `src/game/*.cpp`; the loop, tools
+  and commands are in `docs/grind/README.md`. `HALOGEN_GENERATED_ONLY=1` runs without them.
 
 ## PS2Recomp (vendor/PS2Recomp)
 
