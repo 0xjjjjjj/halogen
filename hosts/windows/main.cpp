@@ -5,6 +5,9 @@
 //              GSInterface::vsync() and blits the scanout to the backbuffer.
 //              A live SDL game controller drives the pad (first controller
 //              wins); presents are paced at --fps (default 60 Hz).
+//   --png-dir D - offscreen: headless Vulkan device, no window; scanouts of
+//              presents in --png-frames A-B are written as D/frame_N_H.png
+//              (same stamps as the reference host, so halogen-score works).
 //   --gs-dump P - no GPU needed: the core's GS stream is written as a PCSX2
 //              v9 dump for an external paraLLEl-GS renderer (the owner's
 //              parallel-gs-replayer.exe on the 4090, driven by winbridge).
@@ -33,7 +36,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <iostream>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -59,6 +64,13 @@ struct WinHost
     // Live controllers (SDL game controller API), opened at startup and
     // rescanned every 120 steps so hot-plug works without extra events.
     std::vector<SDL_GameController *> controllers;
+    int joystickCount = -1;
+    // gs_transfer arrives on the core's EE thread; vsync runs on the host thread.
+    std::mutex gsMutex;
+    // Present stamps, as the reference host counts them (pad script keys on these).
+    std::atomic<uint64_t> transfers{0};
+    uint64_t lastPresent = ~0ull;
+    bool newPresent = false;
 };
 
 WinHost *g_host = nullptr;
@@ -67,8 +79,12 @@ void onGsTransfer(void *user, uint8_t path, const uint8_t *data, uint32_t size,
                   uint64_t frame)
 {
     auto *host = static_cast<WinHost *>(user);
+    host->transfers.fetch_add(1, std::memory_order_relaxed);
     if (host->iface)
+    {
+        std::lock_guard<std::mutex> lk(host->gsMutex);
         host->iface->gif_transfer(path, data, size);
+    }
     else
         host->dump.packet(data, size, static_cast<uint32_t>(frame), host->dumpLo,
                           host->dumpHi);
@@ -98,6 +114,7 @@ void doVsync(GSInterface &iface, const halogen_gs_regs &regs, WinHost &host)
         const uint64_t smode1 = (2ull << 13) | (32ull << 3);
         std::memcpy(priv + 16, &smode1, 8);
     }
+    std::lock_guard<std::mutex> gsLock(host.gsMutex);
     std::memcpy(&iface.get_priv_register_state(), priv, sizeof(PrivRegisterState));
     iface.flush();
 
@@ -128,7 +145,8 @@ void rescanControllers(WinHost &host)
     for (SDL_GameController *c : host.controllers)
         SDL_GameControllerClose(c);
     host.controllers.clear();
-    for (int i = 0; i < SDL_NumJoysticks(); ++i)
+    host.joystickCount = SDL_NumJoysticks();
+    for (int i = 0; i < host.joystickCount; ++i)
     {
         if (!SDL_IsGameController(i))
             continue;
@@ -262,24 +280,140 @@ void blit(CommandBuffer &cmd, const Image &dst, const Image &src, uint32_t srcW,
                       VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
 }
 
+// Uncompressed PNG (stored deflate blocks): no zlib on the mingw build, frames are few.
+uint32_t pngCrc(const uint8_t *p, size_t n, uint32_t c = 0xffffffffu)
+{
+    for (size_t i = 0; i < n; ++i)
+    {
+        c ^= p[i];
+        for (int k = 0; k < 8; ++k)
+            c = (c >> 1) ^ (0xedb88320u & (0u - (c & 1u)));
+    }
+    return c;
+}
+
+bool writePngStored(const std::string &path, const uint8_t *rgba, uint32_t w, uint32_t h)
+{
+    std::vector<uint8_t> raw;
+    raw.reserve(size_t(h) * (w * 4 + 1));
+    for (uint32_t y = 0; y < h; ++y)
+    {
+        raw.push_back(0);
+        const uint8_t *row = rgba + size_t(y) * w * 4;
+        for (uint32_t x = 0; x < w; ++x)
+        {
+            raw.insert(raw.end(), row + x * 4, row + x * 4 + 3);
+            raw.push_back(255); // scanout alpha is GS alpha, not coverage
+        }
+    }
+    std::vector<uint8_t> z = {0x78, 0x01};
+    uint32_t a = 1, b = 0;
+    for (uint8_t v : raw) { a = (a + v) % 65521u; b = (b + a) % 65521u; }
+    for (size_t off = 0; off < raw.size() || off == 0;)
+    {
+        const size_t len = std::min<size_t>(65535, raw.size() - off);
+        const bool last = off + len >= raw.size();
+        z.push_back(last ? 1 : 0);
+        z.push_back(uint8_t(len)); z.push_back(uint8_t(len >> 8));
+        z.push_back(uint8_t(~len)); z.push_back(uint8_t(~len >> 8));
+        z.insert(z.end(), raw.begin() + off, raw.begin() + off + len);
+        off += len;
+        if (last) break;
+    }
+    const uint32_t adler = (b << 16) | a;
+    for (int s = 24; s >= 0; s -= 8) z.push_back(uint8_t(adler >> s));
+
+    FILE *f = std::fopen(path.c_str(), "wb");
+    if (!f) return false;
+    static const uint8_t sig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
+    std::fwrite(sig, 1, 8, f);
+    auto chunk = [&](const char *type, const std::vector<uint8_t> &d)
+    {
+        uint8_t hdr[8] = {uint8_t(d.size() >> 24), uint8_t(d.size() >> 16), uint8_t(d.size() >> 8),
+                          uint8_t(d.size())};
+        std::memcpy(hdr + 4, type, 4);
+        std::fwrite(hdr, 1, 8, f);
+        if (!d.empty()) std::fwrite(d.data(), 1, d.size(), f);
+        uint32_t c = pngCrc(hdr + 4, 4);
+        c = pngCrc(d.data(), d.size(), c) ^ 0xffffffffu;
+        const uint8_t cb[4] = {uint8_t(c >> 24), uint8_t(c >> 16), uint8_t(c >> 8), uint8_t(c)};
+        std::fwrite(cb, 1, 4, f);
+    };
+    std::vector<uint8_t> ihdr = {uint8_t(w >> 24), uint8_t(w >> 16), uint8_t(w >> 8), uint8_t(w),
+                                 uint8_t(h >> 24), uint8_t(h >> 16), uint8_t(h >> 8), uint8_t(h),
+                                 8, 6, 0, 0, 0};
+    chunk("IHDR", ihdr);
+    chunk("IDAT", z);
+    chunk("IEND", {});
+    return std::fclose(f) == 0;
+}
+
+// Copy the scanout image back to the CPU and write it (RGBA8 scanout assumed).
+bool saveScanout(Device &device, const Image &img, const std::string &path)
+{
+    const auto &ci = img.get_create_info();
+    BufferCreateInfo bi = {};
+    bi.size = VkDeviceSize(ci.width) * ci.height * 4;
+    bi.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    bi.domain = BufferDomain::CachedHost;
+    auto buf = device.create_buffer(bi, nullptr);
+    auto cmd = device.request_command_buffer();
+    cmd->copy_image_to_buffer(*buf, img, 0, {0, 0, 0}, {ci.width, ci.height, 1}, 0, 0,
+                              {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1});
+    cmd->barrier(VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                 VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
+    Fence fence;
+    device.submit(cmd, &fence);
+    fence->wait();
+    auto *ptr = static_cast<const uint8_t *>(device.map_host_buffer(*buf, MEMORY_ACCESS_READ_BIT));
+    const bool ok = ptr && writePngStored(path, ptr, ci.width, ci.height);
+    device.unmap_host_buffer(*buf, MEMORY_ACCESS_READ_BIT);
+    return ok;
+}
+
+void onPresent(void *user, const uint8_t *, uint32_t, uint32_t, uint64_t frame)
+{
+    // Pad timing follows the reference host: a press is first visible at its present.
+    auto *host = static_cast<WinHost *>(user);
+    const uint64_t next = frame + 1;
+    for (const auto &e : host->padScript)
+    {
+        if (e.first == next) host->heldButtons |= e.second;
+        else if (e.first + 40 == next) host->heldButtons &= ~e.second;
+    }
+    host->lastPresent = frame;
+    host->newPresent = true;
+}
+
 void usage(const char *prog)
 {
     std::cerr << "Usage: " << prog << " ELF [--cd-root DIR] [--mc-root DIR]\n"
               << "           [--max-frames N] [--fps N] [--pad-script SPEC]\n"
-              << "           [--gs-dump PATH] [--dump-range A-B]\n"
-              << "Window mode: a live SDL game controller drives the pad (first\n"
-              << "controller wins); --fps sets present pacing (default 60).\n";
+              << "           [--png-dir DIR [--png-frames A-B]] [--gs-dump PATH] [--dump-range A-B]\n"
+              << "Window mode (default): a live SDL game controller drives the pad (first\n"
+              << "controller wins); --fps sets present pacing (default 60).\n"
+              << "--png-dir: offscreen, no window; use --fps 30 to match reference-host stamps.\n";
+}
+
+bool parseRange(const std::string &r, uint64_t &lo, uint64_t &hi)
+{
+    const auto dash = r.find('-');
+    if (dash == std::string::npos) return false;
+    lo = std::strtoull(r.substr(0, dash).c_str(), nullptr, 10);
+    hi = std::strtoull(r.substr(dash + 1).c_str(), nullptr, 10);
+    return lo <= hi;
 }
 
 } // namespace
 
 int main(int argc, char **argv)
 {
-    std::string elf, cdRoot, mcRoot, padSpec, framesSpec;
-    std::string dumpPath;
+    std::string elf, cdRoot, mcRoot, padSpec;
+    std::string dumpPath, pngDir;
     uint64_t maxFrames = 0;
+    uint64_t pngLo = 0, pngHi = ~0ull;
     int fps = 60;
-    uint32_t dumpLo = 4900, dumpHi = 5600;
+    uint64_t dumpLo = 4900, dumpHi = 5600;
     for (int i = 1; i < argc; ++i)
     {
         const std::string a = argv[i];
@@ -288,15 +422,14 @@ int main(int argc, char **argv)
         else if (a == "--mc-root") mcRoot = next();
         else if (a == "--pad-script") padSpec = next();
         else if (a == "--gs-dump") dumpPath = next();
+        else if (a == "--png-dir") pngDir = next();
+        else if (a == "--png-frames")
+        {
+            if (!parseRange(next(), pngLo, pngHi)) { usage(argv[0]); return 1; }
+        }
         else if (a == "--dump-range")
         {
-            const std::string r = next();
-            const auto dash = r.find('-');
-            if (dash != std::string::npos)
-            {
-                dumpLo = static_cast<uint32_t>(std::strtoul(r.substr(0, dash).c_str(), nullptr, 10));
-                dumpHi = static_cast<uint32_t>(std::strtoul(r.substr(dash + 1).c_str(), nullptr, 10));
-            }
+            if (!parseRange(next(), dumpLo, dumpHi)) { usage(argv[0]); return 1; }
         }
         else if (a == "--max-frames") maxFrames = std::strtoull(next(), nullptr, 10);
         else if (a == "--fps") fps = std::atoi(next());
@@ -309,11 +442,14 @@ int main(int argc, char **argv)
         usage(argv[0]);
         return 1;
     }
+    std::setvbuf(stdout, nullptr, _IONBF, 0); // runtime logs go to stdout; keep them on a crash
+    const bool offscreen = !pngDir.empty();
+    const bool windowed = dumpPath.empty() && !offscreen;
 
     WinHost host;
     host.dumpPath = dumpPath;
-    host.dumpLo = dumpLo;
-    host.dumpHi = dumpHi;
+    host.dumpLo = uint32_t(dumpLo);
+    host.dumpHi = uint32_t(dumpHi);
     if (!padSpec.empty() && !halogen::host::parsePadScript(padSpec, host.padScript))
     {
         std::cerr << "bad --pad-script" << std::endl;
@@ -321,58 +457,87 @@ int main(int argc, char **argv)
     }
     g_host = &host;
 
-    // Window mode needs a Vulkan surface; dump mode does not touch the GPU.
+    // Window mode: SDL + swapchain. Offscreen: bare Vulkan device. Dump: no GPU.
     SDL_Window *window = nullptr;
+    std::unique_ptr<SdlPlatform> platform; // WSI keeps a pointer: must outlive the loop
     WSI wsi;
+    Context ctx;
+    Device offDevice;
     Device *device = nullptr;
     GSInterface iface;
-    if (dumpPath.empty())
+    if (windowed)
     {
         if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) < 0)
         {
             std::cerr << "[windows-host] SDL_Init failed: " << SDL_GetError() << std::endl;
             return 1;
         }
-        window = SDL_CreateWindow("halogen [windows host]", SDL_WINDOWPOS_CENTERED,
+        window = SDL_CreateWindow("halogen - Champions of Norrath", SDL_WINDOWPOS_CENTERED,
                                   SDL_WINDOWPOS_CENTERED, 1280, 896,
                                   SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE);
-        if (!window || Context::init_loader(nullptr))
+        if (!window || !Context::init_loader(nullptr))
         {
-            std::cerr << "[windows-host] no Vulkan window available; use --gs-dump" << std::endl;
+            std::cerr << "[windows-host] no Vulkan window available; use --png-dir or --gs-dump"
+                      << std::endl;
             return 1;
         }
-        SdlPlatform platform(window);
-        wsi.set_platform(&platform);
+        platform = std::make_unique<SdlPlatform>(window);
+        wsi.set_platform(platform.get());
         wsi.set_backbuffer_format(BackbufferFormat::UNORM);
         wsi.set_present_mode(PresentMode::SyncToVBlank);
-        if (!wsi.init_simple(2, {}))
+        wsi.set_extra_usage_flags(VK_IMAGE_USAGE_TRANSFER_DST_BIT); // scanout is blitted in
+        if (!wsi.init_simple(1, {}))
         {
             std::cerr << "[windows-host] WSI init failed" << std::endl;
             return 1;
         }
         device = &wsi.get_device();
-        if (!iface.init(device, GSOptions{}))
+        rescanControllers(host);
+    }
+    else if (offscreen)
+    {
+        std::filesystem::create_directories(pngDir);
+        if (!Context::init_loader(nullptr))
         {
-            std::cerr << "[windows-host] GSInterface::init failed" << std::endl;
+            std::cerr << "[windows-host] Vulkan loader not found" << std::endl;
             return 1;
         }
-        host.iface = &iface;
-        rescanControllers(host);
+        ctx.set_num_thread_indices(1);
+        if (!ctx.init_instance_and_device(nullptr, 0, nullptr, 0,
+                                          CONTEXT_CREATION_ENABLE_PUSH_DESCRIPTOR_BIT |
+                                              CONTEXT_CREATION_ENABLE_DESCRIPTOR_BUFFER_BIT))
+        {
+            std::cerr << "[windows-host] Vulkan device init failed" << std::endl;
+            return 1;
+        }
+        offDevice.set_context(ctx);
+        offDevice.init_frame_contexts(4);
+        device = &offDevice;
     }
     else if (!host.dump.open(dumpPath.c_str(), nullptr))
     {
         std::cerr << "[windows-host] cannot open " << dumpPath << std::endl;
         return 1;
     }
+    if (device)
+    {
+        if (!iface.init(device, GSOptions{}))
+        {
+            std::cerr << "[windows-host] GSInterface::init failed" << std::endl;
+            return 1;
+        }
+        host.iface = &iface;
+    }
 
     halogen_core_config cfg{};
     cfg.elf_path = elf.c_str();
     cfg.cd_root = cdRoot.empty() ? nullptr : cdRoot.c_str();
     cfg.mc_root = mcRoot.empty() ? nullptr : mcRoot.c_str();
-    cfg.max_frames = maxFrames;
+    cfg.max_frames = 0; // the host stops itself, after the last present is scanned out
 
     halogen_host_ops ops{};
     ops.gs_transfer = &onGsTransfer;
+    ops.present = &onPresent;
     halogen_core *core = halogen_core_create(&cfg, &ops, &host);
     if (!core)
     {
@@ -383,17 +548,10 @@ int main(int argc, char **argv)
     const uint64_t frameNs = fps > 0 ? 1000000000ull / fps : 0;
     auto frameStart = std::chrono::steady_clock::now();
     halogen_pad_state pad{};
-    uint64_t steps = 0;
-    while (halogen_core_step(core, &pad, steps * frameNs) == 0)
+    uint64_t steps = 0, written = 0;
+    while (halogen_core_step(core, &pad, steps * frameNs) == 0 && (!platform || platform->alive(wsi)))
     {
-        // Scripted input first, then the live controller ORs onto it; one
-        // scanout per step when we have a GPU, blitted into the swapchain.
-        const uint64_t next = steps + 1;
-        for (const auto &e : host.padScript)
-        {
-            if (e.first == next) host.heldButtons |= e.second;
-            else if (e.first + 40 == next) host.heldButtons &= ~e.second;
-        }
+        // Scripted input first, then the live controller ORs onto it.
         pad.buttons = host.heldButtons;
         pad.lx = pad.ly = pad.rx = pad.ry = 0x80;
         if (!host.controllers.empty())
@@ -401,18 +559,31 @@ int main(int argc, char **argv)
         halogen_gs_regs regs{};
         halogen_core_gs_regs(core, &regs);
         host.dump.setRegs(&regs);
-        if (host.iface && device)
+        const bool presented = host.newPresent;
+        host.newPresent = false;
+        if (host.iface && presented)
         {
             doVsync(*host.iface, regs, host);
-            if (wsi.begin_frame())
+            ScanoutResult local;
             {
-                ScanoutResult local;
-                bool have = false;
+                std::lock_guard<std::mutex> lk(host.scanoutMutex);
+                local = host.latestScanout;
+            }
+            if (offscreen)
+            {
+                const uint64_t f = host.lastPresent;
+                if (f >= pngLo && f <= pngHi && local.image)
                 {
-                    std::lock_guard<std::mutex> lk(host.scanoutMutex);
-                    local = host.latestScanout;
-                    have = host.haveScanout;
+                    char name[32];
+                    std::snprintf(name, sizeof(name), "frame_%06llu_H.png",
+                                  static_cast<unsigned long long>(f));
+                    if (saveScanout(*device, *local.image, (std::filesystem::path(pngDir) / name).string()))
+                        ++written;
                 }
+                device->next_frame_context();
+            }
+            else if (wsi.begin_frame())
+            {
                 auto cmd = device->request_command_buffer();
                 auto rp = device->get_swapchain_render_pass(SwapchainRenderPass::ColorOnly);
                 rp.clear_color[0].float32[0] = 0.0f;
@@ -421,7 +592,7 @@ int main(int argc, char **argv)
                 rp.clear_color[0].float32[3] = 1.0f;
                 cmd->begin_render_pass(rp);
                 cmd->end_render_pass();
-                if (have && local.image)
+                if (local.image)
                     blit(*cmd, device->get_swapchain_view().get_image(), *local.image, 0, 0);
                 device->submit(cmd);
                 wsi.end_frame();
@@ -429,8 +600,9 @@ int main(int argc, char **argv)
         }
 
         ++steps;
-        if (!host.controllers.empty() && (steps % 120) == 0)
-            rescanControllers(host); // hot-plug
+        // Hot-plug: rescan whenever the joystick count changes (events are pumped by WSI).
+        if (windowed && (steps % 60) == 0 && SDL_NumJoysticks() != host.joystickCount)
+            rescanControllers(host);
         if (maxFrames && halogen_core_frame_count(core) >= maxFrames)
             break;
         if (frameNs)
@@ -443,16 +615,25 @@ int main(int argc, char **argv)
     }
 
     std::cerr << "[windows-host] presents=" << halogen_core_frame_count(core)
-              << " vsyncs=" << host.vsyncs.load()
-              << (host.iface ? "" : (" transfers=" + std::to_string(host.dump.transfers()) +
-                                     " vsyncs(gs)=" + std::to_string(host.dump.vsyncs())))
+              << " vsyncs=" << host.vsyncs.load() << " gif=" << host.transfers.load()
+              << " png=" << written
+              << " error=" << halogen_core_error(core)
+              << (dumpPath.empty() ? "" : (" transfers=" + std::to_string(host.dump.transfers()) +
+                                          " vsyncs(gs)=" + std::to_string(host.dump.vsyncs())))
               << std::endl;
-    halogen_core_destroy(core);
+    // The guest thread does not always honour requestStop (join hung after f5250): give the core
+    // 3 s to stop, then leave without static destructors (they also race the EE thread).
+    g_host = nullptr;
+    std::atomic<bool> stopped{false};
+    std::thread([core, &stopped] { halogen_core_destroy(core); stopped = true; }).detach();
+    for (int i = 0; i < 30 && !stopped; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    if (device)
+        device->wait_idle();
     for (SDL_GameController *c : host.controllers)
         SDL_GameControllerClose(c);
-    if (!dumpPath.empty())
-        host.dump.close();
-    else
+    if (windowed)
         SDL_Quit();
-    return 0;
+    std::fflush(nullptr);
+    std::_Exit(0);
 }

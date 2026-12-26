@@ -430,13 +430,11 @@ bool writePng(const char *path, const uint32_t *px)
 }
 } // namespace
 
-// [tmp] round 4 item 1 (2026-12-23): HALOGEN_NR_OFF=1 disables the whole
-// observe-only rasteriser. It runs inside the GS transfer path and writes a PNG
-// per frame, so it is host overhead that has nothing to do with what the
-// engine-frame-rate gate measures; timing runs set it to get a clean rate.
+// Off by default since 2026-12-25 (owner): it wrote a PNG for every frame (~5 GB a run).
+// HALOGEN_NR_ON=1 turns the observe-only rasteriser back on.
 bool rasterDisabled()
 {
-    static const bool off = std::getenv("HALOGEN_NR_OFF") != nullptr;
+    static const bool off = std::getenv("HALOGEN_NR_ON") == nullptr;
     return off;
 }
 

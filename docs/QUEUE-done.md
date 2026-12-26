@@ -3186,3 +3186,118 @@ A15 2026-12-24: hypothesis "play-mode idle vs stick-hold frames separate in a fi
   (/tmp/a7_vs_a8_16372.png viewed); skipping 13716 changes nothing at the facet - ruled out. The burst-end
   frames are mid-fade (dark) with planks already on the bottom-right facet; the held bright olive state at
   f17400 is a later render state. [no score]
+
+## Round 5 item 20 attempts A1-A5 in detail (archived 2026-12-25)
+
+(baseline run /tmp/run_p2.log had aggressive logs ON)
+
+  Attempt log (round 5 item 20; baseline run /tmp/run_p2.log has aggressive logs ON):
+  A1 2026-12-25: recon -> code + run_p2.log -> game's LIBSD.IRX(id7)/SDRDRV.IRX(id8)/LGAUD.IRX(id12) already load
+  and run on the emulated IOP; vendor has real SPU2 (IopSpu2, "the disc's own libsd drives it"), frame output via
+  host.audioOutput -> Spu2AudioOutput, and a PS2X_AUDIO_CAPTURE=<file.wav> capture hook. Gaps: EE-side
+  sceSdRemote_0x2e0478 is recompiled to ps2_stubs::sceSdRemote, a pure state machine that absorbed all 857
+  VoiceTrans commands (757 in the first 5% of the log, none in play mode; data never copied to IOP RAM);
+  halogen noops sceSdTransToIOP(0x2e03d0)/lgAudInit(0x2e9098)/InitialiseIopDriver(0x2e8898) so the game's audio
+  system never initializes; halogen_host_ops.audio_samples declared but consumed nowhere. Real lgAudInit does
+  sceSifInitRpc + sceSifBindRpc(id 0x50494C42) + 2x sceSifCallRpc + CreateSema - all syscalls exist and dispatch
+  to real IRX code first (IopSubsystem::handleRpc tries emulator before HLE routes).
+  A2 2026-12-25: noops-out gets audio? -> [r5s20-A2] commented out the 3 replace_range lines, charcreate run w/ PS2X_AUDIO_CAPTURE -> survives to f6154, VoiceTrans=0 (baseline 857), WAV 208 s all zero. Real lgAudInit runs but sceSifBindRpc(id=0x50494C42) returns server=NULL every time (32+ retries).
+  A3 2026-12-25: why is bind NULL / what RPC path exists? -> IOP RegisterRpc probe + disasm -> no lgaud sid registered; SDRDRV registers 0x80000701 func=0x5c088; lgaud calls unhandled import modload:18 @pc=0x7bfa4; CoN's recompiled sceSifCallRpc branches to real sceSifSendCmd 0x2d7690 -> ps2_syscalls::sceSifSendCmd returns 1 delivering nothing (IopTransport::handleRpc only called from ps2_syscalls::SifCallRpc, which CoN never uses). Two gaps: bind unresolvable + sendCmd fake.
+  A4 2026-12-25: obs2 canonical pad script (/tmp/run_r5s20_obs2.log, EXIT=124 @1400 s) -> kelethin at log line
+  3729575, play mode until timeout; [sceSifSendCmd] count 0 (the stub config issues no RPCs at all); probes:
+  TransToIOP_noop 32 (cap), lgAudInit_noop 1, InitialiseIopDriver_noop 0 (never called), unhandled sceSdRemote cmds
+  25 lines / 9 kinds (same set as obs1: 0x8000/0x8030/0x8040/0x8050/0x8070/0x80b0/0x8190/0x81a0/0x81b0);
+  VoiceTrans 857 total (782 pre-kelethin, 75 after), BlockTrans 0; WAV /tmp/r5s20_obs2.wav valid 104.9 s peak 0.
+  Root cause of the missing bind: recompiled sceSdRemoteInit/sceSdRemote call ps2_stubs:: because the recompiler's
+  "never name-stub locally defined functions" guard (fd5271f) is dead - elf_parser.cpp:2699 marks every STB_GLOBAL
+  symbol isExported, so m_localFunctionStarts (ps2_recompiler.cpp:970) never contains them; 329/553 stub-list names
+  are locally defined in this ELF. Real sceSdRemoteInit (0x2e0320) binds sid 0x80000701 = the sid SDRDRV.IRX already
+  registers on the emulated IOP (RegisterRpc probe), so un-stubbing the 4 sceSd* names + a real
+  ps2_syscalls::sceSifSendCmd (packet layout mapped from guest CallRpc 0x2d8270 disasm) is the path.
+  A5 2026-12-25: un-stubbed the 4 sceSd* names (ps2_call_list.h) + real RPC delivery in ps2_syscalls::sceSifSendCmd
+  (cid 0x8000000A packets -> PS2IopTransport::handleRpc + completion sema) + dropped the sceSdTransToIOP render noop;
+  boot-check r5s20-A5-unstub-sendscmd clean (644 frames/588 non-black/0 exceptions). Charcreate run
+  /tmp/run_r5s20_a5.log (EXIT=124 @400 s): binds now succeed ([tmp][BindRpc] id=0x80000701 client=0x8e5a40
+  server=found), real TransToIOP runs (784 sceSifSetDma calls, list=0x8e59c0) - but ZERO SendCmd RPCs, zero
+  VoiceTrans, WAV 35.8 s peak 0 (/tmp/r5s20_a5_charcreate.wav). Root cause: guest sceSifCallRpc (0x2d8270) gets its
+  packet via _sceRpcGetPacket(0x8E0440) - the global control block the real guest sceSifInitRpc (0x2d7908) builds
+  (pool ptr +4, count=32 +8, uncached-mirror bases; 0x20000000+ is the RAM mirror per ps2_memory.cpp translateAddress)
+  - but X(sceSifInitRpc) was still HLE-stubbed, so [0x8E0448]=0 and every CallRpc bails before SendCmd. (Earlier
+  "client+0x440" reading was wrong: CallRpc reloads $4=lui 0x8e; the client stays in $17.)
+
+## Round 5 attempt logs, items 14/18/19/20 (archived 2026-12-25)
+
+### Item 14 attempts (archived 2026-12-25)
+  A1 2026-12-25: GS.bin decodes as [425B hdr][4MiB VRAM @0x1a9]; diff names divergent pages 14101/14236/14486/14871 -> r14a1
+  A2 2026-12-25: scene buffer (not display page) is the true view; camera matches ref; score 0.4765 single frame
+  A3 2026-12-25: pages diverge at every snapshot; 13716 byte-exact; i39 series oscillates ~15-frame period, never converges
+  A4 2026-12-25: GS.bin-exact bytes DID pass our stream at f4902 yet final VRAM differs => write lands wrong or is overwritten
+  A5 2026-12-25: failing pages DO get stable repeated uploads; our decode = glyph noise vs coherent foliage in GS.bin
+  A6 2026-12-25: run-state variance dominates single-frame gate (0.1528/0.5573 no-code-change); need state-stable metric
+  A7 2026-12-25: plateau frames reproduce (+-0.002), window medians don't; no scale/shift alignment exists vs ref [0.4778]
+  A8 2026-12-25: repeated 78KB uploads are not the corrupting writes (13716 same stream, ends exact)
+  A9 2026-12-25: failing dbps receive non-texture payloads absent from GS VRAM; no byte transform matches
+  A10 2026-12-25: all f5250 draws from tbp0 14500/14632 only; clutter is those pages' content, not stray geometry
+  A11 2026-12-25: streamed bytes are verbatim Kelethin disc assets (KELETHIN.GOB etc.) => different asset phase than GS.bin
+  WAITS ON OWNER (2026-12-25): the fixed-stamp picture gap is guest streaming-state divergence, not a GS/upload bug
+  (A10: no stray geometry; i39: pages never converge; A11: real disc bytes streamed). Owner must choose: (a) re-capture
+  oracle/reference comparable to our f5250 or move the gate stamp, (b) accept 0.478 reproducible + documented method as
+  the round-5 ceiling, (c) open a guest-streaming-fidelity item. Renderer fixes cannot raise the f5250 score otherwise.
+
+### Item 19 attempts (archived 2026-12-25)
+  A1 2026-12-25: baseline -> run p1 (log /tmp/run_p1.log, perf /tmp/perf_p1.data) -> Kelethin play mode reached and
+  viewed (/tmp/p1_18500.png: boardwalk, HUD, guard prompt); engine fps ~1.5/s = 40x below gate; ~93% of dispatch wall
+  time inside reloadDMA (0x15ed18); leaf profile: uncached-probe getenv 12.9% + strncmp 6.7%, VU1 interpreter ~39%,
+  GS raster ~23%; EE executes ~7.5/294.9 MHz => CPU-bound interpreted work, waits ~0
+  A2 2026-12-25: hypothesis "per-batch probe getenv/strncmp (r5s19 statics) is ~20% of play CPU" -> run p2 same command
+  -> NO GAIN: play-window fps 1.61 vs 1.58 (p1); p2 leaves show getenv/strncmp gone yet dispatch still ~92% in
+  reloadDMA, VU1Interpreter ~50% of leaves, GS raster ~30% => probe overhead not the constraint; A1 attribution was
+  misleading; r5s19 reverted (details results.tsv r5.19 A2). Next: A3 = item's expected target, VU1 precompile;
+  calibrate win size first (harness throughput / opcode mix), since VU ~50% means a compiled VU caps at ~2x total
+  A3 2026-12-25: calibration of that win before building it -> per-thread perf p2 (window 79931-80211) + window-wide
+  leaves -> dispatch tid saturated (53244 samples = 79.6%; machine ~1.05 of 28 cores); VU1 ~50% of all samples
+  (~63% of the dispatch thread), GS raster ~30%, workers ~2% each; compiled-VU-to-zero ceiling ~2.7x => ~4 fps;
+  phase fps: boot first ~6 s ~50/s, charcreate ~3/s, loading 2.3/s, play 1.6/s => nothing sustains 60/s
+WAITS ON OWNER (2026-12-25): the >=60/s gate is out of reach of component fixes: perfect compiled VU ceilings at
+~4 fps (A3), and even boot's first ~6 s only reaches ~50/s. Console speed needs an architecture change: move VU +
+GS raster off the saturated EE/dispatch thread onto the ~27 idle cores (GS band workers exist but take ~2% each),
+plus compiled VU and faster recompiled-EE execution - a large vendor/PS2Recomp threading change affecting every
+game. Owner must choose: (a) lower/rephase the gate (accept measured baseline + calibration as the round-5 ceiling),
+(b) open a parallel-runtime item, (c) redirect. Evidence: results.tsv r5.19 A1-A3; /tmp/run_p1.log, /tmp/run_p2.log,
+/tmp/perf_p2.data (window 79931-80211).
+
+### Item 18 attempts (archived 2026-12-25)
+  A1 2026-12-25: window mode never presented anything (blit() defined but never called; pad-script-only input;
+  30 Hz default pacing) -> present path added from the src/main_gui.cpp pattern (begin_frame -> clear + blit
+  scanout -> submit -> end_frame), SDL gamecontroller polling (buttons + sticks, ~30% dead zone, hot-plug rescan
+  every 120 steps), --fps default 60 -> builds clean (build-gui halogen-windows-host); dump-mode smoke run:
+  400 presents, clean exit, 4.2 MB header dump (transfers=0 expected: range starts f4900). Window path is
+  untestable in this sandbox (WSL Vulkan cannot drive paraLLEl - item 4 finding); stick Y sign is an assumption
+  to verify on the first playtest.
+  A2 2026-12-25 (agent/winhost): mingw-w64 GCC cross build (`make winhost-configure winhost-build
+  winhost-deploy`, DXGI interop off, weak symbols given single owners on _WIN32) -> exe runs on the 4090;
+  `winbridge run-host` added. Offscreen run to f5250: 5251 presents/vsyncs but gif=0 and black PNGs
+  (/tmp/winhost_gate1): the guest boot diverges from Linux right after the first PutDispEnv (Linux calls
+  SetupHeap/GsSetCrt/scePrintf then SifInitRpc; Windows calls sceSifSendCmd and stalls) [no score].
+  Window mode: swapchain create fails VK_ERROR_OUT_OF_DEVICE_MEMORY while the LLM is loaded.
+  Cause of the stall: -upstream was regenerated at 15:34 for in-progress audio work; rebuilt against
+  output/champions-of-norrath-stable (now the Makefile default) -> gif=23550 by f1200, memory-card screen.
+  Scores (`halogen-score DIR --ref <reference-host frame> --emu host`): memory-card screen f1195-1199 vs
+  reference host f1199 median 0.997 (/tmp/winhost_smoke7 vs /tmp/winhost_ref3). f5250 does not line up:
+  host stamps are wall-clock presents, so the same stamp lands on different menus run to run (Windows
+  f5250 = player-count menu, /tmp/winhost_gate2; reference runs: difficulty menu 0.63-0.67, or black).
+  Window mode cannot be tested from WSL: its processes sit in the Services session (no desktop), where
+  swapchain creation fails even with VRAM free; the owner launches play.bat from his desktop.
+WAITS ON OWNER (2026-12-25): the gate needs a Windows-side run, but winbridge has no command to launch
+halogen-windows-host.exe (only replay / pine-status / pine-load / rebuild-replayer) - the item text anticipates
+asking for one. Owner must add the launch command and run the exe there; the first hardware run also validates
+the never-executed present path. Cross-building here is blocked too: build-mingw's toolchain file
+/tmp/llvm-mingw-toolchain.cmake and its SDK are gone (only GNU mingw remains), so owner-side build or a
+toolchain restore is needed for an .exe artifact.
+
+### Item 20 attempts (archived 2026-12-25)
+  A4 2026-12-25: obs2 canonical pad script -> kelethin play mode until the 1400 s timeout; ZERO RPCs issued
+  (stub config), 857 VoiceTrans absorbed by stubs, WAV peak 0 (/tmp/run_r5s20_obs2.log).
+  A5 2026-12-25: un-stubbed the 4 sceSd* names + real cid-0xA RPC delivery in ps2_syscalls::sceSifSendCmd ->
+  binds succeed, TransToIOP runs (784 SetDma), but ZERO SendCmds: X(sceSifInitRpc) still stubbed, so the guest
+  pool at 0x8E0440 is never built and CallRpc bails before SendCmd. Kept (progress.md Item 20).
