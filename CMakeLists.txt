@@ -174,6 +174,7 @@ add_executable(halogen-render
     src/core/halogen_display.cpp  # shared display decode (round 5 item 5)
     src/platform_null.cpp
     src/native_raster.cpp
+    src/native/vu_world.cpp  # native VU1 world programs (item 24)
     # Game-specific memory layout override for SLUS_205.65 (game_overrides):
     # compiled into the executable directly so its static AutoRegister runs;
     # a static-library member would be dropped at link time (no exported
