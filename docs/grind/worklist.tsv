@@ -80,32 +80,32 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x13eac0	lightGlobalCharLightScale__Ff	lightGlobalCharLightScale(float)	44	0	0	0	todo	
 0x143d28	objectSetCreateByNameFunction__FPFPcG6Point3sPPc_P10GameObject	objectSetCreateByNameFunction__FPFPcG6Point3sPPc_P10GameObject	44	0	0	0	todo	
 0x143d30	objectSetFilterFunction__FPFPc_i	objectSetFilterFunction__FPFPc_i	44	0	0	0	todo	
-0x154ba8	setOnFire__6PhPropi	PhProp::setOnFire(int)	44	0	0	0	todo	
-0x15e138	isRevealed__3mapv	map::isRevealed()	44	0	0	0	todo	
+0x154ba8	setOnFire__6PhPropi	PhProp::setOnFire(int)	44	0	0	0	skipped	not called in the det charcreate run
+0x15e138	isRevealed__3mapv	map::isRevealed()	44	0	0	0	skipped	not called in the det charcreate run
 0x15fbe0	__static_initialization_and_destruction_0	__static_initialization_and_destruction_0	44	0	0	0	todo	
 0x1637a8	animInitState__FP14AnimationState	animInitState(AnimationState*)	44	0	0	0	todo	
 0x164020	animSetSpecialSoundHandler__FPFiG6Point3_v	animSetSpecialSoundHandler__FPFiG6Point3_v	44	0	0	0	todo	
-0x166d48	cdIsBusyStreamingNonwithstanding__Fv	cdIsBusyStreamingNonwithstanding()	44	0	0	0	done	replay PASS; det check pending
-0x16cbd8	modelSetFade__Fc	modelSetFade(char)	44	0	0	0	todo	
+0x166d48	cdIsBusyStreamingNonwithstanding__Fv	cdIsBusyStreamingNonwithstanding()	44	0	0	0	done	replay PASS, det PASS (all23 2026-12-25)
+0x16cbd8	modelSetFade__Fc	modelSetFade(char)	44	0	0	0	skipped	not called in the det charcreate run
 0x16cbe0	modelSetShadowScale__Ff	modelSetShadowScale(float)	44	0	0	0	todo	
 0x172940	texClearAlwaysLoadedPages__Fv	texClearAlwaysLoadedPages()	44	0	0	0	todo	
-0x172998	texIsDecompressing__Fv	texIsDecompressing()	44	0	0	0	done	replay PASS; det check pending
-0x172aa8	texNormalizedWidth__FP8_texture	texNormalizedWidth(_texture*)	44	0	0	0	done	replay PASS; det check pending
-0x172ab0	texNormalizedHeight__FP8_texture	texNormalizedHeight(_texture*)	44	0	0	0	done	replay PASS; det check pending
-0x174390	fontStringSize__FP4FontPci	fontStringSize(Font*, char*, int)	44	0	0	0	todo	
+0x172998	texIsDecompressing__Fv	texIsDecompressing()	44	0	0	0	done	replay PASS, det PASS (all23 2026-12-25)
+0x172aa8	texNormalizedWidth__FP8_texture	texNormalizedWidth(_texture*)	44	0	0	0	done	replay PASS, det PASS (all23 2026-12-25)
+0x172ab0	texNormalizedHeight__FP8_texture	texNormalizedHeight(_texture*)	44	0	0	0	done	replay PASS, det PASS (all23 2026-12-25)
+0x174390	fontStringSize__FP4FontPci	fontStringSize(Font*, char*, int)	44	0	0	0	skipped	not called in the det charcreate run
 0x1744a0	fontStringSizeu__FP4FontPUsi	fontStringSizeu(Font*, unsigned short*, int)	44	0	0	0	todo	
-0x17d5b8	worldPlotRouteSetEnable__Fi	worldPlotRouteSetEnable(int)	44	0	0	0	todo	
-0x17dcb8	worldSetHalfFrustumMode__Fi	worldSetHalfFrustumMode(int)	44	0	0	0	todo	
-0x17dd48	ReportParticleEmitterTweekValues__Fv	ReportParticleEmitterTweekValues()	44	0	0	0	todo	
-0x17dd50	CopyParticleEmitterValues__Fv	CopyParticleEmitterValues()	44	0	0	0	todo	
-0x17dd58	DynamicLightReportTweekValues__Fv	DynamicLightReportTweekValues()	44	0	0	0	todo	
-0x17dd60	CopyDynamicLightValues__Fv	CopyDynamicLightValues()	44	0	0	0	todo	
+0x17d5b8	worldPlotRouteSetEnable__Fi	worldPlotRouteSetEnable(int)	44	0	0	0	skipped	not called in the det charcreate run
+0x17dcb8	worldSetHalfFrustumMode__Fi	worldSetHalfFrustumMode(int)	44	0	0	0	skipped	not called in the det charcreate run
+0x17dd48	ReportParticleEmitterTweekValues__Fv	ReportParticleEmitterTweekValues()	44	0	0	0	skipped	not called in the det charcreate run
+0x17dd50	CopyParticleEmitterValues__Fv	CopyParticleEmitterValues()	44	0	0	0	skipped	not called in the det charcreate run
+0x17dd58	DynamicLightReportTweekValues__Fv	DynamicLightReportTweekValues()	44	0	0	0	skipped	not called in the det charcreate run
+0x17dd60	CopyDynamicLightValues__Fv	CopyDynamicLightValues()	44	0	0	0	skipped	not called in the det charcreate run
 0x17dd68	worldSetLightHaloTexture__FP8_texture	worldSetLightHaloTexture(_texture*)	44	0	0	0	todo	
-0x17ff10	debugStartMenuIsOn__Fv	debugStartMenuIsOn()	44	0	0	0	todo	
-0x1911f8	engineSetDisplayDisable__Fi	engineSetDisplayDisable(int)	44	0	0	0	done	replay PASS; det check pending
-0x194150	paramRunning__Fv	paramRunning()	44	0	0	0	done	replay PASS; det check pending
-0x194490	listSetCopyObject__FPv	listSetCopyObject(void*)	44	0	0	0	done	replay PASS; det check pending
-0x194498	__8ListHeadRC8ListHead	ListHead::ListHead(const ListHead&)	44	0	0	0	todo	
+0x17ff10	debugStartMenuIsOn__Fv	debugStartMenuIsOn()	44	0	0	0	skipped	not called in the det charcreate run
+0x1911f8	engineSetDisplayDisable__Fi	engineSetDisplayDisable(int)	44	0	0	0	done	replay PASS, det PASS (all23 2026-12-25)
+0x194150	paramRunning__Fv	paramRunning()	44	0	0	0	done	replay PASS, det PASS (all23 2026-12-25)
+0x194490	listSetCopyObject__FPv	listSetCopyObject(void*)	44	0	0	0	done	replay PASS, det PASS (all23 2026-12-25)
+0x194498	__8ListHeadRC8ListHead	ListHead::ListHead(const ListHead&)	44	0	0	0	skipped	not called in the det charcreate run
 0x1bc268	shopNumItemsInGrid__Fiii	shopNumItemsInGrid(int, int, int)	44	0	0	0	todo	
 0x1c7688	hudClearInfoMessage__Fv	hudClearInfoMessage()	44	0	0	0	todo	
 0x1d1100	gameSetMusicTimer__Fi	gameSetMusicTimer(int)	44	0	0	0	todo	
@@ -219,8 +219,8 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x13a7b8	amxHudFadeScreen__FP5__amxPi	amxHudFadeScreen(__amx*, int*)	47	0	0	0	todo	
 0x13e720	lightDisableVolumetricLighting__Fv	lightDisableVolumetricLighting()	47	0	0	0	todo	
 0x15e068	init__3mapi	map::init(int)	47	0	0	0	todo	
-0x16cbe8	modelSetHalo__FP7HaloDefi	modelSetHalo(HaloDef*, int)	47	0	0	0	todo	
-0x172a28	texturePrepareToLockCacheBuffer__Fv	texturePrepareToLockCacheBuffer()	47	0	0	0	todo	
+0x16cbe8	modelSetHalo__FP7HaloDefi	modelSetHalo(HaloDef*, int)	47	0	0	0	skipped	not called in the det charcreate run
+0x172a28	texturePrepareToLockCacheBuffer__Fv	texturePrepareToLockCacheBuffer()	47	0	0	0	skipped	not called in the det charcreate run
 0x1c7690	hudInfoMessageShowing__Fv	hudInfoMessageShowing()	47	0	0	0	todo	
 0x1d38b0	DLG_Active__Fv	DLG_Active()	47	0	0	0	todo	
 0x20fae0	reset__3Web	Web::reset()	47	0	0	0	todo	
@@ -243,18 +243,18 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x13c4c8	amxSetSaveInhibit__FP5__amxPi	amxSetSaveInhibit(__amx*, int*)	50	0	0	0	todo	
 0x13e808	lightDisableLocalLights__Fv	lightDisableLocalLights()	50	0	0	0	todo	
 0x1639c8	animAdvanceAnimation__FP14AnimationStateP6Point3P6Point2Ps	animAdvanceAnimation(AnimationState*, Point3*, Point2*, short*)	50	0	0	0	todo	
-0x16cc48	modelSetPosDither__Fv	modelSetPosDither()	50	0	0	0	todo	
-0x16cc58	modelSetAttachmentFlip__Fv	modelSetAttachmentFlip()	50	0	0	0	todo	
-0x16cc68	modelSetNoZWrite__Fv	modelSetNoZWrite()	50	0	0	0	done	replay PASS; det check pending
-0x16cc78	modelSetNoZRead__Fv	modelSetNoZRead()	50	0	0	0	todo	
-0x16cc88	modelSetNoFBWrite__Fv	modelSetNoFBWrite()	50	0	0	0	todo	
-0x16cc98	modelSetWireframe__Fv	modelSetWireframe()	50	0	0	0	todo	
-0x16cd10	modelSetShadowBrightness__Ff	modelSetShadowBrightness(float)	50	0	0	0	todo	
-0x172a38	textureLockCacheBufferImmediate__Fv	textureLockCacheBufferImmediate()	50	0	0	0	todo	
-0x172a58	textureReleaseCacheBuffer__Fv	textureReleaseCacheBuffer()	50	0	0	0	todo	
-0x18e470	cutMsgHandlerFunction__FPUci	cutMsgHandlerFunction(unsigned char*, int)	50	0	0	0	todo	
-0x191300	engineGetField__Fv	engineGetField()	50	0	0	0	done	replay PASS; det check pending
-0x194480	listStartCopy__Fv	listStartCopy()	50	0	0	0	todo	
+0x16cc48	modelSetPosDither__Fv	modelSetPosDither()	50	0	0	0	skipped	not called in the det charcreate run
+0x16cc58	modelSetAttachmentFlip__Fv	modelSetAttachmentFlip()	50	0	0	0	skipped	not called in the det charcreate run
+0x16cc68	modelSetNoZWrite__Fv	modelSetNoZWrite()	50	0	0	0	done	replay PASS, det PASS (all23 2026-12-25)
+0x16cc78	modelSetNoZRead__Fv	modelSetNoZRead()	50	0	0	0	skipped	not called in the det charcreate run
+0x16cc88	modelSetNoFBWrite__Fv	modelSetNoFBWrite()	50	0	0	0	skipped	not called in the det charcreate run
+0x16cc98	modelSetWireframe__Fv	modelSetWireframe()	50	0	0	0	skipped	not called in the det charcreate run
+0x16cd10	modelSetShadowBrightness__Ff	modelSetShadowBrightness(float)	50	0	0	0	skipped	not called in the det charcreate run
+0x172a38	textureLockCacheBufferImmediate__Fv	textureLockCacheBufferImmediate()	50	0	0	0	skipped	not called in the det charcreate run
+0x172a58	textureReleaseCacheBuffer__Fv	textureReleaseCacheBuffer()	50	0	0	0	skipped	not called in the det charcreate run
+0x18e470	cutMsgHandlerFunction__FPUci	cutMsgHandlerFunction(unsigned char*, int)	50	0	0	0	skipped	not called in the det charcreate run
+0x191300	engineGetField__Fv	engineGetField()	50	0	0	0	done	replay PASS, det PASS (all23 2026-12-25)
+0x194480	listStartCopy__Fv	listStartCopy()	50	0	0	0	skipped	not called in the det charcreate run
 0x1d0ff8	gameTreasureRamp__Fv	gameTreasureRamp()	50	0	0	0	todo	
 0x1d4000	scriptClear__Fv	scriptClear()	50	0	0	0	todo	
 0x1eef20	subTurnAnimation__3Cat	Cat::subTurnAnimation()	50	0	0	0	todo	
@@ -268,8 +268,8 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1383f0	amx_NumPubVars	amx_NumPubVars	53	0	0	0	todo	
 0x138710	amx_NativeInfo	amx_NativeInfo	53	0	0	0	todo	
 0x166f30	__11ResourceMapPcT1	ResourceMap::ResourceMap(char*, char*)	53	0	0	0	todo	
-0x16cd50	modelGetNmShadowPoints__FP12_modelHeader	modelGetNmShadowPoints(_modelHeader*)	53	0	0	0	todo	
-0x172540	textureGetCacheBufferSize__Fv	textureGetCacheBufferSize()	53	0	0	0	todo	
+0x16cd50	modelGetNmShadowPoints__FP12_modelHeader	modelGetNmShadowPoints(_modelHeader*)	53	0	0	0	skipped	not called in the det charcreate run
+0x172540	textureGetCacheBufferSize__Fv	textureGetCacheBufferSize()	53	0	0	0	skipped	not called in the det charcreate run
 0x1d3990	lineToY__Fi	lineToY(int)	53	0	0	0	todo	
 0x1d39a8	DLG_GetDialogCreature__Fv	DLG_GetDialogCreature()	53	0	0	0	todo	
 0x24f4a0	soundSetMusicDuckAmount__Ff	soundSetMusicDuckAmount(float)	53	0	0	0	todo	
@@ -280,9 +280,9 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x2804a0	getSummaryGap__Fv	getSummaryGap()	53	0	0	0	todo	
 0x138370	amx_NameLength	amx_NameLength	56	0	0	0	todo	
 0x13be30	amxPauseGameControl__FP5__amxPi	amxPauseGameControl(__amx*, int*)	56	0	0	0	todo	
-0x144830	memSetMark__Fi	memSetMark(int)	56	0	0	0	todo	
-0x154d80	msg_save__4GoldPc	Gold::msg_save(char*)	56	0	0	0	todo	
-0x154d98	msg_load__4GoldPc	Gold::msg_load(char*)	56	0	0	0	todo	
+0x144830	memSetMark__Fi	memSetMark(int)	56	0	0	0	skipped	not called in the det charcreate run
+0x154d80	msg_save__4GoldPc	Gold::msg_save(char*)	56	0	0	0	skipped	not called in the det charcreate run
+0x154d98	msg_load__4GoldPc	Gold::msg_load(char*)	56	0	0	0	skipped	not called in the det charcreate run
 0x16ccf8	modelSetGlobalShadowBrightness__Ff	modelSetGlobalShadowBrightness(float)	56	0	0	0	todo	
 0x180d78	__11ParticleDefiiiiiiiifffiiiPFPv_v	__ct__11ParticleDefiiiiiiiifffiiiPFPv_v	56	0	0	0	todo	
 0x1ab7e8	playerIsRacePlayable__Fi	playerIsRacePlayable(int)	56	0	0	0	todo	
@@ -310,23 +310,23 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x108240	getEnchantmentValue__4itemPQ24item11description	item::getEnchantmentValue(item::description*)	59	0	0	0	todo	
 0x1083e8	pack__4itemPQ24item11description	item::pack(item::description*)	59	0	0	0	todo	
 0x108408	unpack__4itemPQ24item11description	item::unpack(item::description*)	59	0	0	0	todo	
-0x144848	memClearMark__Fi	memClearMark(int)	59	0	0	0	todo	
-0x1910a0	engineSetBlur__Fi	engineSetBlur(int)	59	0	0	0	done	replay PASS; det check pending
-0x1910c0	engineSetScreenColor__Fiiii	engineSetScreenColor(int, int, int, int)	59	0	0	0	done	replay PASS; det check pending
+0x144848	memClearMark__Fi	memClearMark(int)	59	0	0	0	skipped	not called in the det charcreate run
+0x1910a0	engineSetBlur__Fi	engineSetBlur(int)	59	0	0	0	done	replay PASS, det PASS (all23 2026-12-25)
+0x1910c0	engineSetScreenColor__Fiiii	engineSetScreenColor(int, int, int, int)	59	0	0	0	done	replay PASS, det PASS (all23 2026-12-25)
 0x266088	megatileInstInit__FP12MegatileInstPv	megatileInstInit(MegatileInst*, void*)	59	0	0	0	todo	
 0x266768	getid__10MGWorldmapP6MGInst	MGWorldmap::getid(MGInst*)	59	0	0	0	todo	
 0x266df0	getExitShift__C12MegatileInsti	MegatileInst::getExitShift(int) const	59	0	0	0	todo	
 0x28c4b0	msg_save__8CatapultPc	Catapult::msg_save(char*)	59	0	0	0	todo	
 0x2b6b88	initRamps__17SkillRegeneration	SkillRegeneration::initRamps()	59	0	0	0	todo	
-0x143d10	objectSaveGetFromStringPool__Fi	objectSaveGetFromStringPool(int)	61	0	0	0	todo	
+0x143d10	objectSaveGetFromStringPool__Fi	objectSaveGetFromStringPool(int)	61	0	0	0	skipped	not called in the det charcreate run
 0x13bcd0	amxActivePlayerIsDwarf__FP5__amxPi	amxActivePlayerIsDwarf(__amx*, int*)	62	0	0	0	todo	
 0x15e9a0	initRamps__19SkillDiseaseWeapons	SkillDiseaseWeapons::initRamps()	62	0	0	0	todo	
 0x15e9f0	initRamps__18SkillPoisonWeapons	SkillPoisonWeapons::initRamps()	62	0	0	0	todo	
 0x15ea40	initRamps__13SkillHateBeam	SkillHateBeam::initRamps()	62	0	0	0	todo	
 0x15ea90	initRamps__15SkillBallOfHate	SkillBallOfHate::initRamps()	62	0	0	0	todo	
 0x15eb40	initRamps__15SkillHateEffect	SkillHateEffect::initRamps()	62	0	0	0	todo	
-0x166f10	lumpHeaderSize__FPv	lumpHeaderSize(void*)	62	0	0	0	todo	
-0x168258	padChangeIndex__Fii	padChangeIndex(int, int)	62	0	0	0	todo	
+0x166f10	lumpHeaderSize__FPv	lumpHeaderSize(void*)	62	0	0	0	skipped	not called in the det charcreate run
+0x168258	padChangeIndex__Fii	padChangeIndex(int, int)	62	0	0	0	skipped	not called in the det charcreate run
 0x1bbf28	resetMenu__FP12screenStruct	resetMenu(screenStruct*)	62	0	0	0	todo	
 0x249e90	FindEdgePos__14WoodElfSoldier	WoodElfSoldier::FindEdgePos()	62	0	0	0	todo	
 0x24f388	soundGetNmQueued__Fi	soundGetNmQueued(int)	62	0	0	0	todo	
@@ -364,9 +364,9 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x113460	resetRouting__8Creature	Creature::resetRouting()	68	0	0	0	todo	
 0x13bca8	amxGetRand__FP5__amxPi	amxGetRand(__amx*, int*)	68	0	0	0	todo	
 0x13e7a8	lightSetAmbientColor__FPs	lightSetAmbientColor(short*)	68	0	0	0	todo	
-0x153fa8	eRand__10GameObject	GameObject::eRand()	68	0	0	0	done	replay PASS; det check pending
-0x15e948	eRand__5Spell	Spell::eRand()	68	0	0	0	todo	
-0x164028	animLoadIdentityMatricies__FP6Packet	animLoadIdentityMatricies(Packet*)	68	0	0	0	todo	
+0x153fa8	eRand__10GameObject	GameObject::eRand()	68	0	0	0	done	replay PASS, det PASS (all23 2026-12-25)
+0x15e948	eRand__5Spell	Spell::eRand()	68	0	0	0	skipped	not called in the det charcreate run
+0x164028	animLoadIdentityMatricies__FP6Packet	animLoadIdentityMatricies(Packet*)	68	0	0	0	skipped	not called in the det charcreate run
 0x1ac358	playerGetSlamDamageAdd__Fi	playerGetSlamDamageAdd(int)	68	0	0	0	todo	
 0x24f978	convertEnd__Fi	convertEnd(int)	68	0	0	0	todo	
 0x266100	megatileItemInit__FP8MegatilePv	megatileItemInit(Megatile*, void*)	68	0	0	0	todo	
@@ -385,15 +385,15 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x2bf240	getEnergyCost__15SkillPoisonRaini	SkillPoisonRain::getEnergyCost(int)	68	0	0	0	todo	
 0x2cce38	commSetRecordThreshold__Fi	commSetRecordThreshold(int)	68	0	0	0	todo	
 0x13bee8	amxLeaveGame__FP5__amxPi	amxLeaveGame(__amx*, int*)	70	0	0	0	todo	
-0x17da20	worldSetFarClip__Ff	worldSetFarClip(float)	70	0	0	0	done	replay PASS; det check pending
+0x17da20	worldSetFarClip__Ff	worldSetFarClip(float)	70	0	0	0	done	replay PASS, det PASS (all23 2026-12-25)
 0x25bbd0	newMode__Fii	newMode(int, int)	70	0	0	0	todo	
 0x135628	netGetMyIP__FPUc	netGetMyIP(unsigned char*)	71	0	0	0	todo	
 0x13e6c0	lightGetAmbient__FPs	lightGetAmbient(short*)	71	0	0	0	todo	
-0x15e970	__19SkillDiseaseWeapons	SkillDiseaseWeapons::SkillDiseaseWeapons()	71	0	0	0	todo	
-0x15e9c0	__18SkillPoisonWeapons	SkillPoisonWeapons::SkillPoisonWeapons()	71	0	0	0	todo	
+0x15e970	__19SkillDiseaseWeapons	SkillDiseaseWeapons::SkillDiseaseWeapons()	71	0	0	0	skipped	not called in the det charcreate run
+0x15e9c0	__18SkillPoisonWeapons	SkillPoisonWeapons::SkillPoisonWeapons()	71	0	0	0	skipped	not called in the det charcreate run
 0x15eae0	initRamps__18SkillDiseaseEffect	SkillDiseaseEffect::initRamps()	71	0	0	0	todo	
-0x172620	textureUnlock__FP8_texture	textureUnlock(_texture*)	71	0	0	0	done	replay PASS; det check pending
-0x172948	texAddAlwaysLoadedPage__Fi	texAddAlwaysLoadedPage(int)	71	0	0	0	todo	
+0x172620	textureUnlock__FP8_texture	textureUnlock(_texture*)	71	0	0	0	done	replay PASS, det PASS (all23 2026-12-25)
+0x172948	texAddAlwaysLoadedPage__Fi	texAddAlwaysLoadedPage(int)	71	0	0	0	skipped	not called in the det charcreate run
 0x17c368	worldQueryLightMap__FP12_worldHeaderG6Point3	worldQueryLightMap__FP12_worldHeaderG6Point3	71	0	0	0	todo	
 0x279bc8	gameLineGetVert__Fii	gameLineGetVert(int, int)	71	0	0	0	todo	
 0x28d810	__10SkillShock	SkillShock::SkillShock()	71	0	0	0	todo	
@@ -436,14 +436,14 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x2cce08	commSetRecordVolume__Fi	commSetRecordVolume(int)	71	0	0	0	todo	
 0x1d3920	DLG_WaitingAt__Fi	DLG_WaitingAt(int)	73	0	0	0	todo	
 0x25b398	MC_GetRamSlot__FPi	MC_GetRamSlot(int*)	73	0	0	0	todo	
-0x159090	matIdent__FP8Matrix33	matIdent(Matrix33*)	74	0	0	0	todo	
-0x15a218	distanceToPlane2__FP6Point3P6Point2T0	distanceToPlane2(Point3*, Point2*, Point3*)	74	0	0	0	todo	
-0x15ea10	__13SkillHateBeam	SkillHateBeam::SkillHateBeam()	74	0	0	0	todo	
-0x15ea60	__15SkillBallOfHate	SkillBallOfHate::SkillBallOfHate()	74	0	0	0	todo	
-0x15eab0	__18SkillDiseaseEffect	SkillDiseaseEffect::SkillDiseaseEffect()	74	0	0	0	todo	
-0x15eb10	__15SkillHateEffect	SkillHateEffect::SkillHateEffect()	74	0	0	0	todo	
-0x16c778	modelGetPrimaryBone__FP12_modelHeaderi	modelGetPrimaryBone(_modelHeader*, int)	74	0	0	0	todo	
-0x16cd20	modelResetOptionalParams__Fv	modelResetOptionalParams()	74	0	0	0	done	replay PASS; det check pending
+0x159090	matIdent__FP8Matrix33	matIdent(Matrix33*)	74	0	0	0	skipped	not called in the det charcreate run
+0x15a218	distanceToPlane2__FP6Point3P6Point2T0	distanceToPlane2(Point3*, Point2*, Point3*)	74	0	0	0	skipped	not called in the det charcreate run
+0x15ea10	__13SkillHateBeam	SkillHateBeam::SkillHateBeam()	74	0	0	0	skipped	not called in the det charcreate run
+0x15ea60	__15SkillBallOfHate	SkillBallOfHate::SkillBallOfHate()	74	0	0	0	skipped	not called in the det charcreate run
+0x15eab0	__18SkillDiseaseEffect	SkillDiseaseEffect::SkillDiseaseEffect()	74	0	0	0	skipped	not called in the det charcreate run
+0x15eb10	__15SkillHateEffect	SkillHateEffect::SkillHateEffect()	74	0	0	0	skipped	not called in the det charcreate run
+0x16c778	modelGetPrimaryBone__FP12_modelHeaderi	modelGetPrimaryBone(_modelHeader*, int)	74	0	0	0	skipped	not called in the det charcreate run
+0x16cd20	modelResetOptionalParams__Fv	modelResetOptionalParams()	74	0	0	0	done	replay PASS, det PASS (all23 2026-12-25)
 0x29a710	__12SkillCyclone	SkillCyclone::SkillCyclone()	74	0	0	0	todo	
 0x29aea8	__14SkillHarmTouch	SkillHarmTouch::SkillHarmTouch()	74	0	0	0	todo	
 0x29e2c8	__14SkillFireArrow	SkillFireArrow::SkillFireArrow()	74	0	0	0	todo	
@@ -474,20 +474,20 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x2808d0	getHairStyle__Fi	getHairStyle(int)	77	0	0	0	todo	
 0x295458	initRamps__17SkillDiseaseTrail	SkillDiseaseTrail::initRamps()	77	0	0	0	todo	
 0x2addb8	runEffect__16SpellCriticalHitP8Creature	SpellCriticalHit::runEffect(Creature*)	77	0	0	0	todo	
-0x144a18	__wrap_realloc	__wrap_realloc	78	0	0	0	todo	
-0x144ac0	__wrap_free	__wrap_free	78	0	0	0	todo	
+0x144a18	__wrap_realloc	__wrap_realloc	78	0	0	0	skipped	not called in the det charcreate run
+0x144ac0	__wrap_free	__wrap_free	78	0	0	0	skipped	not called in the det charcreate run
 0x13b760	checkForMonsters__FP10GameObject	checkForMonsters(GameObject*)	80	0	0	0	todo	
 0x174328	__static_initialization_and_destruction_0	__static_initialization_and_destruction_0	80	0	0	0	todo	
 0x21bf90	msg_save__9DoorSwingPc	DoorSwing::msg_save(char*)	80	0	0	0	todo	
 0x2a9070	initRamps__19SkillSummonSkeleton	SkillSummonSkeleton::initRamps()	80	0	0	0	todo	
 0x2ba630	initRamps__18SkillRepulseUndead	SkillRepulseUndead::initRamps()	80	0	0	0	todo	
-0x166d20	cdIsBusy__Fv	cdIsBusy()	81	0	0	0	done	replay PASS; det check pending
-0x1729a0	texIsLoading__Fv	texIsLoading()	81	0	0	0	done	replay PASS; det check pending
-0x16c740	modelGetCollision__FP12_modelHeaderi	modelGetCollision(_modelHeader*, int)	82	0	0	0	todo	
-0x172650	textureLock__FP8_texture	textureLock(_texture*)	82	0	0	0	done	replay PASS; det check pending
+0x166d20	cdIsBusy__Fv	cdIsBusy()	81	0	0	0	done	replay PASS, det PASS (all23 2026-12-25)
+0x1729a0	texIsLoading__Fv	texIsLoading()	81	0	0	0	done	replay PASS, det PASS (all23 2026-12-25)
+0x16c740	modelGetCollision__FP12_modelHeaderi	modelGetCollision(_modelHeader*, int)	82	0	0	0	skipped	not called in the det charcreate run
+0x172650	textureLock__FP8_texture	textureLock(_texture*)	82	0	0	0	done	replay PASS, det PASS (all23 2026-12-25)
 0x112900	setAnimEventFlagsResMap__8CreaturePQ210GameObject11resourceMapififififi	Creature::setAnimEventFlagsResMap(GameObject::resourceMap*, int, float, int, float, int, float, int, float, int)	83	0	0	0	todo	
 0x135758	netBlankControllerButtons__Fiii	netBlankControllerButtons(int, int, int)	83	0	0	0	todo	
-0x1590c0	matIdent__FP8Matrix34	matIdent(Matrix34*)	83	0	0	0	done	replay PASS; det check pending
+0x1590c0	matIdent__FP8Matrix34	matIdent(Matrix34*)	83	0	0	0	done	replay PASS, det PASS (all23 2026-12-25)
 0x21c560	msg_save__8RollDoorPc	RollDoor::msg_save(char*)	83	0	0	0	todo	
 0x21c9a0	msg_save__5LeverPc	Lever::msg_save(char*)	83	0	0	0	todo	
 0x1449a8	__wrap_malloc	__wrap_malloc	84	0	0	0	todo	
@@ -504,16 +504,16 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1f5010	getModel__4Soul	Soul::getModel()	87	0	0	0	todo	
 0x2cbf00	_$_10VIKeyboard	VIKeyboard::~VIKeyboard()	87	0	0	0	todo	
 0x135710	netBlankController__Fii	netBlankController(int, int)	89	0	0	0	todo	
-0x15e0f0	worldToMap__3mapP6Point2PfT2	map::worldToMap(Point2*, float*, float*)	89	0	0	0	todo	
+0x15e0f0	worldToMap__3mapP6Point2PfT2	map::worldToMap(Point2*, float*, float*)	89	0	0	0	skipped	not called in the det charcreate run
 0x2ae470	initRamps__15SkillHolyShield	SkillHolyShield::initRamps()	89	0	0	0	todo	
-0x15e908	getEnemyWord__Fi	getEnemyWord(int)	90	0	0	0	todo	
-0x17d3d0	worldGetDoorHeight__FP12_worldHeaderi	worldGetDoorHeight(_worldHeader*, int)	91	0	0	0	todo	
-0x17d410	worldSetDoorHeight__FP12_worldHeaderif	worldSetDoorHeight(_worldHeader*, int, float)	91	0	0	0	todo	
+0x15e908	getEnemyWord__Fi	getEnemyWord(int)	90	0	0	0	skipped	not called in the det charcreate run
+0x17d3d0	worldGetDoorHeight__FP12_worldHeaderi	worldGetDoorHeight(_worldHeader*, int)	91	0	0	0	skipped	not called in the det charcreate run
+0x17d410	worldSetDoorHeight__FP12_worldHeaderif	worldSetDoorHeight(_worldHeader*, int, float)	91	0	0	0	skipped	not called in the det charcreate run
 0x21c398	msg_save__9SavepointPc	Savepoint::msg_save(char*)	91	0	0	0	todo	
 0x2cc070	QueueKeyEvent__10VIKeyboardP12VIConsoleKey	VIKeyboard::QueueKeyEvent(VIConsoleKey*)	91	0	0	0	todo	
-0x1449e0	__wrap_memalign	__wrap_memalign	92	0	0	0	todo	
-0x15a1d0	distanceToPlane__FP6Point3N20	distanceToPlane(Point3*, Point3*, Point3*)	92	0	0	0	done	replay PASS; det check pending
-0x1743a8	fontRestrict__Fi	fontRestrict(int)	92	0	0	0	todo	
+0x1449e0	__wrap_memalign	__wrap_memalign	92	0	0	0	skipped	not called in the det charcreate run
+0x15a1d0	distanceToPlane__FP6Point3N20	distanceToPlane(Point3*, Point3*, Point3*)	92	0	0	0	done	replay PASS, det PASS (all23 2026-12-25)
+0x1743a8	fontRestrict__Fi	fontRestrict(int)	92	0	0	0	skipped	not called in the det charcreate run
 0x21da68	msg_save__5ChestPc	Chest::msg_save(char*)	92	0	0	0	todo	
 0x224ab8	msg_save__9AutoChestPc	AutoChest::msg_save(char*)	92	0	0	0	todo	
 0x277ce0	haveRoom__7Vehicle	Vehicle::haveRoom()	92	0	0	0	todo	
@@ -523,25 +523,25 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x266c90	getWidth__C12MegatileInst	MegatileInst::getWidth() const	93	0	0	0	todo	
 0x266cb8	getHeight__C12MegatileInst	MegatileInst::getHeight() const	93	0	0	0	todo	
 0x24fa20	soundSetSequenceAttenuation__Fiff	soundSetSequenceAttenuation(int, float, float)	94	0	0	0	todo	
-0x159100	matIdent__FP8Matrix44	matIdent(Matrix44*)	95	0	0	0	todo	
+0x159100	matIdent__FP8Matrix44	matIdent(Matrix44*)	95	0	0	0	skipped	not called in the det charcreate run
 0x1d1a60	msg_trigger__13TriggerParamsi	TriggerParams::msg_trigger(int)	95	0	0	0	todo	
 0x2b1200	initRamps__17SkillUndeadShield	SkillUndeadShield::initRamps()	95	0	0	0	todo	
 0x2c6188	initRamps__15SkillClericRoot	SkillClericRoot::initRamps()	95	0	0	0	todo	
 0x20fb88	breakWeb__3Web	Web::breakWeb()	96	0	0	0	todo	
 0x135150	netPlayerIsConnected__Fi	netPlayerIsConnected(int)	98	0	0	0	todo	
-0x16cbf8	modelSetRelightAttachment__FG6Point3	modelSetRelightAttachment__FG6Point3	98	0	0	0	todo	
-0x16cca8	modelSetScissor__Fiiii	modelSetScissor(int, int, int, int)	98	0	0	0	todo	
-0x184080	P_DeleteTrail__Fi	P_DeleteTrail(int)	98	0	0	0	todo	
+0x16cbf8	modelSetRelightAttachment__FG6Point3	modelSetRelightAttachment__FG6Point3	98	0	0	0	skipped	not called in the det charcreate run
+0x16cca8	modelSetScissor__Fiiii	modelSetScissor(int, int, int, int)	98	0	0	0	skipped	not called in the det charcreate run
+0x184080	P_DeleteTrail__Fi	P_DeleteTrail(int)	98	0	0	0	skipped	not called in the det charcreate run
 0x279c10	gameLineGetNextPoint__FP17gameLinePathStateiP6Point3	gameLineGetNextPoint(gameLinePathState*, int, Point3*)	98	0	0	0	todo	
 0x2c6e00	initRamps__13SkillEntangle	SkillEntangle::initRamps()	98	0	0	0	todo	
 0x135338	netGetCameraYaw__Fi	netGetCameraYaw(int)	99	0	0	0	todo	
 0x13eb28	lightDeactivate__FP5Light	lightDeactivate(Light*)	99	0	0	0	todo	
 0x1727e0	texCacheData__FP8_texturei	texCacheData(_texture*, int)	100	0	0	0	todo	
 0x113488	msg_route__8Creaturei	Creature::msg_route(int)	101	0	0	0	todo	
-0x180380	P_CloseParticleSystem__Fi	P_CloseParticleSystem(int)	101	0	0	0	todo	
-0x1829d8	P_SetTrailColor__Fiiiii	P_SetTrailColor(int, int, int, int, int)	101	0	0	0	todo	
-0x182a80	P_SetTrailWidth__Fii	P_SetTrailWidth(int, int)	101	0	0	0	todo	
-0x183730	P_HideTrail__Fi	P_HideTrail(int)	101	0	0	0	todo	
+0x180380	P_CloseParticleSystem__Fi	P_CloseParticleSystem(int)	101	0	0	0	skipped	not called in the det charcreate run
+0x1829d8	P_SetTrailColor__Fiiiii	P_SetTrailColor(int, int, int, int, int)	101	0	0	0	skipped	not called in the det charcreate run
+0x182a80	P_SetTrailWidth__Fii	P_SetTrailWidth(int, int)	101	0	0	0	skipped	not called in the det charcreate run
+0x183730	P_HideTrail__Fi	P_HideTrail(int)	101	0	0	0	skipped	not called in the det charcreate run
 0x24f9e0	soundMakeSequenceUnpausable__Fi	soundMakeSequenceUnpausable(int)	101	0	0	0	todo	
 0x29a7c8	initRamps__12SkillCyclone	SkillCyclone::initRamps()	101	0	0	0	todo	
 0x2a5088	initRamps__12SkillRiposte	SkillRiposte::initRamps()	101	0	0	0	todo	
@@ -549,10 +549,10 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x2aceb8	initRamps__9SkillRoot	SkillRoot::initRamps()	101	0	0	0	todo	
 0x2af238	initRamps__12SkillHealing	SkillHealing::initRamps()	101	0	0	0	todo	
 0x2afcd0	initRamps__16SkillConeOfFrost	SkillConeOfFrost::initRamps()	101	0	0	0	todo	
-0x1913a0	engineSetVideoMode__Fb	engineSetVideoMode(bool)	102	0	0	0	todo	
+0x1913a0	engineSetVideoMode__Fb	engineSetVideoMode(bool)	102	0	0	0	skipped	not called in the det charcreate run
 0x1128a8	setAnimEventFlags__8Creatureififififi	Creature::setAnimEventFlags(int, float, int, float, int, float, int, float, int)	104	0	0	0	todo	
 0x135378	netGetCameraCustomControl__Fi	netGetCameraCustomControl(int)	104	0	0	0	todo	
-0x180338	P_OpenParticleSystem__Fi	P_OpenParticleSystem(int)	104	0	0	0	todo	
+0x180338	P_OpenParticleSystem__Fi	P_OpenParticleSystem(int)	104	0	0	0	skipped	not called in the det charcreate run
 0x25b970	pushPause__Fv	pushPause()	104	0	0	0	todo	
 0x293768	initRamps__16SkillDiseaseBolt	SkillDiseaseBolt::initRamps()	104	0	0	0	todo	
 0x298aa8	initRamps__17SkillConvertEnemy	SkillConvertEnemy::initRamps()	104	0	0	0	todo	
@@ -567,25 +567,25 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x25ae40	MC_GetRandomLevelInAct__Fv	MC_GetRandomLevelInAct()	107	0	0	0	todo	
 0x2b6a10	initRamps__15SkillConeOfFire	SkillConeOfFire::initRamps()	107	0	0	0	todo	
 0x2ccfc8	getBuffer__Fii	getBuffer(int, int)	107	0	0	0	todo	
-0x143558	objectRemoveFromGrid__FP10GameObject	objectRemoveFromGrid(GameObject*)	108	0	0	0	todo	
+0x143558	objectRemoveFromGrid__FP10GameObject	objectRemoveFromGrid(GameObject*)	108	0	0	0	skipped	not called in the det charcreate run
 0x159330	evalHermite__Ffffff	evalHermite(float, float, float, float, float)	110	0	0	0	todo	
-0x182a28	P_SetTrailLifetime__Fif	P_SetTrailLifetime(int, float)	110	0	0	0	todo	
+0x182a28	P_SetTrailLifetime__Fif	P_SetTrailLifetime(int, float)	110	0	0	0	skipped	not called in the det charcreate run
 0x2c7c00	initRamps__22SkillRangerCriticalHit	SkillRangerCriticalHit::initRamps()	110	0	0	0	todo	
 0x2cd130	commStatusHandler__FPUci	commStatusHandler(unsigned char*, int)	110	0	0	0	todo	
 0x2669c0	activate__9MGGlobalsP6MGInst	MGGlobals::activate(MGInst*)	112	0	0	0	todo	
 0x159f90	quatNormalize__FP4Quat	quatNormalize(Quat*)	113	0	0	0	todo	
-0x168278	padSmallRumble__Fif	padSmallRumble(int, float)	113	0	0	0	todo	
+0x168278	padSmallRumble__Fif	padSmallRumble(int, float)	113	0	0	0	skipped	not called in the det charcreate run
 0x298180	initRamps__13SkillDarkness	SkillDarkness::initRamps()	113	0	0	0	todo	
 0x29aed8	initRamps__14SkillHarmTouch	SkillHarmTouch::initRamps()	113	0	0	0	todo	
 0x2ba110	initRamps__18SkillBlindingLight	SkillBlindingLight::initRamps()	113	0	0	0	todo	
-0x1945a8	listLink__FP8ListHeadPv	listLink(ListHead*, void*)	114	0	0	0	todo	
+0x1945a8	listLink__FP8ListHeadPv	listLink(ListHead*, void*)	114	0	0	0	skipped	not called in the det charcreate run
 0x112da8	bFarFromHome__8Creature	Creature::bFarFromHome()	115	0	0	0	todo	
 0x13c308	amxSetBestActivePlayer__FP5__amxPi	amxSetBestActivePlayer(__amx*, int*)	115	0	0	0	todo	
 0x15a248	matMakeTrans__FP8Matrix34G6Point3	matMakeTrans__FP8Matrix34G6Point3	116	0	0	0	todo	
 0x26fda0	clampZoomMag__6Camera	Camera::clampZoomMag()	116	0	0	0	todo	
 0x2bf1c8	initRamps__15SkillPoisonRain	SkillPoisonRain::initRamps()	116	0	0	0	todo	
 0x2c89d8	initRamps__15SkillShieldBash	SkillShieldBash::initRamps()	116	0	0	0	todo	
-0x163c58	animSetToEndFullyBlended__FP14AnimationState	animSetToEndFullyBlended(AnimationState*)	117	0	0	0	todo	
+0x163c58	animSetToEndFullyBlended__FP14AnimationState	animSetToEndFullyBlended(AnimationState*)	117	0	0	0	skipped	not called in the det charcreate run
 0x108498	getProxyMeshId__4itemPQ24item11description	item::getProxyMeshId(item::description*)	119	0	0	0	todo	
 0x2011b8	bCrossingWater__8Froglock	Froglock::bCrossingWater()	119	0	0	0	todo	
 0x28d840	initRamps__10SkillShock	SkillShock::initRamps()	119	0	0	0	todo	
@@ -593,8 +593,8 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x2a8420	initRamps__18SkillAncestralCall	SkillAncestralCall::initRamps()	119	0	0	0	todo	
 0x1d1ae0	objectInside__7TriggerP10GameObject	Trigger::objectInside(GameObject*)	121	0	0	0	todo	
 0x1595d8	matScale__FP8Matrix44f	matScale(Matrix44*, float)	122	0	0	0	todo	
-0x159700	matScale__FP8Matrix34f	matScale(Matrix34*, float)	122	0	0	0	done	replay PASS; det check pending
-0x159770	matScale__FP8Matrix34fff	matScale(Matrix34*, float, float, float)	122	0	0	0	todo	
+0x159700	matScale__FP8Matrix34f	matScale(Matrix34*, float)	122	0	0	0	done	replay PASS, det PASS (all23 2026-12-25)
+0x159770	matScale__FP8Matrix34fff	matScale(Matrix34*, float, float, float)	122	0	0	0	skipped	not called in the det charcreate run
 0x231020	msg_load__5TorchPc	Torch::msg_load(char*)	122	0	0	0	todo	
 0x26fb08	SetZoomDistance__6Cameraf	Camera::SetZoomDistance(float)	122	0	0	0	todo	
 0x2908b8	initRamps__16SkillGroundPound	SkillGroundPound::initRamps()	122	0	0	0	todo	
@@ -609,14 +609,14 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x13e730	lightSetAmbientOffset__FPs	lightSetAmbientOffset(short*)	125	0	0	0	todo	
 0x296790	initRamps__18SkillDiseaseShield	SkillDiseaseShield::initRamps()	125	0	0	0	todo	
 0x2ac360	initRamps__16SkillColdWeapons	SkillColdWeapons::initRamps()	125	0	0	0	todo	
-0x15e140	willDraw__3mapP12_worldHeaderf	map::willDraw(_worldHeader*, float)	127	0	0	0	todo	
+0x15e140	willDraw__3mapP12_worldHeaderf	map::willDraw(_worldHeader*, float)	127	0	0	0	skipped	not called in the det charcreate run
 0x20fa78	canGrab__11SpiderQueen	SpiderQueen::canGrab()	127	0	0	0	todo	
 0x194700	_$_16ListSafeIterator	ListSafeIterator::~ListSafeIterator()	130	0	0	0	todo	
-0x159d80	matConvertToGL__FPfP8Matrix33P6Point3	matConvertToGL(float*, Matrix33*, Point3*)	131	0	0	0	todo	
+0x159d80	matConvertToGL__FPfP8Matrix33P6Point3	matConvertToGL(float*, Matrix33*, Point3*)	131	0	0	0	skipped	not called in the det charcreate run
 0x1913d8	engineGetAIStepCount__Fv	engineGetAIStepCount()	131	0	0	0	todo	
 0x2a0bb0	initRamps__16SkillPoisonArrow	SkillPoisonArrow::initRamps()	131	0	0	0	todo	
 0x113200	getCurrentRoutePoint__8Creature	Creature::getCurrentRoutePoint()	133	0	0	0	todo	
-0x15a5c0	fastestRotDirection__FssPi	fastestRotDirection(short, short, int*)	133	0	0	0	todo	
+0x15a5c0	fastestRotDirection__FssPi	fastestRotDirection(short, short, int*)	133	0	0	0	skipped	not called in the det charcreate run
 0x159390	matMakeViewMatrix__FP8Matrix44fffffff	matMakeViewMatrix(Matrix44*, float, float, float, float, float, float, float)	134	0	0	0	todo	
 0x15a540	ef1Noise__Fi	ef1Noise(int)	134	0	0	0	todo	
 0x29fb70	initRamps__14SkillColdArrow	SkillColdArrow::initRamps()	137	0	0	0	todo	
@@ -625,7 +625,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x26fba0	SetDistanceAtLevel__6Cameraif	Camera::SetDistanceAtLevel(int, float)	142	0	0	0	todo	
 0x26c100	DisableZooming__6Camera	Camera::DisableZooming()	143	0	0	0	todo	
 0x2be038	initRamps__17SkillShockOfFrost	SkillShockOfFrost::initRamps()	143	0	0	0	todo	
-0x16c9c8	modelGetChangePresence__FP12_modelHeaderi	modelGetChangePresence(_modelHeader*, int)	144	0	0	0	todo	
+0x16c9c8	modelGetChangePresence__FP12_modelHeaderi	modelGetChangePresence(_modelHeader*, int)	144	0	0	0	skipped	not called in the det charcreate run
 0x13eac8	_$_5Light	Light::~Light()	145	0	0	0	todo	
 0x1d0e08	gameCloseToCamera__FP6Point3	gameCloseToCamera(Point3*)	145	0	0	0	todo	
 0x277e30	startGuessForce__7Vehicle	Vehicle::startGuessForce()	146	0	0	0	todo	
@@ -638,29 +638,29 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x24a5d0	soundFadeStream__Fi	soundFadeStream(int)	151	0	0	0	todo	
 0x1082a8	getArmorType__4itemPQ24item14itemTableEntry	item::getArmorType(item::itemTableEntry*)	152	0	0	0	todo	
 0x1aba90	isEnemy__6PlayerP10GameObject	Player::isEnemy(GameObject*)	153	0	0	0	todo	
-0x1638b8	animAddHairy__FP14AnimationStateP15AnimationHeaderfffffi	animAddHairy(AnimationState*, AnimationHeader*, float, float, float, float, float, int)	154	0	0	0	todo	
+0x1638b8	animAddHairy__FP14AnimationStateP15AnimationHeaderfffffi	animAddHairy(AnimationState*, AnimationHeader*, float, float, float, float, float, int)	154	0	0	0	skipped	not called in the det charcreate run
 0x2783c0	SetNaturalRPM__5Wheel	Wheel::SetNaturalRPM()	154	0	0	0	todo	
 0x1cc920	gamePushConfig__Fv	gamePushConfig()	155	0	0	0	todo	
 0x1cc9c0	gamePopConfig__Fv	gamePopConfig()	155	0	0	0	todo	
 0x1353d8	netGetLocalObject__FP8Creature	netGetLocalObject(Creature*)	157	0	0	0	todo	
-0x15a070	icos__Fi	icos(int)	157	0	0	0	done	replay PASS; det check pending
+0x15a070	icos__Fi	icos(int)	157	0	0	0	done	replay PASS, det PASS (all23 2026-12-25)
 0x159410	matMakeCharViewMatrix__FP8Matrix44fffffff	matMakeCharViewMatrix(Matrix44*, float, float, float, float, float, float, float)	158	0	0	0	todo	
 0x1594b0	matMakeWorldViewMatrix__FP8Matrix44fffffff	matMakeWorldViewMatrix(Matrix44*, float, float, float, float, float, float, float)	158	0	0	0	todo	
-0x1597e0	matUntransform__FP6Point3P8Matrix33T0	matUntransform(Point3*, Matrix33*, Point3*)	158	0	0	0	todo	
+0x1597e0	matUntransform__FP6Point3P8Matrix33T0	matUntransform(Point3*, Matrix33*, Point3*)	158	0	0	0	skipped	not called in the det charcreate run
 0x159880	matTransform__FP6Point3P8Matrix33T0	matTransform(Point3*, Matrix33*, Point3*)	158	0	0	0	todo	
 0x159b98	matTransform34Vec__FP6Point3P8Matrix34T0	matTransform34Vec(Point3*, Matrix34*, Point3*)	158	0	0	0	todo	
 0x159c38	matUntransform34Vec__FP6Point3P8Matrix34T0	matUntransform34Vec(Point3*, Matrix34*, Point3*)	158	0	0	0	todo	
 0x17b740	worldSetViewCenter__Fv	worldSetViewCenter()	158	0	0	0	todo	
 0x26bd00	translate__FP13PolysetHeaderiii	translate(PolysetHeader*, int, int, int)	158	0	0	0	todo	
-0x15a7b8	boxIntersects__FP3BoxP6Point3	boxIntersects(Box*, Point3*)	159	0	0	0	todo	
-0x15a100	isin__Fi	isin(int)	160	0	0	0	done	replay PASS; det check pending
+0x15a7b8	boxIntersects__FP3BoxP6Point3	boxIntersects(Box*, Point3*)	159	0	0	0	skipped	not called in the det charcreate run
+0x15a100	isin__Fi	isin(int)	160	0	0	0	done	replay PASS, det PASS (all23 2026-12-25)
 0x1815c8	P_FaceSprite__FG6Point3ffiiiiP8_texturesi	P_FaceSprite__FG6Point3ffiiiiP8_texturesi	160	0	0	0	todo	
 0x2a2678	initRamps__17SkillExplodeArrow	SkillExplodeArrow::initRamps()	161	0	0	0	todo	
 0x163830	animAdd__FP14AnimationStateP15AnimationHeaderi	animAdd(AnimationState*, AnimationHeader*, int)	163	0	0	0	todo	
 0x17d348	worldSetDoorCollision__FP12_worldHeaderii	worldSetDoorCollision(_worldHeader*, int, int)	166	0	0	0	todo	
-0x15a830	boxIntersects__FP3BoxT0	boxIntersects(Box*, Box*)	168	0	0	0	todo	
+0x15a830	boxIntersects__FP3BoxT0	boxIntersects(Box*, Box*)	168	0	0	0	skipped	not called in the det charcreate run
 0x168378	processAnalogInput__FiiPfT2	processAnalogInput(int, int, float*, float*)	168	0	0	0	todo	
-0x1803c0	P_SetParticleSystemMatrix__FiP8Matrix34	P_SetParticleSystemMatrix(int, Matrix34*)	170	0	0	0	todo	
+0x1803c0	P_SetParticleSystemMatrix__FiP8Matrix34	P_SetParticleSystemMatrix(int, Matrix34*)	170	0	0	0	skipped	not called in the det charcreate run
 0x191a20	colorScale__FUif	colorScale(unsigned int, float)	170	0	0	0	todo	
 0x277d60	setMassAndIBody__7Vehicle	Vehicle::setMassAndIBody()	170	0	0	0	todo	
 0x1abc60	playerCanBlock__Fii	playerCanBlock(int, int)	171	0	0	0	todo	
@@ -670,48 +670,48 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x159ae0	matTransform__FP6Point3P8Matrix34T0	matTransform(Point3*, Matrix34*, Point3*)	176	0	0	0	todo	
 0x24f750	soundChangePitch__Fif	soundChangePitch(int, float)	176	0	0	0	todo	
 0x2b31a0	initRamps__16SkillShockOfFire	SkillShockOfFire::initRamps()	176	0	0	0	todo	
-0x184b78	P_LightningIsLive__Fi	P_LightningIsLive(int)	179	0	0	0	todo	
-0x1945f0	listInsert__FP8ListHeadP10__listNodePv	listInsert(ListHead*, __listNode*, void*)	179	0	0	0	todo	
-0x155e48	getWaveletMat__9WaveMakerifP8Matrix33	WaveMaker::getWaveletMat(int, float, Matrix33*)	182	0	0	0	todo	
-0x194520	listMutualLink__FP8ListHeadPvT0T1	listMutualLink(ListHead*, void*, ListHead*, void*)	184	0	0	0	todo	
+0x184b78	P_LightningIsLive__Fi	P_LightningIsLive(int)	179	0	0	0	skipped	not called in the det charcreate run
+0x1945f0	listInsert__FP8ListHeadP10__listNodePv	listInsert(ListHead*, __listNode*, void*)	179	0	0	0	skipped	not called in the det charcreate run
+0x155e48	getWaveletMat__9WaveMakerifP8Matrix33	WaveMaker::getWaveletMat(int, float, Matrix33*)	182	0	0	0	skipped	not called in the det charcreate run
+0x194520	listMutualLink__FP8ListHeadPvT0T1	listMutualLink(ListHead*, void*, ListHead*, void*)	184	0	0	0	skipped	not called in the det charcreate run
 0x1944a0	listRemove__FP10__listNode	listRemove(__listNode*)	186	0	0	0	todo	
 0x194390	listOnewayLink__FP8ListHeadT0Pv	listOnewayLink(ListHead*, ListHead*, void*)	187	0	0	0	todo	
 0x1bc400	shopMouseOnHotSpot__FP12screenStruct	shopMouseOnHotSpot(screenStruct*)	188	0	0	0	todo	
 0x278120	getEngineTorque__7Vehicle	Vehicle::getEngineTorque()	189	0	0	0	todo	
 0x266be8	removeInstance__9MGGlobalsP6MGInst	MGGlobals::removeInstance(MGInst*)	191	0	0	0	todo	
 0x172dc0	fontColor__FUiii	fontColor(unsigned int, int, int)	193	0	0	0	todo	
-0x159ec0	quatMul__FP4QuatN20	quatMul(Quat*, Quat*, Quat*)	194	0	0	0	todo	
-0x15a2b0	quatToMat__FP8Matrix33P4Quat	quatToMat(Matrix33*, Quat*)	194	0	0	0	todo	
+0x159ec0	quatMul__FP4QuatN20	quatMul(Quat*, Quat*, Quat*)	194	0	0	0	skipped	not called in the det charcreate run
+0x15a2b0	quatToMat__FP8Matrix33P4Quat	quatToMat(Matrix33*, Quat*)	194	0	0	0	skipped	not called in the det charcreate run
 0x15a6b8	boxAdd__FP3BoxT0	boxAdd(Box*, Box*)	194	0	0	0	todo	
-0x15a738	boxAdd__FP3BoxP6Point3	boxAdd(Box*, Point3*)	194	0	0	0	todo	
-0x15bef8	quaternionToMatrixT__FP8Matrix33P4Quat	quaternionToMatrixT(Matrix33*, Quat*)	194	0	0	0	todo	
-0x163cb0	animGetVolumeScale__Fii	animGetVolumeScale(int, int)	197	0	0	0	todo	
-0x1682d0	padBigRumble__Fiff	padBigRumble(int, float, float)	198	0	0	0	todo	
+0x15a738	boxAdd__FP3BoxP6Point3	boxAdd(Box*, Point3*)	194	0	0	0	skipped	not called in the det charcreate run
+0x15bef8	quaternionToMatrixT__FP8Matrix33P4Quat	quaternionToMatrixT(Matrix33*, Quat*)	194	0	0	0	skipped	not called in the det charcreate run
+0x163cb0	animGetVolumeScale__Fii	animGetVolumeScale(int, int)	197	0	0	0	skipped	not called in the det charcreate run
+0x1682d0	padBigRumble__Fiff	padBigRumble(int, float, float)	198	0	0	0	skipped	not called in the det charcreate run
 0x159920	matTransform__FP6Point3P8Matrix44T0	matTransform(Point3*, Matrix44*, Point3*)	203	0	0	0	todo	
-0x159a00	matUntransform__FP6Point3P8Matrix44T0	matUntransform(Point3*, Matrix44*, Point3*)	203	0	0	0	todo	
-0x15a380	quatToMat__FP8Matrix34P4Quat	quatToMat(Matrix34*, Quat*)	203	0	0	0	todo	
-0x15a460	quatToVUMat__FP10VUMatrix34P4Quat	quatToVUMat(VUMatrix34*, Quat*)	203	0	0	0	todo	
-0x16c5c0	modelGetWeaponTrailPos__FP12_modelHeaderP6Point3T1	modelGetWeaponTrailPos(_modelHeader*, Point3*, Point3*)	204	0	0	0	todo	
+0x159a00	matUntransform__FP6Point3P8Matrix44T0	matUntransform(Point3*, Matrix44*, Point3*)	203	0	0	0	skipped	not called in the det charcreate run
+0x15a380	quatToMat__FP8Matrix34P4Quat	quatToMat(Matrix34*, Quat*)	203	0	0	0	skipped	not called in the det charcreate run
+0x15a460	quatToVUMat__FP10VUMatrix34P4Quat	quatToVUMat(VUMatrix34*, Quat*)	203	0	0	0	skipped	not called in the det charcreate run
+0x16c5c0	modelGetWeaponTrailPos__FP12_modelHeaderP6Point3T1	modelGetWeaponTrailPos(_modelHeader*, Point3*, Point3*)	204	0	0	0	skipped	not called in the det charcreate run
 0x26fdf0	enforceMaxSpeed__6CameraP6Point3	Camera::enforceMaxSpeed(Point3*)	208	0	0	0	todo	
 0x1abff0	playerNewQuickSpellToggle__6PlayerP3pad	Player::playerNewQuickSpellToggle(pad*)	209	0	0	0	todo	
 0x15a610	lerpShortRot__Fssfff	lerpShortRot(short, short, float, float, float)	211	0	0	0	todo	
 0x266660	getEdgeSafe__C10MGWorldmapiii	MGWorldmap::getEdgeSafe(int, int, int) const	212	0	0	0	todo	
-0x15a900	quaternionToMatrix__FPfP4Quat	quaternionToMatrix(float*, Quat*)	215	0	0	0	todo	
+0x15a900	quaternionToMatrix__FPfP4Quat	quaternionToMatrix(float*, Quat*)	215	0	0	0	skipped	not called in the det charcreate run
 0x24c5f8	soundMakePersistant__Fi	soundMakePersistant(int)	215	0	0	0	todo	
 0x113b40	findEnemyLeadPosition__8CreaturefP6Point3	Creature::findEnemyLeadPosition(float, Point3*)	216	0	0	0	todo	
-0x17d1e0	getSegmentBlocks__FP12_worldHeaderii	getSegmentBlocks(_worldHeader*, int, int)	217	0	0	0	todo	
+0x17d1e0	getSegmentBlocks__FP12_worldHeaderii	getSegmentBlocks(_worldHeader*, int, int)	217	0	0	0	skipped	not called in the det charcreate run
 0x13c348	amxDecayPlayerLights__FP5__amxPi	amxDecayPlayerLights(__amx*, int*)	219	0	0	0	todo	
 0x1eee68	addTurnAnimation__3Cat	Cat::addTurnAnimation()	220	0	0	0	todo	
-0x15b600	bodyAddForce__FP5_bodyP6Point3N31	bodyAddForce(_body*, Point3*, Point3*, Point3*, Point3*)	224	0	0	0	todo	
+0x15b600	bodyAddForce__FP5_bodyP6Point3N31	bodyAddForce(_body*, Point3*, Point3*, Point3*, Point3*)	224	0	0	0	skipped	not called in the det charcreate run
 0x112960	creatureBossHPScale__Fv	creatureBossHPScale()	228	0	0	0	todo	
 0x172e88	fontScissor__Fiiii	fontScissor(int, int, int, int)	230	0	0	0	todo	
-0x181660	P_Line__FG6Point3T0UcUcUcUcUcUcUcUcf	P_Line__FG6Point3T0UcUcUcUcUcUcUcUcf	235	0	0	0	todo	
+0x181660	P_Line__FG6Point3T0UcUcUcUcUcUcUcUcf	P_Line__FG6Point3T0UcUcUcUcUcUcUcUcf	235	0	0	0	skipped	not called in the det charcreate run
 0x2562d8	moreRecent__Fii	moreRecent(int, int)	237	0	0	0	todo	
 0x160128	animAddTransitionTo__FP14AnimationStateP15AnimationHeaderfi	animAddTransitionTo(AnimationState*, AnimationHeader*, float, int)	241	0	0	0	todo	
 0x13eb60	lightUpdatePosition__FP5Light	lightUpdatePosition(Light*)	244	0	0	0	todo	
 0x272bb8	backupJustForces__7Vehicle	Vehicle::backupJustForces()	244	0	0	0	todo	
 0x1ac1d0	playerGetMarkerColor__Fii	playerGetMarkerColor(int, int)	246	0	0	0	todo	
-0x15a9f0	bodyGetVelocity__FP5_bodyP6Point3T1	bodyGetVelocity(_body*, Point3*, Point3*)	248	0	0	0	todo	
+0x15a9f0	bodyGetVelocity__FP5_bodyP6Point3T1	bodyGetVelocity(_body*, Point3*, Point3*)	248	0	0	0	skipped	not called in the det charcreate run
 0x13d230	lightAdd__FP5Light	lightAdd(Light*)	257	0	0	0	todo	
 0x13d2f8	lightActivate__FP5Light	lightActivate(Light*)	257	0	0	0	todo	
 0x1d05f8	gameButtonToIcon__Fi	gameButtonToIcon(int)	260	0	0	0	todo	
