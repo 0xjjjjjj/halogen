@@ -91,7 +91,7 @@ References:
   writes guest RAM is allowed; in the owner's slot-1 save the name "0xjjjjjj" sits at EE 0x408600 (also copies
   at 0x438910, 0x7e05e0), but the menu still has to be confirmed with the pad.
 - **HARD RULE (owner 2026-12-26): never drive menus or the front end with pad scripts.** Reach a scene with
-  `--load-save CARD:SLOT` (being built) or a recording; pad input only for the feature under test (walk, attack).
+  `--load-save CARD:SLOT` (merged; see `docs/load-saved-game.md`) or a recording; pad input only for the feature under test (walk, attack).
 - **Loading a saved game (2026-12-26):** `docs/load-saved-game.md`. 13 downloaded save cards are in the gitignored
   `oracle/saves/sNN/` (s10 slot0 Kelethin, s10 slot3 / s11 slot0 faydark1, s12 slot0 gnomehub, later acts too);
   always pass a `cp -rp` copy to `--mc-root`, the game writes to it. Prefer this over long pad scripts.
@@ -196,7 +196,10 @@ their logs; their PROVISIONAL and NEXT LEAD lines are there for when exploring r
   real time (60 vblanks/s) but Kelethin still makes ~2 engine frames/s: one frame costs ~30 vblanks of host CPU,
   so the frame cost (item 24, IOP interpreter ~35%) is the limit. Left: pad scripts in engine frames
   (`--pad-script-engine`) so the mode can be on from boot.
-- [ ] **23a. faydark1 map generation fails.** OWNER AGENTS. After `--warp 11000:faydark1`, `megatileGenerate`
+- [x] **23a. faydark1 map generation fails.** OWNER AGENTS. After `--warp 11000:faydark1`, `megatileGenerate`
+  DONE (owner agents, 2026-12-26): libm double-ABI fix (vendor 54e3e2a) makes the map generate; faydark1 loads in
+  17-27 s and renders through a save (`--load-save oracle/saves/s10:3`: GIMLI, HUD, goblins). A `--warp` into it
+  shows a dark scene (warp skips the level transition); use saves for levels.
   Progress (owner agent, merged vendor 54e3e2a): the libm stubs used the float ABI where the game calls newlib
   double functions (soft-float doubles in GPRs); fixed, plus CVT.W.S truncation. The map now generates (6 reseeds);
   the load then sits in `routeMakeLattice__Fv` (0x2bfef8). Next leads: `docs/quirks-leads.md` 16-19 (FPU add/sub,
