@@ -85,11 +85,11 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x15fbe0	__static_initialization_and_destruction_0	__static_initialization_and_destruction_0	44	0	0	0	todo	
 0x1637a8	animInitState__FP14AnimationState	animInitState(AnimationState*)	44	0	0	0	todo	
 0x164020	animSetSpecialSoundHandler__FPFiG6Point3_v	animSetSpecialSoundHandler__FPFiG6Point3_v	44	0	0	0	todo	
-0x166d48	cdIsBusyStreamingNonwithstanding__Fv	cdIsBusyStreamingNonwithstanding()	44	0	0	0	todo	
+0x166d48	cdIsBusyStreamingNonwithstanding__Fv	cdIsBusyStreamingNonwithstanding()	44	0	0	0	done	replay PASS; det check pending
 0x16cbd8	modelSetFade__Fc	modelSetFade(char)	44	0	0	0	todo	
 0x16cbe0	modelSetShadowScale__Ff	modelSetShadowScale(float)	44	0	0	0	todo	
 0x172940	texClearAlwaysLoadedPages__Fv	texClearAlwaysLoadedPages()	44	0	0	0	todo	
-0x172998	texIsDecompressing__Fv	texIsDecompressing()	44	0	0	0	todo	
+0x172998	texIsDecompressing__Fv	texIsDecompressing()	44	0	0	0	done	replay PASS; det check pending
 0x172aa8	texNormalizedWidth__FP8_texture	texNormalizedWidth(_texture*)	44	0	0	0	done	replay PASS; det check pending
 0x172ab0	texNormalizedHeight__FP8_texture	texNormalizedHeight(_texture*)	44	0	0	0	done	replay PASS; det check pending
 0x174390	fontStringSize__FP4FontPci	fontStringSize(Font*, char*, int)	44	0	0	0	todo	
@@ -103,8 +103,8 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x17dd68	worldSetLightHaloTexture__FP8_texture	worldSetLightHaloTexture(_texture*)	44	0	0	0	todo	
 0x17ff10	debugStartMenuIsOn__Fv	debugStartMenuIsOn()	44	0	0	0	todo	
 0x1911f8	engineSetDisplayDisable__Fi	engineSetDisplayDisable(int)	44	0	0	0	done	replay PASS; det check pending
-0x194150	paramRunning__Fv	paramRunning()	44	0	0	0	todo	
-0x194490	listSetCopyObject__FPv	listSetCopyObject(void*)	44	0	0	0	todo	
+0x194150	paramRunning__Fv	paramRunning()	44	0	0	0	done	replay PASS; det check pending
+0x194490	listSetCopyObject__FPv	listSetCopyObject(void*)	44	0	0	0	done	replay PASS; det check pending
 0x194498	__8ListHeadRC8ListHead	ListHead::ListHead(const ListHead&)	44	0	0	0	todo	
 0x1bc268	shopNumItemsInGrid__Fiii	shopNumItemsInGrid(int, int, int)	44	0	0	0	todo	
 0x1c7688	hudClearInfoMessage__Fv	hudClearInfoMessage()	44	0	0	0	todo	
@@ -364,7 +364,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x113460	resetRouting__8Creature	Creature::resetRouting()	68	0	0	0	todo	
 0x13bca8	amxGetRand__FP5__amxPi	amxGetRand(__amx*, int*)	68	0	0	0	todo	
 0x13e7a8	lightSetAmbientColor__FPs	lightSetAmbientColor(short*)	68	0	0	0	todo	
-0x153fa8	eRand__10GameObject	GameObject::eRand()	68	0	0	0	todo	
+0x153fa8	eRand__10GameObject	GameObject::eRand()	68	0	0	0	done	replay PASS; det check pending
 0x15e948	eRand__5Spell	Spell::eRand()	68	0	0	0	todo	
 0x164028	animLoadIdentityMatricies__FP6Packet	animLoadIdentityMatricies(Packet*)	68	0	0	0	todo	
 0x1ac358	playerGetSlamDamageAdd__Fi	playerGetSlamDamageAdd(int)	68	0	0	0	todo	
@@ -443,7 +443,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x15eab0	__18SkillDiseaseEffect	SkillDiseaseEffect::SkillDiseaseEffect()	74	0	0	0	todo	
 0x15eb10	__15SkillHateEffect	SkillHateEffect::SkillHateEffect()	74	0	0	0	todo	
 0x16c778	modelGetPrimaryBone__FP12_modelHeaderi	modelGetPrimaryBone(_modelHeader*, int)	74	0	0	0	todo	
-0x16cd20	modelResetOptionalParams__Fv	modelResetOptionalParams()	74	0	0	0	todo	
+0x16cd20	modelResetOptionalParams__Fv	modelResetOptionalParams()	74	0	0	0	done	replay PASS; det check pending
 0x29a710	__12SkillCyclone	SkillCyclone::SkillCyclone()	74	0	0	0	todo	
 0x29aea8	__14SkillHarmTouch	SkillHarmTouch::SkillHarmTouch()	74	0	0	0	todo	
 0x29e2c8	__14SkillFireArrow	SkillFireArrow::SkillFireArrow()	74	0	0	0	todo	
@@ -512,7 +512,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x21c398	msg_save__9SavepointPc	Savepoint::msg_save(char*)	91	0	0	0	todo	
 0x2cc070	QueueKeyEvent__10VIKeyboardP12VIConsoleKey	VIKeyboard::QueueKeyEvent(VIConsoleKey*)	91	0	0	0	todo	
 0x1449e0	__wrap_memalign	__wrap_memalign	92	0	0	0	todo	
-0x15a1d0	distanceToPlane__FP6Point3N20	distanceToPlane(Point3*, Point3*, Point3*)	92	0	0	0	todo	
+0x15a1d0	distanceToPlane__FP6Point3N20	distanceToPlane(Point3*, Point3*, Point3*)	92	0	0	0	done	replay PASS; det check pending
 0x1743a8	fontRestrict__Fi	fontRestrict(int)	92	0	0	0	todo	
 0x21da68	msg_save__5ChestPc	Chest::msg_save(char*)	92	0	0	0	todo	
 0x224ab8	msg_save__9AutoChestPc	AutoChest::msg_save(char*)	92	0	0	0	todo	

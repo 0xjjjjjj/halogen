@@ -58,6 +58,14 @@ void texIsLoading(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g.ret(busy ? 1u : 0u);
 }
 
+// char texIsDecompressing()
+void texIsDecompressing(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(2);
+    g.ret(static_cast<uint32_t>(static_cast<int32_t>(g.lds8(kTexturesAreDecompressing))));
+}
+
 // int texNormalizedWidth(_texture *tex)
 void texNormalizedWidth(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
@@ -81,3 +89,4 @@ HALOGEN_GAME_FUNC(0x172620, textureUnlock, Void);
 HALOGEN_GAME_FUNC(0x1729a0, texIsLoading, Int);
 HALOGEN_GAME_FUNC(0x172aa8, texNormalizedWidth, Int);
 HALOGEN_GAME_FUNC(0x172ab0, texNormalizedHeight, Int);
+HALOGEN_GAME_FUNC(0x172998, texIsDecompressing, Int);
