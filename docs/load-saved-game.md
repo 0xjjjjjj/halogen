@@ -5,6 +5,27 @@ Needs the PS2Recomp MemoryCard fix on `agent/saves` (sceMcOpen hands out fd 0; w
 
 Always run on a copy: the game writes to the card. `cp -p` keeps the file times the browser shows.
 
+## --load-save CARD:SLOT (no menu driving)
+
+```
+cd build-render && HALOGEN_HOSTCLOCK=1 timeout 300 ./halogen-render ../bin/disc/SLUS_205.65 \
+  --max-calls 400000000 --load-save ../oracle/saves/s10:0 --dump-frames /tmp/frames_X \
+  --dump-frames-ranges "2400-2400" 2>&1 | grep --line-buffered -aE "^\[load-save\]|levelName" > /tmp/run_X.log
+```
+
+- CARD is a folder card (holds mc0/); the host runs on a fresh temp copy (`/tmp/halogen-ls-*`),
+  so the downloaded card is never written. SLOT is the slot file number (0-3), not the browser entry.
+- No pad script and no HOSTCLOCK_FROM needed. HUD by present frame ~2100-2500 (s10:0 ~2100, s10:3 ~2300),
+  against ~4800 for the pad route below (frame numbers vary a little run to run).
+- How: once runFrontEnd shows the title main menu (menuNm 0, menu 0x4286e0) for 30 calls, the host
+  calls the game's MC_LoadGameBrowser(0, 1) and sets attemptLoadGame, as the title's Load Saved Game
+  entry does (runFrontEnd 0x1c8ed8). asyncLoadGame then checks the card, reads the slot into the save
+  buffer (0x81e240), runs loadRamSlot and leaves the front end as usual; the only stand-in is the
+  browser: runBrowser returns 1 with browserSlot set to the slot file's sortedDir index (CROSS).
+- Two-player saves load both players (s11 slot0 Nick and Tapeworm, s12 slot0 LUCIFER and KANE).
+- Checked: s10:0 Kelethin, s10:3 faydark1, s11:0 faydark1, s12:0 gnomehub, all with HUD; s10:0 walks
+  with `--pad-script` SDOWN presses from 2900.
+
 ## Boot to the s10 slot0 character (OUIJI, Erudite, Champion) in Kelethin, normal mode
 
 ```
