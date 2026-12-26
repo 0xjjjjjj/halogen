@@ -1,0 +1,142 @@
+// --load-save CARD:SLOT: the title menu's own Load Saved Game, with the browser answered by slot.
+#include "load_save.h"
+
+#include "ps2_runtime.h"
+#include "ps2_runtime_macros.h"
+
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <iostream>
+#include <string>
+
+namespace halogen::load_save {
+namespace {
+
+constexpr uint32_t kRunFrontEnd = 0x1c8098;      // runFrontEnd__Fv, once per front-end frame
+constexpr uint32_t kRunBrowser = 0x253f40;       // runBrowser__FPUs: 0 busy, 1 picked, <0 back
+constexpr uint32_t kLoadGameBrowser = 0x25ad38;  // MC_LoadGameBrowser__Fii(pad, fromTitle)
+constexpr uint32_t kMenuNm = 0x484ba0;           // menuNm: front-end screen id
+constexpr uint32_t kMenu = 0x484ba4;             // menu: current menu definition
+constexpr uint32_t kAttemptLoadGame = 0x486af0;  // attemptLoadGame (byte)
+constexpr uint32_t kBrowserSlot = 0x486c48;      // browserSlot: index into sortedDir
+constexpr uint32_t kSortedDir = 0x7f7d40;        // sortedDir: 10 sceMcTblGetDir (64 bytes)
+constexpr uint32_t kDirEntries = 10, kDirEntrySize = 64, kDirName = 0x20;
+constexpr uint32_t kTitleMenuNm = 0, kTitleMenu = 0x4286e0;  // the title main menu (Start New Game...)
+
+PS2Runtime::RecompiledFunction g_runFrontEnd = nullptr;
+PS2Runtime::RecompiledFunction g_runBrowser = nullptr;
+PS2Runtime::RecompiledFunction g_loadGameBrowser = nullptr;
+std::string g_slotName;
+enum class State { WaitTitle, WaitBrowser, Done } g_state = State::WaitTitle;
+int g_stableCalls = 0;
+uint32_t g_lastNm = 0xffffffffu, g_lastMenu = 0;
+
+uint64_t tick(PS2Runtime *rt) { return rt->memory().gs().vsyncTick.load(std::memory_order_relaxed); }
+
+uint32_t rd32(const uint8_t *rdram, uint32_t a)
+{
+    uint32_t v;
+    std::memcpy(&v, rdram + a, 4);
+    return v;
+}
+
+// Call a guest function from an override, keeping the override's own return state.
+void callGuest(PS2Runtime::RecompiledFunction fn, uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt,
+               uint32_t a0, uint32_t a1)
+{
+    const __m128i ra = ctx->r[31], v0 = ctx->r[2], r4 = ctx->r[4], r5 = ctx->r[5];
+    const uint32_t pc = ctx->pc;
+    SET_GPR_U32(ctx, 4, a0);
+    SET_GPR_U32(ctx, 5, a1);
+    SET_GPR_U32(ctx, 31, pc);
+    fn(rdram, ctx, rt);
+    ctx->r[31] = ra;
+    ctx->r[2] = v0;
+    ctx->r[4] = r4;
+    ctx->r[5] = r5;
+    ctx->pc = pc;
+}
+
+void runFrontEnd(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
+{
+    g_runFrontEnd(rdram, ctx, rt);
+    if (g_state != State::WaitTitle) return;
+    const uint32_t nm = rd32(rdram, kMenuNm), menu = rd32(rdram, kMenu);
+    if (nm != g_lastNm || menu != g_lastMenu) {
+        std::cerr << "[load-save] v=" << tick(rt) << " menuNm=" << nm << " menu=0x" << std::hex << menu << std::dec << std::endl;
+        g_lastNm = nm;
+        g_lastMenu = menu;
+        g_stableCalls = 0;
+    }
+    if (nm != kTitleMenuNm || menu != kTitleMenu) return;
+    if (++g_stableCalls < 30) return;  // let the title menu settle in before leaving it
+    std::cerr << "[load-save] v=" << tick(rt) << " title menu up: MC_LoadGameBrowser(0, 1)" << std::endl;
+    callGuest(g_loadGameBrowser, rdram, ctx, rt, 0, 1);
+    rdram[kAttemptLoadGame] = 1;
+    g_state = State::WaitBrowser;
+}
+
+void runBrowser(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
+{
+    g_runBrowser(rdram, ctx, rt);
+    if (g_state != State::WaitBrowser) return;
+    for (uint32_t i = 0; i < kDirEntries; ++i) {
+        const char *name = reinterpret_cast<const char *>(rdram + kSortedDir + i * kDirEntrySize + kDirName);
+        if (strncmp(name, g_slotName.c_str(), 32) != 0) continue;
+        std::cerr << "[load-save] v=" << tick(rt) << " browser lists " << g_slotName << " at " << i << ": picked" << std::endl;
+        std::memcpy(rdram + kBrowserSlot, &i, 4);
+        SET_GPR_S32(ctx, 2, 1);
+        g_state = State::Done;
+        return;
+    }
+}
+
+} // namespace
+
+bool parse(const std::string &arg, std::string &card, int &slot)
+{
+    const size_t c = arg.rfind(':');
+    if (c == std::string::npos || c == 0 || c + 2 != arg.size()) return false;
+    slot = arg[c + 1] - '0';
+    card = arg.substr(0, c);
+    return slot >= 0 && slot <= 3;
+}
+
+void install(PS2Runtime &runtime, int slot)
+{
+    g_slotName = "BASLUS-20565_slot" + std::to_string(slot);
+    g_runFrontEnd = runtime.lookupFunction(kRunFrontEnd);
+    g_runBrowser = runtime.lookupFunction(kRunBrowser);
+    g_loadGameBrowser = runtime.lookupFunction(kLoadGameBrowser);
+    runtime.registerFunction(kRunFrontEnd, runFrontEnd);
+    runtime.registerFunction(kRunBrowser, runBrowser);
+}
+
+std::string copyCard(const std::string &card)
+{
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    if (!fs::is_directory(fs::path(card) / "mc0", ec)) {
+        std::cerr << "[load-save] " << card << " has no mc0/" << std::endl;
+        return "";
+    }
+    std::string tmpl = (fs::temp_directory_path() / "halogen-ls-XXXXXX").string();
+    if (!::mkdtemp(tmpl.data())) return "";
+    fs::copy(card, tmpl, fs::copy_options::recursive, ec);
+    // The browser shows the file times, so keep them.
+    for (auto it = fs::recursive_directory_iterator(card, ec); !ec && it != fs::recursive_directory_iterator();
+         it.increment(ec)) {
+        std::error_code tec;
+        const fs::path dst = fs::path(tmpl) / fs::relative(it->path(), card, tec);
+        fs::last_write_time(dst, fs::last_write_time(it->path(), tec), tec);
+    }
+    if (ec) {
+        std::cerr << "[load-save] copy of " << card << " failed: " << ec.message() << std::endl;
+        return "";
+    }
+    std::cerr << "[load-save] card " << card << " -> " << tmpl << ", " << g_slotName << std::endl;
+    return tmpl;
+}
+
+} // namespace halogen::load_save
