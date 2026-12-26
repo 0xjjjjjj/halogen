@@ -3,6 +3,7 @@
 
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
+#include "runtime/ps2_vu1.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -93,6 +94,11 @@ namespace
         std::vector<Vertex> verts;
         std::vector<uint32_t> tris;
         bool written = false;
+        struct Rec { int32_t pos; uint16_t u, v, w; }; // output record: position, UV, slot value (ADC bit 15)
+        struct MBatch { uint8_t tag[16]; uint32_t rec0, nloop; std::vector<uint8_t> direct; };
+        std::vector<Rec> recs;
+        std::vector<MBatch> mb;
+        std::vector<uint8_t> direct; // DIRECT data seen since the last batch, sent before the next
     };
 
     // Cheap identity check of a cached packet: size plus head and tail bytes.
@@ -127,10 +133,11 @@ namespace
         }
         std::vector<int32_t> slot(nloop, -1);
         std::vector<uint8_t> adc(nloop, 0);
+        std::vector<uint16_t> wr(nloop, 0x8000u);
         auto rec = [&](uint16_t raw) { return static_cast<uint32_t>(raw & 0x7FFFu) / nreg; };
         auto put = [&](uint16_t raw, int32_t v) {
             const uint32_t r = rec(raw);
-            if (r < nloop) { slot[r] = v; adc[r] = (raw & 0x8000u) ? 1 : 0; }
+            if (r < nloop) { slot[r] = v; adc[r] = (raw & 0x8000u) ? 1 : 0; wr[r] = raw; }
         };
         auto get = [&](uint16_t raw) { const uint32_t r = rec(raw); return r < nloop ? slot[r] : -1; };
         for (uint32_t k = 0; k < n + 2u; ++k) // pipelined loop: row k stores vertex k-2
@@ -151,6 +158,18 @@ namespace
             const int32_t va = get(row[0]), vs = get(row[2]);
             put(row[1], va);
             put(row[3], vs);
+        }
+        Mesh::MBatch mbatch{};
+        std::memcpy(mbatch.tag, p + gifU.data, 16);
+        mbatch.rec0 = static_cast<uint32_t>(m.recs.size());
+        mbatch.nloop = nloop;
+        mbatch.direct.swap(m.direct);
+        m.mb.push_back(std::move(mbatch));
+        for (uint32_t r = 0; r < nloop; ++r)
+        {
+            uint16_t uv[2];
+            std::memcpy(uv, p + uvU.data + r * 4u, 4);
+            m.recs.push_back({slot[r], uv[0], uv[1], wr[r]});
         }
         std::vector<int32_t> vid(nloop, -1);
         std::unordered_map<uint64_t, uint32_t> seen;
@@ -216,6 +235,7 @@ namespace
                 continue;
             }
             if (o.cmd == 0x05u && pending.empty()) m.offsetMode = o.imm & 3u;
+            if (o.cmd == 0x50u) m.direct.insert(m.direct.end(), p + o.data, p + o.data + o.bytes);
             if (o.cmd != 0x14u && o.cmd != 0x15u && o.cmd != 0x17u) continue;
             bool ok = o.imm == kMscal230 && pending.size() == 5u;
             for (size_t i = 0; ok && i < 5u; ++i) ok = (pending[i]->cmd & 0x6Fu) == kFmt[i];
@@ -251,6 +271,21 @@ namespace
     };
     std::vector<Item> g_items;
 
+    // Replace mode: the REF to a stored packet becomes CNT 0 + ITOP slot + MSCAL kNativePc.
+    struct Slot { const Mesh *mesh; int32_t row[3]; };
+    Slot g_slots[1024];
+    uint32_t g_nextSlot = 0;
+    bool g_replace = false;
+    uint64_t g_eframe = 0, g_replaced = 0, g_emitted = 0, g_lit = 0, g_culled = 0;
+
+    bool replaceable(const Mesh &m)
+    {
+        if (m.skipped || m.mb.empty()) return false;
+        for (const Mesh::MBatch &b : m.mb)
+            if ((b.tag[7] >> 4) != 3u) return false; // records of UV, RGBAQ, XYZF2
+        return true;
+    }
+
     // drawWorldPolyset's chain: CNT setup (DIRECT, matrix, lights, STROW), then REF to the mesh.
     void recordWorld(uint8_t *rdram, R5900Context *ctx, uint32_t kind)
     {
@@ -263,14 +298,14 @@ namespace
         it.cellWord = rd32(it.record + 0x34u);
         it.texOffset = rd32(it.record + 0x20u);
         std::vector<uint8_t> setup;
-        uint32_t tagAt = GPR_U32(ctx, 4) & kRamMask;
+        uint32_t tagAt = GPR_U32(ctx, 4) & kRamMask, refAt = 0;
         for (int guard = 0; guard < 16; ++guard)
         {
             const uint64_t tag = rd64(tagAt);
             const uint32_t qwc = tag & 0xFFFFu, id = (tag >> 28) & 7u, addr = (tag >> 32) & 0x7FFFFFFFu;
             const uint8_t *t = rdram + tagAt;
             if (!it.packet) setup.insert(setup.end(), t + 8, t + 16);
-            if (id == 3u) { it.packet = addr; it.qwc = qwc; tagAt += 16u; continue; } // REF: the stored mesh
+            if (id == 3u && !it.packet) { it.packet = addr; it.qwc = qwc; refAt = tagAt; tagAt += 16u; continue; }
             if (id != 1u && id != 7u) break; // only CNT and END in this chain
             const uint8_t *d = rdram + ((tagAt + 16u) & kRamMask);
             if (!it.packet) setup.insert(setup.end(), d, d + qwc * 16u);
@@ -309,7 +344,19 @@ namespace
                 }
             }
         }
-        if (kind == 1 && it.packet && it.qwc) mesh(it.packet, it.qwc);
+        if (kind == 1 && it.packet && it.qwc)
+        {
+            const Mesh &m = mesh(it.packet, it.qwc);
+            if (g_replace && refAt && replaceable(m))
+            {
+                const uint32_t id = g_nextSlot++ & 1023u;
+                g_slots[id].mesh = &m;
+                std::memcpy(g_slots[id].row, it.row, 12);
+                const uint32_t tag[4] = {1u << 28, 0u, 0x04000000u | id, 0x14000000u | (kNativePc / 8u)};
+                std::memcpy(rdram + refAt, tag, 16);
+                ++g_replaced;
+            }
+        }
         g_items.push_back(it);
     }
 
@@ -336,7 +383,7 @@ namespace
 
     void endFrame()
     {
-        const int frame = g_vifLogFrame;
+        const int frame = static_cast<int>(++g_eframe); // engine frames: drawWaitFinished calls
         static uint64_t frames = 0;
         if (frame >= g_f0 && frame <= g_f1 && !g_items.empty())
         {
@@ -356,10 +403,13 @@ namespace
         {
             uint64_t tris = 0, skipped = 0;
             for (auto &kv : g_meshes) { tris += kv.second.tris.size() / 3u; skipped += kv.second.skipped; }
-            std::fprintf(stderr, "[enginedraw] f=%d draws=%zu meshes=%zu built=%llu hits=%llu tris=%llu skipped=%llu\n",
-                         frame, g_items.size(), g_meshes.size(), static_cast<unsigned long long>(g_built),
+            std::fprintf(stderr, "[enginedraw] ef=%d present=%d draws=%zu meshes=%zu built=%llu hits=%llu tris=%llu "
+                         "skipped=%llu replaced=%llu emitted=%llu lit=%llu culled=%llu\n",
+                         frame, g_vifLogFrame, g_items.size(), g_meshes.size(), static_cast<unsigned long long>(g_built),
                          static_cast<unsigned long long>(g_hits), static_cast<unsigned long long>(tris),
-                         static_cast<unsigned long long>(skipped));
+                         static_cast<unsigned long long>(skipped), static_cast<unsigned long long>(g_replaced),
+                         static_cast<unsigned long long>(g_emitted), static_cast<unsigned long long>(g_lit),
+                         static_cast<unsigned long long>(g_culled));
         }
         if (frame >= g_f0 && frame <= g_f1 && !g_items.empty())
         {
@@ -398,7 +448,8 @@ namespace
 void install(PS2Runtime &runtime)
 {
     const char *mode = std::getenv("HALOGEN_ENGINE_DRAW");
-    if (!mode || std::strcmp(mode, "record") != 0) return;
+    if (!mode || (std::strcmp(mode, "record") != 0 && std::strcmp(mode, "replace") != 0)) return;
+    g_replace = std::strcmp(mode, "replace") == 0;
     if (const char *d = std::getenv("HALOGEN_ENGINE_DRAW_DIR")) g_dir = d;
     if (const char *r = std::getenv("HALOGEN_ENGINE_DRAW_FRAMES")) std::sscanf(r, "%d-%d", &g_f0, &g_f1);
     g_list = std::getenv("HALOGEN_ENGINE_DRAW_LIST") != nullptr;
@@ -408,6 +459,102 @@ void install(PS2Runtime &runtime)
     g_waitFinished = runtime.lookupFunction(kDrawWaitFinished);
     runtime.registerFunction(kDrawAddToList, addToListHook);
     runtime.registerFunction(kDrawWaitFinished, waitFinishedHook);
-    std::fprintf(stderr, "[enginedraw] record: dir=%s frames=%d-%d\n", g_dir.c_str(), g_f0, g_f1);
+    std::fprintf(stderr, "[enginedraw] %s: dir=%s engine frames=%d-%d\n", mode, g_dir.c_str(), g_f0, g_f1);
+}
+
+// The 0x230 output for a cached mesh: UV, the setup's colour, XYZF2 from vf1-vf4 as the VU computes.
+bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
+{
+    const Slot &s = g_slots[st.itop & 1023u];
+    if (!s.mesh) return true;
+    const Mesh &m = *s.mesh;
+    ++g_emitted;
+    const uint32_t out = (st.top & 0x3FFu) == 0x27Bu ? 0x181u : 0x2FCu;
+    uint8_t colour[16];
+    std::memcpy(colour, data + 1020u * 16u, 16);
+    const float *v5 = st.vf[5];
+    const bool lit = v5[0] != 0.0f || v5[1] != 0.0f || v5[2] != 0.0f || v5[3] != 0.0f;
+    if (lit) ++g_lit;
+    const bool cull = st.vi[11] != 0;
+    if (cull) ++g_culled;
+    const float *m1 = st.vf[1], *m2 = st.vf[2], *m3 = st.vf[3], *m4 = st.vf[4];
+    const float bxy = 526336.0f, bz = std::ldexp(1.0f, 65);
+    const size_t npos = m.pos.size() / 3u;
+    std::vector<float> scr(npos * 3u), rgba(lit ? npos * 4u : 0u);
+    float base[4];
+    std::memcpy(base, colour, 16);
+    for (size_t i = 0; i < npos; ++i)
+    {
+        float p[3];
+        for (int c = 0; c < 3; ++c)
+            p[c] = static_cast<float>(static_cast<int32_t>(m.pos[i * 3 + c]) + (m.offsetMode == 1 ? s.row[c] : 0)) / 16.0f;
+        float clip[4];
+        for (int c = 0; c < 4; ++c)
+        {
+            float acc = m1[c] * p[0];
+            acc = acc + m2[c] * p[1];
+            acc = acc + m3[c] * p[2];
+            clip[c] = acc + m4[c];
+        }
+        if (lit)
+        { // 4 point lights (SoA vf6-8), colours vf9-12, falloff clamp((d^2 - vf5) * vf15, 0, 1); no N.L yet
+            float att[4];
+            for (int l = 0; l < 4; ++l)
+            {
+                const float dx = st.vf[6][l] - p[0], dy = st.vf[7][l] - p[1], dz = st.vf[8][l] - p[2];
+                const float a = (dx * dx + dy * dy + dz * dz - st.vf[5][l]) * st.vf[15][l];
+                att[l] = std::min(std::max(a, 0.0f), 1.0f);
+            }
+            for (int c = 0; c < 4; ++c)
+            {
+                float v = base[c];
+                for (int l = 0; l < 4; ++l) v += st.vf[9 + l][c] * att[l];
+                rgba[i * 4 + c] = std::min(std::max(v, 8388608.0f), 8388863.0f);
+            }
+        }
+        const float q = clip[3] != 0.0f ? 1.0f / clip[3] : 3.4e38f;
+        scr[i * 3] = clip[0] * q + bxy;
+        scr[i * 3 + 1] = clip[1] * q + bxy;
+        scr[i * 3 + 2] = clip[2] * q + bz;
+    }
+    for (const Mesh::MBatch &b : m.mb)
+    {
+        gif.insert(gif.end(), b.direct.begin(), b.direct.end());
+        gif.insert(gif.end(), b.tag, b.tag + 16);
+        const size_t at = gif.size();
+        gif.resize(at + b.nloop * 48u);
+        uint8_t *o = gif.data() + at;
+        uint32_t prevFlags = 0, prev2Flags = 0;
+        const uint32_t cnt = b.nloop & 0x1FFu;
+        for (uint32_t r = 0; r < b.nloop; ++r, o += 48)
+        {
+            const Mesh::Rec &rc = m.recs[b.rec0 + r];
+            const uint32_t uv[4] = {rc.u, rc.v, 0u, 0u};
+            std::memcpy(o, uv, 16);
+            if (lit && rc.pos >= 0) std::memcpy(o + 16, &rgba[static_cast<size_t>(rc.pos) * 4u], 16);
+            else std::memcpy(o + 16, colour, 16);
+            float xyz[3] = {bxy, bxy, bz};
+            if (rc.pos >= 0) std::memcpy(xyz, &scr[static_cast<size_t>(rc.pos) * 3u], 12);
+            std::memcpy(o + 32, xyz, 12);
+            const uint16_t w16 = static_cast<uint16_t>((rc.w + out) & 0xFFFFu);
+            int32_t lane3 = static_cast<int16_t>(w16);
+            if (cull && r < cnt)
+            { // guard band of the cull pass: ADC when this or the two prior records leave +-1000
+                const float c[3] = {xyz[0] - bxy, xyz[1] - bxy, xyz[2] - bz};
+                uint32_t f = 0;
+                for (int k = 0; k < 3; ++k)
+                {
+                    if (c[k] > 1000.0f) f |= 1u << (2 * k);
+                    if (-c[k] > 1000.0f) f |= 2u << (2 * k);
+                }
+                const bool hit = ((f | prevFlags | prev2Flags) & 0x2Fu) != 0u;
+                prev2Flags = prevFlags;
+                prevFlags = f;
+                lane3 = static_cast<uint16_t>((hit ? 0x8000 : 0x7FFF) | static_cast<int16_t>(w16));
+            }
+            std::memcpy(o + 44, &lane3, 4);
+        }
+    }
+    return true;
 }
 }
