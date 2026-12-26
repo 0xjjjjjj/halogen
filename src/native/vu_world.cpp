@@ -156,9 +156,14 @@ namespace
 
 
     // Cull (vi11 != 0): ADC when this or the 2 prior vertices exceed +-1000 in x/y or -z (CLIP)
-    bool cullPass(Mem &m, uint32_t out, uint32_t tagAddr, VU1State &st)
+    struct CullOut
     {
-        const int32_t cnt = m.iw(tagAddr, 0) & 0x1FF;
+        float consts[4], last[4];
+        uint32_t ptr, clip;
+        int32_t w16, isw;
+    };
+    bool cullCore(Mem &m, uint32_t first, uint32_t stride, int32_t cnt, CullOut &o)
+    {
         if (cnt < 2) return false;
         const float c13[4] = {526336.0f, 526336.0f, std::ldexp(1.0f, 65), 1000.0f};
         uint32_t limitBits;
@@ -168,9 +173,9 @@ namespace
             uint32_t b;
             std::memcpy(&b, &v, 4);
             b ^= sign;
-            int32_t o;
-            std::memcpy(&o, &b, 4);
-            return o > limit;
+            int32_t o2;
+            std::memcpy(&o2, &b, 4);
+            return o2 > limit;
         };
         uint32_t clip = 0; // FCSET 0
         auto doClip = [&](const float *v) {
@@ -195,29 +200,42 @@ namespace
         };
         float v[4];
         int32_t w16;
-        uint32_t a = out + 2u;
+        uint32_t a = first;
         centred(a, v, w16);
         doClip(v);
         int32_t prevW = w16;
         for (int32_t i = 1; i < cnt; ++i)
         {
-            a += 3u;
+            a += stride;
             const int32_t hit = (clip & 0x02FBEFu) != 0u ? 1 : 0;
             centred(a, v, w16);
             const int32_t vi1 = (hit + 0x7FFF) | prevW;
             prevW = w16;
             doClip(v);
-            isw(a - 3u, vi1);
+            isw(a - stride, vi1);
         }
         const int32_t hit = (clip & 0x02FBEFu) != 0u ? 1 : 0;
         isw(a, (hit + 0x7FFF) | prevW);
-        std::memcpy(st.vf[13], c13, 16);
-        std::memcpy(st.vf[14], v, 16);
+        std::memcpy(o.consts, c13, 16);
+        std::memcpy(o.last, v, 16);
+        o.ptr = a + stride;
+        o.clip = clip;
+        o.w16 = prevW;
+        o.isw = static_cast<int16_t>(((hit + 0x7FFF) | prevW) & 0xFFFF);
+        return true;
+    }
+    // 0x230 cull pass (code 0x2d38/0x2fe8): XYZ at out+2, 3-qword records, registers vf13/vf14
+    bool cullPass(Mem &m, uint32_t out, uint32_t tagAddr, VU1State &st)
+    {
+        CullOut o{};
+        if (!cullCore(m, out + 2u, 3u, m.iw(tagAddr, 0) & 0x1FF, o)) return false;
+        std::memcpy(st.vf[13], o.consts, 16);
+        std::memcpy(st.vf[14], o.last, 16);
         st.vi[4] = 0;
-        st.vi[5] = static_cast<int16_t>(a + 3u);
-        st.vi[6] = static_cast<int16_t>(prevW);
-        st.vi[1] = static_cast<int16_t>(((hit + 0x7FFF) | prevW) & 0xFFFF);
-        st.clip = clip;
+        st.vi[5] = static_cast<int16_t>(o.ptr);
+        st.vi[6] = static_cast<int16_t>(o.w16);
+        st.vi[1] = o.isw;
+        st.clip = o.clip;
         st.i = 1000.0f;
         return true;
     }
@@ -510,7 +528,7 @@ namespace
     {
         Mem m{data};
         if (m.iw(1019u, 3) != 0) return kOtherPc;  // variant at 0x21d8
-        if (m.iw(1022u, 3) != 0) return kCull;     // cull variant at 0x20c0
+        const bool cull = m.iw(1022u, 3) != 0;     // cull pass at 0x20c0 after the stitch
         const uint32_t top = st.top & 0x3FFu, n = st.itop & 0x3FFu;
         const uint32_t vi3 = top == 0x27Bu ? 0x181u : 0x2FCu;
         V vf[32];
@@ -549,7 +567,7 @@ namespace
         V &vf19 = vf[19], &vf20 = vf[20], &vf21 = vf[21], &vf22 = vf[22], &vf23 = vf[23], &vf24 = vf[24];
         V &vf25 = vf[25], &vf26 = vf[26], &vf27 = vf[27], &vf28 = vf[28], &vf29 = vf[29], &vf30 = vf[30];
         V &vf31 = vf[31];
-        int32_t lastVi12 = st.vi[12], lastVi13 = st.vi[13];
+        int32_t lastVi12 = st.vi[12], lastVi13 = st.vi[13], lastVi14 = st.vi[14];
         do
         {
             mulaBc(vf[9], vf14.l[0]);
@@ -623,11 +641,10 @@ namespace
                     mulaBc(vf18, vf15.l[3]);
                     maddBc(vf18, vf21, vf15.l[1]);
                     ++g_paths[vi13z ? 1 : 2];
-                    if (!vi13z && !std::getenv("HALOGEN_NATIVE_VU_UNVERIFIED"))
-                        return kUnverified; // 3-4 bone blend: written but not yet seen in a recording
                     if (!vi13z)
                     { // third and fourth bones
                         const int32_t vi14 = m.iw(vi7 - 1u, 0);
+                        lastVi14 = vi14;
                         const int32_t vi13b = m.iw(vi7 - 1u, 2);
                         { float h[4]; m.ld(vi7, h, 4); vf30.l[1] = h[1]; vf30.l[3] = h[3]; }
                         ++vi7;
@@ -710,6 +727,14 @@ namespace
             } while ((vi7 & 0xFFFFu) != (end & 0xFFFFu));
         }
         (void)vi1f;
+        CullOut co{};
+        if (cull)
+        {
+            if (!cullCore(m, vi3 + 3u, 4u, m.iw(vi7, 0) & 0x1FF, co)) return kCull; // scratch copy: safe
+            std::memcpy(vf2.l, co.last, 16);
+            vi4f = static_cast<int32_t>(co.ptr);
+            vi5 = static_cast<uint32_t>(co.w16);
+        }
         m.ld(vi7 + 1u, vf1.l, 4);
         m.st(vi3 - 1u, vf1.l);
         gifBytes(m, vi3 - 1u, gif);
@@ -720,11 +745,12 @@ namespace
         // Leave the registers as the microcode does (later programs may read them).
         std::memcpy(st.vf[1], vf[1].l, sizeof(float) * 4 * 31);
         std::memcpy(st.acc, acc, sizeof(acc));
-        st.i = 64.0f;
+        st.i = cull ? 1000.0f : 64.0f;
+        if (cull) st.clip = co.clip;
         const int32_t vis[16] = {0, static_cast<int32_t>(vi3) - 1, 0x3F6, static_cast<int32_t>(vi3), vi4f,
                                  static_cast<int32_t>(vi5), static_cast<int32_t>(vi6), static_cast<int32_t>(vi7),
                                  static_cast<int32_t>(vi8), static_cast<int32_t>(vi9), vi10, vi11, lastVi12,
-                                 lastVi13, st.vi[14], st.vi[15]};
+                                 lastVi13, lastVi14, st.vi[15]};
         for (int k = 1; k < 16; ++k) st.vi[k] = static_cast<int32_t>(static_cast<int16_t>(vis[k] & 0xFFFF));
         st.q = q;
         return kHandled;

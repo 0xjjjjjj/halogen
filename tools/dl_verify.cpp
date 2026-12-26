@@ -64,7 +64,7 @@ int main(int argc, char **argv)
     uint32_t maxXY = 0, maxZ = 0;
     unsigned long long qwTotal = 0, qwExact = 0;
     int64_t maxWordDelta = 0;
-    unsigned vfDiff[32]{}, viDiff[16]{}, accDiff = 0, qDiff = 0;
+    unsigned vfDiff[32]{}, viDiff[16]{}, accDiff = 0, qDiff = 0, macDiff = 0, statDiff = 0, clipDiff = 0, iDiff = 0, pDiff = 0;
     Rec r;
     while (readRec(f, r))
     {
@@ -94,6 +94,9 @@ int main(int argc, char **argv)
             viDiff[k] += st.vi[k] != r.post.vi[k];
         accDiff += std::memcmp(st.acc, r.post.acc, 16) != 0;
         qDiff += std::memcmp(&st.q, &r.post.q, 4) != 0;
+        macDiff += st.mac != r.post.mac; statDiff += st.status != r.post.status;
+        clipDiff += st.clip != r.post.clip; iDiff += std::memcmp(&st.i, &r.post.i, 4) != 0;
+        pDiff += std::memcmp(&st.p, &r.post.p, 4) != 0;
         const bool same = gif == r.out;
         if (gif.size() == r.out.size())
             for (size_t k = 0; k + 16 <= gif.size(); k += 16)
@@ -153,7 +156,8 @@ int main(int argc, char **argv)
     std::printf("registers left different from the interpreter (kicks):");
     for (int k = 1; k < 32; ++k) if (vfDiff[k]) std::printf(" vf%d:%u", k, vfDiff[k]);
     for (int k = 1; k < 16; ++k) if (viDiff[k]) std::printf(" vi%d:%u", k, viDiff[k]);
-    std::printf(" acc:%u q:%u\n", accDiff, qDiff);
+    std::printf(" acc:%u q:%u i:%u p:%u mac:%u status:%u clip:%u\n", accDiff, qDiff, iDiff, pDiff, macDiff,
+                statDiff, clipDiff);
     std::printf("interpreter replay data memory == recorded: %u/%u\n", interpMemExact, total);
     std::printf("VU1 cycles: all kicks %llu, handled kicks %llu (%.1f%%)\n", cyc, nativeHandledCyc,
                 cyc ? 100.0 * nativeHandledCyc / cyc : 0.0);
