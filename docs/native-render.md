@@ -157,6 +157,38 @@ Open: why x needs the factor 1/2 (s.x spans about +-640 on screen, y +-224): the
 layout or a 1280-wide draw window; it does not affect the decode
 (the matrix and GS X agree, so it is the scene dump's layout).
 
+## 3b. Replace mode (`HALOGEN_ENGINE_DRAW=replace`, 2026-12-26)
+
+- At drawAddToList the chunk's REF tag (the stored packet) is rewritten in place to CNT qwc 0
+  with VIF codes ITOP slot, MSCAL 0x7ff. The setup (DIRECT state, matrix, lights, STROW, setup
+  programs 0x16/0x0e/0x04/0x34) still runs; the packet's unpacks and program 0x230 do not.
+- The vendor adds PC 0x3ff8 to the native list when the variable is set; `HalogenNativeVu1`
+  hands it to `enginedraw::emit`, which returns the GIF bytes 0x230 would send: the packet's
+  DIRECT state, then per batch the stored GIF tag and NLOOP records (UV; colour qword 1020 or
+  4 point lights; XYZF2 from vf1-vf4 with the 526336.0 / 2^65 float bias; slot value with ADC;
+  the cull guard band when vi11 != 0). They go to the GS as PATH1, in chain order, so TEX0 from
+  the texture cache, ALPHA, TEST and the textures are the game's own on both hosts.
+- Meshes with a non-0x230 batch (program 0x240) keep their REF. Slot ring: 1024 entries.
+- Lights: falloff `clamp((d^2 - vf5) * vf15, 0, 1)` per light, colours vf9-12 added to the
+  base, clamped to the biased 0-255 range. N.L is not applied (the lit path's optional pass).
+- Not done: fog (no FGE seen in these chunks), N.L, program 0x240, world objects (0x210).
+
+Gate results, Kelethin s10:0, HOSTCLOCK (frames not deterministic, so two exact runs give the
+noise floor):
+
+| pair at f3000 | mean abs | pixels > 16 | pixels > 48 |
+|---|---|---|---|
+| exact vs replace | 1.16 | 1.60% | 0.53% |
+| exact vs exact | 1.03 | 1.73% | 0.65% |
+
+Visible differences beyond the noise: one-level speckle (rounding) and a small patch at the top
+of the stairs. VU1 (HALOGEN_VUSTAT, no NATIVE_VU): program 0x230 runs per ~55 engine frames
+15290 -> 0; cycles per engine frame 1.58M -> 1.36M; 0x210/0x220 unchanged (objects, characters).
+Engine fps, HOSTCLOCK + NATIVE_IOP + NATIVE_VU=0x230,0x220,0x210 + GS_NORASTER, two runs each:
+t 100-145 s 12.6/13.1 -> 14.1/13.7; t 215-300 s 8.1/8.4 -> 8.8/8.7 (the scene slows after
+~160 s in all four runs). About +6-8%: with NATIVE_VU the 0x230 kicks were already native, so
+the gain is the VIF unpacks and the per-kick work; world objects are the next, larger share.
+
 ## 4. Next
 
 - Characters: modelDraw (0x16ae78; Bozos hook 0x16b21c after the pose is built). The 0x210/0x220
