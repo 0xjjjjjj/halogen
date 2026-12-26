@@ -64,7 +64,8 @@ int main(int argc, char **argv)
     uint32_t maxXY = 0, maxZ = 0;
     unsigned long long qwTotal = 0, qwExact = 0;
     int64_t maxWordDelta = 0;
-    unsigned vfDiff[32]{}, viDiff[16]{}, accDiff = 0, qDiff = 0, macDiff = 0, statDiff = 0, clipDiff = 0, iDiff = 0, pDiff = 0;
+    unsigned vfDiff[32]{}, viDiff[16]{}, accDiff = 0, qDiff = 0, macDiff = 0, statDiff = 0, clipDiff = 0, iDiff = 0, pDiff = 0, pcDiff = 0;
+    int showFlags = 4;
     Rec r;
     while (readRec(f, r))
     {
@@ -97,6 +98,12 @@ int main(int argc, char **argv)
         macDiff += st.mac != r.post.mac; statDiff += st.status != r.post.status;
         clipDiff += st.clip != r.post.clip; iDiff += std::memcmp(&st.i, &r.post.i, 4) != 0;
         pDiff += std::memcmp(&st.p, &r.post.p, 4) != 0;
+        pcDiff += st.pc != r.post.pc;
+        if (st.mac != r.post.mac && showFlags-- > 0)
+            std::printf("FLAGS f=%u mac native %04x interp %04x status native %03x interp %03x pre %03x\n",
+                        r.frame, st.mac, r.post.mac, st.status, r.post.status, r.pre.status);
+        if (st.status != r.post.status && st.mac == r.post.mac && showFlags-- > 0)
+            std::printf("STATUS f=%u native %03x interp %03x pre %03x\n", r.frame, st.status, r.post.status, r.pre.status);
         const bool same = gif == r.out;
         if (gif.size() == r.out.size())
             for (size_t k = 0; k + 16 <= gif.size(); k += 16)
@@ -150,13 +157,15 @@ int main(int argc, char **argv)
                 "max |dZ| %u\n", exact, fb[0], memExact, fb[0], vtxExact, vtxTotal, maxXY, maxZ);
     std::printf("GIF qwords exact %llu/%llu, max word delta %lld (raw 32-bit units)\n", qwExact, qwTotal,
                 static_cast<long long>(maxWordDelta));
-    std::printf("0x220 matrix switches: one-bone %llu, two-bone %llu, 3+ bones %llu, four %llu\n",
+    std::printf("matrix switches 0x220 1/2/3+/4 bones %llu %llu %llu %llu, 0x210 %llu %llu %llu %llu\n",
                 (unsigned long long)vuworld::g_paths[0], (unsigned long long)vuworld::g_paths[1],
-                (unsigned long long)vuworld::g_paths[2], (unsigned long long)vuworld::g_paths[3]);
+                (unsigned long long)vuworld::g_paths[2], (unsigned long long)vuworld::g_paths[3],
+                (unsigned long long)vuworld::g_paths[4], (unsigned long long)vuworld::g_paths[5],
+                (unsigned long long)vuworld::g_paths[6], (unsigned long long)vuworld::g_paths[7]);
     std::printf("registers left different from the interpreter (kicks):");
     for (int k = 1; k < 32; ++k) if (vfDiff[k]) std::printf(" vf%d:%u", k, vfDiff[k]);
     for (int k = 1; k < 16; ++k) if (viDiff[k]) std::printf(" vi%d:%u", k, viDiff[k]);
-    std::printf(" acc:%u q:%u i:%u p:%u mac:%u status:%u clip:%u\n", accDiff, qDiff, iDiff, pDiff, macDiff,
+    std::printf(" acc:%u q:%u i:%u p:%u pc:%u mac:%u status:%u clip:%u\n", accDiff, qDiff, iDiff, pDiff, pcDiff, macDiff,
                 statDiff, clipDiff);
     std::printf("interpreter replay data memory == recorded: %u/%u\n", interpMemExact, total);
     std::printf("VU1 cycles: all kicks %llu, handled kicks %llu (%.1f%%)\n", cyc, nativeHandledCyc,

@@ -38,7 +38,7 @@ namespace vuworld
         uint32_t prim = 0;         // GIF tag PRIM field (type, IIP, TME, ABE, FST...)
         std::vector<Vertex> verts;
     };
-    extern uint64_t g_paths[8]; // 0x220 matrix switches: one bone, two, three or more, four
+    extern uint64_t g_paths[8]; // matrix switches 1/2/3+/4 bones: 0x220 in 0-3, 0x210 in 4-7
     // Decode the first packed GIF tag of a kick (UV, RGBAQ, XYZF2) into a draw list.
     bool decode(const uint8_t *gif, size_t bytes, DrawList &out);
 }
