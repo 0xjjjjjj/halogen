@@ -164,6 +164,9 @@ their logs; their PROVISIONAL and NEXT LEAD lines are there for when exploring r
   WAITS ON OWNER (2026-12-26): the grind det check and trace runs reach charcreate with the 7-press
   pad script; the owner hard rule above forbids front-end pad scripts. The next batch's det gate needs a
   --load-save/recording route for tools/grind_det_check.sh, or an explicit exception for the grind harness.
+  Re-checked 2026-12-26 (session): `grind_worklist.py next` reports no todo leaf rows; the next step is a
+  trace batch, and charcreate precedes every save on the card, so a --load-save route cannot reach it -
+  only an explicit harness exception unblocks tracing. No owner answer in the tree yet.
 - [x] **14. Character creation matches PCSX2.** DONE 2026-12-25: VU1 MSCAL deferred to the next VIF sync
   point (vendor 8e0366e); full record in `docs/QUEUE-done.md` and `docs/oracle-notes.md`.
 - [ ] **19. Full speed in gameplay.** Make Kelethin play mode run at the vblank rate.
@@ -195,11 +198,27 @@ their logs; their PROVISIONAL and NEXT LEAD lines are there for when exploring r
   screen; `winbridge run-host [--frames A-B] [--max-frames N] [--pad-script S] [--out DIR]` runs it from the sandbox.
   WAITS ON OWNER: the live window and controller playtest (play.bat on the Windows desktop). Skip until ticked.
   Attempt log: archived in `docs/QUEUE-done.md` (item 18, 2026-12-25); results rows are in `results.tsv`.
-- [ ] **23. Native layer: host clock.** Merged opt-in (vendor 3dfdd31): `HALOGEN_HOSTCLOCK=1` (=2 unthrottled,
+- [x] **23. Native layer: host clock.** Merged opt-in (vendor 3dfdd31): `HALOGEN_HOSTCLOCK=1` (=2 unthrottled,
   `HALOGEN_HOSTCLOCK_FROM=V` to switch it on at vblank V, IOP catch-up cap `HALOGEN_HC_IOP`). Guest time runs at
   real time (60 vblanks/s) but Kelethin still makes ~2 engine frames/s: one frame costs ~30 vblanks of host CPU,
   so the frame cost (item 24, IOP interpreter ~35%) is the limit. Left: pad scripts in engine frames
   (`--pad-script-engine`) so the mode can be on from boot.
+  Attempt log (2026-12-26):
+  A1 i23a: hostclock-from-boot + --load-save s10:0 + --pad-script-engine SDOWNs at ef 3000-3420 -> all 8 fired
+  but OUIJI never moved (frames 2500/3600/4200 identical pose); control run had no input and no motion either.
+  Cause found: under HOSTCLOCK ef (vsyncTick) runs ~2.2x faster than pump stamps during loading
+  (landmarks i23cal: ef 6000 = stamp 2658, ef 10000 = stamp 4483), so ef-3000 presses land at stamp ~1333,
+  before control (~stamp 2900 = ef ~6500). The guest saw ly=255 only after the fact.
+  A2 i23b: same run with SDOWNs at ef 7000-9880 (every 120 ef, calibrated past control) -> moved off the save
+  point by stamp 4300 (frames 2900 vs 4300/5200 viewed; guest saw ly=255 on 48 logged reads).
+  A3 i23c: second run of the A2 script -> same result, OUIJI mid-platform off the save point at stamp 5200
+  (viewed). Two runs agree.
+  Checkpoint 2026-12-26: DONE. `--pad-script-engine` works with `HALOGEN_HOSTCLOCK=1` from boot and
+  `--load-save`: hostclock keeps guest time at real time (landmarks ~60 vblank/s) and engine-frame pad
+  numbers drive gameplay (walk verified twice, logs /tmp/run_i23a|b|c.log, frames /tmp/frames_i23a|b|c).
+  Usage note: ef numbers must be calibrated past the scene's control point; during level loads ef runs ~2.2x
+  the stamp rate (stamp = displayed pump frame), so a stamp-2900 landmark is ~ef 6500. Frame cost itself stays
+  an owner-agent item (24/19); nothing here changes it.
 - [x] **23a. faydark1 map generation fails.** OWNER AGENTS. After `--warp 11000:faydark1`, `megatileGenerate`
   DONE (owner agents, 2026-12-26): libm double-ABI fix (vendor 54e3e2a) makes the map generate; faydark1 loads in
   17-27 s and renders through a save (`--load-save oracle/saves/s10:3`: GIMLI, HUD, goblins). A `--warp` into it
@@ -246,7 +265,7 @@ their logs; their PROVISIONAL and NEXT LEAD lines are there for when exploring r
 - [ ] **27. Native layer: files.** OWNER AGENTS. Engine-level file loading straight from the disc image,
   completing at the next frame boundary (no simulated drive). **Gate:** the faydark1 warp loads in seconds and
   the level renders correctly.
-- [ ] **21. Movies and cutscenes.** Check the intro and story movies (MPEG through the IPU) play instead of being
+- [x] **21. Movies and cutscenes.** Check the intro and story movies (MPEG through the IPU) play instead of being
   skipped; fix what is missing.
   **Purpose:** part of the game, and IPU bugs hide here.
   **Gate:** viewed frames from the middle of a movie.
@@ -263,13 +282,25 @@ their logs; their PROVISIONAL and NEXT LEAD lines are there for when exploring r
   level "intro" (scePrintf "to level intro" ~f428) = the animated title bg, also no cutscene.
   Finding: the letterboxed in-engine cutscene ("developed by snowblind studios" splash, night-forest
   scene) was viewed at det f4300 in an earlier session (/tmp/frames_gso_view_det_4300.png, 12-25);
-  so the "intro movie" is a .cut cutscene on the new-game path, not MPEG. Next: canonical charcreate
-  det command with dump range 4050-4700 (run det_cc21).
+  so the "intro movie" is a .cut cutscene on the new-game path, not MPEG.
+  A5 2026-12-26: intro movie plays on the new-game path -> run det_cc21 (canonical charcreate det
+  command, dump range 4050-4700): letterboxed subtitled cinematic ~f4050-4630; viewed f4100/f4300/
+  f4550/f4600 (f4600 has story dialogue text); class-select wizard from ~f4650. Gate met.
+  Checkpoint 2026-12-26: the "movies" are in-engine letterboxed, subtitled cutscenes (.cut mechanism),
+  not MPEG; they play on the new-game path and were viewed mid-cinematic (docs/movies/*.png, run
+  det_cc21, log /tmp/run_det_cc21.log). No .pss/MPEG file exists on the disc and `movies\eqoa.pss`
+  has zero pointers; VIMoviePlay/playPss/sceMpeg* are unreferenced, so the IPU path is vestigial and
+  has nothing to fix. Story movies act1-5intro.cut live in ACTINTRO.GOB (same mechanism, not viewed
+  individually). Plain no-input boot stops at the MC-init prompt (empty card) or the title menu
+  (data card); the "intro" level is the animated title bg (scePrintf "to level intro").
 - [ ] **22. Soak, packaging, other hosts.** A 30-minute scripted run with no crash and no memory growth; a
   bring-your-own-disc build script (the player's ISO in, the build out, no game data in the repo) and CI; Linux
   and macOS hosts behind the same contract.
   **Purpose:** something other people can build and run.
   **Gate:** the soak passes on two OSes and CI builds from a clean clone.
+  WAITS ON OWNER (2026-12-26): the gate needs a second OS (macOS) and CI from a clean clone; this
+  sandbox is Linux-only and .git is read-only (no commits, no CI). A single-OS soak alone drops
+  half the gate (rule 6). Needs owner: a macOS runner plus commit/CI rights, or a scope call.
 
 Deferred (owner 2026-12-25): exploring the game waits until the port is playable and the owner can play it
 (item 18). Then, in order: items 12 and 13 above (first fight, save/load; PARTIAL), area transitions, the rest
