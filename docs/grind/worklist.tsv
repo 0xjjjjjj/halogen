@@ -765,9 +765,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x12fc4f8	SSL_EVP_PKEY_free	SSL_EVP_PKEY_free	29	0	0	0	todo	
 0x12fe2c8	tls1_free	tls1_free	29	0	0	0	todo	
 0x11c3c00	sub_011C3C00	sub_011C3C00	31	0	0	0	todo	
-0x11c3c08	sub_011C3C08	sub_011C3C08	31	0	0	0	todo	
 0x11c3c10	sub_011C3C10	sub_011C3C10	31	0	0	0	todo	
-0x11c3c18	sub_011C3C18	sub_011C3C18	31	0	0	0	todo	
 0x11c3c20	sub_011C3C20	sub_011C3C20	31	0	0	0	todo	
 0x11c4368	sub_011C4368	sub_011C4368	31	0	0	0	todo	
 0x11c43a0	sub_011C43A0	sub_011C43A0	31	0	0	0	todo	
@@ -977,7 +975,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x2d1698	sceScfGetGMTfromRTC	sceScfGetGMTfromRTC	35	0	0	0	todo	
 0x12d2508	HMAC_Update	HMAC_Update	35	0	0	0	todo	
 0x12d2ec0	lh_doall	lh_doall	35	0	0	0	todo	
-0x11c3b48	sub_011C3B48	sub_011C3B48	37	0	0	0	todo	
 0x11c3b58	sub_011C3B58	sub_011C3B58	37	0	0	0	todo	
 0x11c3b68	sub_011C3B68	sub_011C3B68	37	0	0	0	todo	
 0x11c43a8	sub_011C43A8	sub_011C43A8	37	0	0	0	todo	
@@ -1004,13 +1001,10 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x11c92c8	sub_011C92C8	sub_011C92C8	37	0	0	0	todo	
 0x11c92d8	sub_011C92D8	sub_011C92D8	37	0	0	0	todo	
 0x11c9478	sub_011C9478	sub_011C9478	37	0	0	0	todo	
-0x11c9ce8	sub_011C9CE8	sub_011C9CE8	37	0	0	0	todo	
-0x11c9cf8	sub_011C9CF8	sub_011C9CF8	37	0	0	0	todo	
 0x11cb280	sub_011CB280	sub_011CB280	37	0	0	0	todo	
 0x11cb290	sub_011CB290	sub_011CB290	37	0	0	0	todo	
 0x11cba60	sub_011CBA60	sub_011CBA60	37	0	0	0	todo	
 0x11d1ed8	sub_011D1ED8	sub_011D1ED8	37	0	0	0	todo	
-0x11d3208	sub_011D3208	sub_011D3208	37	0	0	0	todo	
 0x11d3520	sub_011D3520	sub_011D3520	37	0	0	0	todo	
 0x11d43b8	sub_011D43B8	sub_011D43B8	37	0	0	0	todo	
 0x11d4588	sub_011D4588	sub_011D4588	37	0	0	0	todo	
@@ -1057,10 +1051,8 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x11d6c80	sub_011D6C80	sub_011D6C80	37	0	0	0	todo	
 0x11d8e00	sub_011D8E00	sub_011D8E00	37	0	0	0	todo	
 0x11d91e8	sub_011D91E8	sub_011D91E8	37	0	0	0	todo	
-0x11d9468	sub_011D9468	sub_011D9468	37	0	0	0	todo	
 0x11d96c8	sub_011D96C8	sub_011D96C8	37	0	0	0	todo	
 0x11db558	sub_011DB558	sub_011DB558	37	0	0	0	todo	
-0x11db580	sub_011DB580	sub_011DB580	37	0	0	0	todo	
 0x11db600	sub_011DB600	sub_011DB600	37	0	0	0	todo	
 0x11db638	sub_011DB638	sub_011DB638	37	0	0	0	todo	
 0x11db660	sub_011DB660	sub_011DB660	37	0	0	0	todo	
@@ -1071,7 +1063,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x11dc0c8	sub_011DC0C8	sub_011DC0C8	37	0	0	0	todo	
 0x11dc0d8	sub_011DC0D8	sub_011DC0D8	37	0	0	0	todo	
 0x11dc138	sub_011DC138	sub_011DC138	37	0	0	0	todo	
-0x11dc1d8	sub_011DC1D8	sub_011DC1D8	37	0	0	0	todo	
 0x11dc498	sub_011DC498	sub_011DC498	37	0	0	0	todo	
 0x11dc4c8	sub_011DC4C8	sub_011DC4C8	37	0	0	0	todo	
 0x11dc570	sub_011DC570	sub_011DC570	37	0	0	0	todo	
@@ -1393,7 +1384,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x114eea8	xmlMemoryDump	xmlMemoryDump	38	0	0	0	todo	
 0x1150d88	StartAmbientSoundtrack__7VISetup	VISetup::StartAmbientSoundtrack()	38	0	0	0	todo	
 0x1150d90	StopAmbientSoundtrack__7VISetup	VISetup::StopAmbientSoundtrack()	38	0	0	0	todo	
-0x11c44f0	sub_011C44F0	sub_011C44F0	38	0	0	0	todo	
 0x11d46c0	sub_011D46C0	sub_011D46C0	38	0	0	0	todo	
 0x11ff538	OnKeyUp__11VIGUIObjecti	VIGUIObject::OnKeyUp(int)	38	0	0	0	todo	
 0x11ff540	OnKeyDown__11VIGUIObjecti	VIGUIObject::OnKeyDown(int)	38	0	0	0	todo	
@@ -1547,7 +1537,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x11d9eb0	sub_011D9EB0	sub_011D9EB0	43	0	0	0	todo	
 0x11db238	sub_011DB238	sub_011DB238	43	0	0	0	todo	
 0x11db4b0	sub_011DB4B0	sub_011DB4B0	43	0	0	0	todo	
-0x11db5f0	sub_011DB5F0	sub_011DB5F0	43	0	0	0	todo	
 0x11db610	sub_011DB610	sub_011DB610	43	0	0	0	todo	
 0x11db620	sub_011DB620	sub_011DB620	43	0	0	0	todo	
 0x11db6a0	sub_011DB6A0	sub_011DB6A0	43	0	0	0	todo	
@@ -2050,12 +2039,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x118e4d8	VIDnasAuthInstall__Fv	VIDnasAuthInstall()	44	0	0	0	todo	
 0x118e4f0	VIDnasGetStatus__FP14sceDNAS2Status	VIDnasGetStatus(sceDNAS2Status*)	44	0	0	0	todo	
 0x118e528	VIDnasShutdown__Fv	VIDnasShutdown()	44	0	0	0	todo	
-0x11c9430	sub_011C9430	sub_011C9430	44	0	0	0	todo	
-0x11d3870	sub_011D3870	sub_011D3870	44	0	0	0	todo	
 0x11d6db8	sub_011D6DB8	sub_011D6DB8	44	0	0	0	todo	
-0x11d7710	sub_011D7710	sub_011D7710	44	0	0	0	todo	
-0x11d90f0	sub_011D90F0	sub_011D90F0	44	0	0	0	todo	
-0x11dca98	sub_011DCA98	sub_011DCA98	44	0	0	0	todo	
 0x11f2bf8	begin__CQ24Base10ByteStream	Base::ByteStream::begin() const	44	0	0	0	todo	
 0x11f2c00	clear__Q24Base10ByteStream	Base::ByteStream::clear()	44	0	0	0	todo	
 0x11f2c18	getSize__CQ24Base10ByteStream	Base::ByteStream::getSize() const	44	0	0	0	todo	
@@ -2405,9 +2389,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x11d50e0	sub_011D50E0	sub_011D50E0	45	0	0	0	todo	
 0x11dc190	sub_011DC190	sub_011DC190	45	0	0	0	todo	
 0x11dc5b8	sub_011DC5B8	sub_011DC5B8	45	0	0	0	todo	
-0x131a050	T_strlen	T_strlen	46	0	0	0	todo	
-0x131a068	T_strcpy	T_strcpy	46	0	0	0	todo	
-0x131a080	T_strcmp	T_strcmp	46	0	0	0	todo	
 0x2d01d0	rejectForeignModules__Fv	rejectForeignModules()	47	0	0	0	todo	
 0x2d7150	_change_addr	_change_addr	47	0	0	0	todo	
 0x2dd6f8	__sceKernlGetEhSemaId	__sceKernlGetEhSemaId	47	0	0	0	todo	
@@ -2844,7 +2825,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x12f5c08	sub_012F5C08	sub_012F5C08	49	0	0	0	todo	
 0x12fece0	sub_012FECE0	sub_012FECE0	49	0	0	0	todo	
 0x13068d0	sub_013068D0	sub_013068D0	49	0	0	0	todo	
-0x1319040	U_MemPoolAdoptBuffer	U_MemPoolAdoptBuffer	49	0	0	0	todo	
 0x1324078	sub_01324078	sub_01324078	49	0	0	0	todo	
 0x2d0db0	coreStartSwitchScene__Fi	coreStartSwitchScene(int)	50	0	0	0	todo	
 0x2e8e88	initialise_mouse	initialise_mouse	50	0	0	0	todo	
@@ -2960,9 +2940,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x117cda8	End__7VIFader	VIFader::End()	50	0	0	0	todo	
 0x118cd28	mp_init	mp_init	50	0	0	0	todo	
 0x118db30	mp_char2value	mp_char2value	50	0	0	0	todo	
-0x11c3b00	sub_011C3B00	sub_011C3B00	50	0	0	0	todo	
-0x11d3430	sub_011D3430	sub_011D3430	50	0	0	0	todo	
-0x11ddc48	sub_011DDC48	sub_011DDC48	50	0	0	0	todo	
 0x11f3b60	__t6VIList1ZP10VIFlatFile	__t6VIList1ZP10VIFlatFile	50	0	0	0	todo	
 0x11f6488	GetMemberSprite__13VIGroupSpritei	VIGroupSprite::GetMemberSprite(int)	50	0	0	0	todo	
 0x11fd1e0	__t6VIList1ZPc	__t6VIList1ZPc	50	0	0	0	todo	
@@ -3223,8 +3200,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1358278	__opPv__C3ios	ios::__opPv() const	53	0	0	0	todo	
 0x13582f0	unset__3ios11state_value	ios::unset(state_value)	53	0	0	0	todo	
 0x13587c8	sputc__9streambufi	streambuf::sputc(int)	53	0	0	0	todo	
-0x11db670	sub_011DB670	sub_011DB670	54	0	0	0	todo	
-0x11dc1c0	sub_011DC1C0	sub_011DC1C0	54	0	0	0	todo	
 0x100f340	xmlBufferSetAllocationScheme	xmlBufferSetAllocationScheme	55	0	0	0	todo	
 0x10109f8	xmlSetNs	xmlSetNs	55	0	0	0	todo	
 0x11651a8	xmlXPathRegisterVariableLookup	xmlXPathRegisterVariableLookup	55	0	0	0	todo	
@@ -3296,7 +3271,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1200dd8	sub_01200DD8	sub_01200DD8	55	0	0	0	todo	
 0x121fff0	sub_0121FFF0	sub_0121FFF0	55	0	0	0	todo	
 0x1228a00	sub_01228A00	sub_01228A00	55	0	0	0	todo	
-0x122a388	sceDNAS2InitNoHDD	sceDNAS2InitNoHDD	55	0	0	0	todo	
 0x12ce510	sub_012CE510	sub_012CE510	55	0	0	0	todo	
 0x12cef18	sub_012CEF18	sub_012CEF18	55	0	0	0	todo	
 0x12e65b0	sub_012E65B0	sub_012E65B0	55	0	0	0	todo	
@@ -3439,8 +3413,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x12d9f50	EVP_PKEY_get_DSA	EVP_PKEY_get_DSA	58	0	0	0	todo	
 0x12d9f68	EVP_PKEY_get_DH	EVP_PKEY_get_DH	58	0	0	0	todo	
 0x12e6eb0	RSA_flags	RSA_flags	58	0	0	0	todo	
-0x130bda0	BERDecodeUTCTime	BERDecodeUTCTime	58	0	0	0	todo	
-0x1319388	U_MemPoolAdoptObject	U_MemPoolAdoptObject	58	0	0	0	todo	
 0x2d0c90	coreInterfaceFlare__Fi	coreInterfaceFlare(int)	59	0	0	0	todo	
 0x2d1108	sceScfSetT10kConfig	sceScfSetT10kConfig	59	0	0	0	todo	
 0x2d7130	_set_sreg	_set_sreg	59	0	0	0	todo	
@@ -3479,7 +3451,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1145098	StaticLighting__7VIScenei	VIScene::StaticLighting(int)	59	0	0	0	todo	
 0x11c9ae8	sub_011C9AE8	sub_011C9AE8	59	0	0	0	todo	
 0x11c9b08	sub_011C9B08	sub_011C9B08	59	0	0	0	todo	
-0x11d1ee8	sub_011D1EE8	sub_011D1EE8	59	0	0	0	todo	
 0x11d1f48	sub_011D1F48	sub_011D1F48	59	0	0	0	todo	
 0x11d3eb0	sub_011D3EB0	sub_011D3EB0	59	0	0	0	todo	
 0x11d4f98	sub_011D4F98	sub_011D4F98	59	0	0	0	todo	
@@ -3487,7 +3458,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x11d6d08	sub_011D6D08	sub_011D6D08	59	0	0	0	todo	
 0x11d7220	sub_011D7220	sub_011D7220	59	0	0	0	todo	
 0x11d7308	sub_011D7308	sub_011D7308	59	0	0	0	todo	
-0x11d7560	sub_011D7560	sub_011D7560	59	0	0	0	todo	
 0x11d8208	sub_011D8208	sub_011D8208	59	0	0	0	todo	
 0x11d8308	sub_011D8308	sub_011D8308	59	0	0	0	todo	
 0x11d96f0	sub_011D96F0	sub_011D96F0	59	0	0	0	todo	
@@ -3510,7 +3480,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x13452a8	_sysbitNext	_sysbitNext	59	0	0	0	todo	
 0x13581a0	setf__3iosUlUl	ios::setf(unsigned long, unsigned long)	59	0	0	0	todo	
 0x1358458	xsetflags__9streambufii	streambuf::xsetflags(int, int)	59	0	0	0	todo	
-0x11d7278	sub_011D7278	sub_011D7278	60	0	0	0	todo	
 0x1253e00	sub_01253E00	sub_01253E00	60	0	0	0	todo	
 0x1051cc8	xmlCharEncCloseFunc	xmlCharEncCloseFunc	61	0	0	0	todo	
 0x11094b8	GetTagName__17VIXMLCallbackData	VIXMLCallbackData::GetTagName()	61	0	0	0	todo	
@@ -3604,7 +3573,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1137fd8	__6VIWave	VIWave::VIWave()	62	0	0	0	todo	
 0x11457f0	GetActorSpritePtr__C7VIScenei	VIScene::GetActorSpritePtr(int) const	62	0	0	0	todo	
 0x1182c18	Create__19VISpellEffectDriverP13VISpellEffectP7VIScene	VISpellEffectDriver::Create(VISpellEffect*, VIScene*)	62	0	0	0	todo	
-0x11c3b20	sub_011C3B20	sub_011C3B20	62	0	0	0	todo	
 0x11f3918	__t6VIPool1ZP13VISpellEffect	__t6VIPool1ZP13VISpellEffect	62	0	0	0	todo	
 0x1203460	__t6VIPool1Z19VIHSpriteAttachment	__t6VIPool1Z19VIHSpriteAttachment	62	0	0	0	todo	
 0x1203480	__t6VIPool1Z13VIHSpritePlay	__t6VIPool1Z13VIHSpritePlay	62	0	0	0	todo	
@@ -3697,7 +3665,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x11d1e28	sub_011D1E28	sub_011D1E28	65	0	0	0	todo	
 0x11d1f08	sub_011D1F08	sub_011D1F08	65	0	0	0	todo	
 0x11d3800	sub_011D3800	sub_011D3800	65	0	0	0	todo	
-0x11d4f20	sub_011D4F20	sub_011D4F20	65	0	0	0	todo	
 0x11d4f48	sub_011D4F48	sub_011D4F48	65	0	0	0	todo	
 0x11d50c0	sub_011D50C0	sub_011D50C0	65	0	0	0	todo	
 0x11d5250	sub_011D5250	sub_011D5250	65	0	0	0	todo	
@@ -3719,7 +3686,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x11d8280	sub_011D8280	sub_011D8280	65	0	0	0	todo	
 0x11d8630	sub_011D8630	sub_011D8630	65	0	0	0	todo	
 0x11d86c8	sub_011D86C8	sub_011D86C8	65	0	0	0	todo	
-0x11d8710	sub_011D8710	sub_011D8710	65	0	0	0	todo	
 0x11d9440	sub_011D9440	sub_011D9440	65	0	0	0	todo	
 0x11da0d0	sub_011DA0D0	sub_011DA0D0	65	0	0	0	todo	
 0x11da120	sub_011DA120	sub_011DA120	65	0	0	0	todo	
@@ -3733,14 +3699,12 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x11db208	sub_011DB208	sub_011DB208	65	0	0	0	todo	
 0x11dbb90	sub_011DBB90	sub_011DBB90	65	0	0	0	todo	
 0x11dcaf0	sub_011DCAF0	sub_011DCAF0	65	0	0	0	todo	
-0x11dcb48	sub_011DCB48	sub_011DCB48	65	0	0	0	todo	
 0x11dcb70	sub_011DCB70	sub_011DCB70	65	0	0	0	todo	
 0x11dcbf0	sub_011DCBF0	sub_011DCBF0	65	0	0	0	todo	
 0x11dcc48	sub_011DCC48	sub_011DCC48	65	0	0	0	todo	
 0x11dcc70	sub_011DCC70	sub_011DCC70	65	0	0	0	todo	
 0x11dccf8	sub_011DCCF8	sub_011DCCF8	65	0	0	0	todo	
 0x11dd710	sub_011DD710	sub_011DD710	65	0	0	0	todo	
-0x11dd7b8	sub_011DD7B8	sub_011DD7B8	65	0	0	0	todo	
 0x11dd9a0	sub_011DD9A0	sub_011DD9A0	65	0	0	0	todo	
 0x1207f00	Status__9VIWndDnas	VIWndDnas::Status()	65	0	0	0	todo	
 0x120bd58	GetColor__C12VIPointLight	VIPointLight::GetColor() const	65	0	0	0	todo	
@@ -3752,7 +3716,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1338e38	sub_01338E38	sub_01338E38	65	0	0	0	todo	
 0x133bb68	unblock	unblock	65	0	0	0	todo	
 0x1347c38	sub_01347C38	sub_01347C38	65	0	0	0	todo	
-0x11dcbc8	sub_011DCBC8	sub_011DCBC8	66	0	0	0	todo	
 0x2fd348	__rtti_si	__rtti_si	67	0	0	0	todo	
 0x2fe658	__rtti_ptr	__rtti_ptr	67	0	0	0	todo	
 0x1012b30	buffer_bytes_remaining__FP8buffer_t	buffer_bytes_remaining(buffer_t*)	67	0	0	0	todo	
@@ -3856,8 +3819,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x11d6cb0	sub_011D6CB0	sub_011D6CB0	71	0	0	0	todo	
 0x11d6ce0	sub_011D6CE0	sub_011D6CE0	71	0	0	0	todo	
 0x11d7048	sub_011D7048	sub_011D7048	71	0	0	0	todo	
-0x11d74a0	sub_011D74A0	sub_011D74A0	71	0	0	0	todo	
-0x11d7898	sub_011D7898	sub_011D7898	71	0	0	0	todo	
 0x11d7c60	sub_011D7C60	sub_011D7C60	71	0	0	0	todo	
 0x11d81e0	sub_011D81E0	sub_011D81E0	71	0	0	0	todo	
 0x11d8460	sub_011D8460	sub_011D8460	71	0	0	0	todo	
@@ -3891,10 +3852,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x13424d8	_sendIpuCommand	_sendIpuCommand	71	0	0	0	todo	
 0x1347bf0	sub_01347BF0	sub_01347BF0	71	0	0	0	todo	
 0x1349c70	sub_01349C70	sub_01349C70	71	0	0	0	todo	
-0x11d7538	sub_011D7538	sub_011D7538	72	0	0	0	todo	
-0x11db110	sub_011DB110	sub_011DB110	72	0	0	0	todo	
-0x11dbbc8	sub_011DBBC8	sub_011DBBC8	72	0	0	0	todo	
-0x11dcb18	sub_011DCB18	sub_011DCB18	72	0	0	0	todo	
 0x1114790	SwapSPRBuffer__8VIRaster	VIRaster::SwapSPRBuffer()	73	0	0	0	todo	
 0x113a4e0	reset_endpoint_cmp__FPC16reset_endpoint_tT0	reset_endpoint_cmp(const reset_endpoint_t*, const reset_endpoint_t*)	73	0	0	0	todo	
 0x118d910	mp_iseven	mp_iseven	73	0	0	0	todo	
@@ -3944,7 +3901,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1126f30	BeginAdpcmTransfer__13VISoundDevicePPvUiiPi	VISoundDevice::BeginAdpcmTransfer(void**, unsigned int, int, int*)	74	0	0	0	todo	
 0x1136dc8	vtree_init__FP7vtree_tiPFPCvPCv_ii	vtree_init__FP7vtree_tiPFPCvPCv_ii	74	0	0	0	todo	
 0x11db440	sub_011DB440	sub_011DB440	74	0	0	0	todo	
-0x11dd3f8	sub_011DD3F8	sub_011DD3F8	74	0	0	0	todo	
 0x1208140	LR__C9VIWndEdit	VIWndEdit::LR() const	74	0	0	0	todo	
 0x12e04c0	R_set_locked_mem_functions	R_set_locked_mem_functions	74	0	0	0	todo	
 0x1327c58	__sce_dnas2_symbol11144	__sce_dnas2_symbol11144	74	0	0	0	todo	
@@ -3986,21 +3942,16 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x11d7b70	sub_011D7B70	sub_011D7B70	77	0	0	0	todo	
 0x11d7be8	sub_011D7BE8	sub_011D7BE8	77	0	0	0	todo	
 0x11d7cf8	sub_011D7CF8	sub_011D7CF8	77	0	0	0	todo	
-0x11d7d90	sub_011D7D90	sub_011D7D90	77	0	0	0	todo	
 0x11d82a8	sub_011D82A8	sub_011D82A8	77	0	0	0	todo	
 0x11da3b8	sub_011DA3B8	sub_011DA3B8	77	0	0	0	todo	
 0x11da548	sub_011DA548	sub_011DA548	77	0	0	0	todo	
 0x11dac30	sub_011DAC30	sub_011DAC30	77	0	0	0	todo	
-0x11dda28	sub_011DDA28	sub_011DDA28	77	0	0	0	todo	
 0x11ddbb8	sub_011DDBB8	sub_011DDBB8	77	0	0	0	todo	
 0x1203848	Next__Ct6VIPool1Z13VIHSpritePlayi	Next__Ct6VIPool1Z13VIHSpritePlayi	77	0	0	0	todo	
 0x12f1aa0	ssl2_return_error	ssl2_return_error	77	0	0	0	todo	
 0x134d478	_IO_switch_to_backup_area	_IO_switch_to_backup_area	77	0	0	0	todo	
 0x11d1f68	sub_011D1F68	sub_011D1F68	78	0	0	0	todo	
-0x11d6ad0	sub_011D6AD0	sub_011D6AD0	78	0	0	0	todo	
 0x11d71b0	sub_011D71B0	sub_011D71B0	78	0	0	0	todo	
-0x11dbb00	sub_011DBB00	sub_011DBB00	78	0	0	0	todo	
-0x1324050	sub_01324050	sub_01324050	78	0	0	0	todo	
 0x2d2c48	CheckAddress	CheckAddress	79	0	0	0	todo	
 0x2e73c8	lgKbdEnumHint	lgKbdEnumHint	79	0	0	0	todo	
 0x2e7740	lgMouseEnumHint	lgMouseEnumHint	79	0	0	0	todo	
@@ -4033,7 +3984,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1112d68	SetScreenResolution__8VIRasterii	VIRaster::SetScreenResolution(int, int)	80	0	0	0	todo	
 0x113a848	IsCached__4VIXm	VIXm::IsCached()	80	0	0	0	todo	
 0x1145fa8	StreamInCompleteActor__7VISceneiR17VISceneStreamVars	VIScene::StreamInCompleteActor(int, VISceneStreamVars&)	80	0	0	0	todo	
-0x11c9fa0	sub_011C9FA0	sub_011C9FA0	80	0	0	0	todo	
 0x12efc28	SSL_CTX_set_verify	SSL_CTX_set_verify	80	0	0	0	todo	
 0x12fbdc0	SSL_SESSION_get_timeout	SSL_SESSION_get_timeout	80	0	0	0	todo	
 0x12fbea0	SSL_CTX_get_timeout	SSL_CTX_get_timeout	80	0	0	0	todo	
@@ -4074,8 +4024,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x104e1a0	drdp_is_local_hardware_endpoint__FUl	drdp_is_local_hardware_endpoint(unsigned long)	82	0	0	0	todo	
 0x10726b8	InsertAfter__7VILNodeP7VILNode	VILNode::InsertAfter(VILNode*)	82	0	0	0	todo	
 0x10c3678	ll_insert_after__FP5lnodeT0	ll_insert_after(lnode*, lnode*)	82	0	0	0	todo	
-0x11d82d8	sub_011D82D8	sub_011D82D8	82	0	0	0	todo	
-0x11dd758	sub_011DD758	sub_011DD758	82	0	0	0	todo	
 0x2f0db0	isnan	isnan	83	0	0	0	todo	
 0x2f8180	copysignf	copysignf	83	0	0	0	todo	
 0x31a3c8	swap__H1Z9RouteHeap_RX01T0_v	swap__H1Z9RouteHeap_RX01T0_v	83	0	0	0	todo	
@@ -4094,7 +4042,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x11d8328	sub_011D8328	sub_011D8328	83	0	0	0	todo	
 0x11dd268	sub_011DD268	sub_011DD268	83	0	0	0	todo	
 0x12bb7a8	ASN1_TYPE_get	ASN1_TYPE_get	83	0	0	0	todo	
-0x11d80e0	sub_011D80E0	sub_011D80E0	84	0	0	0	todo	
 0x11f3bc8	Begin__Ct6VIList1ZP10VIFlatFile	Begin__Ct6VIList1ZP10VIFlatFile	84	0	0	0	todo	
 0x11fd100	Begin__Ct6VIList1ZPc	Begin__Ct6VIList1ZPc	84	0	0	0	todo	
 0x1200780	Begin__Ct6VIList1ZP11VIGUIObject	Begin__Ct6VIList1ZP11VIGUIObject	84	0	0	0	todo	
@@ -4165,10 +4112,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x2d6298	QueuePeekReadDone	QueuePeekReadDone	88	0	0	0	todo	
 0x10ff280	VibrateLf__5VIPadUci	VIPad::VibrateLf(unsigned char, int)	88	0	0	0	todo	
 0x1182d20	AddSecondaryTarget__19VISpellEffectDriveri	VISpellEffectDriver::AddSecondaryTarget(int)	88	0	0	0	todo	
-0x11dd788	sub_011DD788	sub_011DD788	88	0	0	0	todo	
-0x1319ef0	T_memset	T_memset	88	0	0	0	todo	
-0x1319f18	T_memcpy	T_memcpy	88	0	0	0	todo	
-0x1319f40	T_memmove	T_memmove	88	0	0	0	todo	
 0x2d15b0	addhour	addhour	89	0	0	0	todo	
 0x2f8138	copysign	copysign	89	0	0	0	todo	
 0x10a1160	Clear__12VINameSprite	VINameSprite::Clear()	89	0	0	0	todo	
@@ -4191,13 +4134,10 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1225438	FreeNode__t10VIMultiMap2ZfZii	FreeNode__t10VIMultiMap2ZfZii	89	0	0	0	todo	
 0x12cad58	crypto_sslc_null_key_exch_get_info	crypto_sslc_null_key_exch_get_info	89	0	0	0	todo	
 0x12d3ee0	MD5_Init	MD5_Init	89	0	0	0	todo	
-0x1319f68	T_memcmp	T_memcmp	89	0	0	0	todo	
 0x10245e0	connection_set_debug__FP12connection_ti	connection_set_debug(connection_t*, int)	90	0	0	0	todo	
 0x10be5c0	isLetter__Fc	isLetter(char)	90	0	0	0	todo	
-0x11dd868	sub_011DD868	sub_011DD868	90	0	0	0	todo	
 0x1203a78	Begin__Ct6VIPool1Z17VIHSpritePlayNode	Begin__Ct6VIPool1Z17VIHSpritePlayNode	90	0	0	0	todo	
 0x10ff2c0	VibrateHf__5VIPadi	VIPad::VibrateHf(int)	91	0	0	0	todo	
-0x11d7b00	sub_011D7B00	sub_011D7B00	91	0	0	0	todo	
 0x11d7ba8	sub_011D7BA8	sub_011D7BA8	91	0	0	0	todo	
 0x11d83c8	sub_011D83C8	sub_011D83C8	91	0	0	0	todo	
 0x12e0ce0	R_DIAG_check_stack	R_DIAG_check_stack	91	0	0	0	todo	
@@ -4314,8 +4254,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x10cf750	SetZTest__10VIMateriali	VIMaterial::SetZTest(int)	98	0	0	0	todo	
 0x1102c48	BeginMaterial__12VIPrimBufferi	VIPrimBuffer::BeginMaterial(int)	98	0	0	0	todo	
 0x117b788	_$_7VISound	VISound::~VISound()	98	0	0	0	todo	
-0x11c98a0	sub_011C98A0	sub_011C98A0	98	0	0	0	todo	
-0x11d8680	sub_011D8680	sub_011D8680	98	0	0	0	todo	
 0x11ff2d8	_$_14VIGUIDataModel	VIGUIDataModel::~VIGUIDataModel()	98	0	0	0	todo	
 0x1200d00	_$_20VIGUIToggleDataModel	VIGUIToggleDataModel::~VIGUIToggleDataModel()	98	0	0	0	todo	
 0x12054b8	_$_Q210GenericAPI14GenericMessage	GenericAPI::GenericMessage::~GenericMessage()	98	0	0	0	todo	
@@ -4384,10 +4322,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1358478	gbump__9streambufi	streambuf::gbump(int)	101	0	0	0	todo	
 0x103a5b0	uns16_cmp__FPCUsT0	uns16_cmp(const unsigned short*, const unsigned short*)	102	0	0	0	todo	
 0x1079e28	EndManual__14VICameraEffectf	VICameraEffect::EndManual(float)	102	0	0	0	todo	
-0x11d7158	sub_011D7158	sub_011D7158	102	0	0	0	todo	
-0x11dd818	sub_011DD818	sub_011DD818	102	0	0	0	todo	
 0x11ce218	sub_011CE218	sub_011CE218	103	0	0	0	todo	
-0x11de180	sub_011DE180	sub_011DE180	103	0	0	0	todo	
 0x11ee270	sub_011EE270	sub_011EE270	103	0	0	0	todo	
 0x1206f40	sub_01206F40	sub_01206F40	103	0	0	0	todo	
 0x1318bd8	sub_01318BD8	sub_01318BD8	103	0	0	0	todo	
@@ -4409,7 +4344,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x118d7c8	mp_cmp_z	mp_cmp_z	105	0	0	0	todo	
 0x12543d8	__sce_dnas2_symbol80009	__sce_dnas2_symbol80009	105	0	0	0	todo	
 0x118d8c0	mp_cmp_mag	mp_cmp_mag	106	0	0	0	todo	
-0x11db590	sub_011DB590	sub_011DB590	106	0	0	0	todo	
 0x1213618	Next__Ct6VIPool1Z10VIEEBucketi	Next__Ct6VIPool1Z10VIEEBucketi	106	0	0	0	todo	
 0x1318168	KeyWrapCheck	KeyWrapCheck	106	0	0	0	todo	
 0x2fff98	std	std	107	0	0	0	todo	
@@ -4444,7 +4378,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x108adb0	__as__10VIMatrix33RC10VIMatrix33	VIMatrix33::__as(const VIMatrix33&)	110	0	0	0	todo	
 0x10b8d90	DynamicBounds__C17VIParticleEmitter	VIParticleEmitter::DynamicBounds() const	110	0	0	0	todo	
 0x116d208	GetHitPoint__C8VIEnvRay	VIEnvRay::GetHitPoint() const	110	0	0	0	todo	
-0x11db0a0	sub_011DB0A0	sub_011DB0A0	110	0	0	0	todo	
 0x11f3990	Next__Ct6VIPool1ZP13VISpellEffecti	Next__Ct6VIPool1ZP13VISpellEffecti	110	0	0	0	todo	
 0x1209038	Next__Ct6VIPool1ZP20VIParticleDefinitioni	Next__Ct6VIPool1ZP20VIParticleDefinitioni	110	0	0	0	todo	
 0x130c628	DEREncodeChar	DEREncodeChar	110	0	0	0	todo	
@@ -4463,7 +4396,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x118db50	mp_strerror	mp_strerror	113	0	0	0	todo	
 0x12f7ca8	SHA1_Init	SHA1_Init	113	0	0	0	todo	
 0x130b578	DEREncodeItem	DEREncodeItem	113	0	0	0	todo	
-0x11dcc98	sub_011DCC98	sub_011DCC98	114	0	0	0	todo	
 0x12e0470	R_set_mem_functions	R_set_mem_functions	114	0	0	0	todo	
 0x1012c18	buffer_skip__FP8buffer_ti	buffer_skip(buffer_t*, int)	115	0	0	0	todo	
 0x11c4aa0	sub_011C4AA0	sub_011C4AA0	115	0	0	0	todo	
@@ -4483,7 +4415,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x112c950	LockMipLevel__9VISurfaceiRiR12VIPixelStorePPUc	VISurface::LockMipLevel(int, int&, VIPixelStore&, unsigned char**)	118	0	0	0	todo	
 0x114b6f8	xmlRegisterInputCallbacks	xmlRegisterInputCallbacks	118	0	0	0	todo	
 0x114bd00	xmlRegisterOutputCallbacks	xmlRegisterOutputCallbacks	118	0	0	0	todo	
-0x11d76b0	sub_011D76B0	sub_011D76B0	118	0	0	0	todo	
 0x1254420	__sce_dnas2_symbol80007	__sce_dnas2_symbol80007	118	0	0	0	todo	
 0x12d99d0	EVP_PKEY_save_parameters	EVP_PKEY_save_parameters	118	0	0	0	todo	
 0x10c2d08	Project__C7VIPlaneRC7VIVect3	VIPlane::Project(const VIVect3&) const	119	0	0	0	todo	
@@ -4494,7 +4425,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x11d72c0	sub_011D72C0	sub_011D72C0	119	0	0	0	todo	
 0x10cf960	SetLayerModulate__10VIMaterialii	VIMaterial::SetLayerModulate(int, int)	120	0	0	0	todo	
 0x118d800	mp_cmp_d	mp_cmp_d	120	0	0	0	todo	
-0x130be38	BERDecodeGeneralizedTime	BERDecodeGeneralizedTime	120	0	0	0	todo	
 0x1010a08	xmlCopyNamespace	xmlCopyNamespace	121	0	0	0	todo	
 0x114ed78	xmlMemSetup	xmlMemSetup	121	0	0	0	todo	
 0x12c7078	SSLCERT_get_flag	SSLCERT_get_flag	121	0	0	0	todo	
@@ -4512,11 +4442,9 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x12cab68	crypto_sslc_digest_get_info	crypto_sslc_digest_get_info	123	0	0	0	todo	
 0x12caba8	crypto_sslc_digest_set_info	crypto_sslc_digest_set_info	123	0	0	0	todo	
 0x10a3748	inflateSyncPoint	inflateSyncPoint	124	0	0	0	todo	
-0x11dd918	sub_011DD918	sub_011DD918	124	0	0	0	todo	
 0x2f81c0	__muldi3	__muldi3	125	0	0	0	todo	
 0x1012c80	buffer_swap__FP8buffer_ti	buffer_swap(buffer_t*, int)	125	0	0	0	todo	
 0x12b3800	_sce_dnas2_symbol113	_sce_dnas2_symbol113	125	0	0	0	todo	
-0x11c43b8	sub_011C43B8	sub_011C43B8	126	0	0	0	todo	
 0x1000fa0	__Q24Base10ByteStreamRCQ24Base10ByteStream	Base::ByteStream::ByteStream(const Base::ByteStream&)	127	0	0	0	todo	
 0x1005320	PointInSolid__C8VISphereRC7VIVect3	VISphere::PointInSolid(const VIVect3&) const	127	0	0	0	todo	
 0x104f360	NormalizeMagn__7VIVect3	VIVect3::NormalizeMagn()	127	0	0	0	todo	
@@ -4538,7 +4466,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x2de9f8	iGetTimerUsedUnusedCounters	iGetTimerUsedUnusedCounters	132	0	0	0	todo	
 0x2ff4a8	__unpack_f	__unpack_f	132	0	0	0	todo	
 0x107d2c0	__static_initialization_and_destruction_0	__static_initialization_and_destruction_0	132	0	0	0	todo	
-0x11d68d8	sub_011D68D8	sub_011D68D8	132	0	0	0	todo	
 0x1011778	xmlSetDocCompressMode	xmlSetDocCompressMode	133	0	0	0	todo	
 0x101bc40	GetString__13VIStringTableii	VIStringTable::GetString(int, int)	133	0	0	0	todo	
 0x10f95a0	nodePop	nodePop	133	0	0	0	todo	
@@ -4553,14 +4480,12 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x108afe0	Mul__10VIMatrix33RC10VIMatrix33f	VIMatrix33::Mul(const VIMatrix33&, float)	134	0	0	0	todo	
 0x108c4b0	Translate__11VIMatrix44DRC8VIVect3D	VIMatrix44D::Translate(const VIVect3D&)	134	0	0	0	todo	
 0x1114940	SetGSDithering__8VIRasteri	VIRaster::SetGSDithering(int)	134	0	0	0	todo	
-0x11d9148	sub_011D9148	sub_011D9148	134	0	0	0	todo	
 0x10117c0	xmlSetCompressMode	xmlSetCompressMode	135	0	0	0	todo	
 0x1078870	SetCameraMode__12VIWalkCamera16VIWalkCameraMode	VIWalkCamera::SetCameraMode(VIWalkCameraMode)	135	0	0	0	todo	
 0x10cfa98	SetLayerUVRate__10VIMaterialiRC7VIVect2	VIMaterial::SetLayerUVRate(int, const VIVect2&)	135	0	0	0	todo	
 0x12cacd0	crypto_sslc_null_cipher_get_info	crypto_sslc_null_cipher_get_info	135	0	0	0	todo	
 0x1347dc0	sub_01347DC0	sub_01347DC0	135	0	0	0	todo	
 0x108bbb0	Vertex__12VICollBufferR7VIVect3	VICollBuffer::Vertex(VIVect3&)	136	0	0	0	todo	
-0x11d52a8	sub_011D52A8	sub_011D52A8	136	0	0	0	todo	
 0x12ea5b0	ssl2_put_cipher_by_char	ssl2_put_cipher_by_char	136	0	0	0	todo	
 0x11c3b78	sub_011C3B78	sub_011C3B78	137	0	0	0	todo	
 0x11d4e90	sub_011D4E90	sub_011D4E90	137	0	0	0	todo	
@@ -4608,14 +4533,12 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1075c20	Scale__7VIBRectRC7VIVect2	VIBRect::Scale(const VIVect2&)	152	0	0	0	todo	
 0x1114c58	Scale__6VIRectRC8VIVect2I	VIRect::Scale(const VIVect2I&)	152	0	0	0	todo	
 0x1114f70	DistanceSquared__C6VIRectRC8VIVect2I	VIRect::DistanceSquared(const VIVect2I&) const	152	0	0	0	todo	
-0x11c4450	sub_011C4450	sub_011C4450	152	0	0	0	todo	
 0x2ded90	iGetTimerBaseTime	iGetTimerBaseTime	153	0	0	0	todo	
 0x10ff300	ScaleStick__5VIPadUc	VIPad::ScaleStick(unsigned char)	153	0	0	0	todo	
 0x11ce500	sub_011CE500	sub_011CE500	153	0	0	0	todo	
 0x2df758	sceSifRemoveRebootNotifyHandler	sceSifRemoveRebootNotifyHandler	154	0	0	0	todo	
 0x112cf88	vlist_remove_head__FP7vlist_t	vlist_remove_head(vlist_t*)	154	0	0	0	todo	
 0x112cfe8	vlist_remove_tail__FP7vlist_t	vlist_remove_tail(vlist_t*)	154	0	0	0	todo	
-0x11d8510	sub_011D8510	sub_011D8510	154	0	0	0	todo	
 0x1011098	xmlNodeSetLang	xmlNodeSetLang	155	0	0	0	todo	
 0x1011258	xmlNodeSetBase	xmlNodeSetBase	155	0	0	0	todo	
 0x1076210	Bound__7VIBRectiRC7VIVect2	VIBRect::Bound(int, const VIVect2&)	155	0	0	0	todo	
@@ -4652,19 +4575,14 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x118e348	s_mp_todigit__Fiii	s_mp_todigit(int, int, int)	167	0	0	0	todo	
 0x10710d0	Intersects__C6VIBBoxRC6VIBBox	VIBBox::Intersects(const VIBBox&) const	168	0	0	0	todo	
 0x1115008	Bound__6VIRectiRC8VIVect2I	VIRect::Bound(int, const VIVect2I&)	168	0	0	0	todo	
-0x11c48c0	sub_011C48C0	sub_011C48C0	168	0	0	0	todo	
-0x11c9bf8	sub_011C9BF8	sub_011C9BF8	168	0	0	0	todo	
-0x11c9c70	sub_011C9C70	sub_011C9C70	169	0	0	0	todo	
 0x10dbf80	xmlIsIdeographic	xmlIsIdeographic	170	0	0	0	todo	
 0x106b578	GetOvercastInterp__12VIAtmosphere	VIAtmosphere::GetOvercastInterp()	172	0	0	0	todo	
 0x1075cb8	Union__7VIBRectRC7VIBRect	VIBRect::Union(const VIBRect&)	172	0	0	0	todo	
 0x113d278	GetWorldGridCenter__C7VISceneiiR7VIVect3	VIScene::GetWorldGridCenter(int, int, VIVect3&) const	172	0	0	0	todo	
-0x11d6948	sub_011D6948	sub_011D6948	172	0	0	0	todo	
 0x1227c3c	sub_01227C3C	sub_01227C3C	172	0	0	0	todo	
 0x2d81e0	_request_call	_request_call	173	0	0	0	todo	
 0x1071808	StoreOutward__C6VIBBoxP7VIPlane	VIBBox::StoreOutward(VIPlane*) const	173	0	0	0	todo	
 0x10718c0	StoreInward__C6VIBBoxP7VIPlane	VIBBox::StoreInward(VIPlane*) const	173	0	0	0	todo	
-0x11d6f50	sub_011D6F50	sub_011D6F50	173	0	0	0	todo	
 0x1016e28	bi_windup	bi_windup	175	0	0	0	todo	
 0x13577d0	sub_013577D0	sub_013577D0	175	0	0	0	todo	
 0x1002148	MemoryOpen__6VIFilePCvlil	VIFile::MemoryOpen(const void*, long, int, long)	176	0	0	0	todo	
@@ -4674,7 +4592,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1075d30	Union__7VIBRectRC7VIBRectT1	VIBRect::Union(const VIBRect&, const VIBRect&)	178	0	0	0	todo	
 0x109b288	StoreTranspose__C10VIMatrix44Pf	VIMatrix44::StoreTranspose(float*) const	179	0	0	0	todo	
 0x12ea7b8	sub_012EA7B8	sub_012EA7B8	179	0	0	0	todo	
-0x11dd350	sub_011DD350	sub_011DD350	180	0	0	0	todo	
 0x12fa9c0	SSL_CIPHER_get_version	SSL_CIPHER_get_version	180	0	0	0	todo	
 0x1343438	_updateTempTackData	_updateTempTackData	180	0	0	0	todo	
 0x12e0d18	R_DIAG_get_stack_low_water_mark	R_DIAG_get_stack_low_water_mark	181	0	0	0	todo	
@@ -4701,7 +4618,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x10021b0	MemorySeek__6VIFilelQ26VIFile10SeekOrigin	VIFile::MemorySeek(long, VIFile::SeekOrigin)	194	0	0	0	todo	
 0x10106f0	xmlUnlinkNode	xmlUnlinkNode	194	0	0	0	todo	
 0x11cba70	sub_011CBA70	sub_011CBA70	195	0	0	0	todo	
-0x11d75c8	sub_011D75C8	sub_011D75C8	195	0	0	0	todo	
 0x130b5b8	BERDecodeBitString	BERDecodeBitString	196	0	0	0	todo	
 0x1311dd8	CMP_ModExpSpecialExponent	CMP_ModExpSpecialExponent	196	0	0	0	todo	
 0x1347c60	sub_01347C60	sub_01347C60	197	0	0	0	todo	
@@ -4799,14 +4715,12 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x113d3a8	CalcWorldGridOffset__C7VISceneRC7VIVect3RiT2R7VIVect3	VIScene::CalcWorldGridOffset(const VIVect3&, int&, int&, VIVect3&) const	263	0	0	0	todo	
 0x1221630	LeftRotate__t5VIMap2ZiZ17VIEESurfCacheInfoi	LeftRotate__t5VIMap2ZiZ17VIEESurfCacheInfoi	263	0	0	0	todo	
 0x134a848	ulp	ulp	265	0	0	0	todo	
-0x11d7390	sub_011D7390	sub_011D7390	269	0	0	0	todo	
 0x1079e68	Update__14VICameraEffectf	VICameraEffect::Update(float)	270	0	0	0	todo	
 0x12bc688	sub_012BC688	sub_012BC688	270	0	0	0	todo	
 0x11ce620	sub_011CE620	sub_011CE620	271	0	0	0	todo	
 0x10c2e78	LineIntersection__C7VIPlaneRC7VIVect3T1RfR7VIVect3	VIPlane::LineIntersection(const VIVect3&, const VIVect3&, float&, VIVect3&) const	273	0	0	0	todo	
 0x12ca900	crypto_sslc_cipher_get_info	crypto_sslc_cipher_get_info	273	0	0	0	todo	
 0x12ca9a8	crypto_sslc_cipher_set_info	crypto_sslc_cipher_set_info	273	0	0	0	todo	
-0x11c9308	sub_011C9308	sub_011C9308	274	0	0	0	todo	
 0x11f34d8	Erase__t6VIPool1ZP13VISpellEffecti	Erase__t6VIPool1ZP13VISpellEffecti	275	0	0	0	todo	
 0x1207470	Erase__t6VIPool1ZP12VICollBufferi	Erase__t6VIPool1ZP12VICollBufferi	275	0	0	0	todo	
 0x12123e8	Erase__t6VIPool1ZP7VIRFonti	Erase__t6VIPool1ZP7VIRFonti	275	0	0	0	todo	
@@ -4814,7 +4728,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x108b1e8	Vertex__12VICollBufferR10VIVect3S16	VICollBuffer::Vertex(VIVect3S16&)	276	0	0	0	todo	
 0x1208c10	Erase__t6VIPool1ZP20VIParticleDefinitioni	Erase__t6VIPool1ZP20VIParticleDefinitioni	277	0	0	0	todo	
 0x114e9f0	SetTracks__17VISceneSoundTrack	VISceneSoundTrack::SetTracks()	278	0	0	0	todo	
-0x11c4968	sub_011C4968	sub_011C4968	278	0	0	0	todo	
 0x2ff610	__unpack_d	__unpack_d	281	0	0	0	todo	
 0x11129b8	SetGSScissoring__8VIRaster	VIRaster::SetGSScissoring()	281	0	0	0	todo	
 0x2ff538	__pack_d	__pack_d	283	0	0	0	todo	
@@ -4851,7 +4764,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x10051b8	Init__8VISphereRC7VIVect3N21	VISphere::Init(const VIVect3&, const VIVect3&, const VIVect3&)	327	0	0	0	todo	
 0x12d9d88	EVP_PKEY_type	EVP_PKEY_type	328	0	0	0	todo	
 0x1016570	_tr_tally	_tr_tally	329	0	0	0	todo	
-0x11cbb08	sub_011CBB08	sub_011CBB08	334	0	0	0	todo	
 0x12c2124	sub_012C2124	sub_012C2124	334	0	0	0	todo	
 0x13193b0	A_SetModularOperations	A_SetModularOperations	335	0	0	0	todo	
 0x10ce920	SetLayerWrapMode__10VIMateriali18VIMaterialWrapMode	VIMaterial::SetLayerWrapMode(int, VIMaterialWrapMode)	338	0	0	0	todo	
@@ -4859,13 +4771,11 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x112cda8	vlist_remove__FP7vlist_tPv	vlist_remove(vlist_t*, void*)	340	0	0	0	todo	
 0x10722d0	DistanceSquared__C6VIBBoxRC7VIVect3	VIBBox::DistanceSquared(const VIVect3&) const	341	0	0	0	todo	
 0x12f5ea0	sub_012F5EA0	sub_012F5EA0	341	0	0	0	todo	
-0x11d78c8	sub_011D78C8	sub_011D78C8	343	0	0	0	todo	
 0x11028a8	__static_initialization_and_destruction_0	__static_initialization_and_destruction_0	344	0	0	0	todo	
 0x130b058	_A_BSafeError	_A_BSafeError	344	0	0	0	todo	
 0x1228100	sub_01228100	sub_01228100	349	0	0	0	todo	
 0x105cce0	GetNodeFrame__13VIHSpriteAnimiiR14VIHSpriteFrame	VIHSpriteAnim::GetNodeFrame(int, int, VIHSpriteFrame&)	351	0	0	0	todo	
 0x107cf10	AutoPitch__13VIWalkControlf	VIWalkControl::AutoPitch(float)	352	0	0	0	todo	
-0x11d9d50	sub_011D9D50	sub_011D9D50	359	0	0	0	todo	
 0x1353c98	__8iostreamiP9streambufP7ostream	iostream::iostream(int, streambuf*, ostream*)	368	0	0	0	todo	
 0x1071510	Intersects__C6VIBBoxRC8VISphere	VIBBox::Intersects(const VISphere&) const	370	0	0	0	todo	
 0x1227a70	sub_01227A70	sub_01227A70	370	0	0	0	todo	
@@ -4890,12 +4800,8 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x10dbfe8	xmlIsExtender	xmlIsExtender	416	0	0	0	todo	
 0x10cfbc0	UnitRotate__C6VIQuatRC7VIVect3R7VIVect3	VIQuat::UnitRotate(const VIVect3&, VIVect3&) const	422	0	0	0	todo	
 0x11edd00	sub_011EDD00	sub_011EDD00	423	0	0	0	todo	
-0x11d7dc8	sub_011D7DC8	sub_011D7DC8	426	0	0	0	todo	
 0x2fa130	init_reg_size_table	init_reg_size_table	428	0	0	0	todo	
-0x11c4c50	sub_011C4C50	sub_011C4C50	430	0	0	0	todo	
-0x11c9698	sub_011C9698	sub_011C9698	435	0	0	0	todo	
 0x1095820	Cull__9VICollideR12VICollSphereR6VIBBox	VICollide::Cull(VICollSphere&, VIBBox&)	440	0	0	0	todo	
-0x11d91f8	sub_011D91F8	sub_011D91F8	442	0	0	0	todo	
 0x110fbc8	SetFogRegisters__8VIRaster	VIRaster::SetFogRegisters()	460	0	0	0	todo	
 0x109a170	ConvertTo__C10VIMatrix44R6VIQuat	VIMatrix44::ConvertTo(VIQuat&) const	470	0	0	0	todo	
 0x104f530	xmlGetUTF8Char	xmlGetUTF8Char	483	0	0	0	todo	
@@ -4906,11 +4812,9 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x108a168	PointInSolid__9VICapsuleRC7VIVect3	VICapsule::PointInSolid(const VIVect3&)	504	0	0	0	todo	
 0x11014b0	Vertex__12VIPrimBufferR7VIVect3	VIPrimBuffer::Vertex(VIVect3&)	511	0	0	0	todo	
 0x10fb6d8	CalcProfileBlend__7VIWorldRC7VIVect3R21VITerrainProfileBlend	VIWorld::CalcProfileBlend(const VIVect3&, VITerrainProfileBlend&)	513	0	0	0	todo	
-0x11d35a8	sub_011D35A8	sub_011D35A8	515	0	0	0	todo	
 0x10fd638	QueryProximal__7VIWorldiR20VISceneProxQueryVars	VIWorld::QueryProximal(int, VISceneProxQueryVars&)	519	0	0	0	todo	
 0x10fdff0	QueryEmitters__7VIWorldiR23VISceneEmitterQueryVars	VIWorld::QueryEmitters(int, VISceneEmitterQueryVars&)	519	0	0	0	todo	
 0x10dbc90	xmlIsPubidChar	xmlIsPubidChar	527	0	0	0	todo	
-0x11d8738	sub_011D8738	sub_011D8738	542	0	0	0	todo	
 0x100a088	xmlReplaceNode	xmlReplaceNode	548	0	0	0	todo	
 0x2ed700	Quantization_and_coding	Quantization_and_coding	555	0	0	0	todo	
 0x10fca08	Stream__7VIWorldiR23VISceneStreamRadialVars	VIWorld::Stream(int, VISceneStreamRadialVars&)	579	0	0	0	todo	
@@ -4921,7 +4825,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1095550	PointInTriangle__9VICollideR7VIVect3R7VIPlaneT1N21	VICollide::PointInTriangle(VIVect3&, VIPlane&, VIVect3&, VIVect3&, VIVect3&)	607	0	0	0	todo	
 0x10fa0f0	PointInTriangle__8VIRasterR7VIVect3R7VIPlaneT1N21	VIRaster::PointInTriangle(VIVect3&, VIPlane&, VIVect3&, VIVect3&, VIVect3&)	607	0	0	0	todo	
 0x10502d0	xmlDetectCharEncoding	xmlDetectCharEncoding	620	0	0	0	todo	
-0x11d4b48	sub_011D4B48	sub_011D4B48	652	0	0	0	todo	
 0x2f4b58	__ieee754_expf	__ieee754_expf	662	0	0	0	todo	
 0x1308eb8	ALG_ErrorCode	ALG_ErrorCode	717	0	0	0	todo	
 0x10981d0	PushBBox__11VIClipStackR6VIBBox	VIClipStack::PushBBox(VIBBox&)	728	0	0	0	todo	
@@ -4937,7 +4840,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x2ef5c8	Decoding_of_the_coded_Log_Area_Ratios	Decoding_of_the_coded_Log_Area_Ratios	897	0	0	0	todo	
 0x133fe48	_getRef0	_getRef0	1010	0	0	0	todo	
 0x1101718	Vertex__12VIPrimBufferR10VIVect3S16	VIPrimBuffer::Vertex(VIVect3S16&)	1257	0	0	0	todo	
-0x11dbbf8	sub_011DBBF8	sub_011DBBF8	1384	0	0	0	todo	
 0x10facf8	SetProfiles__7VIWorld	VIWorld::SetProfiles()	1553	0	0	0	todo	
 0x2f94e0	__umoddi3	__umoddi3	1584	0	0	0	todo	
 0x2f8f60	__udivdi3	__udivdi3	1674	0	0	0	todo	
@@ -4955,7 +4857,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1242108	sub_01242108	sub_01242108	6320	0	0	0	todo	
 0x11ce760	sub_011CE760	sub_011CE760	12001	0	0	0	todo	
 0x12441ac	sub_012441AC	sub_012441AC	25126	0	0	0	todo	
-0x11e2480	sub_011E2480	sub_011E2480	35428	0	0	0	todo	
 0x12842ac	sub_012842AC	sub_012842AC	145238	0	0	0	todo	
 0x2cb438	strcpy__FPUsPCc	strcpy(unsigned short*, const char*)	76	0	1	0	todo	
 0x168228	padInitPadIndexMap__Fv	padInitPadIndexMap()	84	0	1	0	todo	
@@ -7229,16 +7130,47 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1ea028	msg_run__5Demon	Demon::msg_run()	7667	38	0	0	todo	
 0x237788	msg_run__5Mummy	Mummy::msg_run()	13175	43	0	0	todo	
 0x15e1b8	__static_initialization_and_destruction_0	__static_initialization_and_destruction_0	2632	52	0	0	todo	
+0x11c3c08	sub_011C3C08	sub_011C3C08	31	1	0	0	todo	
+0x11c3c18	sub_011C3C18	sub_011C3C18	31	1	0	0	todo	
+0x11c3b48	sub_011C3B48	sub_011C3B48	37	1	0	0	todo	
+0x11c9ce8	sub_011C9CE8	sub_011C9CE8	37	1	0	0	todo	
+0x11c9cf8	sub_011C9CF8	sub_011C9CF8	37	1	0	0	todo	
+0x11d3208	sub_011D3208	sub_011D3208	37	1	0	0	todo	
+0x11d9468	sub_011D9468	sub_011D9468	37	1	0	0	todo	
+0x11db580	sub_011DB580	sub_011DB580	37	1	0	0	todo	
+0x11dc1d8	sub_011DC1D8	sub_011DC1D8	37	1	0	0	todo	
 0x2fee48	__default_unexpected__Fv	__default_unexpected()	38	1	0	0	todo	
+0x11c44f0	sub_011C44F0	sub_011C44F0	38	1	0	0	todo	
+0x11db5f0	sub_011DB5F0	sub_011DB5F0	43	1	0	0	todo	
+0x11c9430	sub_011C9430	sub_011C9430	44	1	0	0	todo	
+0x11d3870	sub_011D3870	sub_011D3870	44	1	0	0	todo	
+0x11d7710	sub_011D7710	sub_011D7710	44	1	0	0	todo	
+0x11d90f0	sub_011D90F0	sub_011D90F0	44	1	0	0	todo	
+0x11dca98	sub_011DCA98	sub_011DCA98	44	1	0	0	todo	
+0x131a050	T_strlen	T_strlen	46	1	0	0	todo	
+0x131a068	T_strcpy	T_strcpy	46	1	0	0	todo	
+0x131a080	T_strcmp	T_strcmp	46	1	0	0	todo	
+0x1319040	U_MemPoolAdoptBuffer	U_MemPoolAdoptBuffer	49	1	0	0	todo	
+0x11c3b00	sub_011C3B00	sub_011C3B00	50	1	0	0	todo	
+0x11d3430	sub_011D3430	sub_011D3430	50	1	0	0	todo	
+0x11ddc48	sub_011DDC48	sub_011DDC48	50	1	0	0	todo	
 0x1318c48	sub_01318C48	sub_01318C48	51	1	0	0	todo	
 0x11d3888	sub_011D3888	sub_011D3888	52	1	0	0	todo	
 0x11d51f0	sub_011D51F0	sub_011D51F0	52	1	0	0	todo	
+0x11db670	sub_011DB670	sub_011DB670	54	1	0	0	todo	
+0x11dc1c0	sub_011DC1C0	sub_011DC1C0	54	1	0	0	todo	
+0x122a388	sceDNAS2InitNoHDD	sceDNAS2InitNoHDD	55	1	0	0	todo	
 0x131d0e0	sub_0131D0E0	sub_0131D0E0	57	1	0	0	todo	
 0x11d50b0	sub_011D50B0	sub_011D50B0	58	1	0	0	todo	
 0x11d5288	sub_011D5288	sub_011D5288	58	1	0	0	todo	
 0x12db260	sub_012DB260	sub_012DB260	58	1	0	0	todo	
+0x130bda0	BERDecodeUTCTime	BERDecodeUTCTime	58	1	0	0	todo	
+0x1319388	U_MemPoolAdoptObject	U_MemPoolAdoptObject	58	1	0	0	todo	
 0x134e1e0	_IO_cleanup	_IO_cleanup	58	1	0	0	todo	
+0x11d1ee8	sub_011D1EE8	sub_011D1EE8	59	1	0	0	todo	
+0x11d7560	sub_011D7560	sub_011D7560	59	1	0	0	todo	
 0x12b4e34	sub_012B4E34	sub_012B4E34	59	1	0	0	todo	
+0x11d7278	sub_011D7278	sub_011D7278	60	1	0	0	todo	
 0x1251798	sub_01251798	sub_01251798	60	1	0	0	todo	
 0x2fc618	__deregister_frame	__deregister_frame	61	1	0	0	todo	
 0x130b100	OldBERConstrainUINT2	OldBERConstrainUINT2	61	1	0	0	todo	
@@ -7256,8 +7188,14 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x130b2a0	OldBERSetUINT2	OldBERSetUINT2	61	1	0	0	todo	
 0x130b2c0	OldBERSetUINT4	OldBERSetUINT4	61	1	0	0	todo	
 0x130b2e0	OldBERSetUTCTime	OldBERSetUTCTime	61	1	0	0	todo	
+0x11c3b20	sub_011C3B20	sub_011C3B20	62	1	0	0	todo	
 0x130b180	OldBERGetCanonicalInteger	OldBERGetCanonicalInteger	63	1	0	0	todo	
 0x131d210	sub_0131D210	sub_0131D210	64	1	0	0	todo	
+0x11d4f20	sub_011D4F20	sub_011D4F20	65	1	0	0	todo	
+0x11d8710	sub_011D8710	sub_011D8710	65	1	0	0	todo	
+0x11dcb48	sub_011DCB48	sub_011DCB48	65	1	0	0	todo	
+0x11dd7b8	sub_011DD7B8	sub_011DD7B8	65	1	0	0	todo	
+0x11dcbc8	sub_011DCBC8	sub_011DCBC8	66	1	0	0	todo	
 0x2dcdb8	sceSifLoadStartModuleBuffer	sceSifLoadStartModuleBuffer	67	1	0	0	todo	
 0x2fee10	__builtin_vec_delete	__builtin_vec_delete	67	1	0	0	todo	
 0x312e28	__dl__10GameObjectPv	GameObject::__dl(void*)	67	1	0	0	todo	
@@ -7326,8 +7264,14 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x2d5d80	iDisableIntc	iDisableIntc	71	1	0	0	todo	
 0x2d5da0	iEnableDmac	iEnableDmac	71	1	0	0	todo	
 0x2d5dc0	iDisableDmac	iDisableDmac	71	1	0	0	todo	
+0x11d74a0	sub_011D74A0	sub_011D74A0	71	1	0	0	todo	
+0x11d7898	sub_011D7898	sub_011D7898	71	1	0	0	todo	
 0x124ffd8	sub_0124FFD8	sub_0124FFD8	71	1	0	0	todo	
 0x124fff8	sub_0124FFF8	sub_0124FFF8	71	1	0	0	todo	
+0x11d7538	sub_011D7538	sub_011D7538	72	1	0	0	todo	
+0x11db110	sub_011DB110	sub_011DB110	72	1	0	0	todo	
+0x11dbbc8	sub_011DBBC8	sub_011DBBC8	72	1	0	0	todo	
+0x11dcb18	sub_011DCB18	sub_011DCB18	72	1	0	0	todo	
 0x2d0ed0	mcProcess__Fv	mcProcess()	73	1	0	0	todo	
 0x2d0ef8	mcProcessKick__Fv	mcProcessKick()	73	1	0	0	todo	
 0x2da558	sceRemove	sceRemove	73	1	0	0	todo	
@@ -7412,6 +7356,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1356ce8	buffered__12istdiostreami	istdiostream::buffered(int)	73	1	0	0	todo	
 0x1357058	buffered__12ostdiostreami	ostdiostream::buffered(int)	73	1	0	0	todo	
 0x13582d0	sync_with_stdio__3ios	ios::sync_with_stdio()	73	1	0	0	todo	
+0x11dd3f8	sub_011DD3F8	sub_011DD3F8	74	1	0	0	todo	
 0x2d5908	unlink	unlink	76	1	0	0	todo	
 0x2ff340	__check_null_eh_spec	__check_null_eh_spec	76	1	0	0	todo	
 0x1003488	audioDecDelete	audioDecDelete	76	1	0	0	todo	
@@ -7488,8 +7433,13 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1357d60	sys_stat__9streambufPv	streambuf::sys_stat(void*)	76	1	0	0	todo	
 0x1357f08	_GLOBAL_$I$_un_link__9streambuf	streambuf::_GLOBAL_$I$_un_link()	76	1	0	0	todo	
 0x1357f28	_GLOBAL_$D$_un_link__9streambuf	streambuf::_GLOBAL_$D$_un_link()	76	1	0	0	todo	
+0x11d7d90	sub_011D7D90	sub_011D7D90	77	1	0	0	todo	
+0x11dda28	sub_011DDA28	sub_011DDA28	77	1	0	0	todo	
 0x11d51b8	sub_011D51B8	sub_011D51B8	78	1	0	0	todo	
 0x11d5240	sub_011D5240	sub_011D5240	78	1	0	0	todo	
+0x11d6ad0	sub_011D6AD0	sub_011D6AD0	78	1	0	0	todo	
+0x11dbb00	sub_011DBB00	sub_011DBB00	78	1	0	0	todo	
+0x1324050	sub_01324050	sub_01324050	78	1	0	0	todo	
 0x2df950	sceDeci2GrpClose	sceDeci2GrpClose	79	1	0	0	todo	
 0x2dfa68	kputs	kputs	79	1	0	0	todo	
 0x2e46d0	sceSifMExitRpc	sceSifMExitRpc	79	1	0	0	todo	
@@ -7548,6 +7498,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1358798	sgetn__9streambufPcl	streambuf::sgetn(char*, long)	79	1	0	0	todo	
 0x2fedf0	__builtin_delete	__builtin_delete	80	1	0	0	todo	
 0x118dca0	s_mp_free__FPv	s_mp_free(void*)	80	1	0	0	todo	
+0x11c9fa0	sub_011C9FA0	sub_011C9FA0	80	1	0	0	todo	
 0x2fe5e0	__throw_type_match_rtti	__throw_type_match_rtti	82	1	0	0	todo	
 0x2ff990	atoi	atoi	82	1	0	0	todo	
 0x312ef0	eRandf__10GameObject	GameObject::eRandf()	82	1	0	0	todo	
@@ -7570,6 +7521,8 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1146538	route_table_update__FP13route_table_tUlUl	route_table_update(route_table_t*, unsigned long, unsigned long)	82	1	0	0	todo	
 0x1150cb8	OnError__7VISetupiPCc	VISetup::OnError(int, const char*)	82	1	0	0	todo	
 0x118dc60	s_mp_copy__FPUsT0Ui	s_mp_copy(unsigned short*, unsigned short*, unsigned int)	82	1	0	0	todo	
+0x11d82d8	sub_011D82D8	sub_011D82D8	82	1	0	0	todo	
+0x11dd758	sub_011DD758	sub_011DD758	82	1	0	0	todo	
 0x1208170	ResetBlink__9VIWndEdit	VIWndEdit::ResetBlink()	82	1	0	0	todo	
 0x1251548	sub_01251548	sub_01251548	82	1	0	0	todo	
 0x12cef90	DSA_set_default_method_size_cb	DSA_set_default_method_size_cb	82	1	0	0	todo	
@@ -7584,6 +7537,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x133ec10	getenv	getenv	82	1	0	0	todo	
 0x1346938	_dispatchMpegCbNodata	_dispatchMpegCbNodata	82	1	0	0	todo	
 0x13269d8	sub_013269D8	sub_013269D8	83	1	0	0	todo	
+0x11d80e0	sub_011D80E0	sub_011D80E0	84	1	0	0	todo	
 0x2df1d0	TimerFreq2BusClock	TimerFreq2BusClock	85	1	0	0	todo	
 0x2fa028	__throw_type_match	__throw_type_match	85	1	0	0	todo	
 0x2fbbf0	__make_dp	__make_dp	85	1	0	0	todo	
@@ -7637,19 +7591,25 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x10a2bc0	EndConnect__12VIWndConnect	VIWndConnect::EndConnect()	88	1	0	0	todo	
 0x10ad748	PlayActionSound__9VIWndEditb	VIWndEdit::PlayActionSound(bool)	88	1	0	0	todo	
 0x10bf8e0	__10VIWndLegal	VIWndLegal::VIWndLegal()	88	1	0	0	todo	
+0x11dd788	sub_011DD788	sub_011DD788	88	1	0	0	todo	
 0x12c7a00	SSLCERT_NAME_ENTRY_get_data_info	SSLCERT_NAME_ENTRY_get_data_info	88	1	0	0	todo	
 0x12f0330	ssl_undefined_function	ssl_undefined_function	88	1	0	0	todo	
 0x12f0360	ssl_bad_method	ssl_bad_method	88	1	0	0	todo	
 0x1300a20	d2i_X509_bio	d2i_X509_bio	88	1	0	0	todo	
 0x1300a50	d2i_X509_CRL_bio	d2i_X509_CRL_bio	88	1	0	0	todo	
+0x1319ef0	T_memset	T_memset	88	1	0	0	todo	
+0x1319f18	T_memcpy	T_memcpy	88	1	0	0	todo	
+0x1319f40	T_memmove	T_memmove	88	1	0	0	todo	
 0x2d0dc0	plotRouteTask__Fv	plotRouteTask()	89	1	0	0	todo	
 0x10be218	SetStationName__20VIWndGenericRendererPCc	VIWndGenericRenderer::SetStationName(const char*)	89	1	0	0	todo	
 0x10be240	SetPassword__20VIWndGenericRendererPCc	VIWndGenericRenderer::SetPassword(const char*)	89	1	0	0	todo	
 0x10c9a98	__Q24Base3MD5	Base::MD5::MD5()	89	1	0	0	todo	
 0x1250018	sub_01250018	sub_01250018	89	1	0	0	todo	
 0x12b36c0	sub_012B36C0	sub_012B36C0	89	1	0	0	todo	
+0x1319f68	T_memcmp	T_memcmp	89	1	0	0	todo	
 0x1073b98	GetSize__9VIWadFilePCc	VIWadFile::GetSize(const char*)	90	1	0	0	todo	
 0x1126610	Pitch__13VISoundDevicei	VISoundDevice::Pitch(int)	90	1	0	0	todo	
+0x11dd868	sub_011DD868	sub_011DD868	90	1	0	0	todo	
 0x12cac20	crypto_sslc_dh_ctx_final	crypto_sslc_dh_ctx_final	90	1	0	0	todo	
 0x12cae40	crypto_sslc_rsa_ctx_final	crypto_sslc_rsa_ctx_final	90	1	0	0	todo	
 0x12f5c20	SIO_socket_nbio	SIO_socket_nbio	90	1	0	0	todo	
@@ -7667,6 +7627,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x10b8c08	LinkMotifBlender__17VIParticleEmitterPCcR14VIMotifBlender	VIParticleEmitter::LinkMotifBlender(const char*, VIMotifBlender&)	91	1	0	0	todo	
 0x10c3480	AddChild__5VIWndP5VIWnd	VIWnd::AddChild(VIWnd*)	91	1	0	0	todo	
 0x117c988	padZero__FPcii	padZero(char*, int, int)	91	1	0	0	todo	
+0x11d7b00	sub_011D7B00	sub_011D7B00	91	1	0	0	todo	
 0x12beb98	BN_mod	BN_mod	91	1	0	0	todo	
 0x12bf310	BN_CTX_init	BN_CTX_init	91	1	0	0	todo	
 0x12cabe8	crypto_sslc_dh_ctx_init	crypto_sslc_dh_ctx_init	91	1	0	0	todo	
@@ -7765,6 +7726,8 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x101c360	UnloadFile__Q24Base7CConfig	Base::CConfig::UnloadFile()	98	1	0	0	todo	
 0x10884b8	Free__8VIWidget	VIWidget::Free()	98	1	0	0	todo	
 0x114a360	FreeParticles__14VIEffectVolume	VIEffectVolume::FreeParticles()	98	1	0	0	todo	
+0x11c98a0	sub_011C98A0	sub_011C98A0	98	1	0	0	todo	
+0x11d8680	sub_011D8680	sub_011D8680	98	1	0	0	todo	
 0x2d6868	serialPutchar	serialPutchar	99	1	0	0	todo	
 0x1013f18	buffer_append_packed_int64__FP8buffer_tl	buffer_append_packed_int64(buffer_t*, long)	99	1	0	0	todo	
 0x10b58a8	Free__9VIWndEula	VIWndEula::Free()	99	1	0	0	todo	
@@ -7794,6 +7757,8 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x11653c0	xmlXPathRegisteredNsCleanup	xmlXPathRegisteredNsCleanup	102	1	0	0	todo	
 0x11655f8	xmlXPathRegisteredFuncsCleanup	xmlXPathRegisteredFuncsCleanup	102	1	0	0	todo	
 0x1165738	xmlXPathRegisteredVariablesCleanup	xmlXPathRegisteredVariablesCleanup	102	1	0	0	todo	
+0x11d7158	sub_011D7158	sub_011D7158	102	1	0	0	todo	
+0x11dd818	sub_011DD818	sub_011DD818	102	1	0	0	todo	
 0x12ca8c0	crypto_sslc_cipher_ctx_final	crypto_sslc_cipher_ctx_final	102	1	0	0	todo	
 0x12d80c8	OBJ_cmp	OBJ_cmp	102	1	0	0	todo	
 0x10061d8	__13VIFloraSprite	VIFloraSprite::VIFloraSprite()	103	1	0	0	todo	
@@ -7808,6 +7773,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x112bef0	__Q212RealmService12ReqRoundTripUi	RealmService::ReqRoundTrip::ReqRoundTrip(unsigned int)	103	1	0	0	todo	
 0x11456e8	SetActorLocation__7VISceneiRC7VIVect3	VIScene::SetActorLocation(int, const VIVect3&)	103	1	0	0	todo	
 0x1145738	SetActorHPR__7VISceneiRC7VIVect3	VIScene::SetActorHPR(int, const VIVect3&)	103	1	0	0	todo	
+0x11de180	sub_011DE180	sub_011DE180	103	1	0	0	todo	
 0x12c42a0	BIO_open_file	BIO_open_file	103	1	0	0	todo	
 0x1300018	sub_01300018	sub_01300018	103	1	0	0	todo	
 0x2d1068	IsT10K	IsT10K	104	1	0	0	todo	
@@ -7836,6 +7802,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x10cfa50	SetLayerUVTransform__10VIMaterialiRC10VIMatrix33	VIMaterial::SetLayerUVTransform(int, const VIMatrix33&)	106	1	0	0	todo	
 0x114f330	Init__14VIEmitterQueryi12VISpriteType	VIEmitterQuery::Init(int, VISpriteType)	106	1	0	0	todo	
 0x1166f40	__14VISimpleSprite	VISimpleSprite::VISimpleSprite()	106	1	0	0	todo	
+0x11db590	sub_011DB590	sub_011DB590	106	1	0	0	todo	
 0x12cef40	DSA_enable_default_method	DSA_enable_default_method	106	1	0	0	todo	
 0x12ec890	ssl3_finish_mac	ssl3_finish_mac	106	1	0	0	todo	
 0x2fa0e0	__get_eh_context	__get_eh_context	107	1	0	0	todo	
@@ -7944,6 +7911,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x2e5f28	sceLibnetSetConfiguration	sceLibnetSetConfiguration	114	1	0	0	todo	
 0x2f9e18	__fixsfdi	__fixsfdi	114	1	0	0	todo	
 0x1018720	getElapsedSinceLastStart__5Clock	Clock::getElapsedSinceLastStart()	114	1	0	0	todo	
+0x11dcc98	sub_011DCC98	sub_011DCC98	114	1	0	0	todo	
 0x12bf280	BN_new	BN_new	114	1	0	0	todo	
 0x12d25a0	HMAC_cleanup	HMAC_cleanup	114	1	0	0	todo	
 0x2eb690	lgCodecGSMEncode	lgCodecGSMEncode	115	1	0	0	todo	
@@ -7984,6 +7952,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x101a0e0	snprintf16__8VIStringPUsiPCUse	VIString::snprintf16(unsigned short*, int, const unsigned short*, ...)	118	1	0	0	todo	
 0x1070bf8	Send__Q210GenericAPI17GenericConnectionRQ24Base10ByteStream	GenericAPI::GenericConnection::Send(Base::ByteStream&)	118	1	0	0	todo	
 0x1079c60	__14VICameraEffect	VICameraEffect::VICameraEffect()	118	1	0	0	todo	
+0x11d76b0	sub_011D76B0	sub_011D76B0	118	1	0	0	todo	
 0x12ced98	DSA_new_internal	DSA_new_internal	118	1	0	0	todo	
 0x12d08f8	ERR_set_error_data	ERR_set_error_data	118	1	0	0	todo	
 0x12e0ee8	R_time_from_int	R_time_from_int	118	1	0	0	todo	
@@ -8005,6 +7974,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x12cac50	crypto_sslc_dh_get_info	crypto_sslc_dh_get_info	120	1	0	0	todo	
 0x12ee528	SSL_get_ex_data_X509_STORE_CTX_idx	SSL_get_ex_data_X509_STORE_CTX_idx	120	1	0	0	todo	
 0x12ef768	SSL_SESSION_cmp	SSL_SESSION_cmp	120	1	0	0	todo	
+0x130be38	BERDecodeGeneralizedTime	BERDecodeGeneralizedTime	120	1	0	0	todo	
 0x134e8c8	_IO_file_setbuf	_IO_file_setbuf	120	1	0	0	todo	
 0x2eaea8	sub_002EAEA8	sub_002EAEA8	121	1	0	0	todo	
 0x103b8c8	InternalInit__9VIGUIPage	VIGUIPage::InternalInit()	121	1	0	0	todo	
@@ -8027,7 +7997,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x111f5a8	Allocate__10VIZoneRoom	VIZoneRoom::Allocate()	122	1	0	0	todo	
 0x112cac8	Allocate__9VISurface	VISurface::Allocate()	122	1	0	0	todo	
 0x1136250	Allocate__7VIRFont	VIRFont::Allocate()	122	1	0	0	todo	
-0x11c9bb8	sub_011C9BB8	sub_011C9BB8	122	1	0	0	todo	
 0x11f2cd8	__tfQ24Base16AutoVariableBase	__tfQ24Base16AutoVariableBase	122	1	0	0	todo	
 0x1013de0	buffer_append_packed_int16__FP8buffer_ts	buffer_append_packed_int16(buffer_t*, short)	123	1	0	0	todo	
 0x104d5e8	drdp_get_sw_endpoint_status__FP6drdp_tUl	drdp_get_sw_endpoint_status(drdp_t*, unsigned long)	123	1	0	0	todo	
@@ -8048,6 +8017,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x2d39b0	scePadGetDmaStr	scePadGetDmaStr	124	1	0	0	todo	
 0x10464f8	pf	pf	124	1	0	0	todo	
 0x109bf60	inflate_codes_free	inflate_codes_free	124	1	0	0	todo	
+0x11dd918	sub_011DD918	sub_011DD918	124	1	0	0	todo	
 0x12dd8b0	PK_get_eitem	PK_get_eitem	124	1	0	0	todo	
 0x133b1a0	sceInsockInetNtoa	sceInsockInetNtoa	124	1	0	0	todo	
 0x1347178	_clearOnce	_clearOnce	124	1	0	0	todo	
@@ -8154,6 +8124,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x2e8e28	initialise_keyboard	initialise_keyboard	134	1	0	0	todo	
 0x10b58e8	Down__9VIWndEula	VIWndEula::Down()	134	1	0	0	todo	
 0x10d1658	Next__16VIWndReadMessage	VIWndReadMessage::Next()	134	1	0	0	todo	
+0x11d9148	sub_011D9148	sub_011D9148	134	1	0	0	todo	
 0x1204130	Prev__Ct6VIPool1Z19VIHSpriteAttachmenti	Prev__Ct6VIPool1Z19VIHSpriteAttachmenti	134	1	0	0	todo	
 0x12dd630	PK_CTX_set	PK_CTX_set	134	1	0	0	todo	
 0x1357910	__overflow__FP9streambufi	__overflow(streambuf*, int)	134	1	0	0	todo	
@@ -8163,6 +8134,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x10187a8	stop__5Clock	Clock::stop()	135	1	0	0	todo	
 0x1114718	ClearDMADoubleBuffer__8VIRaster	VIRaster::ClearDMADoubleBuffer()	135	1	0	0	todo	
 0x2df108	TimerUSec2BusClock	TimerUSec2BusClock	136	1	0	0	todo	
+0x11d52a8	sub_011D52A8	sub_011D52A8	136	1	0	0	todo	
 0x1300708	X509_STORE_CTX_init	X509_STORE_CTX_init	136	1	0	0	todo	
 0x13184e8	KIT_PKCS_RSAPrivateAddInfo	KIT_PKCS_RSAPrivateAddInfo	136	1	0	0	todo	
 0x131dff0	sub_0131DFF0	sub_0131DFF0	136	1	0	0	todo	
@@ -8418,6 +8390,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x12ec838	ssl3_init_finished_mac	ssl3_init_finished_mac	151	1	0	0	todo	
 0x131d458	sub_0131D458	sub_0131D458	151	1	0	0	todo	
 0x10a36c8	inflateReset	inflateReset	152	1	0	0	todo	
+0x11c4450	sub_011C4450	sub_011C4450	152	1	0	0	todo	
 0x12046c0	_M_pop_front_aux__t5deque3Zt4pair2ZPQ210GenericAPI14GenericRequestZPQ210GenericAPI15GenericResponseZt9allocator1Zt4pair2ZPQ210GenericAPI14GenericRequestZPQ210GenericAPI15GenericResponseUi0	_M_pop_front_aux__t5deque3Zt4pair2ZPQ210GenericAPI14GenericRequestZPQ210GenericAPI15GenericResponseZt9allocator1Zt4pair2ZPQ210GenericAPI14GenericRequestZPQ210GenericAPI15GenericResponseUi0	152	1	0	0	todo	
 0x12c04a0	BN_MONT_CTX_free	BN_MONT_CTX_free	152	1	0	0	todo	
 0x12df4f0	R_EITEM_copy	R_EITEM_copy	152	1	0	0	todo	
@@ -8440,10 +8413,9 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x10a6f00	Read__9VIObjFileRc	VIObjFile::Read(char&)	154	1	0	0	todo	
 0x10a6f70	Read__9VIObjFileRSc	VIObjFile::Read(signed char&)	154	1	0	0	todo	
 0x10a6fe0	Read__9VIObjFileRUc	VIObjFile::Read(unsigned char&)	154	1	0	0	todo	
+0x11d8510	sub_011D8510	sub_011D8510	154	1	0	0	todo	
 0x11f4f20	FreeNode__t10VIMultiMap2ZfZ14VIEmitterEntryi	FreeNode__t10VIMultiMap2ZfZ14VIEmitterEntryi	154	1	0	0	todo	
 0x12c6658	sub_012C6658	sub_012C6658	154	1	0	0	todo	
-0x1307320	AH_RSAEncryptionEncryptInit	AH_RSAEncryptionEncryptInit	154	1	0	0	todo	
-0x1307380	AH_RSAEncryptionDecryptInit	AH_RSAEncryptionDecryptInit	154	1	0	0	todo	
 0x130bb20	BERDecodeUint4	BERDecodeUint4	154	1	0	0	todo	
 0x131a298	CheckSurrender	CheckSurrender	154	1	0	0	todo	
 0x131d628	sub_0131D628	sub_0131D628	154	1	0	0	todo	
@@ -8490,7 +8462,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x103a3d8	xmlDebugDumpNode	xmlDebugDumpNode	163	1	0	0	todo	
 0x10231a0	connection_pf__FP12connection_tPCce	connection_pf(connection_t*, const char*, ...)	164	1	0	0	todo	
 0x104f4a8	HPR__C7VIVect3PfN21	VIVect3::HPR(float*, float*, float*) const	164	1	0	0	todo	
-0x11c9fe0	sub_011C9FE0	sub_011C9FE0	164	1	0	0	todo	
 0x1326950	sub_01326950	sub_01326950	164	1	0	0	todo	
 0x12e0c28	R_rand_get_default	R_rand_get_default	165	1	0	0	todo	
 0x1314808	CMP_AbsDifference	CMP_AbsDifference	165	1	0	0	todo	
@@ -8516,10 +8487,13 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x112b6a0	pack__Q212RealmService16ReqGetRealmStatsRQ24Base10ByteStream	RealmService::ReqGetRealmStats::pack(Base::ByteStream&)	168	1	0	0	todo	
 0x112b768	pack__Q212RealmService15ReqGetRealmTimeRQ24Base10ByteStream	RealmService::ReqGetRealmTime::pack(Base::ByteStream&)	168	1	0	0	todo	
 0x112bf38	pack__Q212RealmService12ReqRoundTripRQ24Base10ByteStream	RealmService::ReqRoundTrip::pack(Base::ByteStream&)	168	1	0	0	todo	
+0x11c48c0	sub_011C48C0	sub_011C48C0	168	1	0	0	todo	
+0x11c9bf8	sub_011C9BF8	sub_011C9BF8	168	1	0	0	todo	
 0x2dc3b0	sceSifQueryMemSize	sceSifQueryMemSize	169	1	0	0	todo	
 0x2dc420	sceSifQueryMaxFreeMemSize	sceSifQueryMaxFreeMemSize	169	1	0	0	todo	
 0x2dc490	sceSifQueryTotalFreeMemSize	sceSifQueryTotalFreeMemSize	169	1	0	0	todo	
 0x11454b8	SetActorLighting__7VISceneii	VIScene::SetActorLighting(int, int)	169	1	0	0	todo	
+0x11c9c70	sub_011C9C70	sub_011C9C70	169	1	0	0	todo	
 0x1225200	Add__t6VIList1ZQ27VIScene12VISceneOccup	Add__t6VIList1ZQ27VIScene12VISceneOccup	169	1	0	0	todo	
 0x1250a80	sub_01250A80	sub_01250A80	169	1	0	0	todo	
 0x12dd660	PK_priv_enc	PK_priv_enc	169	1	0	0	todo	
@@ -8534,6 +8508,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x2dee28	iGetTimerCount	iGetTimerCount	172	1	0	0	todo	
 0x106b680	SetLavastormIntensity__12VIAtmospheref	VIAtmosphere::SetLavastormIntensity(float)	172	1	0	0	todo	
 0x10dbb48	xmlClearNodeInfoSeq	xmlClearNodeInfoSeq	172	1	0	0	todo	
+0x11d6948	sub_011D6948	sub_011D6948	172	1	0	0	todo	
 0x122b060	sceDNAS2GetProxy	sceDNAS2GetProxy	172	1	0	0	todo	
 0x12b4d80	sub_012B4D80	sub_012B4D80	172	1	0	0	todo	
 0x131f760	sub_0131F760	sub_0131F760	172	1	0	0	todo	
@@ -8541,6 +8516,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x10fe8f0	Collide__7VIWorldR8VIEnvRay	VIWorld::Collide(VIEnvRay&)	173	1	0	0	todo	
 0x10fe9d0	QueryVisible__7VIWorldR19VISceneVisQueryVars	VIWorld::QueryVisible(VISceneVisQueryVars&)	173	1	0	0	todo	
 0x1119770	Collide__6VIZoneR8VIEnvRayR7VIVect3T2	VIZone::Collide(VIEnvRay&, VIVect3&, VIVect3&)	173	1	0	0	todo	
+0x11d6f50	sub_011D6F50	sub_011D6F50	173	1	0	0	todo	
 0x1326cb4	sub_01326CB4	sub_01326CB4	173	1	0	0	todo	
 0x2df580	iReleaseTimerAlarm	iReleaseTimerAlarm	174	1	0	0	todo	
 0x303cf8	_snprintf_r	_snprintf_r	174	1	0	0	todo	
@@ -8568,6 +8544,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x2d1380	convertfrombcd	convertfrombcd	180	1	0	0	todo	
 0x2d13e8	converttobcd	converttobcd	180	1	0	0	todo	
 0x10ff108	Init__5VIPadii	VIPad::Init(int, int)	180	1	0	0	todo	
+0x11dd350	sub_011DD350	sub_011DD350	180	1	0	0	todo	
 0x12e6d78	i2d_RSAPublicKey	i2d_RSAPublicKey	180	1	0	0	todo	
 0x131d854	sub_0131D854	sub_0131D854	180	1	0	0	todo	
 0x1041ea0	lm_init	lm_init	181	1	0	0	todo	
@@ -8726,7 +8703,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1146640	route_table_find__FP13route_table_tUlPUl	route_table_find(route_table_t*, unsigned long, unsigned long*)	218	1	0	0	todo	
 0x11fd1f0	Add__t6VIList1ZPcRCPc	Add__t6VIList1ZPcRCPc	218	1	0	0	todo	
 0x1200998	Add__t6VIList1ZP11VIGUIObjectRCP11VIGUIObject	Add__t6VIList1ZP11VIGUIObjectRCP11VIGUIObject	218	1	0	0	todo	
-0x1327c98	sub_01327C98	sub_01327C98	218	1	0	0	todo	
 0x2e28c8	_sceCd_Poff_Intr	_sceCd_Poff_Intr	219	1	0	0	todo	
 0x1144bf8	RasterSprite__7VISceneR8VICameraiUi	VIScene::RasterSprite(VICamera&, int, unsigned int)	219	1	0	0	todo	
 0x11f3c88	Add__t6VIList1ZP10VIFlatFileRCP10VIFlatFile	Add__t6VIList1ZP10VIFlatFileRCP10VIFlatFile	219	1	0	0	todo	
@@ -8738,7 +8714,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x12ffe68	X509_LOOKUP_ctrl	X509_LOOKUP_ctrl	222	1	0	0	todo	
 0x2d67b8	deci2Putchar	deci2Putchar	224	1	0	0	todo	
 0x1166510	xmlXPathNextParent	xmlXPathNextParent	224	1	0	0	todo	
-0x11d6e90	sub_011D6E90	sub_011D6E90	224	1	0	0	todo	
 0x1210640	Erase__t6VIList1ZPFG17VIXMLCallbackData_vi	Erase__t6VIList1ZPFG17VIXMLCallbackData_vi	224	1	0	0	todo	
 0x1225270	Erase__t6VIList1ZQ27VIScene12VISceneOccupi	Erase__t6VIList1ZQ27VIScene12VISceneOccupi	224	1	0	0	todo	
 0x12c58c8	BUF_MEM_consume	BUF_MEM_consume	224	1	0	0	todo	
@@ -8854,7 +8829,9 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x105ca50	xmlFreeID	xmlFreeID	268	1	0	0	todo	
 0x1164d88	xmlXPathFreeNodeSet	xmlXPathFreeNodeSet	268	1	0	0	todo	
 0x10db828	xmlParserInputGrow	xmlParserInputGrow	272	1	0	0	todo	
+0x11c9308	sub_011C9308	sub_011C9308	274	1	0	0	todo	
 0x134dfd0	_IO_sungetc	_IO_sungetc	274	1	0	0	todo	
+0x11c4968	sub_011C4968	sub_011C4968	278	1	0	0	todo	
 0x1060438	StopCenterTransformBlend__9VIHSpriteR7VIScene	VIHSprite::StopCenterTransformBlend(VIScene&)	279	1	0	0	todo	
 0x109a090	ConvertToEulerXYZ__C10VIMatrix44R7VIVect3	VIMatrix44::ConvertToEulerXYZ(VIVect3&) const	279	1	0	0	todo	
 0x11db4d0	sub_011DB4D0	sub_011DB4D0	279	1	0	0	todo	
@@ -8915,7 +8892,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1226c68	AddNode__t5VIMap2ZiZiii	AddNode__t5VIMap2ZiZiii	329	1	0	0	todo	
 0x1207368	Add__t6VIPool1ZP12VICollBufferRCP12VICollBuffer	Add__t6VIPool1ZP12VICollBufferRCP12VICollBuffer	330	1	0	0	todo	
 0x1208588	Add__t6VIPool1ZP15VIParticleMotifRCP15VIParticleMotif	Add__t6VIPool1ZP15VIParticleMotifRCP15VIParticleMotif	331	1	0	0	todo	
-0x11dd2a8	sub_011DD2A8	sub_011DD2A8	335	1	0	0	todo	
+0x11cbb08	sub_011CBB08	sub_011CBB08	334	1	0	0	todo	
 0x11567e8	xmlXPathNextAncestor	xmlXPathNextAncestor	336	1	0	0	todo	
 0x105bf78	xmlGetRefs	xmlGetRefs	342	1	0	0	todo	
 0x11f3668	Add__t6VIPool1ZP13VISpellEffectRCP13VISpellEffect	Add__t6VIPool1ZP13VISpellEffectRCP13VISpellEffect	342	1	0	0	todo	
@@ -8976,13 +8953,14 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1343f10	_getPtsDtsFlags	_getPtsDtsFlags	405	1	0	0	todo	
 0x12211a8	Insert__t6VIPool1Z10VIEEBucketRC10VIEEBucketi	Insert__t6VIPool1Z10VIEEBucketRC10VIEEBucketi	419	1	0	0	todo	
 0x1306a88	AHChooseFeedbackFinal	AHChooseFeedbackFinal	425	1	0	0	todo	
+0x11d7dc8	sub_011D7DC8	sub_011D7DC8	426	1	0	0	todo	
 0x130b800	DEREncodeBitString	DEREncodeBitString	426	1	0	0	todo	
 0x1075f78	Transform__C7VIBRectRC10VIMatrix33P7VIVect2	VIBRect::Transform(const VIMatrix33&, VIVect2*) const	430	1	0	0	todo	
+0x11c4c50	sub_011C4C50	sub_011C4C50	430	1	0	0	todo	
 0x1134650	GetMonth__11VITimeOfDayi	VITimeOfDay::GetMonth(int)	433	1	0	0	todo	
 0x30bfb0	_b2d	_b2d	436	1	0	0	todo	
 0x1094ba0	Collide__9VICollideR12VICollSphereR7VIVect3	VICollide::Collide(VICollSphere&, VIVect3&)	439	1	0	0	todo	
 0x11197e0	CollideLeaf__6VIZoneiR8VIEnvRayR7VIVect3	VIZone::CollideLeaf(int, VIEnvRay&, VIVect3&)	444	1	0	0	todo	
-0x11d67b0	sub_011D67B0	sub_011D67B0	444	1	0	0	todo	
 0x1051ed0	put__4BaseRQ24Base10ByteStreamRCQ212RealmService9UserStats	Base::put(Base::ByteStream&, const RealmService::UserStats&)	445	1	0	0	todo	
 0x108f158	Add__11VIMatrix44DRC11VIMatrix44Dd	VIMatrix44D::Add(const VIMatrix44D&, double)	445	1	0	0	todo	
 0x108f518	Mul__11VIMatrix44DRC11VIMatrix44Dd	VIMatrix44D::Mul(const VIMatrix44D&, double)	445	1	0	0	todo	
@@ -9012,7 +8990,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x121a0c8	_$_Q212RealmService14ReqChangeEmail	RealmService::ReqChangeEmail::~ReqChangeEmail()	468	1	0	0	todo	
 0x120dc78	_$_Q212RealmService24NotifyModeratorAddedRoom	RealmService::NotifyModeratorAddedRoom::~NotifyModeratorAddedRoom()	470	1	0	0	todo	
 0x120e698	_$_Q212RealmService22NotifyRemoveInviteRoom	RealmService::NotifyRemoveInviteRoom::~NotifyRemoveInviteRoom()	470	1	0	0	todo	
-0x11c98f8	sub_011C98F8	sub_011C98F8	471	1	0	0	todo	
 0x120d138	_$_Q212RealmService19NotifyAddInviteRoom	RealmService::NotifyAddInviteRoom::~NotifyAddInviteRoom()	471	1	0	0	todo	
 0x120cdd8	_$_Q212RealmService16NotifyAddBanRoom	RealmService::NotifyAddBanRoom::~NotifyAddBanRoom()	474	1	0	0	todo	
 0x10867c8	CalcAxes__8VICameraRC7VIVect3R7VIVect3N22	VICamera::CalcAxes(const VIVect3&, VIVect3&, VIVect3&, VIVect3&)	482	1	0	0	todo	
@@ -9023,7 +9000,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x108f318	Add__11VIMatrix44DRC11VIMatrix44DT1	VIMatrix44D::Add(const VIMatrix44D&, const VIMatrix44D&)	502	1	0	0	todo	
 0x13244d8	__sce_dnas2_symbol11088	__sce_dnas2_symbol11088	504	1	0	0	todo	
 0x105b7e0	xmlFreeElementContent	xmlFreeElementContent	512	1	0	0	todo	
-0x11c9540	sub_011C9540	sub_011C9540	514	1	0	0	todo	
 0x1308d90	ConvertAlgaeError	ConvertAlgaeError	528	1	0	0	todo	
 0x112f478	unpack__Q212RealmService16ResGetRealmStatsRQ34Base10ByteStream12ReadIterator	RealmService::ResGetRealmStats::unpack(Base::ByteStream::ReadIterator&)	530	1	0	0	todo	
 0x2e0a98	_sdrCB	_sdrCB	546	1	0	0	todo	
@@ -9038,14 +9014,11 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x10461c8	xmlFreeURI	xmlFreeURI	631	1	0	0	todo	
 0x12fdf58	tls1_alert_code	tls1_alert_code	647	1	0	0	todo	
 0x2f7700	__kernel_tanf	__kernel_tanf	648	1	0	0	todo	
-0x11c9d08	sub_011C9D08	sub_011C9D08	649	1	0	0	todo	
-0x11d5398	sub_011D5398	sub_011D5398	654	1	0	0	todo	
 0x2fd400	dyncast__C16__user_type_infoiRC9type_infoPvT2T3	__user_type_info::dyncast(int, const type_info&, void*, const type_info&, void*) const	665	1	0	0	todo	
 0x1097248	inflate_blocks_new	inflate_blocks_new	670	1	0	0	todo	
 0x12f96f8	ssl_cipher_get_evp	ssl_cipher_get_evp	674	1	0	0	todo	
 0x1040590	deflateEnd	deflateEnd	678	1	0	0	todo	
 0x12d8da8	op_call	op_call	679	1	0	0	todo	
-0x11d9478	sub_011D9478	sub_011D9478	709	1	0	0	todo	
 0x2f0f28	atanf	atanf	713	1	0	0	todo	
 0x1015e30	_tr_align	_tr_align	724	1	0	0	todo	
 0x11180f0	Collide__6VIZoneiR8VIEnvRayR7VIVect3T3	VIZone::Collide(int, VIEnvRay&, VIVect3&, VIVect3&)	729	1	0	0	todo	
@@ -9054,12 +9027,10 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x10fd378	Collide__7VIWorldiR8VIEnvRayR7VIVect3T3	VIWorld::Collide(int, VIEnvRay&, VIVect3&, VIVect3&)	755	1	0	0	todo	
 0x1132800	Set__13VIEESurfCacheR9VISurfaceR17VIEESurfCacheInfoR14VIMaterialPass	VIEESurfCache::Set(VISurface&, VIEESurfCacheInfo&, VIMaterialPass&)	773	1	0	0	todo	
 0x12f5810	sub_012F5810	sub_012F5810	775	1	0	0	todo	
-0x11d5548	sub_011D5548	sub_011D5548	854	1	0	0	todo	
 0x1055928	xmlSprintfElementContent	xmlSprintfElementContent	856	1	0	0	todo	
 0x1095e20	CollideNoCaps__9VICollideR9VICollRayRC10VICylinder	VICollide::CollideNoCaps(VICollRay&, const VICylinder&)	858	1	0	0	todo	
 0x1102618	CalcDataSize__12VIPrimBufferiii	VIPrimBuffer::CalcDataSize(int, int, int)	865	1	0	0	todo	
 0x11d9710	sub_011D9710	sub_011D9710	869	1	0	0	todo	
-0x11dd460	sub_011DD460	sub_011DD460	874	1	0	0	todo	
 0x1164950	xmlXPathRegisterAllFunctions	xmlXPathRegisterAllFunctions	878	1	0	0	todo	
 0x11dd058	sub_011DD058	sub_011DD058	889	1	0	0	todo	
 0x1071978	Transform__C6VIBBoxRC10VIMatrix44P7VIVect3	VIBBox::Transform(const VIMatrix44&, VIVect3*) const	923	1	0	0	todo	
@@ -9068,13 +9039,10 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1101ca0	End__12VIPrimBuffer	VIPrimBuffer::End()	1028	1	0	0	todo	
 0x313290	getRampDamage__5SkilliifiPiT5	Skill::getRampDamage(int, int, float, int, int*, int*)	1195	1	0	0	todo	
 0x10d9ce8	xmlStringCurrentChar	xmlStringCurrentChar	1281	1	0	0	todo	
-0x11dc738	sub_011DC738	sub_011DC738	1295	1	0	0	todo	
 0x12c6da8	SSLCERT_set_field	SSLCERT_set_field	1317	1	0	0	todo	
-0x11dcd20	sub_011DCD20	sub_011DCD20	1345	1	0	0	todo	
-0x11ddc58	sub_011DDC58	sub_011DDC58	1849	1	0	0	todo	
 0x11d3ef0	sub_011D3EF0	sub_011D3EF0	1967	1	0	0	todo	
-0x11ca088	sub_011CA088	sub_011CA088	2169	1	0	0	todo	
 0x10d70b0	xmlGetFeature	xmlGetFeature	2528	1	0	0	todo	
+0x11e2480	sub_011E2480	sub_011E2480	35428	1	0	0	todo	
 0x3062f0	strtodf	strtodf	80	2	0	0	todo	
 0x12d1b70	EVP_OBJ_get_digestbynid	EVP_OBJ_get_digestbynid	83	2	0	0	todo	
 0x12d1b98	EVP_OBJ_get_cipherbynid	EVP_OBJ_get_cipherbynid	83	2	0	0	todo	
@@ -9127,6 +9095,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x10ccca0	ShowPatchMessage__12VIWndPatcher	VIWndPatcher::ShowPatchMessage()	110	2	0	0	todo	
 0x1112cd0	Close__8VIRaster	VIRaster::Close()	110	2	0	0	todo	
 0x1126958	DeletePlayback__13VISoundDeviceP10VIPlayback	VISoundDevice::DeletePlayback(VIPlayback*)	110	2	0	0	todo	
+0x11db0a0	sub_011DB0A0	sub_011DB0A0	110	2	0	0	todo	
 0x124f7e4	sub_0124F7E4	sub_0124F7E4	110	2	0	0	todo	
 0x12bdf98	BIO_copy_next_retry	BIO_copy_next_retry	110	2	0	0	todo	
 0x1073b58	Free__9VIWadFile	VIWadFile::Free()	111	2	0	0	todo	
@@ -9166,6 +9135,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1030f30	Show__11VIGUIDialogPCUsPCc	VIGUIDialog::Show(const unsigned short*, const char*)	122	2	0	0	todo	
 0x10a1000	__12VINameSprite	VINameSprite::VINameSprite()	122	2	0	0	todo	
 0x1144a68	CalcFarPlane__7VISceneRC7VIVect3	VIScene::CalcFarPlane(const VIVect3&)	122	2	0	0	todo	
+0x11c9bb8	sub_011C9BB8	sub_011C9BB8	122	2	0	0	todo	
 0x124ff88	sub_0124FF88	sub_0124FF88	122	2	0	0	todo	
 0x12d85c0	OP_CTX_init_meth	OP_CTX_init_meth	122	2	0	0	todo	
 0x30d510	__tf8Creature	__tf8Creature	123	2	0	0	todo	
@@ -9435,6 +9405,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x109ffc0	Init__10VIWndComboP8VIWidget	VIWndCombo::Init(VIWidget*)	126	2	0	0	todo	
 0x10b8df0	__16VIParticleSystem	VIParticleSystem::VIParticleSystem()	126	2	0	0	todo	
 0x10ccc28	Free__12VIWndPatcher	VIWndPatcher::Free()	126	2	0	0	todo	
+0x11c43b8	sub_011C43B8	sub_011C43B8	126	2	0	0	todo	
 0x11f5290	__tf19VIStreamAudioSprite	__tf19VIStreamAudioSprite	126	2	0	0	todo	
 0x11f6430	__tf13VIGroupSprite	__tf13VIGroupSprite	126	2	0	0	todo	
 0x11fae20	__tf11VIGUIButton	__tf11VIGUIButton	126	2	0	0	todo	
@@ -9623,6 +9594,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x10c9c38	HH__Q24Base3MD5iiiiiii	Base::MD5::HH(int, int, int, int, int, int, int)	131	2	0	0	todo	
 0x102fe20	__Q212RealmService4BlobPCUcUi	RealmService::Blob::Blob(const unsigned char*, unsigned int)	132	2	0	0	todo	
 0x10d5c78	ReleaseSwatch__19VIRadialFloraSystemi	VIRadialFloraSystem::ReleaseSwatch(int)	132	2	0	0	todo	
+0x11d68d8	sub_011D68D8	sub_011D68D8	132	2	0	0	todo	
 0x133bde0	__sceInsockHErrnoLoc	__sceInsockHErrnoLoc	132	2	0	0	todo	
 0x12bad48	X509_NAME_ENTRY_free	X509_NAME_ENTRY_free	133	2	0	0	todo	
 0x12c9c30	crypto_sslc_digest_update	crypto_sslc_digest_update	133	2	0	0	todo	
@@ -9804,6 +9776,8 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1226638	Init__t10VIMultiMap2ZfZ14VIEmitterEntryi	Init__t10VIMultiMap2ZfZ14VIEmitterEntryi	154	2	0	0	todo	
 0x1227060	Init__t5VIMap2ZiZii	Init__t5VIMap2ZiZii	154	2	0	0	todo	
 0x12c3598	bn_mont_ctx_free_word	bn_mont_ctx_free_word	154	2	0	0	todo	
+0x1307320	AH_RSAEncryptionEncryptInit	AH_RSAEncryptionEncryptInit	154	2	0	0	todo	
+0x1307380	AH_RSAEncryptionDecryptInit	AH_RSAEncryptionDecryptInit	154	2	0	0	todo	
 0x131d0f8	sub_0131D0F8	sub_0131D0F8	154	2	0	0	todo	
 0x114df60	__20VIEffectVolumeSprite	VIEffectVolumeSprite::VIEffectVolumeSprite()	155	2	0	0	todo	
 0x11f50a0	Init__t7VIArray1Zii	Init__t7VIArray1Zii	155	2	0	0	todo	
@@ -9917,6 +9891,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1324450	__sce_dnas2_symbol11061	__sce_dnas2_symbol11061	163	2	0	0	todo	
 0x1353a08	_skip_ws__7istream	istream::_skip_ws()	163	2	0	0	todo	
 0x1073788	Load__8VILoaderiUi	VILoader::Load(int, unsigned int)	164	2	0	0	todo	
+0x11c9fe0	sub_011C9FE0	sub_011C9FE0	164	2	0	0	todo	
 0x12e92f8	sub_012E92F8	sub_012E92F8	164	2	0	0	todo	
 0x131d8d8	sub_0131D8D8	sub_0131D8D8	164	2	0	0	todo	
 0x131ed30	sub_0131ED30	sub_0131ED30	164	2	0	0	todo	
@@ -10238,6 +10213,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x10035d0	audioDecReset	audioDecReset	195	2	0	0	todo	
 0x116d7b0	GetFraction__Q24Base15CStatisticTimerUi	Base::CStatisticTimer::GetFraction(unsigned int)	195	2	0	0	todo	
 0x1182590	__18VISpellEventDriverP19VISpellEffectDriverP16VISpellEventListiP7VIScene	VISpellEventDriver::VISpellEventDriver(VISpellEffectDriver*, VISpellEventList*, int, VIScene*)	195	2	0	0	todo	
+0x11d75c8	sub_011D75C8	sub_011D75C8	195	2	0	0	todo	
 0x1033b78	get__4BaseRQ34Base10ByteStream12ReadIteratorRt12basic_string3ZUsZt18string_char_traits1ZUsZt24__default_alloc_template2b0i0	get__4BaseRQ34Base10ByteStream12ReadIteratorRt12basic_string3ZUsZt18string_char_traits1ZUsZt24__default_alloc_template2b0i0	196	2	0	0	todo	
 0x1053a18	VIHashResourceID_ItemIcon__FPCc	VIHashResourceID_ItemIcon(const char*)	197	2	0	0	todo	
 0x105c798	xmlDumpEnumeration	xmlDumpEnumeration	197	2	0	0	todo	
@@ -10380,6 +10356,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x101e1b8	Send__12VITCPSocket2PCciPii	VITCPSocket2::Send(const char*, int, int*, int)	223	2	0	0	todo	
 0x1150ac8	MovieStopCallback__Fv	MovieStopCallback()	223	2	0	0	todo	
 0x12bf0a0	BN_clear_free	BN_clear_free	223	2	0	0	todo	
+0x11d6e90	sub_011D6E90	sub_011D6E90	224	2	0	0	todo	
 0x1353080	__ls__7ostreami	ostream::__ls(int)	224	2	0	0	todo	
 0x1127578	pack__Q212RealmService9ReqAddBanRQ24Base10ByteStream	RealmService::ReqAddBan::pack(Base::ByteStream&)	225	2	0	0	todo	
 0x11279f8	pack__Q212RealmService12ReqAddInviteRQ24Base10ByteStream	RealmService::ReqAddInvite::pack(Base::ByteStream&)	225	2	0	0	todo	
@@ -10518,6 +10495,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1308ba0	AIT_RESET_IVAddInfo	AIT_RESET_IVAddInfo	267	2	0	0	todo	
 0x1052288	put__4BaseRQ24Base10ByteStreamRCQ212RealmService13MatchGameNode	Base::put(Base::ByteStream&, const RealmService::MatchGameNode&)	268	2	0	0	todo	
 0x1127e18	pack__Q212RealmService13ReqConsumeKeyRQ24Base10ByteStream	RealmService::ReqConsumeKey::pack(Base::ByteStream&)	268	2	0	0	todo	
+0x11d7390	sub_011D7390	sub_011D7390	269	2	0	0	todo	
 0x12df150	PK_encode_pkcs1_digest	PK_encode_pkcs1_digest	269	2	0	0	todo	
 0x1307150	B_AlgorithmRandomUpdate	B_AlgorithmRandomUpdate	270	2	0	0	todo	
 0x105c258	xmlValidateDocumentFinal	xmlValidateDocumentFinal	272	2	0	0	todo	
@@ -10607,6 +10585,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x104d7a0	drdp_leader_set_connection__FP6drdp_tUlP12connection_t	drdp_leader_set_connection(drdp_t*, unsigned long, connection_t*)	333	2	0	0	todo	
 0x130fd40	B_AlgorithmGetInfo	B_AlgorithmGetInfo	333	2	0	0	todo	
 0x102a640	__as__Q212RealmService13MatchGameNodeRCQ212RealmService13MatchGameNode	RealmService::MatchGameNode::__as(const RealmService::MatchGameNode&)	335	2	0	0	todo	
+0x11dd2a8	sub_011DD2A8	sub_011DD2A8	335	2	0	0	todo	
 0x10cffb0	ConvertFrom__6VIQuatRC7VIVect3	VIQuat::ConvertFrom(const VIVect3&)	336	2	0	0	todo	
 0x111a160	OnDisconnect__Q212RealmService19RealmGatewayAPICorePCcs	RealmService::RealmGatewayAPICore::OnDisconnect(const char*, short)	337	2	0	0	todo	
 0x12c74a8	SSLCERT_get_notAfter	SSLCERT_get_notAfter	342	2	0	0	todo	
@@ -10627,6 +10606,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x116c5e8	xmlXPtrNewCollapsedRange	xmlXPtrNewCollapsedRange	354	2	0	0	todo	
 0x102e920	BlitAbilityIcon__4VIUIG8VIVect2Ii16VIAlphaBlendModef	BlitAbilityIcon__4VIUIG8VIVect2Ii16VIAlphaBlendModef	356	2	0	0	todo	
 0x1318850	KIT_PKCS_RSAPrivateMakeInfo	KIT_PKCS_RSAPrivateMakeInfo	357	2	0	0	todo	
+0x11d9d50	sub_011D9D50	sub_011D9D50	359	2	0	0	todo	
 0x1077f60	InitCameraIntermediate__12VIWalkCameraR7VIScene	VIWalkCamera::InitCameraIntermediate(VIScene&)	360	2	0	0	todo	
 0x105bb60	xmlGetID	xmlGetID	363	2	0	0	todo	
 0x1355d50	get__7istreamPcic	istream::get(char*, int, char)	363	2	0	0	todo	
@@ -10663,6 +10643,8 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x134dd18	_IO_default_setbuf	_IO_default_setbuf	433	2	0	0	todo	
 0x117d5d0	NewShakeCamera__18VISpellEventDriverP12VISpellEvent	VISpellEventDriver::NewShakeCamera(VISpellEvent*)	434	2	0	0	todo	
 0x105c998	xmlCopyNotation	xmlCopyNotation	438	2	0	0	todo	
+0x11d91f8	sub_011D91F8	sub_011D91F8	442	2	0	0	todo	
+0x11d67b0	sub_011D67B0	sub_011D67B0	444	2	0	0	todo	
 0x13421e8	_motionVectors	_motionVectors	453	2	0	0	todo	
 0x109fb68	McErr__FP5VIWndRC8VIVect2Ii	McErr(VIWnd*, const VIVect2I&, int)	456	2	0	0	todo	
 0x1099ba8	Transform__10VIMatrix44RC7VIVect3N21	VIMatrix44::Transform(const VIVect3&, const VIVect3&, const VIVect3&)	462	2	0	0	todo	
@@ -10680,13 +10662,13 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1051a30	xmlRegisterCharEncodingHandler	xmlRegisterCharEncodingHandler	502	2	0	0	todo	
 0x102b210	__as__Q212RealmService13GameAttrsNodeRCQ212RealmService13GameAttrsNode	RealmService::GameAttrsNode::__as(const RealmService::GameAttrsNode&)	505	2	0	0	todo	
 0x10a4048	inflate_trees_bits	inflate_trees_bits	508	2	0	0	todo	
+0x11d35a8	sub_011D35A8	sub_011D35A8	515	2	0	0	todo	
 0x105c2c8	xmlValidateNotationUse	xmlValidateNotationUse	516	2	0	0	todo	
 0x1145c38	QueryIntersectionActor__7VISceneiR6VIBBoxR13VIActorFilterR14VIQueryTriList	VIScene::QueryIntersectionActor(int, VIBBox&, VIActorFilter&, VIQueryTriList&)	518	2	0	0	todo	
 0x12c22c0	BN_gen_exp_bits	BN_gen_exp_bits	521	2	0	0	todo	
 0x10386c0	xmlDebugDumpEntityCallback	xmlDebugDumpEntityCallback	529	2	0	0	todo	
 0x1094d68	Collide__9VICollideR9VICollRayiR7VIVect3N23	VICollide::Collide(VICollRay&, int, VIVect3&, VIVect3&, VIVect3&)	539	2	0	0	todo	
 0x10cfdc0	Slerp__6VIQuatRC6VIQuatT1f	VIQuat::Slerp(const VIQuat&, const VIQuat&, float)	544	2	0	0	todo	
-0x1326b00	sub_01326B00	sub_01326B00	550	2	0	0	todo	
 0x1165cc8	xmlXPathNodeSetAddUnique	xmlXPathNodeSetAddUnique	554	2	0	0	todo	
 0x10dc228	xmlFreeInputStream	xmlFreeInputStream	555	2	0	0	todo	
 0x1150d98	xmlXPathNewCompExpr	xmlXPathNewCompExpr	567	2	0	0	todo	
@@ -10710,6 +10692,8 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1305bf0	AHFeedbackCipherEncryptUpdate	AHFeedbackCipherEncryptUpdate	646	2	0	0	todo	
 0x106a290	GetLightning__12VIAtmospherePf	VIAtmosphere::GetLightning(float*)	647	2	0	0	todo	
 0x1305ee8	AHFeedbackCipherDecryptUpdate	AHFeedbackCipherDecryptUpdate	648	2	0	0	todo	
+0x11d4b48	sub_011D4B48	sub_011D4B48	652	2	0	0	todo	
+0x11d5398	sub_011D5398	sub_011D5398	654	2	0	0	todo	
 0x10ff570	Tessellate__12VIRasterTessiiP12VITessVertex	VIRasterTess::Tessellate(int, int, VITessVertex*)	658	2	0	0	todo	
 0x114d740	unparsedEntityDecl	unparsedEntityDecl	677	2	0	0	todo	
 0x12bd990	BIO_read	BIO_read	677	2	0	0	todo	
@@ -10733,18 +10717,20 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x10750b0	getLong	getLong	830	2	0	0	todo	
 0x1090920	BlendAccum__C11VIMatrix44DRC8VIVect4DdR8VIVect4D	VIMatrix44D::BlendAccum(const VIVect4D&, double, VIVect4D&) const	831	2	0	0	todo	
 0x1090c78	BlendAccum__C11VIMatrix44DRC8VIVect3DdR8VIVect4D	VIMatrix44D::BlendAccum(const VIVect3D&, double, VIVect4D&) const	845	2	0	0	todo	
+0x11d5548	sub_011D5548	sub_011D5548	854	2	0	0	todo	
 0x1077078	UpdateCameraPhysics__12VIWalkCameraf	VIWalkCamera::UpdateCameraPhysics(float)	864	2	0	0	todo	
+0x11dd460	sub_011DD460	sub_011DD460	874	2	0	0	todo	
 0x1055598	xmlNewElementContent	xmlNewElementContent	904	2	0	0	todo	
 0x12efc58	ssl_set_cert_masks	ssl_set_cert_masks	1035	2	0	0	todo	
 0x10a4148	inflate_trees_dynamic	inflate_trees_dynamic	1102	2	0	0	todo	
 0x10cedf8	ConstructTextPass__10VIMaterialiR8VIRasterP7VIQWord	VIMaterial::ConstructTextPass(int, VIRaster&, VIQWord*)	1127	2	0	0	todo	
 0x1094628	Collide__9VICollideR12VICollSphereR7VIVect3T2	VICollide::Collide(VICollSphere&, VIVect3&, VIVect3&)	1250	2	0	0	todo	
+0x11dc738	sub_011DC738	sub_011DC738	1295	2	0	0	todo	
 0x107b8e8	UpdatePhysics__13VIWalkControlf	VIWalkControl::UpdatePhysics(float)	1306	2	0	0	todo	
 0x10ed770	xmlParseStringPEReference	xmlParseStringPEReference	1451	2	0	0	todo	
 0x103fa90	deflateInit2_	deflateInit2_	1609	2	0	0	todo	
 0x3047e8	strerror	strerror	1964	2	0	0	todo	
 0x2f4f80	__ieee754_powf	__ieee754_powf	2082	2	0	0	todo	
-0x11cb2d0	sub_011CB2D0	sub_011CB2D0	2368	2	0	0	todo	
 0x108f6d8	Mul__11VIMatrix44DRC11VIMatrix44DT1	VIMatrix44D::Mul(const VIMatrix44D&, const VIMatrix44D&)	2668	2	0	0	todo	
 0x10d97d8	xmlCurrentChar	xmlCurrentChar	2833	2	0	0	todo	
 0x10d76e8	xmlSetFeature	xmlSetFeature	4719	2	0	0	todo	
@@ -10890,7 +10876,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1011f90	GetHeight__6VIFontP8VIRasterP12VIDictionary	VIFont::GetHeight(VIRaster*, VIDictionary*)	186	3	0	0	todo	
 0x102a1c8	_$_11VIUDPSocket	VIUDPSocket::~VIUDPSocket()	186	3	0	0	todo	
 0x1096d80	_$_9VICollide	VICollide::~VICollide()	186	3	0	0	todo	
-0x12512c4	sub_012512C4	sub_012512C4	186	3	0	0	todo	
 0x10b8c48	LinkMotifBlender__17VIParticleEmitterUiR14VIMotifBlender	VIParticleEmitter::LinkMotifBlender(unsigned int, VIMotifBlender&)	187	3	0	0	todo	
 0x1251e20	sub_01251E20	sub_01251E20	187	3	0	0	todo	
 0x310af8	_$_6Sparks	Sparks::~Sparks()	188	3	0	0	todo	
@@ -10985,6 +10970,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x11132e0	CreatePrimBuffer__8VIRasteri	VIRaster::CreatePrimBuffer(int)	218	3	0	0	todo	
 0x1113650	CreateColorBuffer__8VIRasteri	VIRaster::CreateColorBuffer(int)	218	3	0	0	todo	
 0x1113bd0	CreateFont__8VIRasteri	VIRaster::CreateFont(int)	218	3	0	0	todo	
+0x1327c98	sub_01327C98	sub_01327C98	218	3	0	0	todo	
 0x10a8478	_$_9VIWndDnas	VIWndDnas::~VIWndDnas()	220	3	0	0	todo	
 0x101b128	uncompress	uncompress	221	3	0	0	todo	
 0x12cea68	DSA_new	DSA_new	221	3	0	0	todo	
@@ -11100,7 +11086,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x2e5278	sceInetAddress2Name	sceInetAddress2Name	280	3	0	0	todo	
 0x10472b0	usocket_recv__FP9usocket_tPviPi	usocket_recv(usocket_t*, void*, int, int*)	280	3	0	0	todo	
 0x112bcc0	__Q212RealmService12ReqMatchGameUiRCt12basic_string3ZUsZt18string_char_traits1ZUsZt24__default_alloc_template2b0i0sUiUiUiRCQ212RealmService14MatchGameAttrsbUiUi	__ct__Q212RealmService12ReqMatchGameUiRCt12basic_string3ZUsZt18string_char_traits1ZUsZt24__default_alloc_template2b0i0sUiUiUiRCQ212RealmService14MatchGameAttrsbUiUi	280	3	0	0	todo	
-0x12537f8	sub_012537F8	sub_012537F8	280	3	0	0	todo	
 0x105b648	xmlDumpNotationDecl	xmlDumpNotationDecl	281	3	0	0	todo	
 0x1100dc8	audioCallback	audioCallback	281	3	0	0	todo	
 0x124e840	_sce_dnas2_symbol58	_sce_dnas2_symbol58	281	3	0	0	todo	
@@ -11128,7 +11113,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x13180f8	B_GetKeyInfo	B_GetKeyInfo	293	3	0	0	todo	
 0x12d1260	EVP_CIPHER_CTX_cleanup	EVP_CIPHER_CTX_cleanup	294	3	0	0	todo	
 0x13192c8	U_MemPoolFree	U_MemPoolFree	298	3	0	0	todo	
-0x131cca8	__sce_dnas2_symbol11073	__sce_dnas2_symbol11073	298	3	0	0	todo	
 0x10649f8	DistanceSquared__C8VIVect4DRC8VIVect4D	VIVect4D::DistanceSquared(const VIVect4D&) const	299	3	0	0	todo	
 0x10c2c30	GetInput__9VIConsolePiPvi	VIConsole::GetInput(int*, void*, int)	299	3	0	0	todo	
 0x1310d70	CMP_SetBit	CMP_SetBit	299	3	0	0	todo	
@@ -11149,7 +11133,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x114ef08	xmlMemRealloc	xmlMemRealloc	323	3	0	0	todo	
 0x114ddf8	comment	comment	324	3	0	0	todo	
 0x1312390	CMP_reallocNoCopy	CMP_reallocNoCopy	325	3	0	0	todo	
-0x124e458	_sce_dnas2_symbol49	_sce_dnas2_symbol49	326	3	0	0	todo	
 0x1302278	X509_NAME_ENTRY_set_data	X509_NAME_ENTRY_set_data	326	3	0	0	todo	
 0x114f0f0	xmlReallocLoc	xmlReallocLoc	328	3	0	0	todo	
 0x1132cf8	FindFree__13VIEESurfCacheR13VIEESurfAlloc	VIEESurfCache::FindFree(VIEESurfAlloc&)	329	3	0	0	todo	
@@ -11243,6 +11226,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x12ff7e8	time_mi_offset	time_mi_offset	457	3	0	0	todo	
 0x3011c0	__smakebuf	__smakebuf	459	3	0	0	todo	
 0x2d7c08	_request_end	_request_end	469	3	0	0	todo	
+0x11c98f8	sub_011C98F8	sub_011C98F8	471	3	0	0	todo	
 0x1165770	xmlXPathNewParserContext	xmlXPathNewParserContext	476	3	0	0	todo	
 0x105ba10	xmlCopyEnumeration	xmlCopyEnumeration	480	3	0	0	todo	
 0x10c6420	__Q34Base3MD55State	Base::MD5::State::State()	480	3	0	0	todo	
@@ -11299,6 +11283,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1167468	xmlXPtrNewRangePointNode	xmlXPtrNewRangePointNode	696	3	0	0	todo	
 0x10db9a0	xmlNewIOInputStream	xmlNewIOInputStream	702	3	0	0	todo	
 0x109fe10	OnKeyDown__10VIWndComboi	VIWndCombo::OnKeyDown(int)	707	3	0	0	todo	
+0x11d9478	sub_011D9478	sub_011D9478	709	3	0	0	todo	
 0x116c4b8	xmlXPtrNewRange	xmlXPtrNewRange	711	3	0	0	todo	
 0x115af10	xmlXPathFalseFunction	xmlXPathFalseFunction	713	3	0	0	todo	
 0x108cf60	UnitRotate__11VIMatrix44DRC7VIQuatD	VIMatrix44D::UnitRotate(const VIQuatD&)	715	3	0	0	todo	
@@ -11329,10 +11314,12 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1228b90	_sce_dnas2_symbol15	_sce_dnas2_symbol15	1199	3	0	0	todo	
 0x12c69b8	SSLCERT_normal_setup	SSLCERT_normal_setup	1318	3	0	0	todo	
 0x1153e40	xmlXPathCompareNodeSetValue	xmlXPathCompareNodeSetValue	1337	3	0	0	todo	
+0x11dcd20	sub_011DCD20	sub_011DCD20	1345	3	0	0	todo	
 0x1167b48	xmlXPtrNewLocationSetNodes	xmlXPtrNewLocationSetNodes	1393	3	0	0	todo	
 0x10556f8	xmlDumpElementContent	xmlDumpElementContent	1519	3	0	0	todo	
 0x10da4e0	xmlNewEntityInputStream	xmlNewEntityInputStream	1605	3	0	0	todo	
 0x107d578	htmlCurrentChar	htmlCurrentChar	1818	3	0	0	todo	
+0x11ddc58	sub_011DDC58	sub_011DDC58	1849	3	0	0	todo	
 0x133f740	_getAllRefs	_getAllRefs	1964	3	0	0	todo	
 0x10d6e18	__11VIWndSplash	VIWndSplash::VIWndSplash()	130	4	0	0	todo	
 0x12e63a8	SSL_enable_RSA	SSL_enable_RSA	136	4	0	0	todo	
@@ -11354,6 +11341,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x12d1930	EVP_OBJ_add_cipher	EVP_OBJ_add_cipher	180	4	0	0	todo	
 0x1318380	KIT_DES8AddInfo	KIT_DES8AddInfo	181	4	0	0	todo	
 0x12c42e8	BIO_new_file	BIO_new_file	184	4	0	0	todo	
+0x12512c4	sub_012512C4	sub_012512C4	186	4	0	0	todo	
 0x12d4890	MD5	MD5	186	4	0	0	todo	
 0x10b9710	AddPage__20VIWndGenericRendererPCc	VIWndGenericRenderer::AddPage(const char*)	187	4	0	0	todo	
 0x11097d0	PopXMLCallbackFunction__12VIXMLHandler	VIXMLHandler::PopXMLCallbackFunction()	187	4	0	0	todo	
@@ -11385,7 +11373,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x107aa20	Move__13VIWalkControlff	VIWalkControl::Move(float, float)	213	4	0	0	todo	
 0x1304fd0	X509_SIG_new	X509_SIG_new	217	4	0	0	todo	
 0x1049538	HPR__8VIVect3Dddd	VIVect3D::HPR(double, double, double)	218	4	0	0	todo	
-0x1251c48	sub_01251C48	sub_01251C48	218	4	0	0	todo	
 0x1312a18	CMP_ConvertFromMont	CMP_ConvertFromMont	218	4	0	0	todo	
 0x1030f80	Show__11VIGUIDialogPCcT1	VIGUIDialog::Show(const char*, const char*)	220	4	0	0	todo	
 0x12d2510	HMAC_Final	HMAC_Final	220	4	0	0	todo	
@@ -11452,6 +11439,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x12e6df8	RSA_dup	RSA_dup	277	4	0	0	todo	
 0x30b1e8	_malloc_stats_r	_malloc_stats_r	279	4	0	0	todo	
 0x116e508	ParseSound__10VIESFParse	VIESFParse::ParseSound()	280	4	0	0	todo	
+0x12537f8	sub_012537F8	sub_012537F8	280	4	0	0	todo	
 0x12d1750	EVP_MD_CTX_init	EVP_MD_CTX_init	280	4	0	0	todo	
 0x2ea448	lgAudGetRemainingPlaybackBytes	lgAudGetRemainingPlaybackBytes	281	4	0	0	todo	
 0x2ea520	lgAudGetAvailableRecordingBytes	lgAudGetAvailableRecordingBytes	281	4	0	0	todo	
@@ -11479,13 +11467,13 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x118afd8	s_mp_pad__FP6mp_intUi	s_mp_pad(mp_int*, unsigned int)	298	4	0	0	todo	
 0x118d078	mp_add_d	mp_add_d	298	4	0	0	todo	
 0x12ed690	ssl3_read	ssl3_read	298	4	0	0	todo	
+0x131cca8	__sce_dnas2_symbol11073	__sce_dnas2_symbol11073	298	4	0	0	todo	
 0x104cbd8	drdp_create_master__FPP6drdp_tPC11drdp_addr_tUibPvPFP6drdp_tP12connection_t_vT5PFP6drdp_tUl_vPCvi	drdp_create_master__FPP6drdp_tPC11drdp_addr_tUibPvPFP6drdp_tP12connection_t_vT5PFP6drdp_tUl_vPCvi	299	4	0	0	todo	
 0x124e1e8	_sce_dnas2_symbol55	_sce_dnas2_symbol55	299	4	0	0	todo	
 0x11669a0	xmlXPathFloorFunction	xmlXPathFloorFunction	301	4	0	0	todo	
 0x12c5778	BUF_MEM_grow	BUF_MEM_grow	301	4	0	0	todo	
 0x133d0d0	connect_check	connect_check	303	4	0	0	todo	
 0x124e570	_sce_dnas2_symbol38	_sce_dnas2_symbol38	304	4	0	0	todo	
-0x1251d44	sub_01251D44	sub_01251D44	304	4	0	0	todo	
 0x12eca20	ssl3_free	ssl3_free	305	4	0	0	todo	
 0x12e6bd8	d2i_RSAPublicKey	d2i_RSAPublicKey	307	4	0	0	todo	
 0x12e6ca8	d2i_RSAPrivateKey	d2i_RSAPrivateKey	307	4	0	0	todo	
@@ -11502,6 +11490,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x10648c0	Distance__C8VIVect4DRC8VIVect4D	VIVect4D::Distance(const VIVect4D&) const	324	4	0	0	todo	
 0x12d1678	EVP_MD_CTX_set_digest	EVP_MD_CTX_set_digest	324	4	0	0	todo	
 0x110d990	ReleaseSurface__8VIRasteriR12VIDictionary	VIRaster::ReleaseSurface(int, VIDictionary&)	325	4	0	0	todo	
+0x124e458	_sce_dnas2_symbol49	_sce_dnas2_symbol49	326	4	0	0	todo	
 0x12ecae0	ssl3_clear	ssl3_clear	326	4	0	0	todo	
 0x12de838	pk_rsa_verify	pk_rsa_verify	330	4	0	0	todo	
 0x12ea160	ssl2_mac	ssl2_mac	332	4	0	0	todo	
@@ -11512,6 +11501,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x131bf08	__sce_dnas2_symbol11079	__sce_dnas2_symbol11079	339	4	0	0	todo	
 0x10cab60	WriteAsynch__6VIFilelPvi	VIFile::WriteAsynch(long, void*, int)	341	4	0	0	todo	
 0x10dc150	xmlNewParserCtxt	xmlNewParserCtxt	342	4	0	0	todo	
+0x11d78c8	sub_011D78C8	sub_011D78C8	343	4	0	0	todo	
 0x12fdbe8	tls1_final_finish_mac	tls1_final_finish_mac	343	4	0	0	todo	
 0x1319248	U_MemPoolZeroAndFree	U_MemPoolZeroAndFree	343	4	0	0	todo	
 0x101c650	unet_get_local_address__FP11ipaddress_t	unet_get_local_address(ipaddress_t*)	345	4	0	0	todo	
@@ -11560,6 +11550,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x124e2f0	_sce_dnas2_symbol50	_sce_dnas2_symbol50	418	4	0	0	todo	
 0x10f8ee8	xmlSAXUserParseFile	xmlSAXUserParseFile	429	4	0	0	todo	
 0x1164e90	xmlXPathNewContext	xmlXPathNewContext	432	4	0	0	todo	
+0x11c9698	sub_011C9698	sub_011C9698	435	4	0	0	todo	
 0x100f7a8	xmlFreeProp	xmlFreeProp	440	4	0	0	todo	
 0x10070f0	Init__11VIFlyCameraRC7VIVect3T1R8VICameraR7VIScene	VIFlyCamera::Init(const VIVect3&, const VIVect3&, VICamera&, VIScene&)	442	4	0	0	todo	
 0x109bff0	Init__9VICollRayRC9VICollRayRC10VIMatrix44	VICollRay::Init(const VICollRay&, const VIMatrix44&)	443	4	0	0	todo	
@@ -11588,11 +11579,13 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x105bce8	xmlRemoveID	xmlRemoveID	502	4	0	0	todo	
 0x10a0538	Init__12VICollSphereRC12VICollSphereRC10VIMatrix44	VICollSphere::Init(const VICollSphere&, const VIMatrix44&)	503	4	0	0	todo	
 0x1344198	_dispRefImageField	_dispRefImageField	509	4	0	0	todo	
+0x11c9540	sub_011C9540	sub_011C9540	514	4	0	0	todo	
 0x1355bd0	getline__7istreamPcic	istream::getline(char*, int, char)	514	4	0	0	todo	
 0x10a5710	WriteEnd__9VIObjFileRUi	VIObjFile::WriteEnd(unsigned int&)	525	4	0	0	todo	
 0x1307508	AH_RSAEncryptionDecryptFinal	AH_RSAEncryptionDecryptFinal	531	4	0	0	todo	
 0x1201da8	Init__t8VIVector1Z13VIHSpriteNodeRCt8VIVector1Z13VIHSpriteNode	Init__t8VIVector1Z13VIHSpriteNodeRCt8VIVector1Z13VIHSpriteNode	533	4	0	0	todo	
 0x130fa80	_A_FlushStreamFlushExtended	_A_FlushStreamFlushExtended	533	4	0	0	todo	
+0x11d8738	sub_011D8738	sub_011D8738	542	4	0	0	todo	
 0x114af08	xmlAllocParserInputBuffer	xmlAllocParserInputBuffer	552	4	0	0	todo	
 0x1349c90	_IO_file_doallocate	_IO_file_doallocate	567	4	0	0	todo	
 0x1307608	AH_RSASignatureDecryptFinal	AH_RSASignatureDecryptFinal	571	4	0	0	todo	
@@ -11647,6 +11640,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1156bb0	xmlXPathCountFunction	xmlXPathCountFunction	1653	4	0	0	todo	
 0x134edb0	_IO_file_seekoff	_IO_file_seekoff	1798	4	0	0	todo	
 0x1080280	htmlParseExternalID	htmlParseExternalID	2061	4	0	0	todo	
+0x11ca088	sub_011CA088	sub_011CA088	2169	4	0	0	todo	
 0x10d9f40	xmlSwitchEncoding	xmlSwitchEncoding	2363	4	0	0	todo	
 0x10e6960	xmlParseAttributeType	xmlParseAttributeType	2441	4	0	0	todo	
 0x10d9048	xmlNextChar	xmlNextChar	4206	4	0	0	todo	
@@ -11715,6 +11709,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x10a4cb0	Parse__9VICSFFilePvlR10VIESFParseR7VIScene	VICSFFile::Parse(void*, long, VIESFParse&, VIScene&)	299	5	0	0	todo	
 0x1119e28	__Q212RealmService19RealmGatewayAPICorePCcsPQ212RealmService15RealmGatewayAPI	RealmService::RealmGatewayAPICore::RealmGatewayAPICore(const char*, short, RealmService::RealmGatewayAPI*)	300	5	0	0	todo	
 0x1319170	U_MemPoolRealloc	U_MemPoolRealloc	302	5	0	0	todo	
+0x1251d44	sub_01251D44	sub_01251D44	304	5	0	0	todo	
 0x10a3788	Initialize__15VINetworkStatus	VINetworkStatus::Initialize()	305	5	0	0	todo	
 0x1251818	sub_01251818	sub_01251818	306	5	0	0	todo	
 0x12b4098	sub_012B4098	sub_012B4098	309	5	0	0	todo	
@@ -11824,6 +11819,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x11f3130	_M_insert_aux__t6vector2ZPQ24Base16AutoVariableBaseZt9allocator1ZPQ24Base16AutoVariableBasePPQ24Base16AutoVariableBaseRCPQ24Base16AutoVariableBase	_M_insert_aux__t6vector2ZPQ24Base16AutoVariableBaseZt9allocator1ZPQ24Base16AutoVariableBasePPQ24Base16AutoVariableBaseRCPQ24Base16AutoVariableBase	643	5	0	0	todo	
 0x1029ce8	SendTo__11VIUDPSocketG13VIInetAddressiT1PCciT4iPii	SendTo__11VIUDPSocketG13VIInetAddressiT1PCciT4iPii	644	5	0	0	todo	
 0x12d4cb8	OBJ_NAME_add	OBJ_NAME_add	645	5	0	0	todo	
+0x11c9d08	sub_011C9D08	sub_011C9D08	649	5	0	0	todo	
 0x1011540	xmlSaveFile	xmlSaveFile	653	5	0	0	todo	
 0x1176580	ParseWorldBaseHeader__10VIESFParseR7VIWorld	VIESFParse::ParseWorldBaseHeader(VIWorld&)	654	5	0	0	todo	
 0x10465c0	usocket_create_socket__FPiiP11ipaddress_tPC11ipaddress_t	usocket_create_socket(int*, int, ipaddress_t*, const ipaddress_t*)	676	5	0	0	todo	
@@ -11870,6 +11866,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x12cf058	SSL_enable_DSA	SSL_enable_DSA	165	6	0	0	todo	
 0x1351318	__7filebufi	filebuf::filebuf(int)	198	6	0	0	todo	
 0x1356430	__8stdiobufP7__sFILE	stdiobuf::stdiobuf(__sFILE*)	208	6	0	0	todo	
+0x1251c48	sub_01251C48	sub_01251C48	218	6	0	0	todo	
 0x104d338	drdp_process_connectionless__FP6drdp_tP11drdp_addr_tP8buffer_t	drdp_process_connectionless(drdp_t*, drdp_addr_t*, buffer_t*)	239	6	0	0	todo	
 0x1109000	notifyClientDiscovered__16VIRealmInterfacePCci	VIRealmInterface::notifyClientDiscovered(const char*, int)	249	6	0	0	todo	
 0x113a2a0	route_forward_segment__FP7route_tP16segment_header_tP8buffer_t	route_forward_segment(route_t*, segment_header_t*, buffer_t*)	263	6	0	0	todo	
@@ -11960,7 +11957,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x113e658	Stream__7VISceneRC7VIVect3R8VILoaderi	VIScene::Stream(const VIVect3&, VILoader&, int)	674	6	0	0	todo	
 0x1179b88	ParseSubSprite__10VIESFParse	VIESFParse::ParseSubSprite()	675	6	0	0	todo	
 0x10095b0	xmlNewReference	xmlNewReference	679	6	0	0	todo	
-0x12e61c0	sub_012E61C0	sub_012E61C0	686	6	0	0	todo	
 0x10c5118	Select__12VIWndOptions	VIWndOptions::Select()	695	6	0	0	todo	
 0x107aab0	ViewRelativeMove__13VIWalkControlRC7VIVect3ff	VIWalkControl::ViewRelativeMove(const VIVect3&, float, float)	702	6	0	0	todo	
 0x103d9e0	DrawProgress__10VIUIWindowiiif	VIUIWindow::DrawProgress(int, int, int, float)	710	6	0	0	todo	
@@ -11998,6 +11994,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x10ed430	xmlParsePEReference	xmlParsePEReference	2176	6	0	0	todo	
 0x110b4b0	Blit__8VIRasteriUiRC8VIVect2IN2316VIAlphaBlendModef	VIRaster::Blit(int, unsigned int, const VIVect2I&, const VIVect2I&, const VIVect2I&, VIAlphaBlendMode, float)	2298	6	0	0	todo	
 0x110bf08	StretchBlit__8VIRasteriUiRC8VIVect2IN3316VIAlphaBlendModef	VIRaster::StretchBlit(int, unsigned int, const VIVect2I&, const VIVect2I&, const VIVect2I&, const VIVect2I&, VIAlphaBlendMode, float)	2321	6	0	0	todo	
+0x11cb2d0	sub_011CB2D0	sub_011CB2D0	2368	6	0	0	todo	
 0x12ee338	SSL_library_init	SSL_library_init	142	7	0	0	todo	
 0x2fed78	__builtin_vec_new	__builtin_vec_new	201	7	0	0	todo	
 0x1351390	__7filebufiPci	filebuf::filebuf(int, char*, int)	238	7	0	0	todo	
@@ -12024,7 +12021,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1005b30	EstablishConnection__10TcpManagerPCcUsUi	TcpManager::EstablishConnection(const char*, unsigned short, unsigned int)	413	7	0	0	todo	
 0x1147240	Process__14VIEffectVolumef	VIEffectVolume::Process(float)	414	7	0	0	todo	
 0x104cdf8	drdp_endpoint_destroy__FP10endpoint_t	drdp_endpoint_destroy(endpoint_t*)	416	7	0	0	todo	
-0x131bc88	__sce_dnas2_symbol11074	__sce_dnas2_symbol11074	416	7	0	0	todo	
 0x2e4ac0	sceSifMUnBindRpc	sceSifMUnBindRpc	436	7	0	0	todo	
 0x12f04a0	ssl_init_wbio_buffer	ssl_init_wbio_buffer	454	7	0	0	todo	
 0x107cd88	CalcFloor__13VIWalkControlR7VISceneR7VIVect3T2	VIWalkControl::CalcFloor(VIScene&, VIVect3&, VIVect3&)	455	7	0	0	todo	
@@ -12050,6 +12046,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x2e4910	sceSifMBindRpcParam	sceSifMBindRpcParam	628	7	0	0	todo	
 0x1305160	d2i_X509_VAL	d2i_X509_VAL	653	7	0	0	todo	
 0x12b7948	d2i_ASN1_BIT_STRING	d2i_ASN1_BIT_STRING	663	7	0	0	todo	
+0x12e61c0	sub_012E61C0	sub_012E61C0	686	7	0	0	todo	
 0x122ae68	sceDNAS2Abort	sceDNAS2Abort	687	7	0	0	todo	
 0x2d8270	sceSifCallRpc	sceSifCallRpc	688	7	0	0	todo	
 0x1085400	htmlParseDoc	htmlParseDoc	688	7	0	0	todo	
@@ -12068,6 +12065,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x10cd410	Slerp__7VIQuatDRC7VIQuatDT1d	VIQuatD::Slerp(const VIQuatD&, const VIQuatD&, double)	1055	7	0	0	todo	
 0x10c5348	DrawMainMenu__12VIWndOptions	VIWndOptions::DrawMainMenu()	1089	7	0	0	todo	
 0x10da2d0	xmlSwitchToEncoding	xmlSwitchToEncoding	1312	7	0	0	todo	
+0x11dbbf8	sub_011DBBF8	sub_011DBBF8	1384	7	0	0	todo	
 0x10708e0	process__Q210GenericAPI17GenericConnection	GenericAPI::GenericConnection::process()	1389	7	0	0	todo	
 0x1153170	xmlXPathObjectCopy	xmlXPathObjectCopy	1469	7	0	0	todo	
 0x1087488	Render__8VIWidgetP4VIUIi	VIWidget::Render(VIUI*, int)	2082	7	0	0	todo	
@@ -12187,6 +12185,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x12fd768	tls1_setup_key_block	tls1_setup_key_block	496	10	0	0	todo	
 0x117f858	ProcessSetEmitterMotif__18VISpellEventDriverP18VISpellActiveEvent	VISpellEventDriver::ProcessSetEmitterMotif(VISpellActiveEvent*)	541	10	0	0	todo	
 0x109dba0	ProcessScreen20__10VIWndMcErriii	VIWndMcErr::ProcessScreen20(int, int, int)	545	10	0	0	todo	
+0x1326b00	sub_01326B00	sub_01326B00	550	10	0	0	todo	
 0x12f07e8	ssl_set_pkey	ssl_set_pkey	560	10	0	0	todo	
 0x133d518	sceInsockSendto	sceInsockSendto	569	10	0	0	todo	
 0x12f0a58	ssl_set_cert	ssl_set_cert	577	10	0	0	todo	
@@ -12219,6 +12218,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1003ec8	processIncoming__13TcpConnection	TcpConnection::processIncoming()	1599	10	0	0	todo	
 0x1109c68	_$_8VIRaster	VIRaster::~VIRaster()	338	11	0	0	todo	
 0x106e008	VILightningFxInit__FR8VIRasterR12VIDictionary	VILightningFxInit(VIRaster&, VIDictionary&)	371	11	0	0	todo	
+0x131bc88	__sce_dnas2_symbol11074	__sce_dnas2_symbol11074	416	11	0	0	todo	
 0x1053bf8	endpoint_connection_create__FP10endpoint_tPP12connection_tUlUlUii	endpoint_connection_create(endpoint_t*, connection_t**, unsigned long, unsigned long, unsigned int, int)	420	11	0	0	todo	
 0x114e5a8	Copy__20VIEffectVolumeSpriteR7VISceneP8VIRasterP13VISoundDeviceR9VICollidei	VIEffectVolumeSprite::Copy(VIScene&, VIRaster*, VISoundDevice*, VICollide&, int)	420	11	0	0	todo	
 0x1139588	route_create__FPP7route_tP6drdp_tUl	route_create(route_t**, drdp_t*, unsigned long)	451	11	0	0	todo	
@@ -12245,7 +12245,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x109d410	ProcessScreen15__10VIWndMcErriii	VIWndMcErr::ProcessScreen15(int, int, int)	1490	11	0	0	todo	
 0x109d688	ProcessScreen16__10VIWndMcErriii	VIWndMcErr::ProcessScreen16(int, int, int)	1490	11	0	0	todo	
 0x1159dd0	xmlXPathSubstringBeforeFunction	xmlXPathSubstringBeforeFunction	1580	11	0	0	todo	
-0x131c018	__sce_dnas2_symbol11072	__sce_dnas2_symbol11072	1919	11	0	0	todo	
 0x1017eb8	Free__9VIStation	VIStation::Free()	315	12	0	0	todo	
 0x1035c80	BuildPageFromFile__16VIGUIPageBuilderPCc	VIGUIPageBuilder::BuildPageFromFile(const char*)	458	12	0	0	todo	
 0x1035b28	TopLevelXMLHandler__FG17VIXMLCallbackData	TopLevelXMLHandler__FG17VIXMLCallbackData	483	12	0	0	todo	
@@ -12287,6 +12286,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1034e70	ButtonXMLHandler__FG17VIXMLCallbackData	ButtonXMLHandler__FG17VIXMLCallbackData	603	14	0	0	todo	
 0x116e320	ParseSprite__10VIESFParse	VIESFParse::ParseSprite()	908	14	0	0	todo	
 0x12fb620	ssl_get_prev_session	ssl_get_prev_session	1611	14	0	0	todo	
+0x131c018	__sce_dnas2_symbol11072	__sce_dnas2_symbol11072	1919	14	0	0	todo	
 0x12e9370	sub_012E9370	sub_012E9370	2443	14	0	0	todo	
 0x114fb68	Free__7VISetup	VISetup::Free()	306	15	0	0	todo	
 0x12ee388	SSL_library_evp_setup	SSL_library_evp_setup	417	15	0	0	todo	
@@ -15814,7 +15814,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1323fe0	sub_01323FE0	sub_01323FE0	62	0	0	1	skipped	hardware
 0x10d0818	Identity__10VIMatrix44	VIMatrix44::Identity()	65	0	0	1	skipped	hardware
 0x11c9a90	sub_011C9A90	sub_011C9A90	65	0	0	1	skipped	hardware
-0x11de160	sub_011DE160	sub_011DE160	65	0	0	1	skipped	hardware
 0x1324028	sub_01324028	sub_01324028	65	0	0	1	skipped	hardware
 0x10d08c0	Mul__C10VIMatrix44RC7VIVect4R7VIVect4	VIMatrix44::Mul(const VIVect4&, VIVect4&) const	68	0	0	1	skipped	hardware
 0x13240d0	sub_013240D0	sub_013240D0	68	0	0	1	skipped	hardware
@@ -15833,7 +15832,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x109afc8	Mul__10VIMatrix44RC10VIMatrix44f	VIMatrix44::Mul(const VIMatrix44&, float)	116	0	0	1	skipped	hardware
 0x10d0b58	__ml__FRC7VIVect4RC10VIMatrix44	__ml(const VIVect4&, const VIMatrix44&)	119	0	0	1	skipped	hardware
 0x12fb2e0	sub_012FB2E0	sub_012FB2E0	120	0	0	1	skipped	hardware
-0x11cc448	sub_011CC448	sub_011CC448	121	0	0	1	skipped	hardware
 0x10d0848	Mul__10VIMatrix44RC10VIMatrix44T1	VIMatrix44::Mul(const VIMatrix44&, const VIMatrix44&)	122	0	0	1	skipped	hardware
 0x10d0a30	SubMatrixMul__C10VIMatrix44RC7VIVect3R7VIVect3	VIMatrix44::SubMatrixMul(const VIVect3&, VIVect3&) const	134	0	0	1	skipped	hardware
 0x10d09a8	Mul__C10VIMatrix44RC7VIVect3R7VIVect3	VIMatrix44::Mul(const VIVect3&, VIVect3&) const	140	0	0	1	skipped	hardware
@@ -15852,15 +15850,8 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1344ef8	_ch4dma	_ch4dma	252	0	0	1	skipped	hardware
 0x1357650	sub_01357650	sub_01357650	281	0	0	1	skipped	hardware
 0x1112310	UploadPerMaterial__8VIRasterPP10_sceDmaTag	VIRaster::UploadPerMaterial(_sceDmaTag**)	290	0	0	1	skipped	hardware
-0x11cbce8	sub_011CBCE8	sub_011CBCE8	299	0	0	1	skipped	hardware
-0x12e5a58	sub_012E5A58	sub_012E5A58	336	0	0	1	skipped	hardware
 0x1344bf0	_ch3dmaCSC	_ch3dmaCSC	360	0	0	1	skipped	hardware
 0x12fe0a8	sub_012FE0A8	sub_012FE0A8	399	0	0	1	skipped	hardware
-0x11cc508	sub_011CC508	sub_011CC508	407	0	0	1	skipped	hardware
-0x11d8ea8	sub_011D8EA8	sub_011D8EA8	520	0	0	1	skipped	hardware
-0x11cbe20	sub_011CBE20	sub_011CBE20	703	0	0	1	skipped	hardware
-0x11c4518	sub_011C4518	sub_011C4518	707	0	0	1	skipped	hardware
-0x11ee2d0	sub_011EE2D0	sub_011EE2D0	1868	0	0	1	skipped	hardware
 0x2d6778	kputchar	kputchar	90	0	1	1	skipped	hardware
 0x10f99a0	VIEEDebugVU0Memory__Fii	VIEEDebugVU0Memory(int, int)	95	0	1	1	skipped	hardware
 0x2dd640	DIntr	DIntr	135	0	1	1	skipped	hardware
@@ -15875,6 +15866,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x15f928	drawRestoreInterrupts__Fv	drawRestoreInterrupts()	392	6	0	1	skipped	hardware
 0x1901e0	engineRestore__Fv	engineRestore()	266	10	0	1	skipped	hardware
 0x1324008	sub_01324008	sub_01324008	63	1	0	1	skipped	hardware
+0x11de160	sub_011DE160	sub_011DE160	65	1	0	1	skipped	hardware
 0x131f024	sub_0131F024	sub_0131F024	79	1	0	1	skipped	hardware
 0x10cb560	VIEEFileDelayTh__FiUsPv	VIEEFileDelayTh(int, unsigned short, void*)	80	1	0	1	skipped	hardware
 0x1150b90	sAlarmCallback__FiUsPv	sAlarmCallback(int, unsigned short, void*)	80	1	0	1	skipped	hardware
@@ -15882,6 +15874,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x10f9a10	VIEEDMAReset__Fv	VIEEDMAReset()	88	1	0	1	skipped	hardware
 0x2e7810	get_time	get_time	94	1	0	1	skipped	hardware
 0x2e7848	init_ee_timer	init_ee_timer	100	1	0	1	skipped	hardware
+0x11cc448	sub_011CC448	sub_011CC448	121	1	0	1	skipped	hardware
 0x1114b58	VIEERasterDMACHandler__Fi	VIEERasterDMACHandler(int)	128	1	0	1	skipped	hardware
 0x13272c8	sub_013272C8	sub_013272C8	132	1	0	1	skipped	hardware
 0x1114500	Restore2D__8VIRaster	VIRaster::Restore2D()	134	1	0	1	skipped	hardware
@@ -15900,23 +15893,19 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1111c68	CalcClipToScreen__8VIRaster	VIRaster::CalcClipToScreen()	241	1	0	1	skipped	hardware
 0x131d4e0	sub_0131D4E0	sub_0131D4E0	245	1	0	1	skipped	hardware
 0x124d460	_sce_dnas2_symbol44	_sce_dnas2_symbol44	272	1	0	1	skipped	hardware
+0x11cbce8	sub_011CBCE8	sub_011CBCE8	299	1	0	1	skipped	hardware
+0x12e5a58	sub_012E5A58	sub_012E5A58	336	1	0	1	skipped	hardware
 0x2e0200	_kDebugException	_kDebugException	415	1	0	1	skipped	hardware
 0x2dffc0	_kTLBException	_kTLBException	416	1	0	1	skipped	hardware
 0x11d43e0	sub_011D43E0	sub_011D43E0	601	1	0	1	skipped	hardware
 0x1343200	_pictureCodingExtension	_pictureCodingExtension	642	1	0	1	skipped	hardware
+0x11c4518	sub_011C4518	sub_011C4518	707	1	0	1	skipped	hardware
 0x1111f50	UploadMatrices__8VIRasterPP10_sceDmaTag	VIRaster::UploadMatrices(_sceDmaTag**)	754	1	0	1	skipped	hardware
 0x12ec638	sub_012EC638	sub_012EC638	810	1	0	1	skipped	hardware
-0x11dc200	sub_011DC200	sub_011DC200	955	1	0	1	skipped	hardware
 0x11dadc8	sub_011DADC8	sub_011DADC8	1141	1	0	1	skipped	hardware
-0x11db6c8	sub_011DB6C8	sub_011DB6C8	1285	1	0	1	skipped	hardware
-0x11d8a38	sub_011D8A38	sub_011D8A38	1523	1	0	1	skipped	hardware
 0x12ede60	sub_012EDE60	sub_012EDE60	1571	1	0	1	skipped	hardware
 0x12c4de8	sub_012C4DE8	sub_012C4DE8	1805	1	0	1	skipped	hardware
-0x11d1fa8	sub_011D1FA8	sub_011D1FA8	3947	1	0	1	skipped	hardware
 0x12b6a48	sub_012B6A48	sub_012B6A48	4641	1	0	1	skipped	hardware
-0x11ca640	sub_011CA640	sub_011CA640	4894	1	0	1	skipped	hardware
-0x11d57b0	sub_011D57B0	sub_011D57B0	5316	1	0	1	skipped	hardware
-0x1328ad8	sub_01328AD8	sub_01328AD8	49807	1	0	1	skipped	hardware
 0x1251154	sub_01251154	sub_01251154	94	2	0	1	skipped	hardware
 0x1114aa0	InitDMACHandler__8VIRaster	VIRaster::InitDMACHandler()	136	2	0	1	skipped	hardware
 0x131dba0	sub_0131DBA0	sub_0131DBA0	147	2	0	1	skipped	hardware
@@ -15926,7 +15915,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x2d5b18	InvalidDCache	InvalidDCache	170	2	0	1	skipped	hardware
 0x1113ed8	SetSunLight__8VIRasterRC10VIMatrix44RC16VIRasterDirLight	VIRaster::SetSunLight(const VIMatrix44&, const VIRasterDirLight&)	173	2	0	1	skipped	hardware
 0x13471d8	_clearEach	_clearEach	208	2	0	1	skipped	hardware
-0x1328a08	sub_01328A08	sub_01328A08	226	2	0	1	skipped	hardware
 0x2d5f90	iWakeupThread	iWakeupThread	227	2	0	1	skipped	hardware
 0x2d60a8	iSuspendThread	iSuspendThread	230	2	0	1	skipped	hardware
 0x131cf60	__sce_dnas2_symbol11068	__sce_dnas2_symbol11068	264	2	0	1	skipped	hardware
@@ -15934,17 +15922,16 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x110f988	SetDefaultLights__8VIRasterRC10VIMatrix44	VIRaster::SetDefaultLights(const VIMatrix44&)	284	2	0	1	skipped	hardware
 0x124e0e0	_sce_dnas2_symbol39	_sce_dnas2_symbol39	305	2	0	1	skipped	hardware
 0x124e658	_sce_dnas2_symbol41	_sce_dnas2_symbol41	309	2	0	1	skipped	hardware
-0x122a008	sub_0122A008	sub_0122A008	341	2	0	1	skipped	hardware
 0x12bb818	sub_012BB818	sub_012BB818	446	2	0	1	skipped	hardware
-0x11cc1d0	sub_011CC1D0	sub_011CC1D0	997	2	0	1	skipped	hardware
+0x11d8ea8	sub_011D8EA8	sub_011D8EA8	520	2	0	1	skipped	hardware
 0x1327648	__sce_dnas2_symbol11129	__sce_dnas2_symbol11129	1003	2	0	1	skipped	hardware
-0x11d2a00	sub_011D2A00	sub_011D2A00	1317	2	0	1	skipped	hardware
+0x11db6c8	sub_011DB6C8	sub_011DB6C8	1285	2	0	1	skipped	hardware
+0x11d8a38	sub_011D8A38	sub_011D8A38	1523	2	0	1	skipped	hardware
 0x11d38b0	sub_011D38B0	sub_011D38B0	1882	2	0	1	skipped	hardware
 0x11c3c80	sub_011C3C80	sub_011C3C80	3213	2	0	1	skipped	hardware
-0x12f64f0	sub_012F64F0	sub_012F64F0	7244	2	0	1	skipped	hardware
-0x11cc710	sub_011CC710	sub_011CC710	8876	2	0	1	skipped	hardware
+0x11ca640	sub_011CA640	sub_011CA640	4894	2	0	1	skipped	hardware
 0x11c6e90	sub_011C6E90	sub_011C6E90	12297	2	0	1	skipped	hardware
-0x11ee950	sub_011EE950	sub_011EE950	29497	2	0	1	skipped	hardware
+0x1328ad8	sub_01328AD8	sub_01328AD8	49807	2	0	1	skipped	hardware
 0x131fd14	sub_0131FD14	sub_0131FD14	143	3	0	1	skipped	hardware
 0x2d5bc0	DisableIntc	DisableIntc	154	3	0	1	skipped	hardware
 0x2d5c28	EnableIntc	EnableIntc	154	3	0	1	skipped	hardware
@@ -15953,61 +15940,74 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x11344f8	Init__7VITimer	VITimer::Init()	165	3	0	1	skipped	hardware
 0x1327dd0	sub_01327DD0	sub_01327DD0	177	3	0	1	skipped	hardware
 0x1328084	sub_01328084	sub_01328084	180	3	0	1	skipped	hardware
-0x1339bc0	sub_01339BC0	sub_01339BC0	189	3	0	1	skipped	hardware
 0x2de210	StopTimerSystemTime	StopTimerSystemTime	194	3	0	1	skipped	hardware
 0x1251a80	sub_01251A80	sub_01251A80	214	3	0	1	skipped	hardware
+0x1328a08	sub_01328A08	sub_01328A08	226	3	0	1	skipped	hardware
 0x12538dc	sub_012538DC	sub_012538DC	257	3	0	1	skipped	hardware
 0x124de18	_sce_dnas2_symbol48	_sce_dnas2_symbol48	264	3	0	1	skipped	hardware
 0x110aac0	Flip__8VIRaster	VIRaster::Flip()	316	3	0	1	skipped	hardware
 0x1253cf0	sub_01253CF0	sub_01253CF0	322	3	0	1	skipped	hardware
 0x124d660	_sce_dnas2_symbol26	_sce_dnas2_symbol26	329	3	0	1	skipped	hardware
 0x1250d88	sub_01250D88	sub_01250D88	338	3	0	1	skipped	hardware
+0x11cc508	sub_011CC508	sub_011CC508	407	3	0	1	skipped	hardware
 0x131d6b4	sub_0131D6B4	sub_0131D6B4	653	3	0	1	skipped	hardware
-0x1339d00	sub_01339D00	sub_01339D00	185	4	0	1	skipped	hardware
+0x11cbe20	sub_011CBE20	sub_011CBE20	703	3	0	1	skipped	hardware
 0x131e71c	sub_0131E71C	sub_0131E71C	273	4	0	1	skipped	hardware
 0x12531e4	sub_012531E4	sub_012531E4	325	4	0	1	skipped	hardware
 0x1252f50	sub_01252F50	sub_01252F50	333	4	0	1	skipped	hardware
-0x131e148	sub_0131E148	sub_0131E148	546	4	0	1	skipped	hardware
 0x1253580	sub_01253580	sub_01253580	638	4	0	1	skipped	hardware
-0x1338bb0	__sce_dnas2_symbol11142	__sce_dnas2_symbol11142	875	4	0	1	skipped	hardware
+0x11dc200	sub_011DC200	sub_011DC200	955	4	0	1	skipped	hardware
+0x11cc1d0	sub_011CC1D0	sub_011CC1D0	997	4	0	1	skipped	hardware
 0x131f804	sub_0131F804	sub_0131F804	1993	4	0	1	skipped	hardware
+0x1339d00	sub_01339D00	sub_01339D00	185	5	0	1	skipped	hardware
+0x1339bc0	sub_01339BC0	sub_01339BC0	189	5	0	1	skipped	hardware
 0x2de180	StartTimerSystemTime	StartTimerSystemTime	223	5	0	1	skipped	hardware
 0x1114388	CalcMatrices__8VIRaster	VIRaster::CalcMatrices()	238	5	0	1	skipped	hardware
 0x1251b88	sub_01251B88	sub_01251B88	268	5	0	1	skipped	hardware
 0x1347910	_setDefaultQM	_setDefaultQM	289	5	0	1	skipped	hardware
 0x2d6140	DelayThread	DelayThread	313	5	0	1	skipped	hardware
-0x13399f8	sub_013399F8	sub_013399F8	352	5	0	1	skipped	hardware
 0x13394d8	__sce_dnas2_symbol11168	__sce_dnas2_symbol11168	413	5	0	1	skipped	hardware
+0x131e148	sub_0131E148	sub_0131E148	546	5	0	1	skipped	hardware
 0x131f0b8	__sce_dnas2_symbol11066	__sce_dnas2_symbol11066	558	5	0	1	skipped	hardware
+0x11ee2d0	sub_011EE2D0	sub_011EE2D0	1868	5	0	1	skipped	hardware
+0x11d57b0	sub_011D57B0	sub_011D57B0	5316	5	0	1	skipped	hardware
 0x1111d68	BlitBegin__8VIRasterPP10_sceDmaTag	VIRaster::BlitBegin(_sceDmaTag**)	315	6	0	1	skipped	hardware
 0x1328108	__sce_dnas2_symbol11065	__sce_dnas2_symbol11065	335	6	0	1	skipped	hardware
+0x13399f8	sub_013399F8	sub_013399F8	352	6	0	1	skipped	hardware
 0x12532f8	sub_012532F8	sub_012532F8	382	6	0	1	skipped	hardware
-0x1327e60	sub_01327E60	sub_01327E60	590	6	0	1	skipped	hardware
-0x11c6000	sub_011C6000	sub_011C6000	4969	6	0	1	skipped	hardware
-0x11c2eb8	sub_011C2EB8	sub_011C2EB8	6010	6	0	1	skipped	hardware
-0x131bdc8	__sce_dnas2_symbol11075	__sce_dnas2_symbol11075	385	7	0	1	skipped	hardware
+0x11d2a00	sub_011D2A00	sub_011D2A00	1317	6	0	1	skipped	hardware
 0x131edbc	sub_0131EDBC	sub_0131EDBC	422	7	0	1	skipped	hardware
-0x131dc08	sub_0131DC08	sub_0131DC08	432	7	0	1	skipped	hardware
 0x111d598	PickPrimBuffer__8VIRasterR13VIPickSegmentiii	VIRaster::PickPrimBuffer(VIPickSegment&, int, int, int)	518	7	0	1	skipped	hardware
 0x131c6e8	__sce_dnas2_symbol11071	__sce_dnas2_symbol11071	684	7	0	1	skipped	hardware
 0x13278b8	__sce_dnas2_symbol11132	__sce_dnas2_symbol11132	853	7	0	1	skipped	hardware
+0x1338bb0	__sce_dnas2_symbol11142	__sce_dnas2_symbol11142	875	7	0	1	skipped	hardware
 0x1339620	__sce_dnas2_symbol11167	__sce_dnas2_symbol11167	979	7	0	1	skipped	hardware
 0x1326d38	__sce_dnas2_symbol11062	__sce_dnas2_symbol11062	1422	7	0	1	skipped	hardware
+0x122a008	sub_0122A008	sub_0122A008	341	8	0	1	skipped	hardware
+0x131bdc8	__sce_dnas2_symbol11075	__sce_dnas2_symbol11075	385	8	0	1	skipped	hardware
+0x131dc08	sub_0131DC08	sub_0131DC08	432	8	0	1	skipped	hardware
 0x12547c0	__sce_dnas2_symbol80003	__sce_dnas2_symbol80003	523	8	0	1	skipped	hardware
 0x13286b8	__sce_dnas2_symbol11145	__sce_dnas2_symbol11145	771	8	0	1	skipped	hardware
 0x1254488	__sce_dnas2_symbol80002	__sce_dnas2_symbol80002	901	8	0	1	skipped	hardware
-0x131e360	sub_0131E360	sub_0131E360	1021	8	0	1	skipped	hardware
-0x11c4df0	sub_011C4DF0	sub_011C4DF0	6902	8	0	1	skipped	hardware
-0x12d5c50	sub_012D5C50	sub_012D5C50	14891	8	0	1	skipped	hardware
 0x111d380	PickPrimBuffer__8VIRasterR13VIPickSegmentii	VIRaster::PickPrimBuffer(VIPickSegment&, int, int)	705	9	0	1	skipped	hardware
 0x1338e68	__sce_dnas2_symbol11067	__sce_dnas2_symbol11067	1407	9	0	1	skipped	hardware
+0x1327e60	sub_01327E60	sub_01327E60	590	10	0	1	skipped	hardware
+0x131e360	sub_0131E360	sub_0131E360	1021	10	0	1	skipped	hardware
 0x1339d78	__sce_dnas2_symbol11164	__sce_dnas2_symbol11164	1321	10	0	1	skipped	hardware
-0x1328320	__sce_dnas2_symbol11063	__sce_dnas2_symbol11063	2062	10	0	1	skipped	hardware
-0x12b60d8	sub_012B60D8	sub_012B60D8	1800	12	0	1	skipped	hardware
-0x12b3878	sub_012B3878	sub_012B3878	1736	13	0	1	skipped	hardware
+0x11c6000	sub_011C6000	sub_011C6000	4969	11	0	1	skipped	hardware
+0x12d5c50	sub_012D5C50	sub_012D5C50	14891	11	0	1	skipped	hardware
+0x11c2eb8	sub_011C2EB8	sub_011C2EB8	6010	12	0	1	skipped	hardware
+0x11d1fa8	sub_011D1FA8	sub_011D1FA8	3947	13	0	1	skipped	hardware
+0x11cc710	sub_011CC710	sub_011CC710	8876	13	0	1	skipped	hardware
+0x12b3878	sub_012B3878	sub_012B3878	1736	14	0	1	skipped	hardware
+0x11c4df0	sub_011C4DF0	sub_011C4DF0	6902	14	0	1	skipped	hardware
+0x11ee950	sub_011EE950	sub_011EE950	29497	14	0	1	skipped	hardware
 0x101b1c8	ClearVRAM__FUcUcUcUc	ClearVRAM(unsigned char, unsigned char, unsigned char, unsigned char)	1028	15	0	1	skipped	hardware
-0x1254960	__sce_dnas2_symbol80004	__sce_dnas2_symbol80004	1487	15	0	1	skipped	hardware
-0x13273a0	__sce_dnas2_symbol11131	__sce_dnas2_symbol11131	1521	15	0	1	skipped	hardware
+0x12b60d8	sub_012B60D8	sub_012B60D8	1800	17	0	1	skipped	hardware
+0x1328320	__sce_dnas2_symbol11063	__sce_dnas2_symbol11063	2062	20	0	1	skipped	hardware
+0x1254960	__sce_dnas2_symbol80004	__sce_dnas2_symbol80004	1487	22	0	1	skipped	hardware
+0x13273a0	__sce_dnas2_symbol11131	__sce_dnas2_symbol11131	1521	33	0	1	skipped	hardware
+0x12f64f0	sub_012F64F0	sub_012F64F0	7244	64	0	1	skipped	hardware
 0x13ce70	lightVU0StoppedProcessing__Fv	lightVU0StoppedProcessing()	568	1	1	1	skipped	hardware
 0x18e4a0	vblankHandler__Fi	vblankHandler(int)	582	1	1	1	skipped	hardware
 0x16f5e8	putBlock__FP8_textureP6PacketPPP9uncompMapPPii	putBlock(_texture*, Packet*, uncompMap***, int**, int)	748	1	1	1	skipped	hardware
@@ -16064,7 +16064,6 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x11117e8	DrawPrimBufferPackVU__8VIRasteriifUi	VIRaster::DrawPrimBufferPackVU(int, int, float, unsigned int)	529	4	1	1	skipped	hardware
 0x106a020	RecomputeLightningPatches__12VIAtmosphere	VIAtmosphere::RecomputeLightningPatches()	633	4	1	1	skipped	hardware
 0x10002c0	GetLastImpactTime__13VISpellEffectR7VISceneUiiiiPiT6	VISpellEffect::GetLastImpactTime(VIScene&, unsigned int, int, int, int, int*, int*)	1150	4	1	1	skipped	hardware
-0x124edf8	sub_0124EDF8	sub_0124EDF8	3338	4	1	1	skipped	hardware
 0x110d2c0	Begin2D__8VIRaster	VIRaster::Begin2D()	283	5	1	1	skipped	hardware
 0x10858d8	Init__8VICameraR8VIRasterRC7VIVect3T2ffff	VICamera::Init(VIRaster&, const VIVect3&, const VIVect3&, float, float, float, float)	472	5	1	1	skipped	hardware
 0x105fa90	SetNodeBindPose__9VIHSpriteiRC6VIQuatfRC7VIVect3	VIHSprite::SetNodeBindPose(int, const VIQuat&, float, const VIVect3&)	551	5	1	1	skipped	hardware
@@ -16143,7 +16142,8 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1066780	Init__12VIAtmospherelR8VIRasteri	VIAtmosphere::Init(long, VIRaster&, int)	3161	24	1	1	skipped	hardware
 0x110a250	Init__8VIRaster	VIRaster::Init()	1150	25	1	1	skipped	hardware
 0x113bb48	Render__7VISceneR8VICamera	VIScene::Render(VICamera&)	1186	28	1	1	skipped	hardware
+0x124edf8	sub_0124EDF8	sub_0124EDF8	3338	28	1	1	skipped	hardware
 0x116ca68	srs_main__FPCcPiT1PPcT1T1T3T1bT0T0i	srs_main(const char*, int*, int*, char**, int*, int*, char**, int*, bool, const char*, const char*, int)	1557	32	1	1	skipped	hardware
-0x11de1a8	sub_011DE1A8	sub_011DE1A8	28442	33	1	1	skipped	hardware
-0x131fdf0	sub_0131FDF0	sub_0131FDF0	31988	47	1	1	skipped	hardware
-0x11adc68	sub_011ADC68	sub_011ADC68	167398	262	1	1	skipped	hardware
+0x11de1a8	sub_011DE1A8	sub_011DE1A8	28442	60	1	1	skipped	hardware
+0x131fdf0	sub_0131FDF0	sub_0131FDF0	31988	104	1	1	skipped	hardware
+0x11adc68	sub_011ADC68	sub_011ADC68	167398	535	1	1	skipped	hardware

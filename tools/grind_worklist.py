@@ -134,7 +134,7 @@ def scan(gen_dir):
             sym = sm.group(1)
         calls = set()
         for target, kind in CALL_RE.findall(text):
-            if kind.endswith("Call"):
+            if kind.endswith("Call") or kind == "DirectJump":
                 calls.add(target)
             elif kind == "IndirectJump" and "GPR_U32(ctx, 31)" not in target:
                 calls.add("jr:" + target)
