@@ -58,3 +58,22 @@ Owner research, checked against our vendor runtime where noted. Each lead names 
 - CT32 upload / T8 read: https://github.com/Pedroj-64/DownHill-Port-PC/blob/master/docs/en/formats.md
 - VIF unpack console notes: https://github.com/Thalyson42/ARMSX2fi/pull/1
 - PCSX2 unpack: https://github.com/PCSX2/pcsx2/blob/master/pcsx2/Vif_Unpack.h
+
+## From Open-Champions' Return to Arms port (read-only evaluation, 2026-12-25)
+
+Same engine family (Snowblind), MIT-licensed, agent-written; checked against the Play! emulator only, not PCSX2.
+Nothing copied; leads only.
+11. **MSCAL ordering, failure case to test.** They also defer MSCAL, but only let STCYCL and FLG UNPACKs aimed at
+    the output strip (+0x80 and up) go ahead of the program; letting every double-buffer UNPACK pass broke set-up
+    programs (the next packet overwrote input not yet read). Check our sync-point rule for that case.
+12. **Audio without IOP emulation (item 20).** They replace SIF RPC with native services: SDRDRV (0x80000701, one
+    RPC per LIBSD call), a native rewrite of the game's HELLO.IRX stream driver (commands 0x10-0xC0, 6 ms timer,
+    three stream rings) and a small SPU2 (48 voices, ADPCM, ADSR, Gaussian, no reverb). HELLO.IRX is the module
+    our item 20 stalls on; diff CoN's HELLO.IRX command table against theirs first.
+13. **VU1 number model.** Host float with round-toward-zero and flush-to-zero, clamp on input, flush on output (no
+    long double) matched Play! for this engine family; if PCSX2 agrees, our exact FMAC path can go and ahead-of-time
+    VU1 translation (theirs: flag-liveness pruning, 9 ms to 3.5 ms a frame) is worth reopening.
+14. **Timing.** A virtual clock (4 EE cycles per call or backward branch, vblank every 4,920,115 virtual cycles,
+    IOP replies on the same clock) with real-time pacing only in the video sink: deterministic, and game speed
+    equals host speed up to the cap. An alternative to catch-up.
+15. **Their own MPEG-2 decoder** (a fallback for item 21) and an HLE of the game's DMA frame-send.
