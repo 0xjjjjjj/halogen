@@ -305,3 +305,11 @@ pages that are still mid-stream (A5 oscillation; pages identical again at f6150 
 score gap at the fixed stamp f5250 is therefore dominated by streaming-phase state (and run-to-run
 guest pacing), not by a single writable-path bug; a texture fix that completes the pages before the
 measurement stamp would be the lever, and item 19 (speed) is the related queue item.
+
+## Item 14 close-out (2026-12-25)
+
+The striping was not texture data (EE sources, uploads and VRAM all match PCSX2) but VU1 timing: programs ran at
+MSCAL before the following unpacks landed. Found by decoding GS dumps into draws (`tools/gs_draw_stats.py`) and
+counting vertices beyond their texture extent: PCSX2 0 of 204,388, ours 1.9%, all in the first packets after a
+TEX0 change. Fixed by deferring MSCAL to the next VIF sync point (vendor 8e0366e). `tools/native-raster/i7_tex.py`
+had wrong block addressing (8-bit block index) and is retired to `tools/native-raster/attic/`.

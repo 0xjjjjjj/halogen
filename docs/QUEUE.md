@@ -136,8 +136,13 @@ their logs; their PROVISIONAL and NEXT LEAD lines are there for when exploring r
   worklist and one `results.tsv` row per batch of 10 (item `r5.13b`), never in this file. When `next` has no
   traced rows left, trace the next batch with `tools/grind_trace.sh` (a ~25-minute det run). Work this whenever no
   item above it is open; items below it are owned by the owner's agents unless their text says otherwise.
-- [ ] **14. Character creation matches PCSX2.** (owner 2026-12-25: one fixed frame, no exploring.) Make frame
-  OWNER AGENTS (2026-12-25): an owner agent is doing the stream diff; skip this item until this line is removed.
+- [x] **14. Character creation matches PCSX2.** (owner 2026-12-25: one fixed frame, no exploring.) Make frame
+  DONE (owner agents, 2026-12-25): cause = VU1 programs ran to completion at their MSCAL, before the unpacks that
+  follow it, so the first batches after a material change drew the previous mesh's UVs. Fix (vendor 8e0366e):
+  MSCAL runs at the next VIF sync point (`HALOGEN_VU1_IMMEDIATE=1` restores the old order). Evidence: det
+  character creation scene median 0.934 (was ~0.4), two runs byte-identical; Kelethin GS dump 0 of 1,148,690
+  vertices beyond their texture; movies unchanged. Method: `tools/gs_draw_stats.py` + `tools/gs_uv_*.py` on our GS
+  dump against PCSX2's (`output/...20260222084628.gs.zst`).
   Owner agents 2026-12-25 (branch agent/gsorder, probes only): the data is right. The EE source buffers equal
   PCSX2's eeMemory.bin (+0x800), our VRAM equals the uploads exactly, world textures (13716 exact; 15898/16094
   1.5-4.3%) and their CLUTs match GS.bin; CD streaming ends at f4901 and the striping persists at f6400. The "glyph
