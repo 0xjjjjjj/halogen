@@ -217,6 +217,10 @@ their logs; their PROVISIONAL and NEXT LEAD lines are there for when exploring r
   vertex-exact against the interpreter's GS output over a recorded stream (`tools/gs_draw_stats.py`), then the
   character-creation and Kelethin frames unchanged with the native path on.
 - [ ] **25. Native layer: GPU renderer.** OWNER AGENTS. The Windows host draws the item 24 draw lists with Vulkan
+  Progress (owner agent, merged opt-in): `HALOGEN_ENGINE_DRAW=record` hooks drawAddToList/drawWaitFinished and
+  records world polysets as meshes decoded once (`src/native/engine_draw.cpp`, design in `docs/native-render.md`):
+  Kelethin = 21 meshes, ~21k triangles, all 3892 GS vertices within 1/16 px of the VU's output. Next:
+  drawWorldObject (0x210 + bone palette), modelDraw, textures, then a GPU backend and a replace mode.
   (any resolution, widescreen via the game's projection), keeping paraLLEl-GS as the "original" mode behind a
   switch. Build it like Aurora (Dusklight's layer): WebGPU via Dawn for D3D12/Vulkan/Metal from one
   backend, a pipeline cache, texture-pack support, and the native layer as its own library behind the contract. **Gate:** both modes viewed side by side at character creation and in Kelethin; 60 fps in Kelethin.
