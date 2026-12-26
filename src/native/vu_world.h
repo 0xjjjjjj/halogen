@@ -13,7 +13,8 @@ namespace vuworld
         kHandled = 0,
         kLit,      // 0x230 with point lights (vf5 != 0): not native yet
         kCull,     // 0x230 with vi11 != 0 (CLIP/ADC pass): not native yet
-        kOtherPc,  // program without a native version
+        kOtherPc,  // program or variant without a native version
+        kUnverified, // native code exists but no recording has exercised it yet
         kFallbackCount
     };
 
@@ -35,6 +36,7 @@ namespace vuworld
         uint32_t prim = 0;         // GIF tag PRIM field (type, IIP, TME, ABE, FST...)
         std::vector<Vertex> verts;
     };
-    // Decode a packed 0x230/0x220-style GIF packet (UV, RGBAQ, XYZF2) into a draw list.
+    extern uint64_t g_paths[8]; // 0x220 matrix switches: one bone, two, three or more, four
+    // Decode the first packed GIF tag of a kick (UV, RGBAQ, XYZF2) into a draw list.
     bool decode(const uint8_t *gif, size_t bytes, DrawList &out);
 }

@@ -63,6 +63,8 @@ int main(int argc, char **argv)
     unsigned long long cyc = 0, nativeHandledCyc = 0;
     double tNative = 0, tInterp = 0;
     uint32_t maxXY = 0, maxZ = 0;
+    unsigned long long qwTotal = 0, qwExact = 0;
+    int64_t maxWordDelta = 0;
     Rec r;
     while (readRec(f, r))
     {
@@ -87,6 +89,20 @@ int main(int argc, char **argv)
         if (fr != vuworld::kHandled) continue;
         nativeHandledCyc += r.cyc;
         const bool same = gif == r.out;
+        if (gif.size() == r.out.size())
+            for (size_t k = 0; k + 16 <= gif.size(); k += 16)
+            {
+                ++qwTotal;
+                bool qe = true;
+                for (int w = 0; w < 4; ++w)
+                {
+                    int32_t a4, b4;
+                    std::memcpy(&a4, gif.data() + k + w * 4, 4);
+                    std::memcpy(&b4, r.out.data() + k + w * 4, 4);
+                    if (a4 != b4) { qe = false; maxWordDelta = std::max<int64_t>(maxWordDelta, std::llabs(int64_t(a4) - b4)); }
+                }
+                qwExact += qe;
+            }
         exact += same;
         memExact += d == r.qd;
         vuworld::DrawList a, b;
@@ -123,6 +139,11 @@ int main(int argc, char **argv)
     std::printf("pc=0x%x kicks=%u handled=%u lit=%u cull=%u\n", wantPc, total, fb[0], fb[1], fb[2]);
     std::printf("packets exact %u/%u, data memory exact %u/%u, vertices exact %u/%u, max |dXY| %u (1/16 px), "
                 "max |dZ| %u\n", exact, fb[0], memExact, fb[0], vtxExact, vtxTotal, maxXY, maxZ);
+    std::printf("GIF qwords exact %llu/%llu, max word delta %lld (raw 32-bit units)\n", qwExact, qwTotal,
+                static_cast<long long>(maxWordDelta));
+    std::printf("0x220 matrix switches: one-bone %llu, two-bone %llu, 3+ bones %llu, four %llu\n",
+                (unsigned long long)vuworld::g_paths[0], (unsigned long long)vuworld::g_paths[1],
+                (unsigned long long)vuworld::g_paths[2], (unsigned long long)vuworld::g_paths[3]);
     std::printf("interpreter replay data memory == recorded: %u/%u\n", interpMemExact, total);
     std::printf("VU1 cycles: all kicks %llu, handled kicks %llu (%.1f%%)\n", cyc, nativeHandledCyc,
                 cyc ? 100.0 * nativeHandledCyc / cyc : 0.0);

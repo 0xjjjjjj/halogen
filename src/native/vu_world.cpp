@@ -1,4 +1,4 @@
-// Native VU1 world program 0x230 (unlit path): same memory writes and XGKICK bytes as the microcode.
+// Native VU1 world programs 0x230 and 0x220: same memory writes and XGKICK bytes as the microcode.
 #include "vu_world.h"
 #include "runtime/ps2_vu1.h"
 
@@ -11,6 +11,7 @@
 
 namespace vuworld
 {
+uint64_t g_paths[8]; // path counters: 0x220 one-bone, two-bone, three-bone, four-bone switches
 namespace
 {
     constexpr uint32_t kQwords = 0x400u; // VU1 data memory is 1024 qwords
@@ -456,6 +457,220 @@ namespace
         gifBytes(m, out - 1u, gif);
         return kHandled;
     }
+
+    // 0x220: world mesh with a per-run matrix palette (1-4 weighted bone matrices from headers),
+    // three directional lights plus ambient, and UVs from the view normal (env map); kicks the
+    // vertex records twice around a fixed state packet at 0x3f6. Mirrors the loop at 0x1cc8.
+    Fallback run220(VU1State &st, uint8_t *data, std::vector<uint8_t> &gif)
+    {
+        Mem m{data};
+        if (m.iw(1019u, 3) != 0) return kOtherPc;  // variant at 0x21d8
+        if (m.iw(1022u, 3) != 0) return kCull;     // cull variant at 0x20c0
+        const uint32_t top = st.top & 0x3FFu, n = st.itop & 0x3FFu;
+        const uint32_t vi3 = top == 0x27Bu ? 0x181u : 0x2FCu;
+        V vf[32];
+        std::memcpy(vf, st.vf, sizeof(vf));
+        vf[0] = V{{0, 0, 0, 1}};
+        const V zero{{0, 0, 0, 0}};
+        V &vf1 = vf[1], &vf2 = vf[2], &vf3 = vf[3], &vf4 = vf[4];
+        uint32_t vi1 = top, vi5 = top + n, vi6 = top + 2u * n, vi7 = top + 3u * n + 2u;
+        vf[20] = vf[19] = vf[18] = vf[17] = zero;
+        for (int c = 0; c < 3; ++c) vf[16].l[c] = 0.0f;
+        vf[15] = vf[14] = zero;
+        m.ld(vi7, vf1.l + 1, 1);
+        m.ld(vi7, vf1.l, 0);
+        { float h[4]; m.ld(vi7, h, 4); vf1.l[1] = h[1]; vf1.l[3] = h[3]; }
+        ++vi7;
+        { float h[4]; m.ld(1022u, h, 4); vf4.l[0] = h[0]; vf4.l[1] = h[1]; }
+        for (int c = 0; c < 3; ++c) vf[13].l[c] = 0.0f;
+        int32_t vi11 = m.iw(vi7 - 1u, 2), vi10 = m.iw(vi7 - 1u, 0);
+        vf3.l[1] = itof(vf1.l[1], 1.0f); vf3.l[3] = itof(vf1.l[3], 1.0f);
+        vf1.l[2] = add(0.0f, 524480.0f);
+        vf[21].l[0] = vf[21].l[1] = 0.0f;
+        vf1.l[0] = 255.0f;
+        vf2.l[2] = std::ldexp(1.0f, 65);
+        uint32_t vi9 = vi1 + 1u;
+        vf2.l[0] = vf2.l[1] = 526336.0f;
+        vf4.l[0] = mul(vf4.l[0], 64.0f); vf4.l[1] = mul(vf4.l[1], 64.0f);
+        const uint32_t vi8 = top + n + 2u;
+        { float h[4]; m.ld(1023u, h, 4); vf1.l[1] = h[1]; vf1.l[3] = h[3]; }
+        const int32_t vi4 = 0xFF;
+        float acc[4] = {st.acc[0], st.acc[1], st.acc[2], st.acc[3]};
+        float q = st.q;
+        auto rowLoad = [&](V &v, int32_t base, int off) { m.ld(static_cast<uint32_t>(base + off), v.l, 4); };
+        auto mulaBc = [&](const V &a, float b) { for (int c = 0; c < 4; ++c) acc[c] = mul(a.l[c], b); };
+        auto maddBc = [&](V &d, const V &a, float b) { for (int c = 0; c < 4; ++c) d.l[c] = madd(acc[c], a.l[c], b); };
+        V &vf13 = vf[13], &vf14 = vf[14], &vf15 = vf[15], &vf16 = vf[16], &vf17 = vf[17], &vf18 = vf[18];
+        V &vf19 = vf[19], &vf20 = vf[20], &vf21 = vf[21], &vf22 = vf[22], &vf23 = vf[23], &vf24 = vf[24];
+        V &vf25 = vf[25], &vf26 = vf[26], &vf27 = vf[27], &vf28 = vf[28], &vf29 = vf[29], &vf30 = vf[30];
+        V &vf31 = vf[31];
+        do
+        {
+            mulaBc(vf[9], vf14.l[0]);
+            m.ld(vi5++, vf28.l, 3);
+            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[10].l[c], vf14.l[1]);
+            m.ld(vi1++, vf26.l, 3);
+            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[11].l[c], vf14.l[2]);
+            int32_t vi13 = m.iw(vi6, 1);
+            maddBc(vf22, vf[12], vf14.l[3]);
+            q = divq(1.0f, vf15.l[3]);
+            mulaBc(vf[6], vf16.l[0]);
+            int32_t vi12 = m.iw(vi6, 2);
+            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[7].l[c], vf16.l[1]);
+            int32_t vi2 = m.iw(vi6, 0);
+            maddBc(vf14, vf[8], vf16.l[2]);
+            vi13 += static_cast<int32_t>(vi3);
+            for (int c = 0; c < 2; ++c) vf23.l[c] = add(vf21.l[c], vf1.l[2]);
+            rowLoad(vf27, vi13, 0);
+            for (int c = 0; c < 3; ++c) vf24.l[c] = add(vf13.l[c], vf2.l[c]);
+            vi12 += static_cast<int32_t>(vi3);
+            for (int c = 0; c < 3; ++c) vf25.l[c] = itof(vf28.l[c], 32768.0f);
+            rowLoad(vf28, vi13, 1);
+            for (int c = 0; c < 4; ++c) vf14.l[c] = maxf(vf14.l[c], 0.0f);
+            m.ld(static_cast<uint32_t>(vi13 + 2), vf29.l, 3);
+            for (int c = 0; c < 3; ++c) vf13.l[c] = mul(vf15.l[c], q);
+            const bool sw = (vi1 & 0xFFFFu) == (vi9 & 0xFFFFu);
+            for (int c = 0; c < 3; ++c) vf26.l[c] = itof(vf26.l[c], 16.0f);
+            if (sw)
+            { // 0x1f50: load the next matrix (one bone) or blend 2-4 bones from the header list
+                vf2.l[3] = add(vf3.l[3], vf3.l[1]);
+                vf15.l[1] = mul(vf3.l[1], vf1.l[1]); vf15.l[3] = mul(vf3.l[3], vf1.l[1]);
+                rowLoad(vf17, vi10, 0);
+                if (vi11 == vi4)
+                {
+                    ++g_paths[0];
+                    vi9 = static_cast<uint32_t>(m.iw(vi7 - 1u, 3));
+                    { float h[4]; m.ld(vi7, h, 4); vf18.l[1] = h[1]; vf18.l[3] = h[3]; }
+                    ++vi7;
+                    rowLoad(vf20, vi10, 3);
+                    rowLoad(vf19, vi10, 2);
+                    vi9 += vi1;
+                    vf3.l[1] = itof(vf18.l[1], 1.0f); vf3.l[3] = itof(vf18.l[3], 1.0f);
+                    rowLoad(vf18, vi10, 1);
+                    vi10 = m.iw(vi7 - 1u, 0);
+                    vi11 = m.iw(vi7 - 1u, 2);
+                }
+                else
+                {
+                    { float h[4]; m.ld(vi7, h, 4); vf21.l[1] = h[1]; vf21.l[3] = h[3]; }
+                    ++vi7;
+                    rowLoad(vf20, vi11, 0);
+                    rowLoad(vf18, vi11, 1);
+                    const float sumw = vf2.l[3];
+                    const bool zSum = sub(sumw, vf1.l[0]) == 0.0f;
+                    rowLoad(vf19, vi11, 2);
+                    vf3.l[1] = itof(vf21.l[1], 1.0f); vf3.l[3] = itof(vf21.l[3], 1.0f);
+                    rowLoad(vf30, vi11, 3);
+                    mulaBc(vf20, vf15.l[3]);
+                    rowLoad(vf20, vi10, 3);
+                    maddBc(vf17, vf17, vf15.l[1]);
+                    rowLoad(vf21, vi10, 1);
+                    rowLoad(vf31, vi10, 2);
+                    const bool vi13z = zSum; // FSAND vi13, 1: Z of SUBx.w (weights sum to 255)
+                    vi10 = m.iw(vi7 - 1u, 0);
+                    mulaBc(vf19, vf15.l[3]);
+                    vi11 = m.iw(vi7 - 1u, 2);
+                    maddBc(vf19, vf31, vf15.l[1]);
+                    vi9 = vi1 + 1u;
+                    mulaBc(vf30, vf15.l[3]);
+                    maddBc(vf20, vf20, vf15.l[1]);
+                    mulaBc(vf18, vf15.l[3]);
+                    maddBc(vf18, vf21, vf15.l[1]);
+                    ++g_paths[vi13z ? 1 : 2];
+                    if (!vi13z && !std::getenv("HALOGEN_NATIVE_VU_UNVERIFIED"))
+                        return kUnverified; // 3-4 bone blend: written but not yet seen in a recording
+                    if (!vi13z)
+                    { // third and fourth bones
+                        const int32_t vi14 = m.iw(vi7 - 1u, 0);
+                        const int32_t vi13b = m.iw(vi7 - 1u, 2);
+                        { float h[4]; m.ld(vi7, h, 4); vf30.l[1] = h[1]; vf30.l[3] = h[3]; }
+                        ++vi7;
+                        vi10 = m.iw(vi7 - 1u, 0);
+                        vf15.l[1] = mul(vf3.l[1], vf1.l[1]); vf15.l[3] = mul(vf3.l[3], vf1.l[1]);
+                        rowLoad(vf31, vi14, 2);
+                        vf3.l[1] = itof(vf30.l[1], 1.0f); vf3.l[3] = itof(vf30.l[3], 1.0f);
+                        rowLoad(vf30, vi14, 1);
+                        rowLoad(vf21, vi14, 0);
+                        mulaBc(vf31, vf15.l[1]);
+                        vi11 = m.iw(vi7 - 1u, 2);
+                        maddBc(vf19, vf19, 1.0f);
+                        mulaBc(vf30, vf15.l[1]);
+                        rowLoad(vf30, vi14, 3);
+                        maddBc(vf18, vf18, 1.0f);
+                        mulaBc(vf21, vf15.l[1]);
+                        maddBc(vf17, vf17, 1.0f);
+                        mulaBc(vf30, vf15.l[1]);
+                        maddBc(vf20, vf20, 1.0f);
+                        if (vi13b != vi4)
+                        {
+                            ++g_paths[3];
+                            rowLoad(vf21, vi13b, 2);
+                            rowLoad(vf30, vi13b, 1);
+                            mulaBc(vf21, vf15.l[3]);
+                            rowLoad(vf21, vi13b, 0);
+                            maddBc(vf19, vf19, 1.0f);
+                            mulaBc(vf30, vf15.l[3]);
+                            rowLoad(vf30, vi13b, 3);
+                            maddBc(vf18, vf18, 1.0f);
+                            mulaBc(vf21, vf15.l[3]);
+                            maddBc(vf17, vf17, 1.0f);
+                            mulaBc(vf30, vf15.l[3]);
+                            maddBc(vf20, vf20, 1.0f);
+                        }
+                    }
+                }
+            }
+            for (int c = 0; c < 4; ++c) vf15.l[c] = add(vf[5].l[c], vf22.l[c]);
+            vi2 += static_cast<int32_t>(vi3);
+            for (int c = 0; c < 2; ++c) vf21.l[c] = mul(vf16.l[c], vf4.l[c]);
+            vf24.l[3] = fromInt(static_cast<int16_t>(vi2 & 0xFFFF));
+            vf29.l[3] = fromInt(static_cast<int16_t>(vi12 & 0xFFFF));
+            mulaBc(vf17, vf26.l[0]);
+            ++vi6;
+            for (int c = 0; c < 4; ++c) vf16.l[c] = minf(vf15.l[c], vf1.l[3]);
+            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf18.l[c], vf26.l[1]);
+            m.st(static_cast<uint32_t>(vi2 + 2), vf24.l);
+            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf19.l[c], vf26.l[2]);
+            m.st(static_cast<uint32_t>(vi12 + 2), vf29.l);
+            maddBc(vf15, vf20, 1.0f);
+            m.st(static_cast<uint32_t>(vi12), vf27.l);
+            for (int c = 0; c < 3; ++c) acc[c] = mul(vf17.l[c], vf25.l[0]);
+            m.st(static_cast<uint32_t>(vi2 + 1), vf16.l);
+            for (int c = 0; c < 3; ++c) acc[c] = madd(acc[c], vf18.l[c], vf25.l[1]);
+            m.st(static_cast<uint32_t>(vi12 + 1), vf28.l);
+            for (int c = 0; c < 3; ++c) vf16.l[c] = madd(acc[c], vf19.l[c], vf25.l[2]);
+            std::memcpy(m.q(static_cast<uint32_t>(vi2)), vf23.l, 8);
+        } while ((vi1 & 0xFFFFu) != (vi8 & 0xFFFFu));
+        const int32_t cnt = m.iw(vi7 - 1u, 0);
+        if (cnt != 0)
+        {
+            const uint32_t end = vi7 + static_cast<uint32_t>(cnt);
+            do
+            {
+                const uint32_t a5 = slot(m, vi7, 0, vi3), a6 = slot(m, vi7, 2, vi3);
+                const uint32_t a4 = slot(m, vi7, 1, vi3), a1 = slot(m, vi7, 3, vi3);
+                V r1{}, r14{}, r13{}, r2{}, r4{}, r3{};
+                m.ld(a6 + 2u, r1.l, 3); m.ld(a6 + 1u, r14.l, 4); m.ld(a6, r13.l, 4);
+                m.ld(a5 + 2u, r2.l, 3); m.ld(a5 + 1u, r4.l, 4); m.ld(a5, r3.l, 4);
+                r2.l[3] = fromInt(static_cast<int16_t>(a4 & 0xFFFFu));
+                r1.l[3] = fromInt(static_cast<int16_t>(a1 & 0xFFFFu));
+                ++vi7;
+                m.st(a1 + 1u, r14.l); m.st(a1, r13.l);
+                m.st(a4 + 2u, r2.l); m.st(a4 + 1u, r4.l); m.st(a4, r3.l);
+                m.st(a1 + 2u, r1.l);
+            } while ((vi7 & 0xFFFFu) != (end & 0xFFFFu));
+        }
+        float tag[4];
+        m.ld(vi7 + 1u, tag, 4);
+        m.st(vi3 - 1u, tag);
+        gifBytes(m, vi3 - 1u, gif);
+        gifBytes(m, 0x3F6u, gif);
+        m.ld(vi7, tag, 4);
+        m.st(vi3 - 1u, tag);
+        gifBytes(m, vi3 - 1u, gif);
+        st.q = q;
+        return kHandled;
+    }
 }
 
 Fallback run(uint32_t startPC, VU1State &st, uint8_t *data, uint32_t dataSize, std::vector<uint8_t> &gif)
@@ -467,33 +682,57 @@ Fallback run(uint32_t startPC, VU1State &st, uint8_t *data, uint32_t dataSize, s
     Fallback r = kOtherPc;
     if (startPC == 0x230u)
         r = run230(st, data, gif);
+    else if (startPC == 0x220u)
+    { // run on a scratch copy so an unverified path can still fall back to the interpreter
+        static thread_local std::vector<uint8_t> scratch;
+        scratch.assign(data, data + kQwords * 16u);
+        VU1State tmp = st;
+        r = run220(tmp, scratch.data(), gif);
+        if (r == kHandled)
+        {
+            std::memcpy(data, scratch.data(), kQwords * 16u);
+            st = tmp;
+        }
+        else
+            gif.clear();
+    }
     std::fesetround(mode);
     return r;
 }
 
 bool decode(const uint8_t *gif, size_t bytes, DrawList &out)
-{
+{ // first GIF tag only; packed UV (3), RGBAQ (1), XYZF2 (4), other registers skipped
     if (bytes < 16u) return false;
     uint64_t lo, hi;
     std::memcpy(&lo, gif, 8);
     std::memcpy(&hi, gif + 8, 8);
-    const uint32_t nloop = lo & 0x7FFFu, nreg = (lo >> 60) & 0xFu;
-    if (((lo >> 58) & 3u) != 0u || nreg != 3u || (hi & 0xFFFu) != 0x413u) return false;
-    if (bytes < 16u + nloop * 48u) return false;
+    const uint32_t nloop = lo & 0x7FFFu;
+    uint32_t nreg = (lo >> 60) & 0xFu;
+    if (nreg == 0u) nreg = 16u;
+    if (((lo >> 58) & 3u) != 0u || bytes < 16u + static_cast<size_t>(nloop) * nreg * 16u) return false;
     out.prim = static_cast<uint32_t>((lo >> 47) & 0x7FFu);
-    out.verts.resize(nloop);
+    out.verts.assign(nloop, Vertex{});
     for (uint32_t i = 0; i < nloop; ++i)
     {
-        uint32_t w[12];
-        std::memcpy(w, gif + 16 + i * 48, 48);
         Vertex &v = out.verts[i];
-        v.u = static_cast<uint16_t>(w[0] & 0x3FFFu);
-        v.v = static_cast<uint16_t>(w[1] & 0x3FFFu);
-        v.r = static_cast<uint8_t>(w[4]); v.g = static_cast<uint8_t>(w[5]);
-        v.b = static_cast<uint8_t>(w[6]); v.a = static_cast<uint8_t>(w[7]);
-        v.x = static_cast<uint16_t>(w[8]); v.y = static_cast<uint16_t>(w[9]);
-        v.z = (w[10] >> 4) & 0xFFFFFFu;
-        v.adc = ((w[11] >> 15) & 1u) != 0u;
+        for (uint32_t r = 0; r < nreg; ++r)
+        {
+            uint32_t w[4];
+            std::memcpy(w, gif + 16 + (static_cast<size_t>(i) * nreg + r) * 16, 16);
+            const uint32_t reg = (hi >> (4 * r)) & 0xFu;
+            if (reg == 3u) { v.u = static_cast<uint16_t>(w[0] & 0x3FFFu); v.v = static_cast<uint16_t>(w[1] & 0x3FFFu); }
+            else if (reg == 1u)
+            {
+                v.r = static_cast<uint8_t>(w[0]); v.g = static_cast<uint8_t>(w[1]);
+                v.b = static_cast<uint8_t>(w[2]); v.a = static_cast<uint8_t>(w[3]);
+            }
+            else if (reg == 4u)
+            {
+                v.x = static_cast<uint16_t>(w[0]); v.y = static_cast<uint16_t>(w[1]);
+                v.z = (w[2] >> 4) & 0xFFFFFFu;
+                v.adc = ((w[3] >> 15) & 1u) != 0u;
+            }
+        }
     }
     return true;
 }
@@ -506,9 +745,10 @@ bool HalogenNativeVu1(uint32_t startPC, VU1State &st, uint8_t *data, uint32_t da
     static const bool verbose = std::getenv("HALOGEN_NATIVE_VU_STAT") != nullptr;
     const vuworld::Fallback r = vuworld::run(startPC, st, data, dataSize, gif);
     ++counts[r];
-    if (verbose && ((counts[0] + counts[1] + counts[2]) & 0x3FFu) == 0u)
-        std::fprintf(stderr, "[native-vu] handled=%llu lit=%llu cull=%llu\n",
-                     static_cast<unsigned long long>(counts[0]), static_cast<unsigned long long>(counts[1]),
-                     static_cast<unsigned long long>(counts[2]));
+    uint64_t all = 0;
+    for (uint64_t c : counts) all += c;
+    if (verbose && (all & 0x3FFFu) == 0u)
+        std::fprintf(stderr, "[native-vu] kicks=%llu handled=%llu fallback=%llu\n", static_cast<unsigned long long>(all),
+                     static_cast<unsigned long long>(counts[0]), static_cast<unsigned long long>(all - counts[0]));
     return r == vuworld::kHandled;
 }
