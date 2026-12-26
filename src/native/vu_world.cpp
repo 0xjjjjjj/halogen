@@ -1399,6 +1399,65 @@ namespace
         st.pc = 0x3FF8u; // after the E-bit pair at 0x3fe8 and its delay slot
         return kHandled;
     }
+
+    Fallback run1d0(VU1State &st, uint8_t *data)
+    { // 0x1338 via 0x1d0: copy bone matrices (3 rows each, 1.12 fixed + w/4) into qwords 0.., factor 1
+        Mem m{data};
+        float (*vf)[4] = st.vf;
+        float acc[4];
+        for (int c = 0; c < 4; ++c) acc[c] = st.acc[c];
+        for (int c = 0; c < 4; ++c) vf[22][c] = add(c == 3 ? 1.0f : 0.0f, 1.0f);
+        for (int c = 0; c < 4; ++c) vf[23][c] = add(c == 3 ? 1.0f : 0.0f, 0.0f);
+        int32_t vi1 = static_cast<int16_t>(st.top & 0x3FFu);
+        const int32_t vi5 = m.iw(static_cast<uint32_t>(vi1), 0);
+        vi1 += 1;
+        m.ld(static_cast<uint32_t>(vi1++), vf[31], 4);
+        m.ld(static_cast<uint32_t>(vi1++), vf[30], 4);
+        m.ld(static_cast<uint32_t>(vi1++), vf[29], 4);
+        { const uint32_t v = static_cast<uint16_t>(vi5 & 0xFFFF); std::memcpy(m.q(1023u) + 2, &v, 4); }
+        int32_t vi2 = 0, vi4 = 0;
+        const int32_t vi3 = static_cast<int16_t>((vi5 * 3 + vi1) & 0xFFFF);
+        auto itofRow = [&](float *r) {
+            for (int c = 0; c < 3; ++c) r[c] = itof(r[c], 4096.0f);
+            r[3] = itof(r[3], 16.0f);
+        };
+        itofRow(vf[31]); itofRow(vf[30]);
+        itofRow(vf[29]);
+        m.ld(static_cast<uint32_t>(vi4++), vf[27], 4);
+        m.ld(static_cast<uint32_t>(vi4++), vf[26], 4);
+        m.ld(static_cast<uint32_t>(vi4++), vf[25], 4);
+        vi4 += 1;
+        do
+        {
+            vf[31][3] = mul(vf[31][3], 0.25f);
+            vf[30][3] = mul(vf[30][3], 0.25f);
+            vf[29][3] = mul(vf[29][3], 0.25f);
+            const int rows[3] = {31, 30, 29}, olds[3] = {27, 26, 25}, outs[3] = {20, 19, 17};
+            for (int k = 0; k < 3; ++k)
+            {
+                for (int c = 0; c < 4; ++c) acc[c] = mul(vf[rows[k]][c], vf[22][0]);
+                m.ld(static_cast<uint32_t>(vi1++), vf[rows[k]], 4);
+                for (int c = 0; c < 4; ++c) vf[outs[k]][c] = madd(acc[c], vf[olds[k]][c], vf[23][0]);
+                m.ld(static_cast<uint32_t>(vi4++), vf[olds[k]], 4);
+            }
+            itofRow(vf[31]);
+            m.st(static_cast<uint32_t>(vi2++), vf[20]);
+            m.st(static_cast<uint32_t>(vi2++), vf[19]);
+            itofRow(vf[30]);
+            m.st(static_cast<uint32_t>(vi2++), vf[17]);
+            vi2 += 1;
+            itofRow(vf[29]);
+            vi4 += 1;
+            vi1 = static_cast<int16_t>(vi1 & 0xFFFF);
+        } while ((vi1 & 0xFFFF) != (vi3 & 0xFFFF));
+        std::memcpy(st.acc, acc, 16);
+        st.i = 0.25f;
+        st.vi[1] = vi1; st.vi[2] = static_cast<int16_t>(vi2); st.vi[3] = vi3;
+        st.vi[4] = static_cast<int16_t>(vi4); st.vi[5] = vi5;
+        setFlags(st, vf[17], 0xFu);
+        st.pc = 0x1460u;
+        return kHandled;
+    }
     uint64_t fnv(const uint8_t *p, size_t n, uint64_t h = 0xcbf29ce484222325ull)
     {
         for (size_t i = 0; i < n; ++i) h = (h ^ p[i]) * 0x100000001b3ull;
@@ -1412,6 +1471,7 @@ namespace
         {0x3CE0u, 0x3CE0u, 0x3FF8u, 0x724f98dcc7e3c989ull},
         {0xF0u, 0x12D8u, 0x1328u, 0x174965c6c10eec75ull}, {0x20u, 0x11E0u, 0x1238u, 0x6ad344d04390c8d5ull},
         {0x10u, 0x0FC0u, 0x1050u, 0x0bf4403d33e5fe3bull}, {0x180u, 0x0900u, 0x0A48u, 0x943463ed4dcceb9bull},
+        {0x1D0u, 0x1338u, 0x1460u, 0x06d7b5a75181a67full},
     };
     uint64_t g_lastHash = 0; // hash of the program that codeKnown accepted
     bool codeKnown(uint32_t pc)
@@ -1447,6 +1507,8 @@ Fallback run(uint32_t startPC, VU1State &st, uint8_t *data, uint32_t dataSize, s
         r = run010(st, data);
     else if (startPC == 0x180u)
         r = run180(st, data, gif);
+    else if (startPC == 0x1D0u)
+        r = run1d0(st, data);
     else if (startPC == 0x3CE0u)
     {
         static thread_local std::vector<uint8_t> scratch3;
