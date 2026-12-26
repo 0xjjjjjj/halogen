@@ -156,7 +156,7 @@ namespace
 
 
     // Cull (vi11 != 0): ADC when this or the 2 prior vertices exceed +-1000 in x/y or -z (CLIP)
-    bool cullPass(Mem &m, uint32_t out, uint32_t tagAddr)
+    bool cullPass(Mem &m, uint32_t out, uint32_t tagAddr, VU1State &st)
     {
         const int32_t cnt = m.iw(tagAddr, 0) & 0x1FF;
         if (cnt < 2) return false;
@@ -172,7 +172,7 @@ namespace
             std::memcpy(&o, &b, 4);
             return o > limit;
         };
-        uint32_t clip = 0;
+        uint32_t clip = 0; // FCSET 0
         auto doClip = [&](const float *v) {
             uint32_t f = 0;
             for (int c = 0; c < 3; ++c)
@@ -211,6 +211,14 @@ namespace
         }
         const int32_t hit = (clip & 0x02FBEFu) != 0u ? 1 : 0;
         isw(a, (hit + 0x7FFF) | prevW);
+        std::memcpy(st.vf[13], c13, 16);
+        std::memcpy(st.vf[14], v, 16);
+        st.vi[4] = 0;
+        st.vi[5] = static_cast<int16_t>(a + 3u);
+        st.vi[6] = static_cast<int16_t>(prevW);
+        st.vi[1] = static_cast<int16_t>(((hit + 0x7FFF) | prevW) & 0xFFFF);
+        st.clip = clip;
+        st.i = 1000.0f;
         return true;
     }
 
@@ -220,12 +228,13 @@ namespace
         V vf[32];
         std::memcpy(vf, st.vf, sizeof(vf));
         vf[0] = V{{0, 0, 0, 1}};
-        const V vf16 = ldv(m, 1020u, 4, vf[16]);
+        V &vf16 = vf[16];
+        vf16 = ldv(m, 1020u, 4, vf16);
         float accw = add(vf[9].l[3], vf[10].l[3]); // ACC.w chain at 0x28d0-0x28f0
         accw = madd(accw, vf[11].l[3], 1.0f);
         accw = madd(accw, vf[12].l[3], 1.0f);
         accw = madd(accw, vf16.l[3], 1.0f);
-        V vf13 = vf[13];
+        V &vf13 = vf[13];
         vf13.l[3] = 8388608.0f; // 2^23: biased colour floor
         const bool sNeg = std::signbit(static_cast<long double>(norm(accw)) -
                                        static_cast<long double>(vf13.l[3]) * 1.0L);
@@ -233,12 +242,14 @@ namespace
         const int32_t vi13 = st.vi[13];
         vf13.l[1] = 8388863.0f; // 2^23 + 255: biased colour ceiling
         vf13.l[0] = 255.0f;     // RSQRT numerator
-        V vf14 = vf[14];
+        V &vf14 = vf[14];
         vf14.l[0] = vf14.l[1] = 526336.0f;
         vf14.l[2] = std::ldexp(1.0f, 65);
         const V zero{{0, 0, 0, 0}};
-        V vf17 = zero, vf19 = vf[19], vf20 = zero, vf21 = vf[21], vf22 = zero, vf23 = zero, vf24 = zero;
-        V vf25 = vf[25], vf26 = vf[26], vf27 = vf[27], vf28 = vf[28], vf29 = vf[29];
+        V &vf17 = vf[17], &vf19 = vf[19], &vf20 = vf[20], &vf21 = vf[21], &vf22 = vf[22], &vf23 = vf[23];
+        V &vf24 = vf[24], &vf25 = vf[25], &vf26 = vf[26], &vf27 = vf[27], &vf28 = vf[28], &vf29 = vf[29];
+        vf17 = vf20 = vf22 = vf23 = vf24 = zero;
+        int32_t oVi2 = 0, oVi8 = 0, oVi9 = 0, oVi10 = 0, oVi12 = st.vi[12];
         for (int c = 0; c < 3; ++c) vf19.l[c] = vf21.l[c] = 0.0f;
         vf25.l[2] = 0.0f;
         float acc[4] = {0, 0, 0, 0};
@@ -264,7 +275,7 @@ namespace
             const uint32_t vi9 = slot(m, vi6, 2, out);
             for (int c = 0; c < 4; ++c) acc[c] = mul(vf[9].l[c], vf20.l[0]);
             for (int c = 0; c < 4; ++c) vf29.l[c] = mul(vf29.l[c], vf15.l[c]);
-            const int32_t vi2 = mac & vi13;
+            int32_t vi2 = mac & vi13;
             for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[10].l[c], vf20.l[1]);
             for (int c = 0; c < 3; ++c) vf26.l[c] = itof(vf26.l[c], 16.0f);
             for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[11].l[c], vf20.l[2]);
@@ -286,7 +297,9 @@ namespace
                     vf24.l[lane] = mul(vf24.l[lane], qOld);
                     const bool more = lane == 0 ? vi2 != 0x80 : lane == 1 ? (vi2 & 0x30) != 0
                                     : lane == 2 ? (vi2 & 0x10) != 0 : false;
+                    oVi12 = lane == 0 ? 0x80 : lane == 1 ? (vi2 & 0x30) : (vi2 & 0x10);
                     if (!more) break;
+                    if (lane == 1) vi2 = 0x10;
                     ++lane;
                 }
                 for (int c = 0; c < 4; ++c) vf28.l[c] = add(vf28.l[c], vf16.l[c]);
@@ -324,9 +337,17 @@ namespace
             for (int c = 0; c < 4; ++c) vf20.l[c] = minf(vf29.l[c], 1.0f);
             for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], m3.l[c], vf26.l[2]);
             m.st(vi10 + 1u, vf28.l);
+            oVi2 = vi2; oVi8 = static_cast<int32_t>(vi8); oVi9 = static_cast<int32_t>(vi9);
+            oVi10 = static_cast<int32_t>(vi10);
         } while ((vi1 & 0xFFFFu) != (vi4 & 0xFFFFu));
+        std::memcpy(st.vf[1], vf[1].l, sizeof(float) * 4 * 31);
+        std::memcpy(st.acc, acc, sizeof(acc));
         st.q = q;
-        st.vi[6] = static_cast<int32_t>(vi6);
+        st.i = 526336.0f;
+        const int32_t vis[16] = {0, static_cast<int32_t>(vi1), oVi2, static_cast<int32_t>(out),
+                                 static_cast<int32_t>(vi4), static_cast<int32_t>(vi5), static_cast<int32_t>(vi6), vi7,
+                                 oVi8, oVi9, oVi10, st.vi[11], oVi12, st.vi[13], st.vi[14], st.vi[15]};
+        for (int k = 1; k < 16; ++k) st.vi[k] = static_cast<int32_t>(static_cast<int16_t>(vis[k] & 0xFFFF));
     }
 
     Fallback run230(VU1State &st, uint8_t *data, std::vector<uint8_t> &gif)
@@ -346,32 +367,37 @@ namespace
             uint32_t idx = static_cast<uint32_t>(st.vi[6]);
             const uint32_t cnt = static_cast<uint32_t>(m.iw(idx, 0));
             uint32_t e = idx + 1u;
+            st.vi[1] = static_cast<int16_t>(cnt);
             if (cnt != 0u)
             { // lit stitch loop (0x2a70): copies colour and position of processed vertices
                 const uint32_t eend = e + cnt;
+                float *v13 = st.vf[13], *v14 = st.vf[14], *v16 = st.vf[16], *v17 = st.vf[17];
                 do
                 {
                     const uint32_t s7 = slot(m, e, 2, out), s5 = slot(m, e, 1, out);
                     const uint32_t s6 = slot(m, e, 0, out), s1 = slot(m, e, 3, out);
-                    V v14{}, v13{}, v17{}, v16{};
-                    m.ld(s7 + 2u, v13.l, 3);
-                    m.ld(s7 + 1u, v17.l, 4);
-                    m.ld(s6 + 2u, v14.l, 3);
-                    m.ld(s6 + 1u, v16.l, 4);
-                    v14.l[3] = fromInt(static_cast<int16_t>(s5 & 0xFFFFu));
-                    v13.l[3] = fromInt(static_cast<int16_t>(s1 & 0xFFFFu));
+                    v14[3] = fromInt(static_cast<int16_t>(s5 & 0xFFFFu));
+                    m.ld(s7 + 2u, v13, 3);
+                    m.ld(s7 + 1u, v17, 4);
+                    m.ld(s6 + 2u, v14, 3);
+                    m.ld(s6 + 1u, v16, 4);
+                    v13[3] = fromInt(static_cast<int16_t>(s1 & 0xFFFFu));
                     ++e;
-                    m.st(s1 + 1u, v17.l);
-                    m.st(s5 + 2u, v14.l);
-                    m.st(s5 + 1u, v16.l);
-                    m.st(s1 + 2u, v13.l);
+                    m.st(s1 + 1u, v17);
+                    m.st(s5 + 2u, v14);
+                    m.st(s5 + 1u, v16);
+                    m.st(s1 + 2u, v13);
+                    st.vi[7] = static_cast<int16_t>(s7); st.vi[5] = static_cast<int16_t>(s5);
+                    st.vi[6] = static_cast<int16_t>(s6); st.vi[1] = static_cast<int16_t>(s1);
                 } while ((e & 0xFFFFu) != (eend & 0xFFFFu));
+                st.vi[4] = static_cast<int16_t>(eend);
             }
-            if (cull && !cullPass(m, out, e))
+            st.vi[2] = static_cast<int16_t>(e);
+            if (cull && !cullPass(m, out, e, st))
                 return kCull; // only reachable on a malformed tag; memory is already modified
-            float tag[4];
-            m.ld(e, tag, 4);
-            m.st(out - 1u, tag);
+            m.ld(e, st.vf[13], 4);
+            m.st(out - 1u, st.vf[13]);
+            st.vi[1] = static_cast<int16_t>(out - 1u);
             gifBytes(m, out - 1u, gif);
             return kHandled;
         }
@@ -389,6 +415,8 @@ namespace
         uint32_t vin = top;                 // vi1: positions
         const uint32_t vend = top + n + 2u; // vi4
         float q = st.q;
+        float lClip[4] = {}, lV17[4] = {}, lV19w = 0.0f;
+        uint32_t lOwn = 0, lDup = 0, lSrc = 0;
         do
         {
             float clip[4];
@@ -420,20 +448,40 @@ namespace
             q = qn;
             for (int c = 0; c < 3; ++c) scr[c] = mul(clip[c], q);
             m.st(dup + 2u, v17);
+            std::memcpy(lClip, clip, 16); std::memcpy(lV17, v17, 16);
+            lV19w = v19[3]; lOwn = own; lDup = dup; lSrc = src;
         } while ((vin & 0xFFFFu) != (vend & 0xFFFFu));
+        // Registers as the microcode leaves them after the main loop.
+        std::memcpy(st.vf[13], lClip, 16);
+        st.vf[14][0] = st.vf[14][1] = bias[0]; st.vf[14][2] = bias[2];
+        std::memcpy(st.vf[16], colour, 16);
+        std::memcpy(st.vf[17], lV17, 16);
+        for (int c = 0; c < 3; ++c) { st.vf[19][c] = scr[c]; st.vf[25][c] = pos[c]; st.vf[21][c] = 0.0f; }
+        st.vf[19][3] = lV19w;
+        for (int c = 0; c < 4; ++c) st.vf[20][c] = st.vf[22][c] = st.vf[23][c] = st.vf[24][c] = 0.0f;
+        std::memcpy(st.acc, acc, 16);
+        st.i = 526336.0f;
+        st.vi[1] = static_cast<int16_t>(vin); st.vi[2] = static_cast<int16_t>(lDup);
+        st.vi[3] = static_cast<int16_t>(out); st.vi[4] = static_cast<int16_t>(vend);
+        st.vi[5] = static_cast<int16_t>(lOwn); st.vi[6] = static_cast<int16_t>(idx);
+        st.vi[7] = static_cast<int16_t>(lSrc); st.vi[8] = 0xF;
         // Stitch table: extra strip vertices copied from processed ones.
         const uint32_t cnt = static_cast<uint32_t>(m.iw(idx, 0));
         uint32_t e = idx + 1u;
+        st.vi[1] = static_cast<int16_t>(cnt);
         if (cnt != 0u)
         {
             const uint32_t eend = e + cnt;
+            st.vi[4] = static_cast<int16_t>(eend);
+            float *v14 = st.vf[14], *v13 = st.vf[13];
             while (true)
             {
                 const uint32_t a = static_cast<uint32_t>(m.iw(e, 0)) + out;
                 const uint32_t b = static_cast<uint32_t>(m.iw(e, 1)) + out;
                 const uint32_t s = static_cast<uint32_t>(m.iw(e, 2)) + out;
                 const uint32_t d = static_cast<uint32_t>(m.iw(e, 3)) + out;
-                float v14[4], v13[4];
+                st.vi[6] = static_cast<int16_t>(a); st.vi[5] = static_cast<int16_t>(b);
+                st.vi[7] = static_cast<int16_t>(s); st.vi[1] = static_cast<int16_t>(d);
                 m.ld(a + 2u, v14, 3);
                 m.ld(s + 2u, v13, 3);
                 v14[3] = fromInt(static_cast<int16_t>(b & 0xFFFFu));
@@ -446,11 +494,12 @@ namespace
                 if ((e & 0xFFFFu) == (eend & 0xFFFFu)) break;
             }
         }
-        if (cull && !cullPass(m, out, e))
+        st.vi[2] = static_cast<int16_t>(e);
+        if (cull && !cullPass(m, out, e, st))
             return kCull;
-        float tag[4];
-        m.ld(e, tag, 4);
-        m.st(out - 1u, tag);
+        m.ld(e, st.vf[13], 4);
+        m.st(out - 1u, st.vf[13]);
+        st.vi[1] = static_cast<int16_t>(out - 1u);
         st.q = q;
         gifBytes(m, out - 1u, gif);
         return kHandled;
@@ -500,6 +549,7 @@ namespace
         V &vf19 = vf[19], &vf20 = vf[20], &vf21 = vf[21], &vf22 = vf[22], &vf23 = vf[23], &vf24 = vf[24];
         V &vf25 = vf[25], &vf26 = vf[26], &vf27 = vf[27], &vf28 = vf[28], &vf29 = vf[29], &vf30 = vf[30];
         V &vf31 = vf[31];
+        int32_t lastVi12 = st.vi[12], lastVi13 = st.vi[13];
         do
         {
             mulaBc(vf[9], vf14.l[0]);
@@ -636,34 +686,46 @@ namespace
             m.st(static_cast<uint32_t>(vi12 + 1), vf28.l);
             for (int c = 0; c < 3; ++c) vf16.l[c] = madd(acc[c], vf19.l[c], vf25.l[2]);
             std::memcpy(m.q(static_cast<uint32_t>(vi2)), vf23.l, 8);
+            lastVi12 = vi12;
+            lastVi13 = m.iw(1022u, 3);
         } while ((vi1 & 0xFFFFu) != (vi8 & 0xFFFFu));
         const int32_t cnt = m.iw(vi7 - 1u, 0);
+        int32_t vi4f = vi4, vi1f = cnt;
         if (cnt != 0)
-        {
+        { // stitch loop 0x1dc8: copy whole records (UV, colour, XYZ) for strip joins
             const uint32_t end = vi7 + static_cast<uint32_t>(cnt);
             do
             {
                 const uint32_t a5 = slot(m, vi7, 0, vi3), a6 = slot(m, vi7, 2, vi3);
                 const uint32_t a4 = slot(m, vi7, 1, vi3), a1 = slot(m, vi7, 3, vi3);
-                V r1{}, r14{}, r13{}, r2{}, r4{}, r3{};
-                m.ld(a6 + 2u, r1.l, 3); m.ld(a6 + 1u, r14.l, 4); m.ld(a6, r13.l, 4);
-                m.ld(a5 + 2u, r2.l, 3); m.ld(a5 + 1u, r4.l, 4); m.ld(a5, r3.l, 4);
-                r2.l[3] = fromInt(static_cast<int16_t>(a4 & 0xFFFFu));
-                r1.l[3] = fromInt(static_cast<int16_t>(a1 & 0xFFFFu));
+                vf2.l[3] = fromInt(static_cast<int16_t>(a4 & 0xFFFFu));
+                m.ld(a6 + 2u, vf1.l, 3); m.ld(a6 + 1u, vf14.l, 4); m.ld(a6, vf13.l, 4);
+                m.ld(a5 + 2u, vf2.l, 3); m.ld(a5 + 1u, vf4.l, 4); m.ld(a5, vf3.l, 4);
+                vf1.l[3] = fromInt(static_cast<int16_t>(a1 & 0xFFFFu));
                 ++vi7;
-                m.st(a1 + 1u, r14.l); m.st(a1, r13.l);
-                m.st(a4 + 2u, r2.l); m.st(a4 + 1u, r4.l); m.st(a4, r3.l);
-                m.st(a1 + 2u, r1.l);
+                m.st(a1 + 1u, vf14.l); m.st(a1, vf13.l);
+                m.st(a4 + 2u, vf2.l); m.st(a4 + 1u, vf4.l); m.st(a4, vf3.l);
+                m.st(a1 + 2u, vf1.l);
+                vi5 = a5; vi6 = a6; vi4f = static_cast<int32_t>(a4); vi1f = static_cast<int32_t>(a1);
             } while ((vi7 & 0xFFFFu) != (end & 0xFFFFu));
         }
-        float tag[4];
-        m.ld(vi7 + 1u, tag, 4);
-        m.st(vi3 - 1u, tag);
+        (void)vi1f;
+        m.ld(vi7 + 1u, vf1.l, 4);
+        m.st(vi3 - 1u, vf1.l);
         gifBytes(m, vi3 - 1u, gif);
         gifBytes(m, 0x3F6u, gif);
-        m.ld(vi7, tag, 4);
-        m.st(vi3 - 1u, tag);
+        m.ld(vi7, vf1.l, 4);
+        m.st(vi3 - 1u, vf1.l);
         gifBytes(m, vi3 - 1u, gif);
+        // Leave the registers as the microcode does (later programs may read them).
+        std::memcpy(st.vf[1], vf[1].l, sizeof(float) * 4 * 31);
+        std::memcpy(st.acc, acc, sizeof(acc));
+        st.i = 64.0f;
+        const int32_t vis[16] = {0, static_cast<int32_t>(vi3) - 1, 0x3F6, static_cast<int32_t>(vi3), vi4f,
+                                 static_cast<int32_t>(vi5), static_cast<int32_t>(vi6), static_cast<int32_t>(vi7),
+                                 static_cast<int32_t>(vi8), static_cast<int32_t>(vi9), vi10, vi11, lastVi12,
+                                 lastVi13, st.vi[14], st.vi[15]};
+        for (int k = 1; k < 16; ++k) st.vi[k] = static_cast<int32_t>(static_cast<int16_t>(vis[k] & 0xFFFF));
         st.q = q;
         return kHandled;
     }
