@@ -155,8 +155,7 @@ namespace
     }
 
 
-    // Cull pass (vi11 != 0, code at 0x2d38/0x2fe8): set ADC on a vertex when it or either of the two
-    // before it lies outside +-1000 of the screen centre in x/y or behind -z (CLIP + FCAND 0x02fbef).
+    // Cull (vi11 != 0): ADC when this or the 2 prior vertices exceed +-1000 in x/y or -z (CLIP)
     bool cullPass(Mem &m, uint32_t out, uint32_t tagAddr)
     {
         const int32_t cnt = m.iw(tagAddr, 0) & 0x1FF;
@@ -215,8 +214,7 @@ namespace
         return true;
     }
 
-    // 0x230 lit variant: four point lights (SoA in vf6-vf8, colours vf9-vf12, range vf5/vf15), with
-    // an optional per-light N.L chain; mirrors the software-pipelined loop at 0x2978.
+    // 0x230 lit: 4 point lights (SoA vf6-8, colours vf9-12), optional N.L; mirrors loop 0x2978
     void run230Lit(VU1State &st, Mem &m, uint32_t top, uint32_t n, uint32_t out)
     {
         V vf[32];
@@ -458,9 +456,7 @@ namespace
         return kHandled;
     }
 
-    // 0x220: world mesh with a per-run matrix palette (1-4 weighted bone matrices from headers),
-    // three directional lights plus ambient, and UVs from the view normal (env map); kicks the
-    // vertex records twice around a fixed state packet at 0x3f6. Mirrors the loop at 0x1cc8.
+    // 0x220: bone palette, 3 directional lights, env UVs, kicks twice; mirrors loop 0x1cc8
     Fallback run220(VU1State &st, uint8_t *data, std::vector<uint8_t> &gif)
     {
         Mem m{data};

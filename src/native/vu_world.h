@@ -5,6 +5,8 @@
 
 struct VU1State;
 
+// 0x220: 1-4 bone matrix palette, 3 directional lights, env UVs; two kicks around qword 0x3f6
+
 namespace vuworld
 {
     // Why a kick fell back to the interpreter (counted per reason).
@@ -18,10 +20,8 @@ namespace vuworld
         kFallbackCount
     };
 
-    // 0x230: clip matrix vf1-4, 4 point lights, optional N.L and ADC cull; one TRISTRIP kick.
-    // 0x220: 1-4 bone matrix palette, 3 directional lights, env UVs; two kicks around qword 0x3f6.
-    // Run program startPC natively on VU1 data memory and registers; on success append the
-    // PATH1 bytes the program's XGKICK would send to gif and return kHandled.
+    // 0x230: clip matrix vf1-4, 4 point lights, optional N.L and ADC cull; one TRISTRIP kick
+    // Run startPC natively; on kHandled, gif holds the PATH1 bytes its XGKICKs would send
     Fallback run(uint32_t startPC, VU1State &st, uint8_t *data, uint32_t dataSize, std::vector<uint8_t> &gif);
 
     // One GS vertex as the GIF packet carries it (packed UV, RGBAQ, XYZF2).

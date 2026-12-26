@@ -1,5 +1,4 @@
-// Draw-list check (QUEUE item 24): replay recorded VU1 kicks (HALOGEN_DL_REC) through the native
-// program and compare its GIF bytes and data memory to the interpreter's, packet by packet.
+// Item 24 check: replay HALOGEN_DL_REC kicks natively, compare GIF bytes and memory per packet
 #include "../src/native/vu_world.h"
 #include "runtime/gs/gs_frontend.h"
 #include "runtime/ps2_memory.h"
