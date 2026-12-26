@@ -9,6 +9,8 @@
 #include <cstring>
 #include <limits>
 
+extern const uint8_t *g_halogenVu1Code; // set by the vendor VU1 before each native call
+
 namespace vuworld
 {
 uint64_t g_paths[8]; // path counters: 0x220 one-bone, two-bone, three-bone, four-bone switches
@@ -1038,6 +1040,268 @@ namespace
         st.pc = 0x1910u; // after the E-bit XGKICK pair at 0x1900 and its delay slot
         return kHandled;
     }
+
+    // Small setter programs and the Kelethin sprite overlay (gameplay, item 24 round 3).
+    Fallback run0f0(VU1State &st, uint8_t *data)
+    { // 0x12d8: fill qwords 0..251 with the matrix vf1-vf4 repeated
+        Mem m{data};
+        for (uint32_t a = 0; a < 252u; a += 4u)
+            for (uint32_t k = 0; k < 4u; ++k) m.st(a + k, st.vf[1 + k]);
+        st.vi[1] = 0x40; st.vi[2] = 0xFC; st.vi[3] = 0xFB;
+        st.pc = 0x1328u;
+        return kHandled;
+    }
+    Fallback run020(VU1State &st, uint8_t *data)
+    { // 0x11e0: load vf18, vf6-8, vf5, vf15 from TOP; vi13 = sign flags of vf18 - 1; copy vf18
+        Mem m{data};
+        const uint32_t top = st.top & 0x3FFu;
+        const int regs[6] = {18, 6, 7, 8, 5, 15};
+        for (int k = 0; k < 6; ++k) m.ld(top + k, st.vf[regs[k]], 4);
+        float r[4];
+        for (int c = 0; c < 4; ++c) r[c] = sub(st.vf[18][c], 1.0f);
+        m.st(1015u, st.vf[18]);
+        setFlags(st, r, 0xFu);
+        st.vi[1] = 0xF0;
+        st.vi[13] = static_cast<int32_t>(st.mac & 0xF0u);
+        st.pc = 0x1238u;
+        return kHandled;
+    }
+    Fallback run010(VU1State &st, uint8_t *data)
+    { // 0xfc0: vf1-4 from TOP; 256/|row| for the first three columns (scale) into qword 1022
+        Mem m{data};
+        const uint32_t top = st.top & 0x3FFu;
+        for (int k = 0; k < 4; ++k) m.ld(top + k, st.vf[1 + k], 4);
+        float acc[4], *v31 = st.vf[31];
+        for (int c = 0; c < 4; ++c) acc[c] = mul(st.vf[1][c], st.vf[1][c]);
+        for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], st.vf[2][c], st.vf[2][c]);
+        v31[3] = fromInt(static_cast<int16_t>(st.itop & 0xFFFFu));
+        for (int c = 0; c < 3; ++c) v31[c] = madd(acc[c], st.vf[3][c], st.vf[3][c]);
+        float q = rsqrtq(1.0f, v31[0]);
+        v31[0] = add(0.0f, q);
+        q = rsqrtq(1.0f, v31[1]);
+        v31[1] = add(0.0f, q);
+        q = rsqrtq(1.0f, v31[2]);
+        v31[2] = add(0.0f, q);
+        for (int c = 0; c < 3; ++c) v31[c] = mul(v31[c], 256.0f);
+        m.st(1022u, v31);
+        std::memcpy(st.acc, acc, 16);
+        st.q = q;
+        st.i = 256.0f;
+        setFlags(st, v31, 0xEu);
+        st.vi[1] = static_cast<int16_t>(top + 4u);
+        st.vi[2] = static_cast<int16_t>(st.itop & 0xFFFFu);
+        st.pc = 0x1058u;
+        return kHandled;
+    }
+    Fallback run3ce0Kel(VU1State &st, uint8_t *data, std::vector<uint8_t> &gif)
+    { // Kelethin overlay at 0x3ce0: camera-facing sprites, 4 corners from centre +- size, UV table
+        Mem m{data};
+        float (*vf)[4] = st.vf;
+        float acc[4];
+        for (int c = 0; c < 4; ++c) acc[c] = st.acc[c];
+        auto xf = [&](float *d, const float *p) { // MULAx/MADDAy/MADDAz/MADDw with vf1-vf4
+            for (int c = 0; c < 4; ++c) acc[c] = mul(vf[1][c], p[0]);
+            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[2][c], p[1]);
+            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[3][c], p[2]);
+            for (int c = 0; c < 4; ++c) d[c] = madd(acc[c], vf[4][c], 1.0f);
+        };
+        uint32_t clip = st.clip;
+        const float lim = norm(vf[27][3]);
+        uint32_t limBits;
+        std::memcpy(&limBits, &lim, 4);
+        const int32_t limit = (limBits & 0x7F800000u) ? static_cast<int32_t>(limBits & 0x7FFFFFFFu) : 0x7FFFFF;
+        auto doClip = [&](const float *v) {
+            uint32_t f = 0;
+            for (int c = 0; c < 3; ++c)
+                for (int sgn = 0; sgn < 2; ++sgn)
+                {
+                    uint32_t b;
+                    std::memcpy(&b, &v[c], 4);
+                    b ^= sgn ? 0x80000000u : 0u;
+                    int32_t o;
+                    std::memcpy(&o, &b, 4);
+                    if (o > limit) f |= 1u << (2 * c + sgn);
+                }
+            clip = ((clip << 6) | f) & 0xFFFFFFu;
+        };
+        vf[7][2] = add(0.0f, 0.0f);
+        const int32_t vi6a = static_cast<int16_t>(st.itop & 0xFFFF);
+        vf[6][2] = add(0.0f, 0.0f);
+        const int32_t vi2 = st.vi[2], vi3 = st.vi[3];
+        int32_t vi4 = static_cast<int16_t>(vi2 & 0xFFFF);
+        int32_t vi1 = static_cast<int16_t>((vi4 + vi6a) & 0xFFFF);
+        int32_t vi5 = static_cast<int16_t>((vi4 + 0x80) & 0xFFFF);
+        vf[5][2] = std::ldexp(1.0f, 65);
+        const int32_t vi7 = static_cast<int16_t>((vi1 + vi6a) & 0xFFFF);
+        vi1 = vi6a | vi3;
+        vf[5][0] = vf[5][1] = 526336.0f;
+        clip = 0;
+        const int32_t vi6 = static_cast<int16_t>((vi7 + vi6a) & 0xFFFF);
+        auto iswW = [&](int32_t a, int32_t v) {
+            const uint32_t val = static_cast<uint16_t>(v & 0xFFFF);
+            std::memcpy(m.q(static_cast<uint32_t>(a)) + 3, &val, 4);
+        };
+        auto iswX = [&](int32_t a, int32_t v) {
+            const uint32_t val = static_cast<uint16_t>(v & 0xFFFF);
+            std::memcpy(m.q(static_cast<uint32_t>(a)), &val, 4);
+        };
+        auto sqMask = [&](int32_t a, const float *v, uint32_t lanes) { // lanes bit0 = x
+            uint32_t *q = m.q(static_cast<uint32_t>(a));
+            for (int c = 0; c < 4; ++c) if (lanes & (1u << c)) std::memcpy(q + c, &v[c], 4);
+        };
+        iswX(vi5, vi1);
+        sqMask(vi5, vf[28], 0xEu);
+        ++vi5;
+        float q = st.q;
+        do
+        {
+            m.ld(static_cast<uint32_t>(vi4++), vf[8], 4);
+            m.ld(static_cast<uint32_t>(vi4++), vf[10], 3);
+            m.ld(static_cast<uint32_t>(vi4++), vf[9], 2);
+            vi1 = m.iw(static_cast<uint32_t>(vi4 - 1), 2);
+            m.st(static_cast<uint32_t>(vi5++), vf[8]);
+            for (int c = 0; c < 3; ++c) vf[10][c] = itof(vf[10][c], 16.0f);
+            for (int c = 0; c < 2; ++c) vf[6][c] = itof(vf[9][c], 16.0f);
+            m.ld(static_cast<uint32_t>(vi1), vf[8], 2);
+            for (int c = 0; c < 3; ++c) vf[11][c] = add(vf[10][c], vf[6][c]);
+            vf[7][0] = add(0.0f, vf[6][1]);
+            sqMask(vi5++, vf[8], 0x3u);
+            vf[7][1] = sub(0.0f, vf[6][0]);
+            iswW(vi5, vi3);
+            for (int c = 0; c < 3; ++c) vf[9][c] = sub(vf[10][c], vf[6][c]);
+            for (int c = 0; c < 4; ++c) acc[c] = mul(vf[1][c], vf[11][0]);
+            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[2][c], vf[11][1]);
+            for (int c = 0; c < 3; ++c) vf[13][c] = sub(vf[10][c], vf[7][c]);
+            for (int c = 0; c < 3; ++c) vf[10][c] = add(vf[10][c], vf[7][c]);
+            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[3][c], vf[11][2]);
+            for (int c = 0; c < 4; ++c) vf[12][c] = madd(acc[c], vf[4][c], 1.0f);
+            xf(vf[11], vf[13]);
+            q = divq(1.0f, vf[12][3]);
+            xf(vf[10], vf[10]);
+            for (int c = 0; c < 4; ++c) acc[c] = mul(vf[1][c], vf[9][0]);
+            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[2][c], vf[9][1]);
+            for (int c = 0; c < 3; ++c) vf[12][c] = mul(vf[12][c], q);
+            q = divq(1.0f, vf[11][3]);
+            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[3][c], vf[9][2]);
+            for (int c = 0; c < 4; ++c) vf[9][c] = madd(acc[c], vf[4][c], 1.0f);
+            doClip(vf[12]);
+            for (int c = 0; c < 3; ++c) vf[12][c] = add(vf[12][c], vf[5][c]);
+            m.ld(static_cast<uint32_t>(vi1 + 1), vf[6], 2);
+            for (int c = 0; c < 3; ++c) vf[11][c] = mul(vf[11][c], q);
+            q = divq(1.0f, vf[10][3]);
+            sqMask(vi5++, vf[12], 0x7u);
+            sqMask(vi5, vf[6], 0x1u);
+            doClip(vf[11]);
+            sqMask(vi5++, vf[8], 0x2u);
+            for (int c = 0; c < 3; ++c) vf[11][c] = add(vf[11][c], vf[5][c]);
+            iswW(vi5, vi3);
+            for (int c = 0; c < 3; ++c) vf[10][c] = mul(vf[10][c], q);
+            q = divq(1.0f, vf[9][3]);
+            sqMask(vi5++, vf[11], 0x7u);
+            sqMask(vi5, vf[8], 0x1u);
+            doClip(vf[10]);
+            sqMask(vi5++, vf[6], 0x2u);
+            for (int c = 0; c < 3; ++c) vf[8][c] = add(vf[10][c], vf[5][c]);
+            for (int c = 0; c < 3; ++c) vf[9][c] = mul(vf[9][c], q);
+            doClip(vf[9]);
+            for (int c = 0; c < 3; ++c) vf[9][c] = add(vf[9][c], vf[5][c]);
+            vi1 = ((clip & 0xBEFBEFu) != 0u ? 1 : 0) + 0x7FFF;
+            iswW(vi5, vi1);
+            sqMask(vi5++, vf[8], 0x7u);
+            sqMask(vi5++, vf[6], 0x3u);
+            iswW(vi5, vi1);
+            sqMask(vi5++, vf[9], 0x7u);
+            vi4 = static_cast<int16_t>(vi4 & 0xFFFF);
+        } while ((vi4 & 0xFFFF) != (vi6 & 0xFFFF));
+        const int32_t kick = static_cast<int16_t>((vi2 + 0x80) & 0xFFFF);
+        gifBytes(m, static_cast<uint32_t>(kick), gif);
+        std::memcpy(st.acc, acc, 16);
+        st.q = q;
+        st.clip = clip;
+        st.i = 526336.0f;
+        st.vi[1] = kick; st.vi[2] = static_cast<int16_t>((vi2 + 0x200) & 0xFFFF);
+        st.vi[4] = vi4; st.vi[5] = static_cast<int16_t>(vi5 & 0xFFFF); st.vi[6] = vi6; st.vi[7] = vi7;
+        setFlags(st, vf[9], 0xEu);
+        st.pc = 0u; // E at 0x3ff0: the PC wraps past the end of micro memory
+        return kHandled;
+    }
+
+    Fallback run180(VU1State &st, uint8_t *data, std::vector<uint8_t> &gif)
+    { // 0x900: screen sprites, one bone matrix per entry, two corners (centre +- size), UV 4..26
+        Mem m{data};
+        float (*vf)[4] = st.vf;
+        float acc[4];
+        for (int c = 0; c < 4; ++c) acc[c] = st.acc[c];
+        int32_t vi4 = st.vi[4] & 0x100;
+        vi4 = (vi4 + 0x100) & 0x100;
+        int32_t vi2 = vi4 + 0x201, vi3 = vi2 + 0x32;
+        const int32_t vi7 = vi3 - 1;
+        int32_t vi5 = m.iw(static_cast<uint32_t>(vi2 - 1), 0);
+        const int32_t vi6 = static_cast<int16_t>((vi5 + vi2) & 0xFFFF);
+        for (int c = 0; c < 4; ++c) vf[28][c] = vf[29][c] = 0.0f;
+        for (int c = 0; c < 4; ++c) // ADDi vf0 + 4.0 / 26.0 (w lane adds vf0.w = 1), then FTOI4
+        {
+            const int32_t a4 = c == 3 ? 80 : 64, a26 = c == 3 ? 432 : 416;
+            std::memcpy(&vf[27][c], &a4, 4);
+            std::memcpy(&vf[26][c], &a26, 4);
+        }
+        g_sticky |= 1u;
+        int32_t vi13 = st.vi[13];
+        do
+        {
+            vi13 = m.iw(static_cast<uint32_t>(vi2), 3);
+            m.ld(static_cast<uint32_t>(vi2), vf[31], 4);
+            ++vi2;
+            for (int c = 0; c < 4; ++c) vf[31][c] = itof(vf[31][c], 16.0f);
+            vi13 = (vi13 & 0xFF) + 0x100;
+            for (int k = 0; k < 4; ++k) m.ld(static_cast<uint32_t>(vi13 + k), vf[1 + k], 4);
+            vf[31][3] = mul(vf[31][3], vf[20][0]);
+            for (int c = 0; c < 4; ++c) acc[c] = mul(vf[1][c], vf[31][0]);
+            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[2][c], vf[31][1]);
+            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[3][c], vf[31][2]);
+            for (int c = 0; c < 4; ++c) vf[30][c] = madd(acc[c], vf[4][c], 1.0f);
+            for (int c = 0; c < 2; ++c) vf[29][c] = add(vf[30][c], vf[31][3]);
+            for (int c = 0; c < 2; ++c) vf[28][c] = sub(vf[30][c], vf[31][3]);
+            m.st(static_cast<uint32_t>(vi3++), vf[27]);
+            m.st(static_cast<uint32_t>(vi3++), vf[29]);
+            m.st(static_cast<uint32_t>(vi3++), vf[26]);
+            m.st(static_cast<uint32_t>(vi3++), vf[28]);
+            vi2 = static_cast<int16_t>(vi2 & 0xFFFF);
+        } while ((vi2 & 0xFFFF) != (vi6 & 0xFFFF));
+        { uint32_t *q = m.q(static_cast<uint32_t>(vi7)); std::memcpy(q + 1, &vf[14][1], 12); }
+        vi5 |= st.vi[9];
+        { const uint32_t v = static_cast<uint16_t>(vi5 & 0xFFFF); std::memcpy(m.q(static_cast<uint32_t>(vi7)), &v, 4); }
+        gifBytes(m, static_cast<uint32_t>(vi7), gif);
+        std::memcpy(st.acc, acc, 16);
+        st.i = 26.0f;
+        st.vi[1] = 0x100; st.vi[2] = static_cast<int16_t>(vi2); st.vi[3] = static_cast<int16_t>(vi3);
+        st.vi[4] = vi4; st.vi[5] = static_cast<int16_t>(vi5 & 0xFFFF); st.vi[6] = vi6; st.vi[7] = vi7;
+        st.vi[13] = vi13; st.vi[14] = 0x100; st.vi[15] = 0xFF;
+        setFlags(st, vf[28], 0xCu);
+        st.pc = 0x0A48u;
+        return kHandled;
+    }
+    uint64_t fnv(const uint8_t *p, size_t n, uint64_t h = 0xcbf29ce484222325ull)
+    {
+        for (size_t i = 0; i < n; ++i) h = (h ^ p[i]) * 0x100000001b3ull;
+        return h;
+    }
+    // Code fingerprints: a program runs natively only on the microcode it was written from
+    struct Known { uint32_t pc, a, b; uint64_t hash; };
+    const Known kKnown[] = {
+        {0x230u, 0x28A0u, 0x3100u, 0x2bd64f21c793dd9dull}, {0x220u, 0x1BE0u, 0x21D8u, 0xb38b4dabe70a1cffull},
+        {0x210u, 0x1670u, 0x1BE0u, 0x58f1a39980c086e6ull}, {0x3CE0u, 0x3CE0u, 0x3FF8u, 0xba975b74acebfbc6ull},
+        {0xF0u, 0x12D8u, 0x1328u, 0x174965c6c10eec75ull}, {0x20u, 0x11E0u, 0x1238u, 0x6ad344d04390c8d5ull},
+        {0x10u, 0x0FC0u, 0x1050u, 0x0bf4403d33e5fe3bull}, {0x180u, 0x0900u, 0x0A48u, 0x943463ed4dcceb9bull},
+    };
+    bool codeKnown(uint32_t pc)
+    {
+        if (!g_halogenVu1Code) return false;
+        for (const Known &k : kKnown)
+            if (k.pc == pc)
+                return fnv(g_halogenVu1Code + k.a, k.b - k.a, fnv(g_halogenVu1Code + pc, 8)) == k.hash;
+        return false;
+    }
 }
 
 Fallback run(uint32_t startPC, VU1State &st, uint8_t *data, uint32_t dataSize, std::vector<uint8_t> &gif)
@@ -1049,7 +1313,26 @@ Fallback run(uint32_t startPC, VU1State &st, uint8_t *data, uint32_t dataSize, s
     g_sticky = 1u; // the prologues always clear a register with SUB (zero flag)
     g_di = g_diSticky = 0u;
     Fallback r = kOtherPc;
-    if (startPC == 0x230u)
+    if (!codeKnown(startPC))
+        r = kOtherPc;
+    else if (startPC == 0xF0u)
+        r = run0f0(st, data);
+    else if (startPC == 0x20u)
+        r = run020(st, data);
+    else if (startPC == 0x10u)
+        r = run010(st, data);
+    else if (startPC == 0x180u)
+        r = run180(st, data, gif);
+    else if (startPC == 0x3CE0u)
+    {
+        static thread_local std::vector<uint8_t> scratch3;
+        scratch3.assign(data, data + kQwords * 16u);
+        VU1State tmp = st;
+        r = run3ce0Kel(tmp, scratch3.data(), gif);
+        if (r == kHandled) { std::memcpy(data, scratch3.data(), kQwords * 16u); st = tmp; }
+        else gif.clear();
+    }
+    else if (startPC == 0x230u)
         r = run230(st, data, gif);
     else if (startPC == 0x220u || startPC == 0x210u)
     { // run on a scratch copy so an unverified path can still fall back to the interpreter

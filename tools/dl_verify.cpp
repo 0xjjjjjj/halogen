@@ -20,17 +20,21 @@ namespace
     {
         uint32_t pc, top, itop, frame, cyc;
         VU1State pre, post;
-        std::vector<uint8_t> pd, qd, out;
+        std::vector<uint8_t> pd, qd, out, code;
+        bool hasCode = false;
     };
     bool readRec(FILE *f, Rec &r)
     {
         uint32_t h[8];
-        if (std::fread(h, 4, 8, f) != 8 || h[0] != 0x31524c44u || h[6] != sizeof(VU1State)) return false;
+        if (std::fread(h, 4, 8, f) != 8 || (h[0] != 0x31524c44u && h[0] != 0x32524c44u) ||
+            h[6] != sizeof(VU1State)) return false;
+        r.hasCode = h[0] == 0x32524c44u;
         r.pc = h[1]; r.top = h[2]; r.itop = h[3]; r.frame = h[4]; r.cyc = h[7];
         r.pd.resize(16384); r.qd.resize(16384); r.out.resize(h[5]);
         return std::fread(&r.pre, sizeof(VU1State), 1, f) == 1 && std::fread(r.pd.data(), 1, 16384, f) == 16384 &&
                std::fread(&r.post, sizeof(VU1State), 1, f) == 1 && std::fread(r.qd.data(), 1, 16384, f) == 16384 &&
-               std::fread(r.out.data(), 1, r.out.size(), f) == r.out.size();
+               std::fread(r.out.data(), 1, r.out.size(), f) == r.out.size() &&
+               (!r.hasCode || (r.code.resize(16384), std::fread(r.code.data(), 1, 16384, f) == 16384));
     }
     double secs(std::chrono::steady_clock::time_point a)
     {
@@ -76,6 +80,9 @@ int main(int argc, char **argv)
         VU1State st = r.pre;
         std::vector<uint8_t> d = r.pd, gif;
         auto t0 = std::chrono::steady_clock::now();
+        extern const uint8_t *g_halogenVu1Code;
+        g_halogenVu1Code = r.hasCode ? r.code.data() : code.data();
+        if (r.hasCode) std::memcpy(mem.getVU1Code(), r.code.data(), 16384);
         const vuworld::Fallback fr = vuworld::run(r.pc, st, d.data(), 16384, gif);
         tNative += secs(t0);
         ++fb[fr];
