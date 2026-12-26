@@ -89,13 +89,14 @@ namespace
     struct Mesh
     {
         uint32_t key = 0, qwc = 0, check = 0, offsetMode = 0, batches = 0, skipped = 0;
+        uint32_t prog = 0; // 0x230 (world chunk) or 0x210 (model: bone-switch header per batch)
         std::vector<int16_t> pos;  // xyz per stored vertex, as unpacked (V3-16)
         std::vector<int8_t> nrm;   // xyz per stored vertex (V3-8)
         std::vector<Vertex> verts;
         std::vector<uint32_t> tris;
         bool written = false;
         struct Rec { int32_t pos; uint16_t u, v, w; }; // output record: position, UV, slot value (ADC bit 15)
-        struct MBatch { uint8_t tag[16]; uint32_t rec0, nloop; std::vector<uint8_t> direct; };
+        struct MBatch { uint8_t tag[16]; uint32_t rec0, nloop, pos0, npos; std::vector<uint8_t> direct, hdr; };
         std::vector<Rec> recs;
         std::vector<MBatch> mb;
         std::vector<uint8_t> direct; // DIRECT data seen since the last batch, sent before the next
@@ -109,7 +110,7 @@ namespace
         return fnv(p + n - k, k, fnv(p, k, qwc));
     }
 
-    struct Batch { const VifOp *u[6]; };
+    struct Batch { const VifOp *u[6]; const VifOp *hdr; }; // hdr: 0x210 V4-8 bone switches
     std::unordered_map<uint32_t, uint32_t> g_skipMscal; // MSCAL imm of batches not decoded
     std::unordered_map<uint32_t, uint32_t> g_callers;   // drawAddToList calls per return address
 
@@ -145,8 +146,9 @@ namespace
             uint16_t row[3];
             std::memcpy(row, p + idxU.data + k * 6u, 6);
             const int32_t copied = get(row[1]);
-            put(row[0], k >= 2u ? static_cast<int32_t>(base + k - 2u) : -1);
-            put(row[2], copied);
+            const int32_t own = k >= 2u ? static_cast<int32_t>(base + k - 2u) : -1;
+            if (b.hdr) { put(row[2], copied); put(row[0], own); } // 0x210 stores the copy first
+            else { put(row[0], own); put(row[2], copied); }
         }
         uint16_t cnt;
         std::memcpy(&cnt, p + stU.data, 2);
@@ -164,6 +166,9 @@ namespace
         mbatch.rec0 = static_cast<uint32_t>(m.recs.size());
         mbatch.nloop = nloop;
         mbatch.direct.swap(m.direct);
+        mbatch.pos0 = base;
+        mbatch.npos = n;
+        if (b.hdr) mbatch.hdr.assign(p + b.hdr->data, p + b.hdr->data + b.hdr->bytes);
         m.mb.push_back(std::move(mbatch));
         for (uint32_t r = 0; r < nloop; ++r)
         {
@@ -211,7 +216,7 @@ namespace
         }
     }
 
-    // A 0x230 batch: pos, nrm, idx, stitch, tag, MSCAL, then uv into the running batch's output.
+    // Batch shapes: 0x230 pos, nrm, idx, stitch, tag; 0x210 adds a V4-8 header; MSCAL, then uv.
     void decodeMesh(Mesh &m, uint32_t addr, uint32_t qwc)
     {
         const uint8_t *p = g_ram + (addr & kRamMask);
@@ -219,27 +224,32 @@ namespace
         walkVif(p, qwc * 16u, ops);
         static int listed = 0;
         if (g_list && listed++ < 1) listOps("mesh", addr, p, ops);
-        static const uint8_t kFmt[6] = {0x69, 0x6A, 0x69, 0x6D, 0x6C, 0x65};
+        static const uint8_t k230[5] = {0x69, 0x6A, 0x69, 0x6D, 0x6C}, k210[6] = {0x69, 0x6A, 0x69, 0x6E, 0x6D, 0x6C};
         std::vector<const VifOp *> pending;
-        bool called = false; // MSCAL 0x230 seen after five matching unpacks
+        uint32_t called = 0; // program whose MSCAL followed matching unpacks
         for (const VifOp &o : ops)
         {
             if (o.cmd >= 0x60u)
             {
                 if (!called) { pending.push_back(&o); continue; }
-                if ((o.cmd & 0x6Fu) == kFmt[5])
-                    addBatch(m, p, Batch{{pending[0], pending[1], pending[2], pending[3], pending[4], &o}});
-                else ++m.skipped;
+                if ((o.cmd & 0x6Fu) != 0x65u) ++m.skipped;
+                else if (called == 0x230u)
+                    addBatch(m, p, Batch{{pending[0], pending[1], pending[2], pending[3], pending[4], &o}, nullptr});
+                else
+                    addBatch(m, p, Batch{{pending[0], pending[1], pending[2], pending[4], pending[5], &o}, pending[3]});
                 pending.clear();
-                called = false;
+                called = 0;
                 continue;
             }
             if (o.cmd == 0x05u && pending.empty()) m.offsetMode = o.imm & 3u;
             if (o.cmd == 0x50u) m.direct.insert(m.direct.end(), p + o.data, p + o.data + o.bytes);
             if (o.cmd != 0x14u && o.cmd != 0x15u && o.cmd != 0x17u) continue;
-            bool ok = o.imm == kMscal230 && pending.size() == 5u;
-            for (size_t i = 0; ok && i < 5u; ++i) ok = (pending[i]->cmd & 0x6Fu) == kFmt[i];
-            if (ok) called = true;
+            const uint32_t pc = o.imm * 8u;
+            const uint8_t *fmt = pc == 0x230u ? k230 : pc == 0x210u ? k210 : nullptr;
+            const size_t want = pc == 0x230u ? 5u : 6u;
+            bool ok = fmt && pending.size() == want && (!m.prog || m.prog == pc);
+            for (size_t i = 0; ok && i < want; ++i) ok = (pending[i]->cmd & 0x6Fu) == fmt[i];
+            if (ok) { called = pc; m.prog = pc; }
             else { ++m.skipped; ++g_skipMscal[o.imm]; pending.clear(); }
         }
     }
@@ -276,7 +286,9 @@ namespace
     Slot g_slots[1024];
     uint32_t g_nextSlot = 0;
     bool g_replace = false;
-    uint64_t g_eframe = 0, g_replaced = 0, g_emitted = 0, g_lit = 0, g_culled = 0;
+    uint64_t g_eframe = 0, g_replaced = 0, g_emitted = 0, g_lit = 0, g_culled = 0, g_replacedObj = 0, g_variant = 0;
+    uint64_t g_refs[8][3]; // chains by REF count and kind
+    uint32_t g_kinds = 3;   // HALOGEN_ENGINE_DRAW_KINDS: 1 polysets, 2 world objects
 
     bool replaceable(const Mesh &m)
     {
@@ -298,14 +310,22 @@ namespace
         it.cellWord = rd32(it.record + 0x34u);
         it.texOffset = rd32(it.record + 0x20u);
         std::vector<uint8_t> setup;
-        uint32_t tagAt = GPR_U32(ctx, 4) & kRamMask, refAt = 0;
+        uint32_t tagAt = GPR_U32(ctx, 4) & kRamMask;
+        struct Ref { uint32_t at, addr, qwc; };
+        std::vector<Ref> refs;
         for (int guard = 0; guard < 16; ++guard)
         {
             const uint64_t tag = rd64(tagAt);
             const uint32_t qwc = tag & 0xFFFFu, id = (tag >> 28) & 7u, addr = (tag >> 32) & 0x7FFFFFFFu;
             const uint8_t *t = rdram + tagAt;
             if (!it.packet) setup.insert(setup.end(), t + 8, t + 16);
-            if (id == 3u && !it.packet) { it.packet = addr; it.qwc = qwc; refAt = tagAt; tagAt += 16u; continue; }
+            if (id == 3u) // REF: a stored mesh packet
+            {
+                if (!it.packet) { it.packet = addr; it.qwc = qwc; }
+                refs.push_back({tagAt, addr, qwc});
+                tagAt += 16u;
+                continue;
+            }
             if (id != 1u && id != 7u) break; // only CNT and END in this chain
             const uint8_t *d = rdram + ((tagAt + 16u) & kRamMask);
             if (!it.packet) setup.insert(setup.end(), d, d + qwc * 16u);
@@ -344,18 +364,18 @@ namespace
                 }
             }
         }
-        if (kind == 1 && it.packet && it.qwc)
+        g_refs[std::min<size_t>(refs.size(), 7u)][kind]++;
+        for (const Ref &r : refs)
         {
-            const Mesh &m = mesh(it.packet, it.qwc);
-            if (g_replace && refAt && replaceable(m))
-            {
-                const uint32_t id = g_nextSlot++ & 1023u;
-                g_slots[id].mesh = &m;
-                std::memcpy(g_slots[id].row, it.row, 12);
-                const uint32_t tag[4] = {1u << 28, 0u, 0x04000000u | id, 0x14000000u | (kNativePc / 8u)};
-                std::memcpy(rdram + refAt, tag, 16);
-                ++g_replaced;
-            }
+            if (!r.qwc) continue;
+            const Mesh &m = mesh(r.addr, r.qwc);
+            if (!g_replace || !replaceable(m) || m.prog != (kind == 1 ? 0x230u : 0x210u) || !(g_kinds & kind)) continue;
+            const uint32_t id = g_nextSlot++ & 1023u;
+            g_slots[id].mesh = &m;
+            std::memcpy(g_slots[id].row, it.row, 12);
+            const uint32_t tag[4] = {1u << 28, 0u, 0x04000000u | id, 0x14000000u | (kNativePc / 8u)};
+            std::memcpy(rdram + r.at, tag, 16);
+            ++(kind == 1 ? g_replaced : g_replacedObj);
         }
         g_items.push_back(it);
     }
@@ -404,12 +424,19 @@ namespace
             uint64_t tris = 0, skipped = 0;
             for (auto &kv : g_meshes) { tris += kv.second.tris.size() / 3u; skipped += kv.second.skipped; }
             std::fprintf(stderr, "[enginedraw] ef=%d present=%d draws=%zu meshes=%zu built=%llu hits=%llu tris=%llu "
-                         "skipped=%llu replaced=%llu emitted=%llu lit=%llu culled=%llu\n",
+                         "skipped=%llu replaced=%llu obj=%llu emitted=%llu lit=%llu culled=%llu variant=%llu\n",
                          frame, g_vifLogFrame, g_items.size(), g_meshes.size(), static_cast<unsigned long long>(g_built),
                          static_cast<unsigned long long>(g_hits), static_cast<unsigned long long>(tris),
                          static_cast<unsigned long long>(skipped), static_cast<unsigned long long>(g_replaced),
+                         static_cast<unsigned long long>(g_replacedObj),
                          static_cast<unsigned long long>(g_emitted), static_cast<unsigned long long>(g_lit),
-                         static_cast<unsigned long long>(g_culled));
+                         static_cast<unsigned long long>(g_culled), static_cast<unsigned long long>(g_variant));
+            std::fprintf(stderr, "[enginedraw] refs per chain (n:polyset/object):");
+            for (int k = 0; k < 8; ++k)
+                if (g_refs[k][1] || g_refs[k][2])
+                    std::fprintf(stderr, " %d:%llu/%llu", k, static_cast<unsigned long long>(g_refs[k][1]),
+                                 static_cast<unsigned long long>(g_refs[k][2]));
+            std::fprintf(stderr, "\n");
         }
         if (frame >= g_f0 && frame <= g_f1 && !g_items.empty())
         {
@@ -450,6 +477,7 @@ void install(PS2Runtime &runtime)
     const char *mode = std::getenv("HALOGEN_ENGINE_DRAW");
     if (!mode || (std::strcmp(mode, "record") != 0 && std::strcmp(mode, "replace") != 0)) return;
     g_replace = std::strcmp(mode, "replace") == 0;
+    if (const char *k = std::getenv("HALOGEN_ENGINE_DRAW_KINDS")) g_kinds = static_cast<uint32_t>(std::atoi(k));
     if (const char *d = std::getenv("HALOGEN_ENGINE_DRAW_DIR")) g_dir = d;
     if (const char *r = std::getenv("HALOGEN_ENGINE_DRAW_FRAMES")) std::sscanf(r, "%d-%d", &g_f0, &g_f1);
     g_list = std::getenv("HALOGEN_ENGINE_DRAW_LIST") != nullptr;
@@ -460,6 +488,104 @@ void install(PS2Runtime &runtime)
     runtime.registerFunction(kDrawAddToList, addToListHook);
     runtime.registerFunction(kDrawWaitFinished, waitFinishedHook);
     std::fprintf(stderr, "[enginedraw] %s: dir=%s engine frames=%d-%d\n", mode, g_dir.c_str(), g_f0, g_f1);
+}
+
+namespace
+{
+    // 0x210 (run210 loop 0x1740): bone palette from the header, lights vf5-vf12, cap qword 1023.w
+    void bones(const Mesh &m, const VU1State &st, const uint8_t *data, std::vector<float> &scr,
+               std::vector<float> &rgba)
+    {
+        auto row = [&](uint32_t a, float *v) { std::memcpy(v, data + (a & 0x3FFu) * 16u, 16); };
+        float k1023[4];
+        row(1023u, k1023);
+        const float scale = k1023[1], cap = k1023[3];
+        const float bxy = 526336.0f, bz = std::ldexp(1.0f, 65);
+        for (const Mesh::MBatch &b : m.mb)
+        {
+            const size_t entries = b.hdr.size() / 4u;
+            size_t e = 0;
+            auto entry = [&](uint32_t lane) -> uint32_t { return e < entries ? b.hdr[e * 4u + lane] : 0u; };
+            float M[4][4] = {};
+            uint32_t next = 0;
+            for (uint32_t j = 0; j < b.npos; ++j)
+            {
+                if (j == next)
+                {
+                    const uint32_t a0 = entry(0), a1 = entry(1), a2 = entry(2), a3 = entry(3);
+                    ++e;
+                    if (a2 == 0xFFu)
+                    {
+                        for (int r = 0; r < 4; ++r) row(a0 + r, M[r]);
+                        next = j + a3;
+                    }
+                    else
+                    {
+                        const float wy = static_cast<float>(a1) * scale, ww = static_cast<float>(a3) * scale;
+                        for (int r = 0; r < 4; ++r)
+                        {
+                            float pa[4], pb[4];
+                            row(a0 + r, pa);
+                            row(a2 + r, pb);
+                            for (int c = 0; c < 4; ++c) M[r][c] = pb[c] * ww + pa[c] * wy;
+                        }
+                        if (static_cast<float>(a3) + static_cast<float>(a1) != 255.0f)
+                        { // third and fourth bones from the next header entry
+                            const uint32_t c0 = entry(0), c1 = entry(1), c2 = entry(2), c3 = entry(3);
+                            ++e;
+                            const float wy2 = static_cast<float>(c1) * scale, ww2 = static_cast<float>(c3) * scale;
+                            for (int r = 0; r < 4; ++r)
+                            {
+                                float pc[4], pd[4];
+                                row(c0 + r, pc);
+                                for (int c = 0; c < 4; ++c) M[r][c] = pc[c] * wy2 + M[r][c];
+                                if (c2 == 0xFFu) continue;
+                                row(c2 + r, pd);
+                                for (int c = 0; c < 4; ++c) M[r][c] = pd[c] * ww2 + M[r][c];
+                            }
+                        }
+                        next = j + 1u;
+                    }
+                }
+                const size_t i = b.pos0 + j;
+                float p[3], n[3];
+                for (int c = 0; c < 3; ++c) p[c] = static_cast<float>(m.pos[i * 3 + c]) / 16.0f;
+                for (int c = 0; c < 3; ++c) n[c] = static_cast<float>(m.nrm[i * 3 + c]) / 32768.0f;
+                float clip[4], nr[3], d[4];
+                for (int c = 0; c < 4; ++c)
+                {
+                    float acc = M[0][c] * p[0];
+                    acc = acc + M[1][c] * p[1];
+                    acc = acc + M[2][c] * p[2];
+                    clip[c] = acc + M[3][c];
+                }
+                for (int c = 0; c < 3; ++c)
+                {
+                    float acc = M[0][c] * n[0];
+                    acc = acc + M[1][c] * n[1];
+                    nr[c] = acc + M[2][c] * n[2];
+                }
+                for (int l = 0; l < 4; ++l)
+                {
+                    float acc = st.vf[6][l] * nr[0];
+                    acc = acc + st.vf[7][l] * nr[1];
+                    d[l] = std::max(acc + st.vf[8][l] * nr[2], 0.0f);
+                }
+                for (int c = 0; c < 4; ++c)
+                {
+                    float acc = st.vf[9][c] * d[0];
+                    acc = acc + st.vf[10][c] * d[1];
+                    acc = acc + st.vf[11][c] * d[2];
+                    acc = acc + st.vf[12][c] * d[3];
+                    rgba[i * 4 + c] = std::min(st.vf[5][c] + acc, cap);
+                }
+                const float q = clip[3] != 0.0f ? 1.0f / clip[3] : 3.4e38f;
+                scr[i * 3] = clip[0] * q + bxy;
+                scr[i * 3 + 1] = clip[1] * q + bxy;
+                scr[i * 3 + 2] = clip[2] * q + bz;
+            }
+        }
+    }
 }
 
 // The 0x230 output for a cached mesh: UV, the setup's colour, XYZF2 from vf1-vf4 as the VU computes.
@@ -473,9 +599,16 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
     uint8_t colour[16];
     std::memcpy(colour, data + 1020u * 16u, 16);
     const float *v5 = st.vf[5];
-    const bool lit = v5[0] != 0.0f || v5[1] != 0.0f || v5[2] != 0.0f || v5[3] != 0.0f;
+    const bool model = m.prog == 0x210u;
+    auto iw = [&](uint32_t a, int lane) {
+        uint32_t v;
+        std::memcpy(&v, data + (a & 0x3FFu) * 16u + lane * 4, 4);
+        return static_cast<int32_t>(static_cast<int16_t>(v & 0xFFFFu));
+    };
+    const bool lit = model || v5[0] != 0.0f || v5[1] != 0.0f || v5[2] != 0.0f || v5[3] != 0.0f;
     if (lit) ++g_lit;
-    const bool cull = st.vi[11] != 0;
+    if (model && iw(1019u, 3) != 0) ++g_variant; // 0x210's other variant (0x21f0): drawn as the main one
+    const bool cull = model ? iw(1022u, 3) != 0 : st.vi[11] != 0;
     if (cull) ++g_culled;
     const float *m1 = st.vf[1], *m2 = st.vf[2], *m3 = st.vf[3], *m4 = st.vf[4];
     const float bxy = 526336.0f, bz = std::ldexp(1.0f, 65);
@@ -483,7 +616,8 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
     std::vector<float> scr(npos * 3u), rgba(lit ? npos * 4u : 0u);
     float base[4];
     std::memcpy(base, colour, 16);
-    for (size_t i = 0; i < npos; ++i)
+    if (model) bones(m, st, data, scr, rgba);
+    for (size_t i = 0; i < npos && !model; ++i)
     {
         float p[3];
         for (int c = 0; c < 3; ++c)

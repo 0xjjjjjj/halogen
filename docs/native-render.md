@@ -189,6 +189,46 @@ t 100-145 s 12.6/13.1 -> 14.1/13.7; t 215-300 s 8.1/8.4 -> 8.8/8.7 (the scene sl
 ~160 s in all four runs). About +6-8%: with NATIVE_VU the 0x230 kicks were already native, so
 the gain is the VIF unpacks and the per-kick work; world objects are the next, larger share.
 
+## 3c. World objects (0x210) in replace mode (2026-12-26)
+
+- drawWorldObject chains (setup: DIRECT, 4 rows to 0, MSCAL 0x02, 3 rows, MSCAL 0x10, 5 light
+  rows, MSCAL 0x24) end in one REF per model packet (Kelethin: 1 REF; faydark1: some have 2).
+  Each REF to an all-0x210 packet is rewritten like the polysets' (slot + MSCAL 0x7ff).
+- Batch: pos V3-16, nrm V3-8, idx V3-16 (n+2), V4-8 header (USN bytes), stitch V4-16, tag,
+  MSCAL 0x42, uv. Index rows store the copy before the own vertex (own wins, unlike 0x230).
+- Header walk (run210): entry (m0, w0, m1, n). m1 = 0xff: palette rows m0..m0+3 for the next n
+  vertices. Otherwise one vertex blends rows m0 * w0 + m1 * w1 (weights * qword 1023.y); if
+  w0 + w1 != 255 the next entry adds bones 3 and 4. Palette rows are already clip space.
+- Colour: vf5 + sum over lights l of vf(9+l) * max(vf6..8[l] . (M3x3 * n/32768), 0), capped
+  at qword 1023.w. Cull guard band when qword 1022.w != 0. The 0x21f0 variant (1019.w) never
+  occurred in these runs (counter `variant`).
+
+Gate (HOSTCLOCK; frames at present 5000 with both runs in play mode):
+
+| pair | mean abs | pixels > 16 | pixels > 48 |
+|---|---|---|---|
+| Kelethin exact vs exact (noise) | 0.59 | 1.01% | 0.38% |
+| Kelethin exact vs replace | 1.59 | 2.20% | 0.34% |
+| faydark1 exact vs replace (f5000) | 1.61 | 1.91% | 0.29% |
+| faydark1 exact vs replace (f4000) | 1.10 | 0.76% | 0.21% |
+
+Large differences stay at the noise floor; the extra small ones are 1-3 level colour rounding
+across lit geometry and the point-light pool by the player (no N.L on lit polysets). In
+faydark1 the moving NPCs differ between runs, as in the noise pair.
+
+VU1 interpreter (HALOGEN_VUSTAT, no NATIVE_VU, Kelethin): per engine frame 0x230 278 -> 0 and
+0x210 672 -> 219 runs (all world-object REFs replaced: 36721 of 36722; the rest are modelDraw
+and attachments), 0x220 unchanged; VU1 cycles per engine frame 1.52M -> 0.74M; engine frames per
+500 present frames 47-55 -> 81-96 in that interpreter configuration. faydark1: 74 of 586 object
+REFs stay (packets with non-0x210 batches), 198 of 12233 polyset REFs stay (program 0x240).
+
+Engine fps (HOSTCLOCK + NATIVE_IOP + NATIVE_VU=0x230,0x220,0x210 + GS_NORASTER, Kelethin,
+two runs each): t 80-160 s 13.85 / 13.00 -> 14.64 / 14.63; t 225-300 s 9.47 / 9.42 ->
+11.09 / 11.33 (+18% in the slower phase).
+
+Default path: the det charcreate command (QUEUE References) with HALOGEN_ENGINE_DRAW unset gives
+102 frames (4800-4850) byte-identical to the native-IOP agent's det baseline /tmp/frames_io_detbase.
+
 ## 4. Next
 
 - Characters: modelDraw (0x16ae78; Bozos hook 0x16b21c after the pose is built). The 0x210/0x220
