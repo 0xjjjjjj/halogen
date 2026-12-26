@@ -215,3 +215,6 @@ date	item	attempt	run	median	p90	status	description
 2026-12-25	r5.24	A1	dl_base	0.9304	0.9341	diagnostic	baseline charcreate f4800-4850 (interpreter, DL recorder on): reference score for the native runs
 2026-12-25	r5.24	A2	dl_nat	0.9308	0.9346	keep	HALOGEN_NATIVE_VU=0x230: 3.94M kicks native, 0 fallback; frames look identical but all 51 differ from baseline by <=8 levels (mean +0.15); dl_verify 3500/3500 kicks byte-exact
 2026-12-25	r5.24	A3	dl_nat3	0.9308	0.9346	keep	HALOGEN_NATIVE_VU=0x230,0x220 with register write-back: frames bit-identical to A2; 0x220 cull variant fell back in this build (added after, 2000/2000 exact offline)
+2026-12-25	r5.24	A4	dl_b1/b2	0.9304	0.9341	diagnostic	baseline rerun twice without recorder: b1==b2==earlier recorder baseline (102/102 files), det charcreate is deterministic
+2026-12-25	r5.24	A5	dl_n2/n3	0.9308	0.9346	discard	native 0x230+0x220 (+0x210 in n3) with flags, end PC, per-kick PATH1 submit: frames unchanged from A2 (n2==n1), still differ from baseline in 102/102 files
+2026-12-25	r5.24	A6	dl_chk	-	-	diagnostic	check mode: native vs interpreter on every kick through f4850 (0x230/0x220/0x210, >4.19M kicks): 0 mismatches in GIF, memory, VF/VI/ACC/Q/MAC/status/clip/PC; frames == baseline
