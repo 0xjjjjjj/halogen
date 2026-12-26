@@ -13,6 +13,7 @@
 #include "Stubs/Pad.h"  // ps2_stubs::setPadOverrideState for --pad-script
 #include "runtime/gs/ps2_gs_psmct32.h"  // block-interleaved display-buffer decode (Method 2)
 #include "runtime/gs/ps2_gs_psmct16.h"
+#include "runtime/gs/gs_cpu_backend.h"
 
 #include <iostream>
 #include <iomanip>
@@ -23,6 +24,7 @@
 #include <cstdio>
 #include <cstring>
 #include <mutex>
+#include <atomic>
 #include <condition_variable>
 #include <algorithm>
 #include <chrono>
@@ -42,6 +44,15 @@ static bool g_dumpFrames = false;
 static std::filesystem::path g_frameDir;
 static std::vector<std::pair<int, int>> g_dumpRanges;  // [tmp]
 static int g_frameCount = 0;
+// HALOGEN_FPLOG=1: engine frames counted at drawWaitFinished entry (0x15faa0), logged every 5 s
+static std::atomic<uint64_t> g_engineFrames{0};
+static PS2Runtime::RecompiledFunction g_drawWaitFinishedGen = nullptr;
+static void fplogDrawWaitFinished(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
+{
+    if (ctx->pc == 0x15faa0u)
+        g_engineFrames.fetch_add(1, std::memory_order_relaxed);
+    g_drawWaitFinishedGen(rdram, ctx, rt);
+}
 
 // [tmp] Task 1 (3D pipeline): display frame number readable from vendor VIF/VU
 // instrumentation; the vendor-side weak definitions are overridden by this one.
@@ -671,6 +682,11 @@ int main(int argc, char* argv[])
 
     std::cout << "[render] ELF loaded. Entry: 0x" << std::hex << runtime.cpu().pc << std::dec << std::endl;
     halogen::grind::install(runtime);
+    static const bool fplog = std::getenv("HALOGEN_FPLOG") != nullptr;
+    if (fplog) {
+        g_drawWaitFinishedGen = runtime.lookupFunction(0x15faa0u);
+        runtime.registerFunction(0x15faa0u, fplogDrawWaitFinished);
+    }
 
     if (!cdRoot.empty()) {
         auto paths = PS2Runtime::getIoPaths();
@@ -822,6 +838,14 @@ int main(int argc, char* argv[])
         std::cout << "[render] deterministic mode: one stamp per " << g_detEvery
                   << " vblank(s), EE-cycle clock only" << std::endl;
     }
+    // HALOGEN_GS_ASYNC=1: rasterize on a GS thread (upstream queue); never in deterministic mode
+    if (!g_det && std::getenv("HALOGEN_GS_ASYNC") != nullptr) {
+        auto backend = std::make_unique<GSCpuBackend>();
+        backend->SetAsync(true);
+        backend->SetDisplayRegisters(&runtime.memory().gs());
+        runtime.gs().setRasterBackend(std::move(backend));
+        std::cout << "[render] GS raster on its own thread (HALOGEN_GS_ASYNC)" << std::endl;
+    }
     int detLastDumpFrame = -1;
     for (const auto &r : g_dumpRanges)
         detLastDumpFrame = std::max(detLastDumpFrame, r.second);
@@ -892,6 +916,21 @@ int main(int argc, char* argv[])
                         std::chrono::steady_clock::now() - startTime).count();
                     std::cerr << "[render] eflog ef=" << efNow << " stamp=" << g_frameCount
                               << " t=" << tSec << " s" << std::endl;
+                }
+            }
+
+            if (fplog) {
+                static auto lastT = startTime;
+                static uint64_t lastEf = 0, lastVb = 0;
+                const auto nowT = std::chrono::steady_clock::now();
+                if (nowT - lastT >= std::chrono::seconds(5)) {
+                    const uint64_t ef = g_engineFrames.load(std::memory_order_relaxed);
+                    const uint64_t vb = runtime.memory().gs().vsyncTick.load(std::memory_order_acquire);
+                    const double dt = std::chrono::duration<double>(nowT - lastT).count();
+                    std::cerr << std::dec << "[render] fplog t=" << std::chrono::duration<double>(nowT - startTime).count()
+                              << " vb=" << vb << " ef=" << ef << " efps=" << (ef - lastEf) / dt
+                              << " vbps=" << (vb - lastVb) / dt << std::endl;
+                    lastT = nowT; lastEf = ef; lastVb = vb;
                 }
             }
 

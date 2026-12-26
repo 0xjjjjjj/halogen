@@ -449,7 +449,8 @@ void observeTransfer(const uint8_t *data, uint32_t sizeBytes, uint32_t frame,
     // [tmp] item 7 A2: HALOGEN_NR_ALL=1 drops the 0x210 world-only filter to
     // test whether content the GS scene shows (e.g. foreground decking) is in
     // packets the filter excludes.
-    if (!std::getenv("HALOGEN_NR_ALL") && (g_tmpGsProvenance & 0xFFFFu) == 0x210u)
+    static const bool nrAll = std::getenv("HALOGEN_NR_ALL") != nullptr; // read once: hot path
+    if (!nrAll && (g_tmpGsProvenance & 0xFFFFu) == 0x210u)
         return;
     std::lock_guard<std::mutex> lk(g_mtx);
     collect(data, sizeBytes, frame, ofx, ofy);
