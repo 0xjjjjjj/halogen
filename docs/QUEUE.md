@@ -148,6 +148,15 @@ their logs; their PROVISIONAL and NEXT LEAD lines are there for when exploring r
   sampling: our VU1 texture coordinates, or how the CPU rasterizer maps a 1024-wide texture over a 256-wide buffer.
   Next: `HALOGEN_GSDUMP` our stream around f6400 and `winbridge replay` it through paraLLEl-GS. Hut coherent there
   -> CPU rasterizer bug; still striped -> compare per-vertex ST/UV of one hut batch with PCSX2.
+  Owner 2026-12-25 (decisive): our own GS stream at character creation (HALOGEN_GSDUMP from f4600, textures
+  included) replayed through paraLLEl-GS shows the SAME striped hut and garbled skin as our CPU raster. So the
+  rasterizer is cleared: the GS commands are wrong (texture pointers or texture coordinates: TEX0/TBP, ST/UV, Q),
+  for both skinned (0x210) and world (0x220/0x230) programs, while the texture data in VRAM is right. Oracle
+  streams exist: `output/Champions of Norrath_SLUS-20565_20260222084628.gs.zst` (PCSX2 GS dump, Kelethin
+  boardwalk, renders correctly in paraLLEl-GS; decompress with python zstandard) and `output/cave.gs`. Compare our
+  Kelethin stream against it per draw: TEX0 fields, ST/UV/Q ranges per primitive, GIF tag NLOOP/REGS layout of
+  the world program's output; then trace the first wrong value back through the VU1 program (item 6 harness)
+  or its VIF unpack input (UV unpack sign/mode, `docs/quirks-leads.md` lead 10).
   **Gate (owner, replaces the score gate):** the hut coherent in both our CPU raster and the paraLLEl-GS replay of
   the same stream (both viewed beside the reference), and a one-line cause.
   5250 of the canonical character-creation run look like `docs/reference/pcsx2-charcreate-640x448.png`: textures
