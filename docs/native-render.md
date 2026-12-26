@@ -116,6 +116,29 @@ N.L; cull pass (vi11 != 0) sets ADC on vertices outside +-1000 (a GPU clips inst
 - Kelethin (s10:0, f3000): 36 world draws per frame, 21 meshes built once, ~21k triangles;
   7990 cache hits and 0 rebuilds over the run.
 
+### Every engine draw goes through drawAddToList
+
+drawAddToList is the single submission point, so one hook plus a dispatch on $ra covers the
+frame. Kelethin s10:0, one engine frame near f2930 (calls by caller):
+
+| calls | caller ($ra) | | calls | caller ($ra) |
+|---|---|---|---|---|
+| 144 | drawWorldObject (0x179b14) | | 4 | _textureDrawColor (0x16e844) |
+| 36 | drawWorldPolyset (0x17a5f4) | | 4 | fontEnd (0x17307c) |
+| 23 | textureDrawSuperColor (0x16ebd8) | | 4 | draw (0x15d4a8) |
+| 13 | modelDraw (0x16b5dc) | | 3 | modelDrawShadow (0x16ae1c) |
+| 7 | modelDrawAttachment (0x16c210) | | 2 | draw (0x15dcbc) |
+| 5 | drawSingleParticles (0x182894) | | 1 each | P_DrawParticles, drawTrails, drawDistortionParticles, floorDraw, draw (0x15cf3c) |
+
+Placed scenery (drawWorldObject) outnumbers the polysets 4:1. Its chain (recorded as kind 2,
+not decoded yet): DIRECT 5 state, UNPACK V4-32 x4 to 0 (clip matrix), MSCAL 0x02, UNPACK V4-32 x3
+(bone/object matrix), MSCAL 0x10, UNPACK V4-16 x5 (lights), MSCAL 0x24, then REF to the model
+packet. That packet is program 0x210 (MSCAL 0x42): per batch pos V3-16, nrm V3-8, idx V3-16 n+2,
+**V4-8 k (matrix switches)**, stitch V4-16, GIF tag, MSCAL 0x42, then STCYCL 3/1 UVs. The same
+replay applies, with the bone palette from the V4-8 rows (vu_world.cpp run210).
+
+The 9 skipped polyset batches all call MSCAL 0x48 (program 0x240), not 0x230.
+
 ## 3. Reference raster and comparison
 
 `g++ -O2 -std=c++17 -o /tmp/ed_raster tools/enginedraw/ed_raster.cpp`, then
@@ -134,7 +157,8 @@ layout or a 1280-wide draw window; it does not affect the decode.
 - Characters: modelDraw (0x16ae78; Bozos hook 0x16b21c after the pose is built). The 0x210/0x220
   layouts are known byte-exact in vu_world.cpp; record the pose palette and the model's packet,
   skin on the GPU (palette of 1-4 bones per batch).
-- drawWorldObject (0x179248) placed scenery, then effects: modelDrawEffect 0x16bc34, shadows
+- drawWorldObject (0x179248) placed scenery first (4x the polysets; decoder = 0x230 + V4-8
+  block), then program 0x240 batches, then effects: modelDrawEffect 0x16bc34, shadows
   0x16ab70, water 0x179010, trails 0x185424, particles (drawPS 0x185c38), 2D text and rectangles.
 - Textures: decode `_texture` texels/CLUT from RAM, or read the disc's .TEX lumps.
 - Replace mode: skip the REF (or the whole drawAddToList call) for recorded items and draw them

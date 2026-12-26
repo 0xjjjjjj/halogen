@@ -23,6 +23,7 @@ namespace
     constexpr uint32_t kDrawAddToList = 0x15eb80u;   // drawAddToList(chain, list, _texture*, _drawRecord*, int)
     constexpr uint32_t kDrawWaitFinished = 0x15faa0u; // frame end
     constexpr uint32_t kRetWorldPolyset = 0x17a5f4u;  // return address of drawWorldPolyset's call
+    constexpr uint32_t kRetWorldObject = 0x179b14u;   // return address of drawWorldObject's call
     constexpr uint32_t kMscal230 = 0x46u;            // MSCAL imm of VU1 program 0x230 (startPC = imm*8)
 
     PS2Runtime::RecompiledFunction g_addToList = nullptr, g_waitFinished = nullptr;
@@ -103,6 +104,8 @@ namespace
     }
 
     struct Batch { const VifOp *u[6]; };
+    std::unordered_map<uint32_t, uint32_t> g_skipMscal; // MSCAL imm of batches not decoded
+    std::unordered_map<uint32_t, uint32_t> g_callers;   // drawAddToList calls per return address
 
     // One 0x230 batch into triangles: the VU's slot table (index rows, then stitch rows) replayed.
     void addBatch(Mesh &m, const uint8_t *p, const Batch &b)
@@ -196,7 +199,7 @@ namespace
         std::vector<VifOp> ops;
         walkVif(p, qwc * 16u, ops);
         static int listed = 0;
-        if (g_list && listed++ < 3) listOps("mesh", addr, p, ops);
+        if (g_list && listed++ < 1) listOps("mesh", addr, p, ops);
         static const uint8_t kFmt[6] = {0x69, 0x6A, 0x69, 0x6D, 0x6C, 0x65};
         std::vector<const VifOp *> pending;
         bool called = false; // MSCAL 0x230 seen after five matching unpacks
@@ -217,7 +220,7 @@ namespace
             bool ok = o.imm == kMscal230 && pending.size() == 5u;
             for (size_t i = 0; ok && i < 5u; ++i) ok = (pending[i]->cmd & 0x6Fu) == kFmt[i];
             if (ok) called = true;
-            else { ++m.skipped; pending.clear(); }
+            else { ++m.skipped; ++g_skipMscal[o.imm]; pending.clear(); }
         }
     }
 
@@ -249,10 +252,10 @@ namespace
     std::vector<Item> g_items;
 
     // drawWorldPolyset's chain: CNT setup (DIRECT, matrix, lights, STROW), then REF to the mesh.
-    void recordWorld(uint8_t *rdram, R5900Context *ctx)
+    void recordWorld(uint8_t *rdram, R5900Context *ctx, uint32_t kind)
     {
         Item it{};
-        it.kind = 1;
+        it.kind = kind; // 1 polyset, 2 world object (recorded, not decoded yet)
         it.record = GPR_U32(ctx, 16);
         it.list = GPR_U32(ctx, 5);
         it.texture = GPR_U32(ctx, 6);
@@ -276,8 +279,14 @@ namespace
         }
         std::vector<VifOp> ops;
         walkVif(setup.data(), static_cast<uint32_t>(setup.size()), ops);
-        static int listed = 0;
-        if (g_list && listed++ < 2) listOps("setup", GPR_U32(ctx, 4), setup.data(), ops);
+        static int listed[3] = {};
+        if (g_list && listed[kind]++ < 2)
+        {
+            listOps(kind == 1 ? "setup" : "object setup", GPR_U32(ctx, 4), setup.data(), ops);
+            std::vector<VifOp> pops;
+            if (kind == 2 && it.packet) walkVif(rdram + (it.packet & kRamMask), it.qwc * 16u, pops);
+            if (kind == 2 && it.packet) listOps("object packet", it.packet, rdram + (it.packet & kRamMask), pops);
+        }
         for (const VifOp &o : ops)
         {
             const uint8_t *d = setup.data() + o.data;
@@ -300,7 +309,7 @@ namespace
                 }
             }
         }
-        if (it.packet && it.qwc) mesh(it.packet, it.qwc);
+        if (kind == 1 && it.packet && it.qwc) mesh(it.packet, it.qwc);
         g_items.push_back(it);
     }
 
@@ -352,13 +361,29 @@ namespace
                          static_cast<unsigned long long>(g_hits), static_cast<unsigned long long>(tris),
                          static_cast<unsigned long long>(skipped));
         }
+        if (frame >= g_f0 && frame <= g_f1 && !g_items.empty())
+        {
+            std::string line;
+            char buf[32];
+            for (auto &kv : g_callers) { std::snprintf(buf, sizeof(buf), " %u@%x", kv.second, kv.first); line += buf; }
+            std::fprintf(stderr, "[enginedraw] f=%d callers(count@ra):%s\n", frame, line.c_str());
+            line.clear();
+            for (auto &kv : g_skipMscal) { std::snprintf(buf, sizeof(buf), " %u@%x", kv.second, kv.first); line += buf; }
+            std::fprintf(stderr, "[enginedraw] skipped batches(count@mscal):%s\n", line.c_str());
+        }
+        g_callers.clear();
         g_items.clear();
     }
 
     void addToListHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
     {
         g_ram = rdram;
-        if (ctx->pc == kDrawAddToList && GPR_U32(ctx, 31) == kRetWorldPolyset) recordWorld(rdram, ctx);
+        if (ctx->pc == kDrawAddToList)
+        {
+            ++g_callers[GPR_U32(ctx, 31)];
+            if (GPR_U32(ctx, 31) == kRetWorldPolyset) recordWorld(rdram, ctx, 1);
+            else if (GPR_U32(ctx, 31) == kRetWorldObject) recordWorld(rdram, ctx, 2);
+        }
         g_addToList(rdram, ctx, rt);
     }
 
