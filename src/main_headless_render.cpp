@@ -5,6 +5,7 @@
 
 #include "halogen_grind.h"
 #include "load_save.h"
+#include "native/engine_draw.h"
 #include "ps2_runtime.h"
 #include "native_raster.h"
 #include "runtime/ee_scheduler.h"
@@ -701,6 +702,7 @@ int main(int argc, char* argv[])
         g_drawWaitFinishedGen = runtime.lookupFunction(0x15faa0u);
         runtime.registerFunction(0x15faa0u, fplogDrawWaitFinished);
     }
+    enginedraw::install(runtime); // HALOGEN_ENGINE_DRAW=record; after fplog so both hooks chain
 
     if (!cdRoot.empty()) {
         auto paths = PS2Runtime::getIoPaths();
