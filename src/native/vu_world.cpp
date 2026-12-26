@@ -25,6 +25,13 @@ namespace
         std::memcpy(&v, &b, 4);
         return v;
     }
+    bool normal(float v)
+    {
+        uint32_t b;
+        std::memcpy(&b, &v, 4);
+        const uint32_t e = (b >> 23) & 0xFFu;
+        return e != 0u && e != 0xFFu;
+    }
     float fin(float host, long double exact) // FMAC result rule of the interpreter
     {
         const long double m = std::fabs(exact);
@@ -38,18 +45,21 @@ namespace
     float add(float a, float b)
     {
         a = norm(a); b = norm(b);
-        return fin(a + b, static_cast<long double>(a) + b);
+        const float r = a + b; // a normal host result needs no exact check
+        return normal(r) ? r : fin(r, static_cast<long double>(a) + b);
     }
     float mul(float a, float b)
     {
         a = norm(a); b = norm(b);
-        return fin(a * b, static_cast<long double>(a) * b);
+        const float r = a * b;
+        return normal(r) ? r : fin(r, static_cast<long double>(a) * b);
     }
     float madd(float acc, float a, float b)
     {
         acc = norm(acc); a = norm(a); b = norm(b);
-        const float p = a * b;
-        return fin(acc + p, static_cast<long double>(acc) + static_cast<long double>(a) * b);
+        const float p = a * b, r = acc + p;
+        if (normal(r) && normal(p)) return r;
+        return fin(r, static_cast<long double>(acc) + static_cast<long double>(a) * b);
     }
     float divq(float num, float den) // DIV: normalized operands, max on divide by zero
     {
@@ -129,7 +139,8 @@ namespace
     float sub(float a, float b)
     {
         a = norm(a); b = norm(b);
-        return fin(a - b, static_cast<long double>(a) - b);
+        const float r = a - b;
+        return normal(r) ? r : fin(r, static_cast<long double>(a) - b);
     }
     float itof(float raw, float scale)
     {

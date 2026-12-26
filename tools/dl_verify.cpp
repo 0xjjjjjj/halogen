@@ -75,8 +75,8 @@ int main(int argc, char **argv)
         const vuworld::Fallback fr = vuworld::run(r.pc, st, d.data(), 16384, gif);
         tNative += secs(t0);
         ++fb[fr];
-        { // interpreter replay of the same kick for host timing
-            VU1Interpreter vu;
+        { // interpreter replay of the same kick for host timing (one instance: warm decode cache)
+            static VU1Interpreter vu;
             vu.state() = r.pre;
             std::memcpy(mem.getVU1Data(), r.pd.data(), 16384);
             auto t1 = std::chrono::steady_clock::now();
