@@ -1,0 +1,141 @@
+# Native render: drawing at the engine level (queue item 25)
+
+Goal: stop pushing every world vertex through VIF -> VU1 -> GS -> CPU raster (~70% of a frame).
+Hook the engine's own draw calls, decode each stored mesh once, and draw a per-frame list of
+(mesh, transform, material) on a GPU. The exact emulated path stays as the reference ("original").
+
+Status (2026-12-26): step 1 (world polysets) recorded and validated geometrically. Code:
+`src/native/engine_draw.cpp` (`HALOGEN_ENGINE_DRAW=record`), raster `tools/enginedraw/ed_raster.cpp`.
+
+## 1. The world draw path
+
+`drawWorldPolyset__FP12_worldHeaderP13PolysetHeaderi` (0x179b40-0x17a60c), one call per visible
+chunk. a0 = `_worldHeader*`, a1 = `PolysetHeader*` (kept in $s0), a2 = int (sent as VIF ITOP).
+
+### PolysetHeader (the chunk record)
+
+| off | type | meaning (source) |
+|---|---|---|
+| +0x00 | u32 | address of the chunk's stored VIF packet (REF tag ADDR, 0x17a500) |
+| +0x04 | u32 | its size in qwords (REF tag QWC, 0x17a508) |
+| +0x08..+0x1c | 6 floats | bounding data, read by the caller's cull (render-calls-charcreate.md) |
+| +0x20 | u32 | byte offset of the texture inside its cell's table (0x179c20) |
+| +0x24 | u32 | flags, below |
+| +0x28/2c/30 | s32 x3 | chunk translation, sent as STROW (0x17a4a8) |
+| +0x34 | s16 | texture cell; 0 = nothing to draw (0x179c00) |
+| +0x36 | s16 | cosine (Q15), or the quarter-turn code in bits 0-2 when flag 0x1 |
+| +0x38 | s16 | sine (Q15) |
+
+Flags (+0x24): 0x1 quarter turns, 0x10 environment map (6 matrix rows, ALPHA_2 set), 0x40
+mirrored, 0x80/0x800/0x4000/0x8000 other draw paths (func_178ac0, drawWorldObject 0x179248, ...),
+0x100/0x2000/0x200 light setup variants (func_13e160 with -0xe6/+0xe6/0), 0x200 late layer (list 4),
+0x400 alpha tested (TEST_1 0x582f5 instead of 0x587f4).
+
+Texture: `_texture* = *(0x355c70 + 4*cellIndex[cell]) + record[0x20]` where cellIndex is the
+byte table at 0x34c030 (0x179c0c-0x179c30); if its +0x14 is 0 the texture is requested
+(texCacheData 0x1727e0) and the chunk is skipped this frame.
+
+### The chain it builds (recorded at drawAddToList, ra = 0x17a5f4)
+
+drawWorldPolyset ends with `drawAddToList(chain, list, _texture*, 0, 0)` (0x15eb80, 0x17a5ec):
+list = 4 for the late layer else 0. The chain, as recorded in Kelethin:
+
+```
+CNT  FLUSH, DIRECT 5: GIF A+D x4: TEXFLUSH, TEX0_1 = 0 (filled later by the texture cache),
+                      ALPHA_1 (1 or 2), TEST_1 (0x582f5 alpha-tested / 0x587f4)
+     ITOP a2
+     UNPACK V4-32 x4 (x6 with env) to TOPS+0: the clip matrix rows vf1..vf4 (+ env rows)
+     MSCAL 0x16; UNPACK V4-16 x4 (lights); MSCAL 0x0e; UNPACK V4-32 x6; MSCAL 0x04  (func_13e160/230)
+     ITOP 0/1; MSCAL 0x34
+     STROW tx, ty, tz, 0
+REF  record[0], record[4]   -> the stored packet (per chunk, never rewritten)
+[CNT MSCAL 0x3c when levelOptions & 1] END
+```
+
+Matrix rows 0-1 are the camera rows 0x37ef70 rotated by the chunk's cos/sin or quarter-turn
+(0x179e40-0x17a128); rows 2-3 are copied (0x17a12c). Lane 2 is scaled to ~1e17 for the VU's
+2^65 depth bias; lane 3 is w.
+
+### The stored packet (VU1 program 0x230, MSCAL 0x46)
+
+Head: 3 NOPs, DIRECT 3 (chunk A+D state). Then per batch (n vertices, typically 39-41):
+
+| VIF op | VU address | content |
+|---|---|---|
+| ITOP n, STMOD 1 | | offset mode for the positions only |
+| UNPACK V3-16 n | TOPS+0 | positions, s16 + STROW row; the VU divides by 16 |
+| STMOD 0, UNPACK V3-8 n | TOPS+n | normals (s8) |
+| UNPACK V3-16 n+2 | TOPS+2n | index rows (own slot, copy source, copy dest) |
+| UNPACK V4-16 k | TOPS+3n+2 | stitch rows: count, then (a -> b, s -> d) copies |
+| UNPACK V4-32 1 | after stitch | the GIF tag: TRISTRIP, NLOOP strip length, NREG 3 (UV, RGBAQ, XYZF2) |
+| MSCAL 0x46 | | program 0x230 runs |
+| STCYCL 3/1, UNPACK V2-16 NLOOP | other TOPS+0x81 | UVs (10.4 texels) straight into the running batch's output records |
+
+The UVs follow the MSCAL: the TOPS swap makes TOPS+0x81 the output area (0x181 or 0x2fc) of the
+program just started, as `vu_world.cpp` run230 computes `out` from `top`.
+
+### How a chunk becomes triangles
+
+Replay of the 0x230 loop (`vu_world.cpp` run230, unlit path): the loop is software-pipelined, so
+index row k stores vertex k-2 into output record `own/3`, after copying record `src/3` to
+`dst/3`; then the stitch rows copy a -> b and s -> d. Bit 15 of a slot value is the ADC bit of that
+output vertex. The strip is the NLOOP output records in order: record r has position slot[r] and
+UV r; a vertex without ADC closes triangle (r-2, r-1, r). Mesh vertices are deduplicated on
+(position, UV).
+
+Per vertex the VU computes `clip = vf1*x + vf2*y + vf3*z + vf4` with `x,y,z = (s16 + row)/16`,
+then `s = clip.xyz / clip.w` and the GS gets `s + 2048` (12.4 via the 526336.0 float bias).
+Colour: unlit = constant qword 1020 (0x80 grey); lit path = 4 point lights (vf5 != 0), optional
+N.L; cull pass (vi11 != 0) sets ADC on vertices outside +-1000 (a GPU clips instead).
+
+### State a shader needs
+
+- transform: the 4 recorded rows (already camera * chunk rotation); translation via `row`.
+- texture: TEX0 is 0 in the chain; the texture cache fills it at kick time. For a GPU path the
+  `_texture*` (recorded) or the disc's .TEX lumps by (cell, offset) are the key; RAM decode is
+  still open (docs/PARKING.md item 2).
+- blend: ALPHA_1 = 1 (opaque-ish) or 2; late layer (flag 0x200) draws after the rest.
+- alpha test: TEST_1 0x582f5 (flag 0x400) vs 0x587f4.
+- lighting: the light UNPACKs (V4-16 x4, V4-32 x6) and lightVU0 state; approximate first.
+- fog: not yet located in this chain (the chunk's DIRECT 3 head may carry FOGCOL/TEX1).
+
+## 2. Mesh cache and draw list (`HALOGEN_ENGINE_DRAW=record`)
+
+- Hooks: drawAddToList (0x15eb80), recording only calls whose $ra is 0x17a5f4; drawWaitFinished
+  (0x15faa0) ends the frame. Both call the original: the game draws exactly as before. Without
+  the variable nothing is registered (default and deterministic modes unchanged).
+- Cache: keyed by the stored packet address; an entry is kept while qwc and an FNV hash of the
+  first and last 64 bytes match, else rebuilt (level change). Each mesh holds s16 positions, s8
+  normals, (position, u, v) vertices and a u32 triangle list. Batches that are not the 6-unpack
+  0x230 shape are counted as skipped (9 batches in all of Kelethin's 21 meshes).
+- Draw item (232 bytes): packet, qwc, record, flags, `_texture*`, list, record +0x34 and +0x20,
+  STROW row, 4-6 matrix rows, up to 8 A+D writes.
+- Files in `HALOGEN_ENGINE_DRAW_DIR` (default /tmp/enginedraw) for present frames in
+  `HALOGEN_ENGINE_DRAW_FRAMES=a-b`: `frame_N.edf` ("EDF1", frame, count, item size, items) and
+  `meshes.bin` (each mesh once: "EDM1", key, qwc, check, offset mode, counts, arrays).
+- Kelethin (s10:0, f3000): 36 world draws per frame, 21 meshes built once, ~21k triangles;
+  7990 cache hits and 0 rebuilds over the run.
+
+## 3. Reference raster and comparison
+
+`g++ -O2 -std=c++17 -o /tmp/ed_raster tools/enginedraw/ed_raster.cpp`, then
+`ed_raster meshes.bin frame_003000.edf OUT frame_003001_S.ppm 0.5 320 224`: depth-tested
+triangles with a 16-texel UV checker and N.L shade, an edge overlay on the scene buffer, and a
+score (mean scene gradient under our edges).
+
+Result, s10:0 f3000 against the HALOGEN_A12FULL scene buffer: the platform, rails, posts, stairs,
+upper walkways and trunks line up with the left 640 px page of the 1280 px scene dump at
+`x = s/2 + 320, y = s.y + 224`; best edge shift (-2, 0) px, score 23.0 at 0,0 vs 20.1 shifted.
+Open: why x needs the factor 1/2 (s.x spans about +-640 on screen, y +-224): the scene dump's
+layout or a 1280-wide draw window; it does not affect the decode.
+
+## 4. Next
+
+- Characters: modelDraw (0x16ae78; Bozos hook 0x16b21c after the pose is built). The 0x210/0x220
+  layouts are known byte-exact in vu_world.cpp; record the pose palette and the model's packet,
+  skin on the GPU (palette of 1-4 bones per batch).
+- drawWorldObject (0x179248) placed scenery, then effects: modelDrawEffect 0x16bc34, shadows
+  0x16ab70, water 0x179010, trails 0x185424, particles (drawPS 0x185c38), 2D text and rectangles.
+- Textures: decode `_texture` texels/CLUT from RAM, or read the disc's .TEX lumps.
+- Replace mode: skip the REF (or the whole drawAddToList call) for recorded items and draw them
+  natively; the exact path stays as `original`.
