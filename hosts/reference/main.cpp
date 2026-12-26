@@ -66,14 +66,16 @@ void onLog(void *user, const char *msg)
 void usage(const char *prog)
 {
   std::cerr << "Usage: " << prog << " ELF [--cd-root DIR] [--mc-root DIR]\n"
-            << "              [--max-frames N] [--out DIR] [--pad-script SPEC]\n";
+            << "              [--max-frames N] [--out DIR] [--pad-script SPEC]\n"
+            << "              [--load-save CARD:SLOT]  boot into slot 0-3 of folder card CARD\n"
+            << "HALOGEN_FPLOG=1 logs engine frames per second every 5 s.\n";
 }
 
 } // namespace
 
 int main(int argc, char **argv)
 {
-  std::string elf, cdRoot, mcRoot, outDir, padSpec, framesSpec;
+  std::string elf, cdRoot, mcRoot, outDir, padSpec, framesSpec, loadSave;
   int fps = 30;
   uint64_t maxFrames = 0;
   for (int i = 1; i < argc; ++i)
@@ -85,6 +87,7 @@ int main(int argc, char **argv)
     else if (a == "--out") outDir = next();
     else if (a == "--pad-script") padSpec = next();
     else if (a == "--frames") framesSpec = next();
+    else if (a == "--load-save") loadSave = next();
     else if (a == "--fps") fps = std::atoi(next());
     else if (a == "--max-frames") maxFrames = std::strtoull(next(), nullptr, 10);
     else if (a == "--help" || a == "-h") { usage(argv[0]); return 0; }
@@ -124,6 +127,19 @@ int main(int argc, char **argv)
   cfg.max_frames = maxFrames;
   cfg.width = 640;
   cfg.height = 448;
+  std::string loadSaveCard;
+  if (!loadSave.empty())
+  {
+    const size_t c = loadSave.rfind(':');
+    if (c == std::string::npos || c == 0 || c + 2 != loadSave.size())
+    {
+      std::cerr << "bad --load-save: expected CARD:SLOT" << std::endl;
+      return 1;
+    }
+    loadSaveCard = loadSave.substr(0, c);
+    cfg.load_save_card = loadSaveCard.c_str();
+    cfg.load_save_slot = loadSave[c + 1] - '0';
+  }
 
   halogen_host_ops ops{};
   ops.present = &onPresent;
@@ -143,10 +159,26 @@ int main(int argc, char **argv)
   auto frameStart = std::chrono::steady_clock::now();
   halogen_pad_state pad{};
   uint64_t steps = 0;
+  const bool fplog = std::getenv("HALOGEN_FPLOG") != nullptr;
+  const auto t0 = std::chrono::steady_clock::now();
+  auto lastLog = t0;
+  uint64_t lastEf = 0, lastPresents = 0;
   while (halogen_core_step(core, &pad, steps * frameNs) == 0)
   {
     pad.buttons = host.heldButtons;
     ++steps;
+    if (fplog && std::chrono::steady_clock::now() - lastLog >= std::chrono::seconds(5))
+    {
+      const auto now = std::chrono::steady_clock::now();
+      const double dt = std::chrono::duration<double>(now - lastLog).count();
+      const uint64_t ef = halogen_core_engine_frames(core), pr = halogen_core_frame_count(core);
+      std::cerr << "[reference-host] fplog t=" << std::chrono::duration<double>(now - t0).count()
+                << " present=" << pr << " ef=" << ef << " efps=" << (ef - lastEf) / dt
+                << " pps=" << (pr - lastPresents) / dt << std::endl;
+      lastLog = now;
+      lastEf = ef;
+      lastPresents = pr;
+    }
     if (maxFrames && halogen_core_frame_count(core) >= maxFrames)
       break;
     if (frameNs)

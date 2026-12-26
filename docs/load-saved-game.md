@@ -26,6 +26,14 @@ cd build-render && HALOGEN_HOSTCLOCK=1 timeout 300 ./halogen-render ../bin/disc/
 - Checked: s10:0 Kelethin, s10:3 faydark1, s11:0 faydark1, s12:0 gnomehub, all with HUD; s10:0 walks
   with `--pad-script` SDOWN presses from 2900.
 
+## Platform hosts (halogen_core_config.load_save_card / load_save_slot)
+
+- `halogen-reference-host ... --load-save CARD:SLOT` and `halogen-windows-host ... --load-save CARD:SLOT`
+  go through the contract: the core copies CARD to a temp `halogen-ls-*` folder and removes it on
+  `halogen_core_destroy`. From WSL: `winbridge run-host --load-save oracle/saves/s10:0 --env HALOGEN_FPLOG=1`.
+- The core used to set mc_root/cd_root before loadELF, which resets both to the ELF's folder: core
+  hosts ran on `<elf dir>/mc0` until the paths moved after loadELF.
+
 ## Boot to the s10 slot0 character (OUIJI, Erudite, Champion) in Kelethin, normal mode
 
 ```

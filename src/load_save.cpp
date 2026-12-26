@@ -4,10 +4,12 @@
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
 
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <iostream>
+#include <random>
 #include <string>
 
 namespace halogen::load_save {
@@ -121,8 +123,16 @@ std::string copyCard(const std::string &card)
         std::cerr << "[load-save] " << card << " has no mc0/" << std::endl;
         return "";
     }
-    std::string tmpl = (fs::temp_directory_path() / "halogen-ls-XXXXXX").string();
-    if (!::mkdtemp(tmpl.data())) return "";
+    // create_directory fails on an existing name, so a random suffix plus retry is mkdtemp without POSIX.
+    std::string tmpl;
+    std::random_device rd;
+    for (int tries = 0; tmpl.empty() && tries < 16; ++tries) {
+        char suffix[16];
+        std::snprintf(suffix, sizeof(suffix), "%08x", static_cast<unsigned>(rd()));
+        const fs::path dir = fs::temp_directory_path(ec) / ("halogen-ls-" + std::string(suffix));
+        if (!ec && fs::create_directory(dir, ec) && !ec) tmpl = dir.string();
+    }
+    if (tmpl.empty()) return "";
     fs::copy(card, tmpl, fs::copy_options::recursive, ec);
     // The browser shows the file times, so keep them.
     for (auto it = fs::recursive_directory_iterator(card, ec); !ec && it != fs::recursive_directory_iterator();
@@ -137,6 +147,16 @@ std::string copyCard(const std::string &card)
     }
     std::cerr << "[load-save] card " << card << " -> " << tmpl << ", " << g_slotName << std::endl;
     return tmpl;
+}
+
+void removeCard(const std::string &copy)
+{
+    namespace fs = std::filesystem;
+    // Only ever a copyCard() result: refuse anything that is not a halogen-ls-* folder.
+    if (copy.empty() || fs::path(copy).filename().string().rfind("halogen-ls-", 0) != 0) return;
+    std::error_code ec;
+    fs::remove_all(copy, ec);
+    std::cerr << "[load-save] removed " << copy << (ec ? " (failed: " + ec.message() + ")" : "") << std::endl;
 }
 
 } // namespace halogen::load_save
