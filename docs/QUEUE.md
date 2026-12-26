@@ -136,8 +136,10 @@ their logs; their PROVISIONAL and NEXT LEAD lines are there for when exploring r
   A8 kel4: script E (5000/5300 CROSSes then RIGHTs): points spend (f5805: 14 left, Strength 41), CROSS@7500
   accepts -> Character Name screen ~ef7550 (f7605); X@8200 and START@8600 do not confirm from cursor-on-"a"
   (f8405/f9505); killed ef~8800. Det map so far: wizard ~4750, Allocate ~5350, Name ~7550.
-  A9 kel5: name-grid navigation probe (RIGHT@7900, DOWN@8200, CROSS@8500/9200, START@9600; windows 8000/8300/
-  8600/9300/9700/11000/13000); running, timeout 5400.
+  A9 kel5: sandbox SIGTERM at ef~7454 before its first window; no data (kills are stochastic: k17 ~12 min,
+  A9 ~34 min; A6/A8 survived 43/52 min until I killed them).
+  A10 kel6: free-run name-screen tail reproduced at det timing (TRIANGLE@7800, SELECT@8200, UP@8600, CROSS@9000,
+  RIGHT@9400, CROSS@9800, START@10200/12500) with a window after each press; running, timeout 5400.
 - [ ] **13b. Grind: readable C++ for generated functions (standing work, never ticked).** Follow
   `docs/grind/README.md` exactly: take the next `todo` row of `docs/grind/worklist.tsv` (`tools/grind_worklist.py
   next`), write it in `src/game/`, pass `halogen-grind-replay`, run `tools/grind_det_check.sh` every 10 functions,

@@ -215,3 +215,4 @@ date	item	attempt	run	median	p90	status	description
 2026-12-25	r5.24	A1	dl_base	0.9304	0.9341	diagnostic	baseline charcreate f4800-4850 (interpreter, DL recorder on): reference score for the native runs
 2026-12-25	r5.24	A2	dl_nat	0.9308	0.9346	keep	HALOGEN_NATIVE_VU=0x230: 3.94M kicks native, 0 fallback; frames look identical but all 51 differ from baseline by <=8 levels (mean +0.15); dl_verify 3500/3500 kicks byte-exact
 2026-12-25	r5.24	A3	dl_nat3	0.9308	0.9346	keep	HALOGEN_NATIVE_VU=0x230,0x220 with register write-back: frames bit-identical to A2; 0x220 cull variant fell back in this build (added after, 2000/2000 exact offline)
+2026-12-25	r5.13a	A9	kel5	-	-	diagnostic	name-navigation probe killed by sandbox SIGTERM at ef~7454 (t~2050s) before its first window; no data; kill is stochastic (k17 ~12min, this ~34min; A6/A8 survived 43/52min until I killed them); A10 = free-run tail reproduced at det timing
