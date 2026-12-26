@@ -82,6 +82,39 @@ void texNormalizedHeight(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g.ret(static_cast<uint32_t>(static_cast<int32_t>(g.lds16(g.arg(0) + kTexHeight))));
 }
 
+constexpr uint32_t kAlwaysLoadedPageCount = 0x486984; // int (sw -0x106c($gp)); texAddAlwaysLoadedPage indexes by it
+
+// void texClearAlwaysLoadedPages(): reset the always-loaded page count to 0.
+void texClearAlwaysLoadedPages(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(2);
+    g.st32(kAlwaysLoadedPageCount, 0); // sw $zero in the jr delay slot
+    g.ret();
+}
+
+constexpr uint32_t kTexCacheWriteIdx = 0x486978; // int write index (lw -0x1078($gp))
+constexpr uint32_t kTexCacheReadIdx = 0x48697C;  // int read index (lw -0x1074($gp))
+constexpr uint32_t kTexCacheTable = 0x6E9180;    // {void *tex; int data;}[64] ring (lui 0x6F + addiu -0x6E80)
+
+// void texCacheData(_texture *tex, int data): push onto the 64-entry cache ring;
+// the entry is dropped when write+1 catches up with the read index.
+void texCacheData(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(21);
+    const uint32_t write = g.ld32(kTexCacheWriteIdx);
+    const uint32_t next = (write + 1) & 0x3F; // andi $a2, $v0, 0x3F
+    if (next != g.ld32(kTexCacheReadIdx))     // beq $a2, $v1 -> jr $ra
+    {
+        const uint32_t slot = kTexCacheTable + write * 8; // sll 3; index kept unmasked
+        g.st32(slot, static_cast<uint32_t>(g.arg(0)));     // sw $a3 (tex)
+        g.st32(slot + 4, static_cast<uint32_t>(g.arg(1))); // sw $a1 (data)
+        g.st32(kTexCacheWriteIdx, next);                   // sw $a2
+    }
+    g.ret();
+}
+
 } // namespace
 
 HALOGEN_GAME_FUNC(0x172650, textureLock, Void);
@@ -90,3 +123,5 @@ HALOGEN_GAME_FUNC(0x1729a0, texIsLoading, Int);
 HALOGEN_GAME_FUNC(0x172aa8, texNormalizedWidth, Int);
 HALOGEN_GAME_FUNC(0x172ab0, texNormalizedHeight, Int);
 HALOGEN_GAME_FUNC(0x172998, texIsDecompressing, Int);
+HALOGEN_GAME_FUNC(0x172940, texClearAlwaysLoadedPages, Void);
+HALOGEN_GAME_FUNC(0x1727e0, texCacheData, Void);

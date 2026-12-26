@@ -38,7 +38,30 @@ void modelResetOptionalParams(uint8_t *rdram, R5900Context *ctx, PS2Runtime *run
     g.ret();
 }
 
+// void modelSetShadowScale(float scale): stored verbatim (swc1 in the jr delay slot).
+void modelSetShadowScale(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(2);
+    g.stf(kModelShadowScale, g.farg(0));
+    g.ret();
+}
+
+// void modelSetGlobalShadowBrightness(float b): b * 0.25 (mul.s with 0x3E800000)
+// lands in both shadow-brightness floats; the global copy is the jr delay slot.
+void modelSetGlobalShadowBrightness(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(6);
+    const float scaled = FPU_MUL_S(g.farg(0), 0.25f);
+    g.stf(kShadowBrightness, scaled);
+    g.stf(kGlobalShadowBrightness, scaled);
+    g.ret();
+}
+
 } // namespace
 
 HALOGEN_GAME_FUNC(0x16cc68, modelSetNoZWrite, Void);
 HALOGEN_GAME_FUNC(0x16cd20, modelResetOptionalParams, Void);
+HALOGEN_GAME_FUNC(0x16cbe0, modelSetShadowScale, Void);
+HALOGEN_GAME_FUNC(0x16ccf8, modelSetGlobalShadowBrightness, Void);

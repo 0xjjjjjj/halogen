@@ -45,6 +45,25 @@ void worldSetFarClip(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g.ret();
 }
 
+constexpr uint32_t kWorldViewCenter = 0x37ee90; // float view center x,y,z (sdl/sdr/sw target)
+constexpr uint32_t kWorldViewBase = 0x37ee80;   // float base the center is built from (+0/+4/+8)
+constexpr uint32_t kWorldViewOffset = 0x37ef00; // source struct; floats at +0x08/+0x14/+0x20
+
+// void worldSetViewCenter(): viewCenter[i] = base[i] + 600 * src[i].
+void worldSetViewCenter(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(40);
+    constexpr float kScale = 600.0f; // mtc1 $at = 0x44160000
+    g.stf(kWorldViewCenter + 0,
+          FPU_ADD_S(g.ldf(kWorldViewBase + 0), FPU_MUL_S(g.ldf(kWorldViewOffset + 0x08), kScale)));
+    g.stf(kWorldViewCenter + 4,
+          FPU_ADD_S(g.ldf(kWorldViewBase + 4), FPU_MUL_S(g.ldf(kWorldViewOffset + 0x14), kScale)));
+    g.stf(kWorldViewCenter + 8,
+          FPU_ADD_S(g.ldf(kWorldViewBase + 8), FPU_MUL_S(g.ldf(kWorldViewOffset + 0x20), kScale)));
+    g.ret();
+}
+
 // void engineSetBlur(int blur): composite alpha only ever drops to 0x80 - blur.
 void engineSetBlur(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
@@ -67,6 +86,126 @@ void engineSetScreenColor(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime
     g.ret();
 }
 
+// void enginePushBorderColor(unsigned, int): empty stub in the retail build (jr $ra).
+void enginePushBorderColor(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(2);
+    g.ret();
+}
+
+// void enginePopBorderColor(): empty stub in the retail build (jr $ra).
+void enginePopBorderColor(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(2);
+    g.ret();
+}
+
+constexpr uint32_t kDrawFrameNm = 0x4844a8;    // int drawFrameNm
+constexpr uint32_t kCoreLoading = 0x486680;   // int coreLoading
+constexpr uint32_t kCoreLoadingStart = 0x486698; // int coreLoadingStart
+
+// void coreStartLoading(): coreLoading = 10, coreLoadingStart = drawFrameNm.
+void coreStartLoading(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(5);
+    uint32_t frame = g.ld32(kDrawFrameNm);   // lw $v1, drawFrameNm
+    g.st32(kCoreLoading, 10);               // sw $zero+10, coreLoading
+    g.st32(kCoreLoadingStart, frame);       // delay slot: sw $v1, coreLoadingStart
+    g.ret();
+}
+
+constexpr uint32_t kLightHaloTexture = 0x4869dc; // _texture *lightHaloTexture (sw -0x1014($gp))
+
+// void worldSetLightHaloTexture(_texture *tex)
+void worldSetLightHaloTexture(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(2);
+    g.st32(kLightHaloTexture, g.arg(0)); // sw $a0 in the jr delay slot
+    g.ret();
+}
+
+constexpr uint32_t kAiStepFlag = 0x4843e0;  // int (lw -0x3610($gp))
+constexpr uint32_t kAiStepBias = 0x4843f0; // char (lb -0x3600($gp), the bnez delay slot)
+constexpr uint32_t kAiStepCount = 0x486a38; // int (lw -0xfb8($gp))
+
+// int engineGetAIStepCount(): the slt/movz pair yields max(x, 1) and the movn
+// pair caps at 2, so both paths are clamp(x, 1, 2) with x = bias byte + 1 when
+// the flag is set, else the stored count. The loaded byte is dead on the
+// flag==0 path (addiu $a1... overwrites it before any use).
+void engineGetAIStepCount(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(21);
+    const int32_t x = (g.ld32(kAiStepFlag) != 0)
+                          ? static_cast<int32_t>(g.lds8(kAiStepBias)) + 1
+                          : static_cast<int32_t>(g.ld32(kAiStepCount));
+    g.ret(static_cast<uint32_t>(x < 1 ? 1 : (x > 2 ? 2 : x)));
+}
+
+// float worldQueryLightMap(_worldHeader *, Point3 *): retail stub - always
+// reports fully lit. The generated code copies the Point3 argument onto dead
+// stack below entry $sp (not compared by replay) and returns f0 = 1.0f.
+void worldQueryLightMap(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(11);
+    g.retf(1.0f);
+}
+
+constexpr uint32_t kWorldDoors = 0x54;       // _worldHeader *doors at +0x54
+constexpr uint32_t kWorldDoorStride = 28;   // bytes per door (index * 7 * 4)
+constexpr uint32_t kWorldDoorFlag = 0x6;    // u16 flags inside a door
+constexpr uint32_t kWorldCollList = 0x20;     // _worldHeader *collision list at +0x20
+constexpr uint32_t kCollDoorIndex = 0x18;     // s16 collision index inside a door entry
+constexpr uint32_t kCollElemStride = 36;      // bytes per collision element (index * 9 * 4)
+constexpr uint32_t kCollFlags = 0x10;         // u16 flags inside a collision element
+
+// void worldReleaseDoor(_worldHeader *, int index): clears bit 0 of the door's
+// flag u16; a negative index is a no-op (bltz in the generated code).
+void worldReleaseDoor(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(11);
+    const int32_t index = g.sarg(1);
+    if (index >= 0)
+    {
+        const uint32_t doors = g.ld32(g.arg(0) + kWorldDoors);
+        const uint32_t door = doors + static_cast<uint32_t>(index) * kWorldDoorStride;
+        g.st16(door + kWorldDoorFlag,
+               static_cast<uint16_t>(g.ld16(door + kWorldDoorFlag) & 0xFFFE));
+    }
+    g.ret();
+}
+
+// void worldSetDoorCollision(_worldHeader *, int index, int value): sets bit 1 of the
+// collision element's flags when value == 0, otherwise clears it; negative index no-op.
+void worldSetDoorCollision(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(33);
+    const int32_t index = g.sarg(1);
+    if (index >= 0) // bltz $a1 -> return
+    {
+        const uint32_t idx8 = static_cast<uint32_t>(index) << 3;          // sll $v1, $a1, 3
+        const uint32_t doorOff = ((idx8 - static_cast<uint32_t>(index)) << 2); // (v1 - a1) * 4 = index * 28
+        const uint32_t doors = g.ld32(g.arg(0) + kWorldDoors);            // lw $v0, 0x54($a0)
+        const uint32_t door = doors + doorOff;
+        const uint32_t elemIdx = static_cast<uint32_t>(g.lds16(door + kCollDoorIndex));
+        const uint32_t list = g.ld32(g.arg(0) + kWorldCollList);          // lw $a1, 0x20($a0)
+        const uint32_t elem = list + (elemIdx * kCollElemStride);
+        const uint32_t flags = g.ld16(elem + kCollFlags);                 // lhu $v1, 0x10($v0)
+        if (g.sarg(2) == 0)                                               // beqz $a2 -> set
+            g.st16(elem + kCollFlags, static_cast<uint16_t>(flags | 0x2));      // ori 0x2
+        else
+            g.st16(elem + kCollFlags, static_cast<uint16_t>(flags & 0xFFFD));   // andi 0xFFFD
+    }
+    g.ret();
+}
+
 } // namespace
 
 HALOGEN_GAME_FUNC(0x191300, engineGetField, Int);
@@ -74,3 +213,12 @@ HALOGEN_GAME_FUNC(0x1911f8, engineSetDisplayDisable, Void);
 HALOGEN_GAME_FUNC(0x17da20, worldSetFarClip, Void);
 HALOGEN_GAME_FUNC(0x1910a0, engineSetBlur, Void);
 HALOGEN_GAME_FUNC(0x1910c0, engineSetScreenColor, Void);
+HALOGEN_GAME_FUNC(0x191ba8, enginePushBorderColor, Void);
+HALOGEN_GAME_FUNC(0x191bb0, enginePopBorderColor, Void);
+HALOGEN_GAME_FUNC(0x2d0d98, coreStartLoading, Void);
+HALOGEN_GAME_FUNC(0x17dd68, worldSetLightHaloTexture, Void);
+HALOGEN_GAME_FUNC(0x1913d8, engineGetAIStepCount, Int);
+HALOGEN_GAME_FUNC(0x17c368, worldQueryLightMap, Float);
+HALOGEN_GAME_FUNC(0x17d318, worldReleaseDoor, Void);
+HALOGEN_GAME_FUNC(0x17d348, worldSetDoorCollision, Void);
+HALOGEN_GAME_FUNC(0x17b740, worldSetViewCenter, Void);

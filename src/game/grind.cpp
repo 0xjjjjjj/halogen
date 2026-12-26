@@ -177,7 +177,15 @@ void traceWrapper(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     }
     TraceTarget &t = it->second;
     ++t.seen;
-    if (g_inTrace || !shouldRecord(t))
+    if (g_inTrace)
+    {
+        // Nested inside an active trace: run on the outer shadow so the callee
+        // sees (and modifies) the same memory the traced function is working on.
+        // Replay runs the callee on shadow memory too, so the recording has to match.
+        t.fn(ShadowMemory::instance().base, ctx, runtime);
+        return;
+    }
+    if (!shouldRecord(t))
     {
         t.fn(rdram, ctx, runtime);
         return;

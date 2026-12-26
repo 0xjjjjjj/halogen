@@ -4,11 +4,20 @@
 namespace {
 
 using halogen::grind::Guest;
+using halogen::grind::generatedFunction;
 
 constexpr uint32_t kGameObjectRandSeed = 0x44; // u32 per-object LCG state
 constexpr uint32_t kRandMul = 0x19660d;        // Numerical Recipes LCG
 constexpr uint32_t kRandAdd = 0x3c6ef35f;
 constexpr uint32_t kCopyObject = 0x48451c;     // void *copyObject
+constexpr uint32_t kPauseFlag = 0x483829;      // char pause flag (gp - 0x41C7)
+constexpr uint32_t kPauseIndex = 0x486cc5;     // uchar pause-stack index (gp - 0xD2B)
+constexpr uint32_t kPauseSavedFlag = 0x483f14; // uchar saved pause flag (gp - 0x3ADC)
+constexpr uint32_t kPauseGate = 0x483f30;      // int pause gate (gp - 0x3AC0)
+constexpr uint32_t kPauseResetFlag = 0x484300; // uchar pause reset flag (gp - 0x36F0)
+constexpr uint32_t kPauseArray = 0x486cc0;   // uchar saved-pause slots (gp - 0xD30)
+constexpr uint32_t kPauseCountdown = 0x483f1c; // int pause countdown (gp - 0x3AD4)
+constexpr uint32_t kGameLinePoints = 0x8d57a8; // gameLinePath point table (lui 0x8D + 0x57A8)
 
 // unsigned GameObject::eRand(): steps the object's LCG and returns the high 16 bits.
 void GameObject_eRand(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -38,12 +47,744 @@ void paramRunning(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g.ret(0);
 }
 
-// void creatureGetParams(): compiles to a bare jr $ra; the result is never used.
-void creatureGetParams(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+// void __static_initialization_and_destruction_0(): an empty ctor hook; compiles to jr $ra.
+void staticInitEmpty0(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     Guest g{rdram, ctx, runtime};
     g.charge(2);
     g.ret();
+}
+
+// void memCheckHeapReal(const char *, int): a debug heap check compiled out of the retail build.
+void memCheckHeapReal(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(2);
+    g.ret();
+}
+
+// void gameLineDebugDraw(): line debug drawing compiled out of the retail build.
+void gameLineDebugDraw(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(2);
+    g.ret();
+}
+
+// Empty __static_initialization_and_destruction_0 hooks (bare jr $ra), one per TU.
+#define EMPTY_STATIC_INIT(name) \
+    void name(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime) \
+    { \
+        Guest g{rdram, ctx, runtime}; \
+        g.charge(2); \
+        g.ret(); \
+    }
+EMPTY_STATIC_INIT(staticInitEmpty1) // 0x15e008
+EMPTY_STATIC_INIT(staticInitEmpty2) // 0x16c548
+EMPTY_STATIC_INIT(staticInitEmpty3) // 0x18e300
+EMPTY_STATIC_INIT(staticInitEmpty4) // 0x191098
+EMPTY_STATIC_INIT(staticInitEmpty5) // 0x280480
+#undef EMPTY_STATIC_INIT
+
+// int __static_initialization_and_destruction_0(): empty hook returning -1 (ori $v0, 0xFFFF).
+void staticInitNegOne(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(2);
+    g.ret(0xFFFF);
+}
+
+// int __static_initialization_and_destruction_0(): empty hook returning -1 (ori $v0, 0xFFFF).
+void staticInitNegTwo(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(2);
+    g.ret(0xFFFF);
+}
+
+// int playerSelectionRunning(): the player-selection screen is up.
+void playerSelectionRunning(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(2);
+    g.ret(g.ld32(0x485ec4));
+}
+
+// int jumpGateJumping(): the jump-gate transition is running.
+void jumpGateJumping(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(2);
+    g.ret(g.ld32(0x486030));
+}
+
+// void objectSetCreateByNameFunction(void *fn): stores the create-by-name callback.
+void objectSetCreateByNameFunction(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(2);
+    g.st32(0x486894, g.arg(0));
+    g.ret();
+}
+
+// void VIKeyboard::VIKeyboard(): resets the virtual keyboard object's slot 4 to -1.
+void viKeyboardCtor(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(3);
+    g.st32(g.arg(0) + 4, 0xFFFFFFFF);
+    g.ret();
+}
+
+// void SkillRegeneration::initRamps(): sets the regeneration skill's ramp fields.
+void skillRegenerationInitRamps(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(7);
+    const float rate = g.ldf(0x482e48); // global ramp rate (gp - 0x4BA8)
+    g.st16(g.arg(0) + 0xe, 1);
+    g.stf(g.arg(0) + 0x24, rate);
+    g.st16(g.arg(0) + 0x18, 10);
+    g.ret();
+}
+
+// void scriptClear(): clears the script system's running state.
+void scriptClear(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(4);
+    g.st32(0x486b98, 0); // gp - 0xE58
+    g.st32(0x486b9c, 0); // gp - 0xE54
+    g.st32(0x485088, 0); // gp - 0x2968
+    g.ret();
+}
+
+// void scriptSuperClear(): scriptClear plus a hard reset of the 0x7D55E8 flag.
+void scriptSuperClear(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(6);
+    g.st32(0x486b98, 0);
+    g.st8(0x7d55e8, 0);
+    g.st32(0x486b9c, 0);
+    g.st32(0x485088, 0);
+    g.ret();
+}
+
+// int convertEnd(int x): byteswaps a 32-bit value (endianness conversion).
+void convertEnd(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(10);
+    const uint32_t x = g.arg(0);
+    const uint32_t swapped = (x << 24) | ((x & 0xff00u) << 8) | ((x >> 8) & 0xff00u) | (x >> 24);
+    g.ret(swapped);
+}
+
+// void newMode(int mode, int flag): stores mode in a global; with flag == 0 it also
+// saves the previous value one slot down and clears a third slot.
+void newMode(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(7);
+    if (g.arg(1) != 0)
+    {
+        g.st32(0x486c34, g.arg(0)); // gp - 0xDBC
+    }
+    else
+    {
+        const uint32_t prev = g.ld32(0x486c34); // gp - 0xDBC
+        g.st32(0x486c38, prev); // gp - 0xDB8
+        g.st32(0x486c34, g.arg(0));
+        g.st32(0x486c3c, 0); // gp - 0xDB4
+    }
+    g.ret();
+}
+
+// int netPlayerIsLocal(int player): 1 for local players; otherwise the player's
+// network flag byte from the per-player table.
+void netPlayerIsLocal(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(11);
+    const int32_t limit = (int32_t)g.ld32(0x48385c); // gp - 0x4194
+    if ((int32_t)g.arg(0) >= limit) // slt + beqz: a0 >= limit returns 1
+    {
+        g.ret(1);
+        return;
+    }
+    const uint32_t prod = (uint32_t)((int64_t)(int32_t)g.arg(0) * (int64_t)0x44e0);
+    const int8_t flag = g.lds8(0x4e0000u + prod + 0x6754u);
+    g.ret((uint32_t)(int32_t)flag);
+}
+
+// void wakeMonster(GameObject *go): clears bit 4 of the byte at go+0x23A for a monster
+// whose flags (go+0xC) have bit 5 set but bit 6 clear.
+void wakeMonster(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(12);
+    const uint32_t go = g.arg(0);
+    const uint32_t flags = g.ld32(go + 0xC);
+    if ((flags & 0x20) && !(flags & 0x40))
+        g.st8(go + 0x23a, g.ld8(go + 0x23a) & 0xef);
+    g.ret();
+}
+
+// void staticInitGuard1(int p, int priority): GCC global-ctor guard; zeroes a flag
+// global when it runs with (1, 0xFFFF).
+void staticInitGuard1(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(8);
+    if (g.arg(0) == 1u && g.arg(1) == 0xffffu)
+        g.st32(0x8d5570, 0);
+    g.ret();
+}
+
+// void staticInitGuard2(int p, int priority): GCC global-ctor guard; copies a global
+// pointer when it runs with (1, 0xFFFF).
+void staticInitGuard2(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(9);
+    if (g.arg(0) == 1u && g.arg(1) == 0xffffu)
+        g.st32(0x6e93d0, g.ld32(0x4844c8)); // src: gp - 0x3528
+    g.ret();
+}
+
+// 64-bit guest loads/stores from the traced 32-bit ops (ldl/ldr/sdl/sdr need them).
+uint64_t ld64(Guest &g, uint32_t a)
+{
+    return static_cast<uint64_t>(g.ld32(a)) | (static_cast<uint64_t>(g.ld32(a + 4)) << 32);
+}
+
+void st64(Guest &g, uint32_t a, uint64_t v)
+{
+    g.st32(a, static_cast<uint32_t>(v));
+    g.st32(a + 4, static_cast<uint32_t>(v >> 32));
+}
+
+// int pushPause(): pushes the pause state; returns the previous index byte when already paused.
+void pushPause(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(17);
+    const int32_t flag = g.lds8(kPauseFlag); // lb $v0,-0x41C7($gp)
+    if (flag != 0)
+    {
+        g.ret(g.ld8(kPauseIndex)); // bnez delay slot: lbu $v0,-0xD2B($gp)
+        return;
+    }
+    const int32_t index = g.lds8(kPauseIndex);    // lb $a1,-0xD2B($gp)
+    const uint8_t saved = g.ld8(kPauseSavedFlag); // lbu $v1,-0x3ADC($gp)
+    const uint32_t gate = g.ld32(kPauseGate);     // lw $a0,-0x3AC0($gp)
+    g.st8(0x4879f0 + static_cast<uint32_t>(index) - 0xd30, saved); // sb $v1,-0xD30($a1+$gp)
+    g.st8(kPauseIndex, static_cast<uint8_t>(flag + 1)); // delay slot: sb $v0,-0xD2B($gp), always
+    if (gate != 0)
+    {
+        g.ret(1);
+        return;
+    }
+    g.st8(kPauseResetFlag, 1);  // sb $v0,-0x36F0($gp)
+    g.st32(kPauseSavedFlag, 1); // sw $v1,-0x3ADC($gp)
+    g.ret(1);
+}
+
+// int popPause(int arg): pops the pause stack; returns the index byte while paused,
+// else restores the saved pause state and returns 60.
+void popPause(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(25);
+    const int32_t flag = g.lds8(kPauseFlag); // lb $v0,-0x41C7($gp)
+    const uint32_t idx = g.ld8(kPauseIndex); // bnez delay slot: lbu $v0,-0xD2B($gp), always
+    if (flag != 0)
+    {
+        g.ret(idx);
+        return;
+    }
+    const int32_t indexNew = static_cast<int32_t>(idx) - 1; // addiu $v0,$v0,-1
+    const int8_t sb = static_cast<int8_t>(indexNew);        // sll/sra 24 pair -> $v1
+    g.st8(kPauseIndex, static_cast<uint8_t>(indexNew));     // sb $v0,-0xD2B($gp)
+    if (g.arg(0) != 0) // beqz $a0: clear the popped slot too
+        g.st8(kPauseArray + static_cast<uint32_t>(sb), 0); // addu $at,$v1,$gp; sb $zero,-0xD30($at)
+    const uint32_t addr = kPauseArray + static_cast<uint32_t>(sb); // delay-slot sll + sra, addu
+    const int32_t savedS = g.lds8(addr); // lb $a0,0($v0)
+    const uint8_t savedU = g.ld8(addr);  // lbu $v0,0($v0)
+    g.st32(kPauseSavedFlag, savedS);     // bnez delay slot: sw $a0,-0x3ADC($gp), always
+    if (g.ld32(kPauseGate) == 0)         // bnez $v1 not taken
+        g.st8(kPauseResetFlag, savedU);  // sb $v0,-0x36F0($gp)
+    if (savedS != 0)
+    {
+        g.ret(60); // bnez $a0 delay slot: addiu $v0,$zero,0x3C
+        return;
+    }
+    g.st32(kPauseCountdown, 60); // sw $v0,-0x3AD4($gp)
+    g.ret(60);
+}
+
+// int gameLineGetNextPoint(gameLinePathState *state, int offset, Point3 *out): walks the
+// path table `offset` points past state's index and writes that point to *out.
+void gameLineGetNextPoint(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(20);
+    const uint32_t state = g.arg(0);
+    uint32_t v1 = g.ld32(state + 0x1c); // lw $v0,0x1C($a0): point index
+    const uint32_t pos = g.ld32(state + 0x20); // lw $a3,0x20($a0)
+    const uint32_t entry = g.ld32(kGameLinePoints + (v1 << 2)); // lw $t0,0x57A8(...)
+    const int32_t dividend = static_cast<int32_t>(pos + static_cast<uint32_t>(g.arg(1))); // addu
+    const int32_t divisor = static_cast<int32_t>(g.ld32(entry + 4)); // lw $a0,4($t0)
+    v1 = g.ld32(entry + 0x14); // lw $v1,0x14($t0)
+    // div $a3,$a0 -> mfhi $v0; LO/HI are not compared, so recompute the remainder.
+    int64_t hi;
+    if (divisor != 0)
+        hi = (divisor == -1 && dividend == INT32_MIN) ? 0 : dividend % divisor;
+    else
+        hi = dividend; // generated code: hi = sext(dividend) when divisor is 0
+    // mfhi $v0; sll $v0,$v0,6 -> v0 = sext32(hi << 6)
+    uint64_t v0 = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(
+        static_cast<uint32_t>(hi) << 6)));
+    v1 += static_cast<uint32_t>(v0); // addu $v1,$v1,$v0
+    // ldl $v0,7($v1) / ldr $v0,0($v1): merge the unaligned 64-bit point into $v0.
+    const uint32_t ldlAddr = (v1 + 7) & ~7u;
+    const uint32_t ldlOff = (v1 + 7) & 7u;
+    const uint32_t ldlShift = (7 - ldlOff) << 3;
+    const uint64_t ldlKeep = ldlShift == 0 ? 0 : (1ull << ldlShift) - 1;
+    v0 = (v0 & ldlKeep) | (ld64(g, ldlAddr) << ldlShift);
+    const uint32_t ldrAddr = v1 & ~7u;
+    const uint32_t ldrOff = v1 & 7u;
+    const uint32_t ldrShift = ldrOff << 3;
+    const uint64_t ldrKeep = ldrOff == 0 ? 0 : (~0ull << ((8 - ldrOff) << 3));
+    v0 = (v0 & ldrKeep) | (ld64(g, ldrAddr) >> ldrShift);
+    const uint32_t pointEnd = g.ld32(v1 + 8); // lw $a0,8($v1)
+    // sdl $v0,7($a2) / sdr $v0,0($a2): write the point back unaligned.
+    const uint32_t out = g.arg(2);
+    const uint32_t sdlAddr = (out + 7) & ~7u;
+    const uint32_t sdlOff = (out + 7) & 7u;
+    const uint32_t sdlShift = (7 - sdlOff) << 3;
+    const uint64_t sdlMask = ~0ull >> sdlShift;
+    st64(g, sdlAddr, (ld64(g, sdlAddr) & ~sdlMask) | ((v0 >> sdlShift) & sdlMask));
+    const uint32_t sdrAddr = out & ~7u;
+    const uint32_t sdrOff = out & 7u;
+    const uint32_t sdrShift = sdrOff << 3;
+    const uint64_t sdrMask = ~0ull << sdrShift;
+    st64(g, sdrAddr, (ld64(g, sdrAddr) & ~sdrMask) | ((v0 << sdrShift) & sdrMask));
+    g.st32(out + 8, pointEnd); // jr delay slot: sw $a0,8($a2)
+    SET_GPR_U64(g.ctx, 2, v0); // $v0 keeps the full 64-bit ldr result
+    g.ret();
+}
+
+// Spatial-grid constants for objectUpdateInGrid: cell = ((int)coord + 0x3C00) >> 8,
+// cells 0..0x77 per axis; two bucket tables (row stride 120 u32) picked by flag 0x800.
+constexpr uint32_t kGridBucketBig = 0x50a1c0;   // lui 0x51 + addiu -0x5E40
+constexpr uint32_t kGridBucketSmall = 0x4fc0c0; // lui 0x50 + addiu -0x3F40
+constexpr uint32_t kGridBucketNone = 0x486890;  // gp - 0x1160: out-of-range fallback bucket
+
+// void objectUpdateInGrid(GameObject *obj): unlink obj->field8 from its current list and
+// push it onto the head of its spatial-grid bucket (doubly linked via +0/+4).
+void objectUpdateInGrid(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(60);
+    const uint32_t obj = g.arg(0);                       // $a0
+    const uint32_t node = g.ld32(obj + 8);              // lw $v0,0x8($a0)
+    const uint32_t ent = g.ld32(node + 8);              // lw $a1,0x8($v0)
+    g.st32(g.ld32(ent + 4), g.ld32(ent));              // unlink: (ent->4)->0 = ent->0
+    const uint32_t prev = g.ld32(ent);                 // lw $v1,0x0($a1)
+    if (prev != 0)                                      // beql $v1,$zero taken skips the link
+        g.st32(prev + 4, g.ld32(ent + 4));            // (ent->0)->4 = ent->4
+    const float fx = g.ldf(obj + 0x10);               // lwc1 $f0 (both beql paths load it)
+    const float fz = g.ldf(obj + 0x14);               // lwc1 $f1,0x14($a0)
+    int32_t vx = FPU_CVT_W_S(fx);                     // cvt.w.s; mfc1 $v0
+    int32_t vy = FPU_CVT_W_S(fz);                     // cvt.w.s; mfc1 $v1
+    vx += 0x3c00;                                     // addiu
+    const int32_t cx = vx >> 8;                       // sra $a2,$v0,8
+    vy += 0x3c00;                                     // addiu
+    const int32_t cy = vy >> 8;                      // sra delay slot, always runs
+    uint32_t bucket;                                  // $v1 at label_143700
+    uint32_t head;                                    // $v0
+    if (static_cast<uint32_t>(cx) < 0x78 && cy >= 0 && cy < 0x78)
+    {
+        uint32_t idx = static_cast<uint32_t>(cy << 4) - static_cast<uint32_t>(cy); // subu; sll 3 next
+        idx = (idx << 3) + static_cast<uint32_t>(cx);
+        idx <<= 2;
+        if ((g.ld32(obj + 0xc) & 0x800) != 0)         // andi $v0,$v0,0x800; beqz taken -> small grid
+        {
+            bucket = kGridBucketBig + idx;
+        }
+        else
+        {
+            bucket = kGridBucketSmall + idx;
+        }
+        head = g.ld32(bucket);                        // b delay-slot lw $v0,0x0($v1)
+    }
+    else
+    {
+        bucket = kGridBucketNone;                     // label_1436f8: addiu $v1,$gp,-0x1160
+        head = g.ld32(bucket);                       // lw $v0,0x0($v1)
+    }
+    g.st32(ent + 4, bucket);                         // sw $v1,0x4($a1): back pointer
+    g.st32(ent, head);                              // sw $v0,0x0($a1): previous head
+    g.st32(bucket, ent);                            // sw $a1,0x0($v1): new head
+    const uint32_t old = g.ld32(ent);               // lw $v0,0x0($a1)
+    if (old != 0)                                   // bnel taken: delay slot runs, then jr
+        g.st32(old + 4, ent);                      // sw $a1,0x4($v0)
+    g.ret();                                        // label_143718: jr $ra
+}
+
+// bool ParticleEmitterData::__eq(const ParticleEmitterData &other): field-by-field compare.
+// Layout: u8[8] at +0, u16 at +8/+0xA, s16 at +0xC, u8 at +0xE/+0xF, u8 at +0x10.
+// Quirk mirrored from the generated code: a mismatch on bytes 1..0xF returns the caller's
+// stale $a2 (only the first compare's delay slot zeroes it); the final compare is
+// (b[0x10] ^ other[0x10]) < 1, and $v0 is a full 64-bit copy of $a2.
+void particleEmitterEq(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(58);
+    const uint32_t a = g.arg(0), b = g.arg(1);
+    uint64_t a2 = GPR_U64(ctx, 6);                    // $a2 at entry: pass-through value
+    for (int i = 0; i < 8; ++i)                       // 8x lbu pairs, +0..+7
+    {
+        if (g.ld8(a + i) != g.ld8(b + i))
+        {
+            if (i == 0)
+                a2 = 0;                              // daddu $a2,$zero,$zero delay slot
+            goto done;
+        }
+    }
+    if (g.ld16(a + 8) != g.ld16(b + 8))              // lhu pair
+        goto done;
+    if (g.ld16(a + 0xa) != g.ld16(b + 0xa))          // lhu pair
+        goto done;
+    if (g.ld16(a + 0xc) != g.ld16(b + 0xc))          // lh pair: sign extension keeps equality
+        goto done;
+    if (g.ld8(a + 0xe) != g.ld8(b + 0xe))            // lbu pair
+        goto done;
+    if (g.ld8(a + 0xf) != g.ld8(b + 0xf))            // lbu pair
+        goto done;
+    a2 = (g.ld8(a + 0x10) ^ g.ld8(b + 0x10)) < 1;    // xor; sltiu $a2,$v0,1
+done:
+    SET_GPR_U64(ctx, 2, a2);                         // daddu $v0,$a2,$zero (jr delay slot)
+    g.ret();
+}
+
+// uint lerpColor(uint a, uint b, float t): per-channel float lerp of two packed colors,
+// returned packed the same way. Each channel: r = A + (B-A)*t; if 2^24 <= r the result is
+// ((int)(r - 2^24)) | 0x80000000 (a saturation quirk of the original code). Channel order
+// in the generated code is 0, 3, 2, 1; the mfc1/sll/or steps below mirror the GPR macros
+// (sign-extended 32-bit writes, 64-bit ors) so $v0's upper bits match bit-for-bit.
+void lerpColor(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(176);
+    const uint32_t ca = g.arg(0), cb = g.arg(1);    // read before $a0/$a1 get reused
+    const float t = g.farg(0);                      // $f12
+    const float two24 = 16777216.0f;                // 0x4F000000 (lui 0x4F00)
+    auto cval = [](uint32_t v) { return FPU_CVT_S_W(static_cast<int32_t>(v)); }; // mtc1+cvt.s.w
+    const float a0f = cval(ca & 0xff), a1f = cval((ca & 0xff00) >> 8),
+                a2f = cval((ca & 0xff0000) >> 16), a3f = cval(ca >> 24),
+                b0f = cval(cb & 0xff), b1f = cval((cb & 0xff00) >> 8),
+                b2f = cval((cb & 0xff0000) >> 16), b3f = cval(cb >> 24);
+    auto lerp = [&](float base, float other, int dst) {
+        const float r = FPU_ADD_S(base, FPU_MUL_S(FPU_SUB_S(other, base), t)); // sub/mul/add.s
+        if (FPU_C_OLE_S(two24, r))                 // c.le.s $f4,$f0 -> bc1fl not taken
+        {
+            SET_GPR_U32(ctx, dst, static_cast<uint32_t>(FPU_CVT_W_S(FPU_SUB_S(r, two24))));
+            SET_GPR_S32(ctx, 2, static_cast<int32_t>(0x80000000));             // lui $v0,0x8000
+            SET_GPR_U64(ctx, dst, GPR_U64(ctx, dst) | GPR_U64(ctx, 2));        // or
+        }
+        else
+        {
+            SET_GPR_U32(ctx, dst, static_cast<uint32_t>(FPU_CVT_W_S(r)));      // cvt.w.s; mfc1
+        }
+    };
+    lerp(a0f, b0f, 3);                             // channel 0 -> $v1
+    lerp(a3f, b3f, 4);                             // channel 3 -> $a0
+    SET_GPR_S32(ctx, 2, static_cast<int32_t>(SLL32(GPR_U32(ctx, 4), 24)));     // sll $v0,$a0,24
+    SET_GPR_U64(ctx, 3, GPR_U64(ctx, 3) | GPR_U64(ctx, 2));                    // or $v1,$v1,$v0
+    lerp(a2f, b2f, 4);                             // channel 2 -> $a0
+    SET_GPR_S32(ctx, 5, static_cast<int32_t>(SLL32(GPR_U32(ctx, 4), 16)));     // sll $a1,$a0,16
+    lerp(a1f, b1f, 4);                             // channel 1 -> $a0
+    SET_GPR_S32(ctx, 2, static_cast<int32_t>(SLL32(GPR_U32(ctx, 4), 8)));      // sll $v0,$a0,8
+    SET_GPR_U64(ctx, 2, GPR_U64(ctx, 5) | GPR_U64(ctx, 2));                    // or $v0,$a1,$v0
+    SET_GPR_U64(ctx, 2, GPR_U64(ctx, 3) | GPR_U64(ctx, 2));                    // jr delay: or $v0,$v1,$v0
+    g.ret();                                      // label end: jr $ra
+}
+
+// animFrame: 300 float stores from five globals into the frame block at 0x34BA08, but only when
+// drawFrameNm's low nibble is 0; otherwise it just returns with $v0 = 0x350000.
+constexpr uint32_t kDrawFrameNm = 0x4844a8;    // drawFrameNm (lw -0x3548($gp))
+constexpr uint32_t kAnimFloat[5] = {0x47ff84, 0x47ff88, 0x47ff8c, 0x47ff90, 0x47ff94};
+struct AnimStore { uint32_t off; uint8_t reg; };
+constexpr AnimStore kAnimStores[] = {
+    {0x0030, 1}, {0x0000, 0}, {0x0004, 0}, {0x0008, 0},
+    {0x000C, 0}, {0x0010, 0}, {0x0014, 3}, {0x0018, 0},
+    {0x001C, 0}, {0x0020, 0}, {0x0024, 0}, {0x0028, 2},
+    {0x002C, 0}, {0x0034, 0}, {0x0038, 2}, {0x003C, 0},
+    {0x0040, 0}, {0x0044, 0}, {0x0048, 3}, {0x004C, 0},
+    {0x0050, 0}, {0x0054, 2}, {0x0058, 0}, {0x005C, 0},
+    {0x0060, 0}, {0x0064, 0}, {0x0068, 0}, {0x006C, 0},
+    {0x0070, 0}, {0x0074, 0}, {0x0078, 0}, {0x007C, 2},
+    {0x0080, 2}, {0x0084, 2}, {0x00A0, 3}, {0x00AC, 2},
+    {0x0088, 2}, {0x008C, 0}, {0x0090, 0}, {0x0094, 0},
+    {0x0098, 0}, {0x009C, 0}, {0x00A4, 0}, {0x00A8, 0},
+    {0x00B0, 0}, {0x00B4, 0}, {0x00B8, 0}, {0x00BC, 0},
+    {0x00C0, 0}, {0x00C4, 0}, {0x00C8, 0}, {0x00CC, 0},
+    {0x00D0, 0}, {0x00D4, 0}, {0x00D8, 0}, {0x00DC, 0},
+    {0x00E0, 0}, {0x00E4, 0}, {0x00E8, 0}, {0x00EC, 0},
+    {0x00F0, 0}, {0x00F4, 0}, {0x00F8, 0}, {0x00FC, 0},
+    {0x0100, 0}, {0x0104, 0}, {0x0108, 0}, {0x010C, 0},
+    {0x0120, 4}, {0x0110, 0}, {0x0114, 0}, {0x0118, 0},
+    {0x011C, 0}, {0x0124, 0}, {0x0128, 0}, {0x012C, 0},
+    {0x0130, 0}, {0x0134, 0}, {0x0138, 0}, {0x013C, 0},
+    {0x0140, 0}, {0x0144, 0}, {0x0148, 0}, {0x014C, 0},
+    {0x0150, 0}, {0x0154, 0}, {0x0158, 0}, {0x015C, 0},
+    {0x0160, 0}, {0x0164, 0}, {0x0168, 0}, {0x016C, 0},
+    {0x0170, 0}, {0x0174, 0}, {0x0178, 0}, {0x017C, 0},
+    {0x0180, 0}, {0x0184, 0}, {0x0188, 0}, {0x018C, 0},
+    {0x0190, 0}, {0x0194, 0}, {0x0198, 0}, {0x019C, 0},
+    {0x01A0, 0}, {0x01A4, 0}, {0x01A8, 0}, {0x01AC, 0},
+    {0x01B0, 0}, {0x01B4, 0}, {0x01B8, 0}, {0x01BC, 0},
+    {0x01C0, 0}, {0x01C4, 0}, {0x01C8, 0}, {0x01CC, 0},
+    {0x01D0, 0}, {0x01D4, 0}, {0x01D8, 0}, {0x01DC, 0},
+    {0x01E0, 0}, {0x01E4, 0}, {0x01E8, 0}, {0x01EC, 0},
+    {0x01F0, 0}, {0x01F4, 0}, {0x01F8, 0}, {0x01FC, 0},
+    {0x0200, 0}, {0x0204, 0}, {0x0208, 0}, {0x020C, 0},
+    {0x0210, 0}, {0x0214, 0}, {0x0218, 0}, {0x021C, 0},
+    {0x0220, 0}, {0x0224, 0}, {0x0228, 0}, {0x022C, 0},
+    {0x0230, 0}, {0x0234, 0}, {0x0238, 0}, {0x023C, 0},
+    {0x0240, 0}, {0x0244, 0}, {0x0248, 0}, {0x024C, 0},
+    {0x0250, 0}, {0x0254, 0}, {0x0258, 0}, {0x025C, 0},
+    {0x0260, 0}, {0x0264, 0}, {0x0268, 0}, {0x026C, 0},
+    {0x0270, 0}, {0x0274, 0}, {0x0278, 0}, {0x027C, 0},
+    {0x0280, 0}, {0x0284, 0}, {0x0288, 0}, {0x028C, 0},
+    {0x0290, 0}, {0x0294, 0}, {0x0298, 0}, {0x029C, 0},
+    {0x02A0, 0}, {0x02A4, 0}, {0x02A8, 0}, {0x02AC, 0},
+    {0x02B0, 0}, {0x02B4, 0}, {0x02B8, 0}, {0x02BC, 0},
+    {0x02C0, 0}, {0x02C4, 0}, {0x02C8, 0}, {0x02CC, 0},
+    {0x02D0, 0}, {0x02D4, 0}, {0x02D8, 0}, {0x02DC, 0},
+    {0x02E0, 0}, {0x02E4, 0}, {0x02E8, 0}, {0x02EC, 0},
+    {0x02F0, 0}, {0x02F4, 0}, {0x02F8, 0}, {0x02FC, 0},
+    {0x0300, 0}, {0x0304, 0}, {0x0308, 0}, {0x030C, 0},
+    {0x0310, 0}, {0x0314, 0}, {0x0318, 0}, {0x031C, 0},
+    {0x0320, 0}, {0x0324, 0}, {0x0328, 0}, {0x032C, 0},
+    {0x0330, 0}, {0x0334, 0}, {0x0338, 0}, {0x033C, 0},
+    {0x0340, 0}, {0x0344, 0}, {0x0348, 0}, {0x034C, 0},
+    {0x0350, 0}, {0x0354, 0}, {0x0358, 0}, {0x035C, 0},
+    {0x0360, 0}, {0x0364, 0}, {0x0368, 0}, {0x036C, 0},
+    {0x0370, 0}, {0x0374, 0}, {0x0378, 0}, {0x037C, 0},
+    {0x0380, 0}, {0x0384, 0}, {0x0388, 0}, {0x038C, 0},
+    {0x0390, 0}, {0x0394, 0}, {0x0398, 0}, {0x039C, 0},
+    {0x03A0, 0}, {0x03A4, 0}, {0x03A8, 0}, {0x03AC, 0},
+    {0x03B0, 0}, {0x03B4, 0}, {0x03B8, 0}, {0x03BC, 0},
+    {0x03C0, 0}, {0x03C4, 0}, {0x03C8, 0}, {0x03CC, 0},
+    {0x03D0, 0}, {0x03D4, 0}, {0x03D8, 0}, {0x03DC, 0},
+    {0x03E0, 0}, {0x03E4, 0}, {0x03E8, 0}, {0x03EC, 0},
+    {0x03F0, 0}, {0x03F4, 0}, {0x03F8, 0}, {0x03FC, 0},
+    {0x0400, 0}, {0x0404, 0}, {0x0408, 0}, {0x040C, 0},
+    {0x0410, 0}, {0x0414, 0}, {0x0418, 0}, {0x041C, 0},
+    {0x0420, 0}, {0x0424, 0}, {0x0428, 0}, {0x042C, 0},
+    {0x0430, 0}, {0x0434, 0}, {0x0438, 0}, {0x043C, 0},
+    {0x04AC, 0}, {0x0440, 0}, {0x0444, 0}, {0x0448, 0},
+    {0x044C, 0}, {0x0450, 0}, {0x0454, 0}, {0x0458, 0},
+    {0x045C, 0}, {0x0460, 0}, {0x0464, 0}, {0x0468, 0},
+    {0x046C, 0}, {0x0470, 0}, {0x0474, 0}, {0x0478, 0},
+    {0x047C, 0}, {0x0480, 0}, {0x0484, 0}, {0x0488, 0},
+    {0x048C, 0}, {0x0490, 0}, {0x0494, 0}, {0x0498, 0},
+    {0x049C, 0}, {0x04A0, 0}, {0x04A4, 0}, {0x04A8, 0},
+};
+
+void animFrame(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(312);
+    const uint32_t nm = g.ld32(kDrawFrameNm) & 0xf;          // lw drawFrameNm; andi $v0,$v0,0xF
+    SET_GPR_S32(ctx, 2, static_cast<int32_t>(0x350000));     // lui $v0,0x35 (bnez delay slot: always runs)
+    if (nm != 0)
+    {
+        g.ret();                                            // bnez taken: jr $ra at 0x163738
+        return;                                            // g.ret() only sets $pc; stop here too
+    }
+    const float f0 = g.ldf(kAnimFloat[0]);                   // lwc1 $f0,-0x7A6C($gp)
+    const float f2 = g.ldf(kAnimFloat[1]);                   // lwc1 $f2,-0x7A68($gp)
+    const uint32_t base = 0x350000u - 0x45f8u;               // addiu $v0,$v0,-0x45F8 -> 0x34BA08
+    SET_GPR_S32(ctx, 2, static_cast<int32_t>(base));
+    const float f3 = g.ldf(kAnimFloat[2]);                   // lwc1 $f3,-0x7A64($gp)
+    const float f1 = g.ldf(kAnimFloat[3]);                   // lwc1 $f1,-0x7A60($gp)
+    const float f4 = g.ldf(kAnimFloat[4]);                   // lwc1 $f4,-0x7A5C($gp)
+    const float fl[5] = {f0, f1, f2, f3, f4};
+    for (const AnimStore &s : kAnimStores)                   // 300 swc1 stores, no offset dups
+        g.stf(base + s.off, fl[s.reg]);
+    g.ret();                                                 // jr $ra at 0x163738
+}
+
+// void DPRINT(const char *, ...): debug stub. Saves a1-a3 and t0-t3 (64-bit)
+// into its own 0x80-byte frame at sp-0x38..sp-0x8, then returns. Side effects only.
+void dprintStub(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(10);
+    uint32_t base = GPR_U32(ctx, 29) - 0x80; // addiu $sp,$sp,-0x80
+    // sd $aN/$tN at base+0x48..0x78: registers 5-11, low then high word (LE).
+    for (int reg = 5; reg <= 11; ++reg) {
+        uint64_t v = GPR_U64(ctx, reg);
+        g.st32(base + 0x48 + static_cast<uint32_t>(reg - 5) * 8, static_cast<uint32_t>(v));
+        g.st32(base + 0x50 + static_cast<uint32_t>(reg - 5) * 8, static_cast<uint32_t>(v >> 32));
+    }
+    g.ret();
+}
+
+constexpr uint32_t kMapiInitA = 0x4868b8; // int (gp - 0x1138), mapi::init zeroes both
+constexpr uint32_t kMapiInitB = 0x4868bc; // int (gp - 0x1134)
+constexpr uint32_t kBoxEmptyA = 0x47ff20; // float (gp - 0x7AD0), Box "empty" values
+constexpr uint32_t kBoxEmptyB = 0x47ff24; // float (gp - 0x7ACC)
+
+// void mapi::init(): zeroes the two module globals.
+void mapiInit(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(3);
+    g.st32(kMapiInitA, 0);
+    g.st32(kMapiInitB, 0); // sw $zero in the jr delay slot
+    g.ret();
+}
+
+// void boxSetEmpty(Box *box): fills the box with the two "empty" globals:
+// [0]/[4]/[8] = A and [0xC]/[0x10]/[0x14] = B.
+void boxSetEmpty(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(9);
+    const uint32_t box = g.arg(0);
+    const float a = g.ldf(kBoxEmptyA);
+    const float b = g.ldf(kBoxEmptyB);
+    g.stf(box + 0x8, a);
+    g.stf(box + 0x14, b);
+    g.stf(box + 0x0, a);
+    g.stf(box + 0x4, a);
+    g.stf(box + 0xC, b);
+    g.stf(box + 0x10, b); // swc1 in the jr delay slot
+    g.ret();
+}
+
+// unsigned colorScale(unsigned c, float s): scales the three low bytes of a packed
+// color by s; the top byte passes through untouched. Bytes come from srl+andi,
+// cvt.s.w, mul.s $f12, cvt.w.s (truncate toward zero), then an slti/movz clamp:
+// each lane is seeded with 0 and movz (which moves on a ZERO condition) only takes
+// the scaled result when it is >= 0, so negatives become 0 in ALL three lanes
+// (seeds: move $10/$9/$zero at 0x191a40/0x191a4c/0x191a94). Results >= 256 clamp
+// to 255 (slti 0x100 / movz $t0) in all three lanes too.
+void colorScale(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(44);
+    const uint32_t c = g.arg(0);
+    const float s = g.farg(0); // $f12
+    uint32_t result = c & 0xFF000000u; // srl 24 / sll 24 keep byte 3 in place
+    for (const uint32_t shift : {16u, 8u, 0u})
+    {
+        const uint32_t orig = (c >> shift) & 0xFFu;
+        const float bf = FPU_CVT_S_W(static_cast<int32_t>(orig));
+        int32_t w = FPU_CVT_W_S(FPU_MUL_S(bf, s));
+        if (w < 0)
+            w = 0; // movz keeps the seeded zero when the scaled value is negative
+        if (w >= 256)
+            w = 255;
+        result |= static_cast<uint32_t>(w) << shift;
+    }
+    g.ret(result);
+}
+
+// void ResourceMap::ResourceMap(char *key, char *arg): invalidate get()'s cache tag
+// and store the two pointers that get() hands to the lazy resolver.
+void resourceMapCtor(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(5);
+    const uint32_t self = g.arg(0);
+    SET_GPR_S32(ctx, 2, -1);              // addiu $v0, $zero, -1
+    g.st32(self + 0x4, g.arg(1));        // sw $a1, 0x4($a0): key pointer
+    g.st32(self + 0x0, 0xFFFFFFFFu);     // sw $v0, 0x0($a0): cache tag = invalid
+    g.st32(self + 0x8, g.arg(2));        // jr delay: sw $a2, 0x8($a0): arg pointer
+    g.ret();
+}
+
+// void ParticleDef ctor: init field4 = -1, field8 = 0, then tail-jump setParticleDef.
+void particleDefCtor(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(9);
+    const uint32_t self = g.arg(0);
+    SET_GPR_S32(ctx, 2, -1);                  // addiu $v0, $zero, -1
+    g.st32(self + 0x4, 0xFFFFFFFFu);         // sw $v0, 0x4($v1)
+    g.st32(self + 0x8, 0);                   // sw $zero, 0x8($v1)
+    generatedFunction(0x180820)(rdram, ctx, runtime); // tail j setParticleDef; dead sd/ld $ra left out
+}
+
+constexpr uint32_t kFaceSpriteCount = 0x4869f8; // int sprite count (lw -0xFF8($gp) = 0x4879f0-0xff8)
+constexpr uint32_t kFaceSpritePool = 0x6ec880;  // 0x400 x 32-byte face-sprite entries
+
+// void P_FaceSprite(Point3 *pos, float u, float v, int a, int b, int c, int d,
+//                   _textures *tex, int e): appends one entry to the static
+// face-sprite pool while count != 0x400. $t3 (an int past the mangled name's
+// last arg) is stored as well; the override reads the same register either way.
+void P_FaceSprite(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(37);
+    const uint32_t count = g.ld32(kFaceSpriteCount);
+    if (count == 0x400) // beq $v0,$v1: pool full -> jr $ra (dead stack spill left out)
+    {
+        g.ret();
+        return;
+    }
+    const uint32_t entry = kFaceSpritePool + count * 32;
+    g.st32(kFaceSpriteCount, count + 1); // sw $v1, 0($a0)
+    const uint32_t pos = g.arg(0);
+    g.st32(entry + 0, g.ld32(pos + 0)); // Point3 copy via ldl/ldr/sdl/sdr: net three words
+    g.st32(entry + 4, g.ld32(pos + 4));
+    g.st32(entry + 8, g.ld32(pos + 8));
+    g.st16(entry + 0x1c, GPR_U32(ctx, 10)); // sh $t2 (sll/sra 16 keeps the low 16 bits)
+    g.stf(entry + 0x10, g.farg(0));         // swc1 $f12
+    g.stf(entry + 0xc, g.farg(1));          // swc1 $f13
+    g.st8(entry + 0x14, g.arg(1));          // sb $a1
+    g.st8(entry + 0x15, g.arg(2));          // sb $a2
+    g.st8(entry + 0x16, g.arg(3));          // sb $a3
+    g.st8(entry + 0x17, GPR_U32(ctx, 8));   // sb $t0
+    g.st32(entry + 0x18, GPR_U32(ctx, 9));  // sw $t1 (_textures*)
+    g.st16(entry + 0x1e, GPR_U32(ctx, 11)); // sh $t3
+    g.ret();
+}
+
+// _$_16ListSafeIterator(self, flag): doubly-linked removal - link self's two
+// neighbour words through each other, then tail-jump operator delete(self)
+// when flag & 1. The generated sd/ld $ra and $sp +/-0x10 are net zero.
+void listSafeIteratorRemove(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(20);
+    const uint32_t self = g.arg(0);
+    const uint32_t flag = g.arg(1) & 1;          // andi $a1, $a1, 1
+    const uint32_t n0 = g.ld32(self + 0x0);      // lw $a2, 0($v1)
+    if (n0 != 0)
+    {
+        const uint32_t f1 = g.ld32(self + 0x4);  // lw $v0, 0x4($v1)
+        g.st32(n0 + 0x4, f1);                    // sw $v0, 0x4($a2)
+        SET_GPR_S32(ctx, 2, f1);                 // $v0 keeps the loaded word
+    }
+    const uint32_t n1 = g.ld32(self + 0x4);      // lw $a2, 0x4($v1), reloaded
+    if (n1 != 0)
+    {
+        const uint32_t f0 = g.ld32(self + 0x0);  // lw $v0, 0($v1), reloaded
+        g.st32(n1 + 0x0, f0);                    // sw $v0, 0($a2)
+        SET_GPR_S32(ctx, 2, f0);                 // $v0 keeps the loaded word
+    }
+    if (flag)
+        generatedFunction(0x2FEDF0)(rdram, ctx, runtime); // tail j operator delete
+    else
+        g.ret();                                 // jr $ra
 }
 
 } // namespace
@@ -51,4 +792,41 @@ void creatureGetParams(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 HALOGEN_GAME_FUNC(0x153fa8, GameObject_eRand, Int);
 HALOGEN_GAME_FUNC(0x194490, listSetCopyObject, Void);
 HALOGEN_GAME_FUNC(0x194150, paramRunning, Int);
-HALOGEN_GAME_FUNC(0x1129e8, creatureGetParams, Void);
+HALOGEN_GAME_FUNC(0x13e6b8, staticInitEmpty0, Void);
+HALOGEN_GAME_FUNC(0x144b60, memCheckHeapReal, Void);
+HALOGEN_GAME_FUNC(0x279b50, gameLineDebugDraw, Void);
+HALOGEN_GAME_FUNC(0x15e008, staticInitEmpty1, Void);
+HALOGEN_GAME_FUNC(0x15fbe0, staticInitNegOne, Int);
+HALOGEN_GAME_FUNC(0x16c548, staticInitEmpty2, Void);
+HALOGEN_GAME_FUNC(0x18e300, staticInitEmpty3, Void);
+HALOGEN_GAME_FUNC(0x191098, staticInitEmpty4, Void);
+HALOGEN_GAME_FUNC(0x280480, staticInitEmpty5, Void);
+HALOGEN_GAME_FUNC(0x26b2c0, staticInitNegTwo, Int);
+HALOGEN_GAME_FUNC(0x280508, playerSelectionRunning, Int);
+HALOGEN_GAME_FUNC(0x284830, jumpGateJumping, Int);
+HALOGEN_GAME_FUNC(0x143d28, objectSetCreateByNameFunction, Void);
+HALOGEN_GAME_FUNC(0x2cbef0, viKeyboardCtor, Void);
+HALOGEN_GAME_FUNC(0x2b6b88, skillRegenerationInitRamps, Void);
+HALOGEN_GAME_FUNC(0x1d4000, scriptClear, Void);
+HALOGEN_GAME_FUNC(0x1d4048, scriptSuperClear, Void);
+HALOGEN_GAME_FUNC(0x24f978, convertEnd, Int);
+HALOGEN_GAME_FUNC(0x25bbd0, newMode, Void);
+HALOGEN_GAME_FUNC(0x1353a8, netPlayerIsLocal, Int);
+HALOGEN_GAME_FUNC(0x113c90, wakeMonster, Void);
+HALOGEN_GAME_FUNC(0x265da0, staticInitGuard1, Void);
+HALOGEN_GAME_FUNC(0x174328, staticInitGuard2, Void);
+HALOGEN_GAME_FUNC(0x25b970, pushPause, Int);
+HALOGEN_GAME_FUNC(0x25b9b8, popPause, Int);
+HALOGEN_GAME_FUNC(0x279c10, gameLineGetNextPoint, Int);
+HALOGEN_GAME_FUNC(0x143630, objectUpdateInGrid, Void);
+HALOGEN_GAME_FUNC(0x186a70, particleEmitterEq, Int);
+HALOGEN_GAME_FUNC(0x193e20, lerpColor, Int);
+HALOGEN_GAME_FUNC(0x163260, animFrame, Void);
+HALOGEN_GAME_FUNC(0x2d4818, dprintStub, Void);
+HALOGEN_GAME_FUNC(0x15e068, mapiInit, Void);
+HALOGEN_GAME_FUNC(0x15a8b8, boxSetEmpty, Void);
+// [bisect2] HALOGEN_GAME_FUNC(0x191a20, colorScale, Int);
+HALOGEN_GAME_FUNC(0x166f30, resourceMapCtor, Void);
+HALOGEN_GAME_FUNC(0x180d78, particleDefCtor, Void);
+HALOGEN_GAME_FUNC(0x194700, listSafeIteratorRemove, Int);
+HALOGEN_GAME_FUNC(0x1815c8, P_FaceSprite, Void);
