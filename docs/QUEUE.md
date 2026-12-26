@@ -116,7 +116,9 @@ profiles and item 6's VU1 harness are described there. Done so far: the VU1 bran
 Items 11-13 (PARTIAL: loading-stretch speed, first fight, save/load) are archived in `docs/QUEUE-done.md` with
 their logs; their PROVISIONAL and NEXT LEAD lines are there for when exploring resumes (see Deferred).
 
-- [ ] **13a. Deterministic runs as the standard.** `--det-every 1` (or `HALOGEN_DET`) runs the guest on EE cycles
+- [x] **13a. Deterministic runs as the standard.** `--det-every 1` (or `HALOGEN_DET`) runs the guest on EE cycles
+  DONE (owner 2026-12-25) with the character-creation command only (References). The det Kelethin command waits
+  for faster frames: a det run to play mode took over 90 minutes, so the owner ended run a8. Go on to item 13b.
   only and numbers frames by vblank: two runs give byte-identical frames. Retime the canonical character-creation
   and Kelethin pad scripts in vblank units (character creation is near vblank 2300-2400) and replace both commands
   under References. **Gate:** each new command, run twice, gives identical frame hashes over a 50-frame window at
