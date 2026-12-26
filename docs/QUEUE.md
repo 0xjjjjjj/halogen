@@ -138,8 +138,12 @@ their logs; their PROVISIONAL and NEXT LEAD lines are there for when exploring r
   A1 detcalib: lockstep works - stamp lags vblank by ~5, 46 vb/s to ef1500 then crawl 1.5-3/s; agent's earlier g/h runs (/tmp/run_det_g|h.log) byte-identical over f2280-2480 (md5 diff empty), e f1550 = MC-init dialog -> old stamp-keyed script stale under det clock.
   A2 detmap (/tmp/run_r5_13a_a2.log, windows viewed): MC dialog ~ef1550, difficulty menu ~2320, player count ~3005 (CROSSes ping-pong the menus), letterboxed intro cinematic from ~4050, CHARCREATE WIZARD ef~4750-5410 (f4805/f5405 = Barbarian Warrior + village, matches ref). Owner's "charcreate ~vblank 2300-2400" is stale; landmark is ~4800.
   A3/A4 cc1/cc2: final det charcreate command (dump 4800-4850) run twice (parallel): md5 diff EMPTY over all 102 files; f4800/f4810 also match the independent A2 run; f4825 viewed = wizard. CHARCREATE GATE PASSED (two runs identical + landmark viewed); References charcreate command replaced with the --det-every 1 version.
-  Kelethin remap: pending - det ef positions of allocate/name/transition/play unknown; exploration run next.
+  A5 kel1: CROSS@5000 on the wizard opens Change Appearance (RIGHTs hit the Skin slider); CROSS@6800 -> Allocate
+  Abilities w/ 20 pts left (~ef6850); CROSS@7300 -> Allocation Incomplete modal (~ef7450); killed at ef~7900.
+  A6 kel2: free-run-style 5000/5300/5700 CROSSes, RIGHTs 6100-7240, CROSS@7500 accept, name guesses 8000/8400,
+  START@12000; running with timeout 5400.
 - [ ] **14. Character creation matches PCSX2.** (owner 2026-12-25: one fixed frame, no exploring.) Make frame
+  OWNER AGENTS (2026-12-25): an owner agent is doing the stream diff; skip this item until this line is removed.
   Owner agents 2026-12-25 (branch agent/gsorder, probes only): the data is right. The EE source buffers equal
   PCSX2's eeMemory.bin (+0x800), our VRAM equals the uploads exactly, world textures (13716 exact; 15898/16094
   1.5-4.3%) and their CLUTs match GS.bin; CD streaming ends at f4901 and the striping persists at f6400. The "glyph
