@@ -487,7 +487,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x172650	textureLock__FP8_texture	textureLock(_texture*)	82	0	0	0	done	replay PASS, det PASS (all23 2026-12-25)
 0x112900	setAnimEventFlagsResMap__8CreaturePQ210GameObject11resourceMapififififi	Creature::setAnimEventFlagsResMap(GameObject::resourceMap*, int, float, int, float, int, float, int, float, int)	83	0	0	0	skipped	not called in the det charcreate run
 0x135758	netBlankControllerButtons__Fiii	netBlankControllerButtons(int, int, int)	83	0	0	0	skipped	not called in the det charcreate run
-0x1590c0	matIdent__FP8Matrix34	matIdent(Matrix34*)	83	0	0	0	done	replay PASS, det PASS (all23 2026-12-25)
+0x1590c0	matIdent__FP8Matrix34	matIdent(Matrix34*)	83	0	0	0	skipped	det check mismatch: matrix pair interaction, see PARKING batch15
 0x21c560	msg_save__8RollDoorPc	RollDoor::msg_save(char*)	83	0	0	0	skipped	not called in the det charcreate run
 0x21c9a0	msg_save__5LeverPc	Lever::msg_save(char*)	83	0	0	0	skipped	not called in the det charcreate run
 0x1449a8	__wrap_malloc	__wrap_malloc	84	0	0	0	skipped	trace fails gen self-check (heap-pointer divergence under isolated replay, atof class); generated-only
@@ -512,7 +512,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x21c398	msg_save__9SavepointPc	Savepoint::msg_save(char*)	91	0	0	0	skipped	not called in the det charcreate run
 0x2cc070	QueueKeyEvent__10VIKeyboardP12VIConsoleKey	VIKeyboard::QueueKeyEvent(VIConsoleKey*)	91	0	0	0	skipped	not called in the det charcreate run
 0x1449e0	__wrap_memalign	__wrap_memalign	92	0	0	0	skipped	not called in the det charcreate run
-0x15a1d0	distanceToPlane__FP6Point3N20	distanceToPlane(Point3*, Point3*, Point3*)	92	0	0	0	done	replay PASS, det PASS (all23 2026-12-25)
+0x15a1d0	distanceToPlane__FP6Point3N20	distanceToPlane(Point3*, Point3*, Point3*)	92	0	0	0	skipped	det check mismatch: matrix pair interaction, see PARKING batch15
 0x1743a8	fontRestrict__Fi	fontRestrict(int)	92	0	0	0	skipped	not called in the det charcreate run
 0x21da68	msg_save__5ChestPc	Chest::msg_save(char*)	92	0	0	0	skipped	not called in the det charcreate run
 0x224ab8	msg_save__9AutoChestPc	AutoChest::msg_save(char*)	92	0	0	0	skipped	not called in the det charcreate run
@@ -581,7 +581,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1945a8	listLink__FP8ListHeadPv	listLink(ListHead*, void*)	114	0	0	0	skipped	not called in the det charcreate run
 0x112da8	bFarFromHome__8Creature	Creature::bFarFromHome()	115	0	0	0	skipped	not called in the det charcreate run
 0x13c308	amxSetBestActivePlayer__FP5__amxPi	amxSetBestActivePlayer(__amx*, int*)	115	0	0	0	skipped	not called in the det charcreate run
-0x15a248	matMakeTrans__FP8Matrix34G6Point3	matMakeTrans__FP8Matrix34G6Point3	116	0	0	0	done	replay PASS
+0x15a248	matMakeTrans__FP8Matrix34G6Point3	matMakeTrans__FP8Matrix34G6Point3	116	0	0	0	skipped	det check mismatch: matrix pair interaction, see PARKING batch15
 0x26fda0	clampZoomMag__6Camera	Camera::clampZoomMag()	116	0	0	0	skipped	not called in the det charcreate run
 0x2bf1c8	initRamps__15SkillPoisonRain	SkillPoisonRain::initRamps()	116	0	0	0	done	replay PASS, det PASS (grind-13b-batch5 2026-12-26)
 0x2c89d8	initRamps__15SkillShieldBash	SkillShieldBash::initRamps()	116	0	0	0	done	replay PASS, det PASS (grind-13b-batch5 2026-12-26)
@@ -592,8 +592,8 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x2a5d58	initRamps__9SkillBash	SkillBash::initRamps()	119	0	0	0	done	replay PASS, det PASS (grind-13b-batch5 2026-12-26)
 0x2a8420	initRamps__18SkillAncestralCall	SkillAncestralCall::initRamps()	119	0	0	0	done	replay PASS, det PASS (grind-13b-batch5 2026-12-26)
 0x1d1ae0	objectInside__7TriggerP10GameObject	Trigger::objectInside(GameObject*)	121	0	0	0	skipped	not called in the det charcreate run
-0x1595d8	matScale__FP8Matrix44f	matScale(Matrix44*, float)	122	0	0	0	done	replay PASS, det PASS
-0x159700	matScale__FP8Matrix34f	matScale(Matrix34*, float)	122	0	0	0	done	replay PASS, det PASS (all23 2026-12-25)
+0x1595d8	matScale__FP8Matrix44f	matScale(Matrix44*, float)	122	0	0	0	skipped	det check mismatch: matrix pair interaction, see PARKING batch15
+0x159700	matScale__FP8Matrix34f	matScale(Matrix34*, float)	122	0	0	0	skipped	det check mismatch: matrix pair interaction, see PARKING batch15
 0x159770	matScale__FP8Matrix34fff	matScale(Matrix34*, float, float, float)	122	0	0	0	skipped	not called in the det charcreate run
 0x231020	msg_load__5TorchPc	Torch::msg_load(char*)	122	0	0	0	skipped	not called in the det charcreate run
 0x26fb08	SetZoomDistance__6Cameraf	Camera::SetZoomDistance(float)	122	0	0	0	done	replay PASS, det PASS (grind-13b-batch5 2026-12-26)
@@ -657,37 +657,37 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1815c8	P_FaceSprite__FG6Point3ffiiiiP8_texturesi	P_FaceSprite__FG6Point3ffiiiiP8_texturesi	160	0	0	0	done	replay PASS
 0x2a2678	initRamps__17SkillExplodeArrow	SkillExplodeArrow::initRamps()	161	0	0	0	done	replay PASS, det PASS (grind-13b-batch6 2026-12-26) | replay PASS
 0x163830	animAdd__FP14AnimationStateP15AnimationHeaderi	animAdd(AnimationState*, AnimationHeader*, int)	163	0	0	0	done	replay PASS
-0x17d348	worldSetDoorCollision__FP12_worldHeaderii	worldSetDoorCollision(_worldHeader*, int, int)	166	0	0	0	todo	
+0x17d348	worldSetDoorCollision__FP12_worldHeaderii	worldSetDoorCollision(_worldHeader*, int, int)	166	0	0	0	done	replay PASS, det PASS (grind-13b-batch15d 2026-12-26)
 0x15a830	boxIntersects__FP3BoxT0	boxIntersects(Box*, Box*)	168	0	0	0	skipped	not called in the det charcreate run
-0x168378	processAnalogInput__FiiPfT2	processAnalogInput(int, int, float*, float*)	168	0	0	0	todo	
+0x168378	processAnalogInput__FiiPfT2	processAnalogInput(int, int, float*, float*)	168	0	0	0	done	replay PASS, det PASS (grind-13b-batch15d 2026-12-26)
 0x1803c0	P_SetParticleSystemMatrix__FiP8Matrix34	P_SetParticleSystemMatrix(int, Matrix34*)	170	0	0	0	skipped	not called in the det charcreate run
 0x191a20	colorScale__FUif	colorScale(unsigned int, float)	170	0	0	0	done	replay PASS
 0x277d60	setMassAndIBody__7Vehicle	Vehicle::setMassAndIBody()	170	0	0	0	skipped	not called in the det charcreate run
 0x1abc60	playerCanBlock__Fii	playerCanBlock(int, int)	171	0	0	0	skipped	not called in the det charcreate run
-0x159648	matTrans__FP8Matrix44fff	matTrans(Matrix44*, float, float, float)	173	0	0	0	done	replay PASS
+0x159648	matTrans__FP8Matrix44fff	matTrans(Matrix44*, float, float, float)	173	0	0	0	skipped	det check mismatch: matrix pair interaction, see PARKING batch15
 0x2b3510	initRamps__15SkillFrostStorm	SkillFrostStorm::initRamps()	173	0	0	0	done	replay PASS, det PASS (grind-13b-batch6 2026-12-26) | replay PASS
 0x163930	animAddToEnd__FP14AnimationStateP15AnimationHeaderi	animAddToEnd(AnimationState*, AnimationHeader*, int)	175	0	0	0	done	replay PASS
-0x159ae0	matTransform__FP6Point3P8Matrix34T0	matTransform(Point3*, Matrix34*, Point3*)	176	0	0	0	done	replay PASS
+0x159ae0	matTransform__FP6Point3P8Matrix34T0	matTransform(Point3*, Matrix34*, Point3*)	176	0	0	0	skipped	det check mismatch: matrix pair interaction, see PARKING batch15
 0x24f750	soundChangePitch__Fif	soundChangePitch(int, float)	176	0	0	0	skipped	not called in the det charcreate run
 0x2b31a0	initRamps__16SkillShockOfFire	SkillShockOfFire::initRamps()	176	0	0	0	done	replay PASS, det PASS (grind-13b-batch6 2026-12-26) | replay PASS
 0x184b78	P_LightningIsLive__Fi	P_LightningIsLive(int)	179	0	0	0	skipped	not called in the det charcreate run
 0x1945f0	listInsert__FP8ListHeadP10__listNodePv	listInsert(ListHead*, __listNode*, void*)	179	0	0	0	skipped	not called in the det charcreate run
 0x155e48	getWaveletMat__9WaveMakerifP8Matrix33	WaveMaker::getWaveletMat(int, float, Matrix33*)	182	0	0	0	skipped	not called in the det charcreate run
 0x194520	listMutualLink__FP8ListHeadPvT0T1	listMutualLink(ListHead*, void*, ListHead*, void*)	184	0	0	0	skipped	not called in the det charcreate run
-0x1944a0	listRemove__FP10__listNode	listRemove(__listNode*)	186	0	0	0	todo	
-0x194390	listOnewayLink__FP8ListHeadT0Pv	listOnewayLink(ListHead*, ListHead*, void*)	187	0	0	0	todo	
+0x1944a0	listRemove__FP10__listNode	listRemove(__listNode*)	186	0	0	0	done	replay PASS, det PASS (grind-13b-batch15d 2026-12-26)
+0x194390	listOnewayLink__FP8ListHeadT0Pv	listOnewayLink(ListHead*, ListHead*, void*)	187	0	0	0	done	replay PASS, det PASS (grind-13b-batch15d 2026-12-26)
 0x1bc400	shopMouseOnHotSpot__FP12screenStruct	shopMouseOnHotSpot(screenStruct*)	188	0	0	0	skipped	not called in the det charcreate run
 0x278120	getEngineTorque__7Vehicle	Vehicle::getEngineTorque()	189	0	0	0	skipped	not called in the det charcreate run
 0x266be8	removeInstance__9MGGlobalsP6MGInst	MGGlobals::removeInstance(MGInst*)	191	0	0	0	skipped	not called in the det charcreate run
 0x172dc0	fontColor__FUiii	fontColor(unsigned int, int, int)	193	0	0	0	done	replay PASS
 0x159ec0	quatMul__FP4QuatN20	quatMul(Quat*, Quat*, Quat*)	194	0	0	0	skipped	not called in the det charcreate run
 0x15a2b0	quatToMat__FP8Matrix33P4Quat	quatToMat(Matrix33*, Quat*)	194	0	0	0	skipped	not called in the det charcreate run
-0x15a6b8	boxAdd__FP3BoxT0	boxAdd(Box*, Box*)	194	0	0	0	todo	
+0x15a6b8	boxAdd__FP3BoxT0	boxAdd(Box*, Box*)	194	0	0	0	done	replay PASS, det PASS (grind-13b-batch15d 2026-12-26)
 0x15a738	boxAdd__FP3BoxP6Point3	boxAdd(Box*, Point3*)	194	0	0	0	skipped	not called in the det charcreate run
 0x15bef8	quaternionToMatrixT__FP8Matrix33P4Quat	quaternionToMatrixT(Matrix33*, Quat*)	194	0	0	0	skipped	not called in the det charcreate run
 0x163cb0	animGetVolumeScale__Fii	animGetVolumeScale(int, int)	197	0	0	0	skipped	not called in the det charcreate run
 0x1682d0	padBigRumble__Fiff	padBigRumble(int, float, float)	198	0	0	0	skipped	not called in the det charcreate run
-0x159920	matTransform__FP6Point3P8Matrix44T0	matTransform(Point3*, Matrix44*, Point3*)	203	0	0	0	done	replay PASS
+0x159920	matTransform__FP6Point3P8Matrix44T0	matTransform(Point3*, Matrix44*, Point3*)	203	0	0	0	skipped	det check mismatch: matrix pair interaction, see PARKING batch15
 0x159a00	matUntransform__FP6Point3P8Matrix44T0	matUntransform(Point3*, Matrix44*, Point3*)	203	0	0	0	skipped	not called in the det charcreate run
 0x15a380	quatToMat__FP8Matrix34P4Quat	quatToMat(Matrix34*, Quat*)	203	0	0	0	skipped	not called in the det charcreate run
 0x15a460	quatToVUMat__FP10VUMatrix34P4Quat	quatToVUMat(VUMatrix34*, Quat*)	203	0	0	0	skipped	not called in the det charcreate run
@@ -704,10 +704,10 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1eee68	addTurnAnimation__3Cat	Cat::addTurnAnimation()	220	0	0	0	skipped	not called in the det charcreate run
 0x15b600	bodyAddForce__FP5_bodyP6Point3N31	bodyAddForce(_body*, Point3*, Point3*, Point3*, Point3*)	224	0	0	0	skipped	not called in the det charcreate run
 0x112960	creatureBossHPScale__Fv	creatureBossHPScale()	228	0	0	0	skipped	not called in the det charcreate run
-0x172e88	fontScissor__Fiiii	fontScissor(int, int, int, int)	230	0	0	0	todo	
+0x172e88	fontScissor__Fiiii	fontScissor(int, int, int, int)	230	0	0	0	done	replay PASS, det PASS (grind-13b-batch15d 2026-12-26)
 0x181660	P_Line__FG6Point3T0UcUcUcUcUcUcUcUcf	P_Line__FG6Point3T0UcUcUcUcUcUcUcUcf	235	0	0	0	skipped	not called in the det charcreate run
 0x2562d8	moreRecent__Fii	moreRecent(int, int)	237	0	0	0	skipped	not called in the det charcreate run
-0x160128	animAddTransitionTo__FP14AnimationStateP15AnimationHeaderfi	animAddTransitionTo(AnimationState*, AnimationHeader*, float, int)	241	0	0	0	todo	
+0x160128	animAddTransitionTo__FP14AnimationStateP15AnimationHeaderfi	animAddTransitionTo(AnimationState*, AnimationHeader*, float, int)	241	0	0	0	done	replay PASS, det PASS (grind-13b-batch15d 2026-12-26)
 0x13eb60	lightUpdatePosition__FP5Light	lightUpdatePosition(Light*)	244	0	0	0	skipped	not called in the det charcreate run
 0x272bb8	backupJustForces__7Vehicle	Vehicle::backupJustForces()	244	0	0	0	skipped	not called in the det charcreate run
 0x1ac1d0	playerGetMarkerColor__Fii	playerGetMarkerColor(int, int)	246	0	0	0	skipped	not called in the det charcreate run
@@ -732,8 +732,8 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x157308	rayHit__FP6Point3N30	rayHit(Point3*, Point3*, Point3*, Point3*)	304	0	0	0	skipped	not called in the det charcreate run
 0x266ce0	getSolidity__C12MegatileInstii	MegatileInst::getSolidity(int, int) const	305	0	0	0	skipped	not called in the det charcreate run
 0x160010	animAddOneShot__FP14AnimationStateP15AnimationHeaderffi	animAddOneShot(AnimationState*, AnimationHeader*, float, float, int)	308	0	0	0	skipped	not called in the det charcreate run
-0x157668	matMakeTransYaw__FP8Matrix34G6Point3s	matMakeTransYaw__FP8Matrix34G6Point3s	327	0	0	0	done	replay PASS, det PASS (grind-13b-batch6 2026-12-26) | replay PASS
-0x1577d0	matMakeTransYawScale__FP8Matrix34G6Point3sf	matMakeTransYawScale__FP8Matrix34G6Point3sf	333	0	0	0	done	replay PASS, det PASS (grind-13b-batch6 2026-12-26) | replay PASS
+0x157668	matMakeTransYaw__FP8Matrix34G6Point3s	matMakeTransYaw__FP8Matrix34G6Point3s	327	0	0	0	skipped	det check mismatch: matrix pair interaction, see PARKING batch15
+0x1577d0	matMakeTransYawScale__FP8Matrix34G6Point3sf	matMakeTransYawScale__FP8Matrix34G6Point3sf	333	0	0	0	skipped	det check mismatch: matrix pair interaction, see PARKING batch15
 0x266340	addPossible__Q26MGInst5ExitsP12MegatileInstiiiiif	MGInst::Exits::addPossible(MegatileInst*, int, int, int, int, int, float)	342	0	0	0	skipped	not called in the det charcreate run
 0x1732d8	drawTexture__FR6Packetiiiiiiiii	drawTexture(Packet&, int, int, int, int, int, int, int, int, int)	349	0	0	0	skipped	not called in the det charcreate run
 0x157140	quatTransform__FP6Point3P4QuatT0	quatTransform(Point3*, Quat*, Point3*)	377	0	0	0	skipped	not called in the det charcreate run

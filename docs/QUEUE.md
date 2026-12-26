@@ -161,6 +161,9 @@ their logs; their PROVISIONAL and NEXT LEAD lines are there for when exploring r
   worklist and one `results.tsv` row per batch of 10 (item `r5.13b`), never in this file. When `next` has no
   traced rows left, trace the next batch with `tools/grind_trace.sh` (a ~25-minute det run). Work this whenever no
   item above it is open; items below it are owned by the owner's agents unless their text says otherwise.
+  WAITS ON OWNER (2026-12-26): the grind det check and trace runs reach charcreate with the 7-press
+  pad script; the owner hard rule above forbids front-end pad scripts. The next batch's det gate needs a
+  --load-save/recording route for tools/grind_det_check.sh, or an explicit exception for the grind harness.
 - [x] **14. Character creation matches PCSX2.** DONE 2026-12-25: VU1 MSCAL deferred to the next VIF sync
   point (vendor 8e0366e); full record in `docs/QUEUE-done.md` and `docs/oracle-notes.md`.
 - [ ] **19. Full speed in gameplay.** Make Kelethin play mode run at the vblank rate.

@@ -256,6 +256,67 @@ void libUdivdi3(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g.ret();
 }
 
+// long long __muldi3(long long, long long): low 64 bits of $a0 * $a1 (64-bit args
+// each live in one register). Partial products: xl*yl via multu, then the signed
+// cross terms xl*yh (mult) and xh*yl (mult1); a lone dsra32 extracts a high word.
+// Transcribed op-for-op because the recompiler's mult/mult1 lines carry extra
+// $v1/$a0 writes and sext32 halves in LO/HI.
+void libMuldi3(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(29);
+
+    // dsll32/dsra32 sign-extend the low halves of $a1 and $a0 into $v0/$v1.
+    const uint64_t v0 = static_cast<uint64_t>(static_cast<int32_t>(GPR_U32(ctx, 5)));
+    SET_GPR_U64(ctx, 2, v0); // dsll32 $v0,$a1 then dsra32
+    SET_GPR_S64(ctx, 5, GPR_S64(ctx, 5) >> 32); // dsra32 $a1,$a1: high word of $a1
+    const uint64_t v1 = static_cast<uint64_t>(static_cast<int32_t>(GPR_U32(ctx, 4)));
+    SET_GPR_U64(ctx, 3, v1); // dsll32/dsra32 $v1,$a0
+
+    // multu $v1,$v0: LO/HI hold the sext32 of each 32-bit half of the product.
+    const uint64_t uprod = static_cast<uint64_t>(GPR_U32(ctx, 3)) * v0;
+    ctx->lo = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(uprod)));
+    ctx->hi = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(uprod >> 32)));
+    SET_GPR_U64(ctx, 6, ctx->lo); // mflo $a2
+    SET_GPR_U64(ctx, 8, ctx->hi); // mfhi $t0
+    SET_GPR_U64(ctx, 6, GPR_U64(ctx, 6) << 32); // dsll32 $a2,$a2
+
+    SET_GPR_S64(ctx, 4, GPR_S64(ctx, 4) >> 32); // dsra32 $a0,$a0: high word of $a0
+
+    // mult $v1,$v1,$a1: signed low-half product; LO/HI truncated, $v1 gets the low word.
+    const int64_t sprod = static_cast<int64_t>(GPR_S32(ctx, 3)) * static_cast<int64_t>(GPR_S32(ctx, 5));
+    ctx->lo = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(sprod)));
+    ctx->hi = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(sprod >> 32)));
+    SET_GPR_S32(ctx, 3, static_cast<int32_t>(sprod));
+
+    // $a1 = -1 << 32 = 0xFFFFFFFF00000000 (addiu + dsll32).
+    SET_GPR_S32(ctx, 5, static_cast<int32_t>(ADD32(GPR_U32(ctx, 0), 4294967295u)));
+    SET_GPR_U64(ctx, 5, GPR_U64(ctx, 5) << 32);
+
+    // mult1 $a0,$a0,$v0: same signed product again; LO1/HI1 truncated, $a0 gets the low word.
+    const int64_t mprod = static_cast<int64_t>(GPR_S32(ctx, 4)) * static_cast<int64_t>(GPR_S32(ctx, 2));
+    ctx->lo1 = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(mprod)));
+    ctx->hi1 = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(mprod >> 32)));
+    SET_GPR_S32(ctx, 4, static_cast<int32_t>(mprod));
+
+    SET_GPR_U64(ctx, 6, GPR_U64(ctx, 6) >> 32); // dsrl32 $a2,$a2: a2 = zero-extended multu LO
+    SET_GPR_U64(ctx, 9, GPR_U64(ctx, 9) & GPR_U64(ctx, 5)); // and $t1,$t1,$a1: keep $t1's high half
+    SET_GPR_S32(ctx, 7, static_cast<int32_t>(0xFFFFu << 16)); // lui $a3,0xFFFF
+    SET_GPR_U64(ctx, 7, GPR_U64(ctx, 7) >> 32); // dsrl32 $a3,$a3: a3 = 0xFFFF
+    SET_GPR_U64(ctx, 9, GPR_U64(ctx, 9) | GPR_U64(ctx, 6)); // or $t1,$t1,$a2
+    SET_GPR_U64(ctx, 8, GPR_U64(ctx, 8) << 32); // dsll32 $t0,$t0
+    SET_GPR_U64(ctx, 9, GPR_U64(ctx, 9) & GPR_U64(ctx, 7)); // and $t1,$t1,$a3: keep low 16 bits
+    SET_GPR_U64(ctx, 9, GPR_U64(ctx, 9) | GPR_U64(ctx, 8)); // or $t1,$t1,$t0
+
+    SET_GPR_S32(ctx, 3, static_cast<int32_t>(ADD32(GPR_U32(ctx, 3), GPR_U32(ctx, 4)))); // addu $v1,$v1,$a0
+    SET_GPR_S64(ctx, 2, GPR_S64(ctx, 9) >> 32); // dsra32 $v0,$t1: sign-extend $t1's low half
+    SET_GPR_U64(ctx, 7, GPR_U64(ctx, 9) & GPR_U64(ctx, 7)); // and $a3,$t1,$a3
+    SET_GPR_S32(ctx, 2, static_cast<int32_t>(ADD32(GPR_U32(ctx, 2), GPR_U32(ctx, 3)))); // addu $v0,$v0,$v1
+    SET_GPR_U64(ctx, 2, GPR_U64(ctx, 2) << 32); // dsll32 $v0,$v0
+    SET_GPR_U64(ctx, 2, GPR_U64(ctx, 7) | GPR_U64(ctx, 2)); // jr delay: or $v0,$a3,$v0
+    g.ret();
+}
+
 // float floorf(float): transcribed from the unrolled generated algorithm.
 // Exponent/mantissa masks split the integer part; a magic-add (0x7149F2C9)
 // carry test (c.lt.s vs 0) decides the round-up cases. L1458 = the shared
@@ -392,6 +453,7 @@ HALOGEN_GAME_FUNC(0x2eb280, lgCodecEnumerate, Int);
 HALOGEN_GAME_FUNC(0x2fff98, libstdStructInit, Void);
 HALOGEN_GAME_FUNC(0x30b788, libLo0bits, Int);
 HALOGEN_GAME_FUNC(0x2f8f60, libUdivdi3, Int64);
+HALOGEN_GAME_FUNC(0x2f81c0, libMuldi3, Int64);
 HALOGEN_GAME_FUNC(0x2f1390, libfloorf, Float);
 HALOGEN_GAME_FUNC(0x30b708, libHi0bits, Int);
 HALOGEN_GAME_FUNC(0x2f11b8, libceilf, Float);
