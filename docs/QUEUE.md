@@ -90,6 +90,10 @@ References:
   to the on-screen "Done" and press `CROSS`). If the pad route keeps failing, a `--poke FRAME:ADDR=HEX` flag that
   writes guest RAM is allowed; in the owner's slot-1 save the name "0xjjjjjj" sits at EE 0x408600 (also copies
   at 0x438910, 0x7e05e0), but the menu still has to be confirmed with the pad.
+- **Getting somewhere in the game (owner rule, 2026-12-25):** never write new menu or name-screen pad scripts.
+  Character creation: the det command above. Kelethin: the script below in normal mode (verified twice), with
+  `HALOGEN_HOSTCLOCK=1 HALOGEN_HOSTCLOCK_FROM=4500` to cut the waits. Anywhere else: `--warp F:ZONE` from Kelethin
+  (zones in `docs/game-knowledge.md`), `--poke` for flags and player position (`*0x40db70+0x10`).
 - Into Kelethin with control (items 9-10, runs k22/k23): play mode from about frame 16360. Pad script up to
   that point, then append the item's own presses (walk: held `SLEFT`/`SRIGHT` every 40 frames; talk: `R3` then
   `SQUARE` 120 frames later beside the NPC). Needs a longer `timeout`/`--max-calls` than the character-creation run.
@@ -138,8 +142,11 @@ their logs; their PROVISIONAL and NEXT LEAD lines are there for when exploring r
   (f8405/f9505); killed ef~8800. Det map so far: wizard ~4750, Allocate ~5350, Name ~7550.
   A9 kel5: sandbox SIGTERM at ef~7454 before its first window; no data (kills are stochastic: k17 ~12 min,
   A9 ~34 min; A6/A8 survived 43/52 min until I killed them).
-  A10 kel6: free-run name-screen tail reproduced at det timing (TRIANGLE@7800, SELECT@8200, UP@8600, CROSS@9000,
-  RIGHT@9400, CROSS@9800, START@10200/12500) with a window after each press; running, timeout 5400.
+  A10 kel6: name-screen mechanics found: TRIANGLE/SELECT inert; UP wraps cursor to the bottom row (f8705);
+  X types the highlighted char into the name field (f9105); a 2-char name + START does NOT confirm (f10305) ->
+  confirm = X on the DONE cell. Killed ef~10400.
+  A11 kel7: UP@7900 + RIGHTx9 (8200-8680) + CROSS@8800 (X-on-DONE hypothesis, width-10 grid), rescue combo
+  UP@9200+RIGHTx5+CROSS@9700; windows 8000/8900/9800/10500/12000/13500; running, timeout 5400.
 - [ ] **13b. Grind: readable C++ for generated functions (standing work, never ticked).** Follow
   `docs/grind/README.md` exactly: take the next `todo` row of `docs/grind/worklist.tsv` (`tools/grind_worklist.py
   next`), write it in `src/game/`, pass `halogen-grind-replay`, run `tools/grind_det_check.sh` every 10 functions,
