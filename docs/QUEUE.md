@@ -166,12 +166,12 @@ their logs; their PROVISIONAL and NEXT LEAD lines are there for when exploring r
   worklist and one `results.tsv` row per batch of 10 (item `r5.13b`), never in this file. When `next` has no
   traced rows left, trace the next batch with `tools/grind_trace.sh` (a ~25-minute det run). Work this whenever no
   item above it is open; items below it are owned by the owner's agents unless their text says otherwise.
-  WAITS ON OWNER (2026-12-26): the grind det check and trace runs reach charcreate with the 7-press
-  pad script; the owner hard rule above forbids front-end pad scripts. The next batch's det gate needs a
-  --load-save/recording route for tools/grind_det_check.sh, or an explicit exception for the grind harness.
-  Re-checked 2026-12-26 (session): `grind_worklist.py next` reports no todo leaf rows; the next step is a
-  trace batch, and charcreate precedes every save on the card, so a --load-save route cannot reach it -
-  only an explicit harness exception unblocks tracing. No owner answer in the tree yet.
+  RESOLVED 2026-12-26 (owner commit 767e59f): the det charcreate command and `tools/grind_trace.sh` are
+  allowed as they are, and save-based tracing (`--load-save s10:0`/`s10:3`/`s12:0`, normal mode,
+  `HALOGEN_HOSTCLOCK=1`) covers gameplay functions; `grind_det_check.sh`'s 7-press script is the det
+  charcreate command itself. Smoke run gt1 (12 addrs, s10:0): 6/12 traces filled - route works.
+  Retrying the 4,572 leaf-no-loop "not called in det charcreate" rows from saves: A17 Kelethin, then
+  faydark1/gnomehub for whatever is still empty.
 - [x] **14. Character creation matches PCSX2.** DONE 2026-12-25: VU1 MSCAL deferred to the next VIF sync
   point (vendor 8e0366e); full record in `docs/QUEUE-done.md` and `docs/oracle-notes.md`.
 - [ ] **19. Full speed in gameplay.** Make Kelethin play mode run at the vblank rate.
