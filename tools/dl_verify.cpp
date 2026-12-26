@@ -66,6 +66,7 @@ int main(int argc, char **argv)
     int64_t maxWordDelta = 0;
     unsigned vfDiff[32]{}, viDiff[16]{}, accDiff = 0, qDiff = 0, macDiff = 0, statDiff = 0, clipDiff = 0, iDiff = 0, pDiff = 0, pcDiff = 0;
     int showFlags = 4;
+    unsigned decodedKicks = 0, lists_ = 0, stateWrites = 0;
     Rec r;
     while (readRec(f, r))
     {
@@ -89,6 +90,14 @@ int main(int argc, char **argv)
         }
         if (fr != vuworld::kHandled) continue;
         nativeHandledCyc += r.cyc;
+        {
+            std::vector<vuworld::DrawList> lists;
+            if (vuworld::decodeAll(gif.data(), gif.size(), lists))
+            {
+                ++decodedKicks;
+                for (const auto &l : lists) { ++lists_; stateWrites += l.state.size(); }
+            }
+        }
         for (int k = 1; k < 32; ++k)
             vfDiff[k] += std::memcmp(st.vf[k], r.post.vf[k], 16) != 0;
         for (int k = 1; k < 16; ++k)
@@ -167,6 +176,7 @@ int main(int argc, char **argv)
     for (int k = 1; k < 16; ++k) if (viDiff[k]) std::printf(" vi%d:%u", k, viDiff[k]);
     std::printf(" acc:%u q:%u i:%u p:%u pc:%u mac:%u status:%u clip:%u\n", accDiff, qDiff, iDiff, pDiff, pcDiff, macDiff,
                 statDiff, clipDiff);
+    std::printf("decodeAll: %u kicks -> %u draw lists, %u A+D state writes\n", decodedKicks, lists_, stateWrites);
     std::printf("interpreter replay data memory == recorded: %u/%u\n", interpMemExact, total);
     std::printf("VU1 cycles: all kicks %llu, handled kicks %llu (%.1f%%)\n", cyc, nativeHandledCyc,
                 cyc ? 100.0 * nativeHandledCyc / cyc : 0.0);

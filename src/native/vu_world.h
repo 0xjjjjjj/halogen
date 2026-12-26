@@ -1,6 +1,7 @@
 // Native replacements for the world VU1 microprograms (QUEUE item 24).
 #pragma once
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 struct VU1State;
@@ -37,7 +38,10 @@ namespace vuworld
     {
         uint32_t prim = 0;         // GIF tag PRIM field (type, IIP, TME, ABE, FST...)
         std::vector<Vertex> verts;
+        std::vector<std::pair<uint8_t, uint64_t>> state; // A+D register writes before this list
     };
+    // Decode every tag of a kick sequence: A+D writes go into the next list's state
+    bool decodeAll(const uint8_t *gif, size_t bytes, std::vector<DrawList> &out);
     extern uint64_t g_paths[8]; // matrix switches 1/2/3+/4 bones: 0x220 in 0-3, 0x210 in 4-7
     // Decode the first packed GIF tag of a kick (UV, RGBAQ, XYZF2) into a draw list.
     bool decode(const uint8_t *gif, size_t bytes, DrawList &out);

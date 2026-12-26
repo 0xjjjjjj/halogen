@@ -1069,6 +1069,43 @@ Fallback run(uint32_t startPC, VU1State &st, uint8_t *data, uint32_t dataSize, s
     return r;
 }
 
+bool decodeAll(const uint8_t *gif, size_t bytes, std::vector<DrawList> &out)
+{
+    out.clear();
+    std::vector<std::pair<uint8_t, uint64_t>> pending;
+    size_t pos = 0;
+    while (pos + 16u <= bytes)
+    {
+        uint64_t lo, hi;
+        std::memcpy(&lo, gif + pos, 8);
+        std::memcpy(&hi, gif + pos + 8, 8);
+        const uint32_t nloop = lo & 0x7FFFu, flg = (lo >> 58) & 3u;
+        uint32_t nreg = (lo >> 60) & 0xFu;
+        if (nreg == 0u) nreg = 16u;
+        const size_t q = flg == 0u ? size_t(nloop) * nreg : flg == 1u ? (size_t(nloop) * nreg + 1u) / 2u : nloop;
+        if (pos + 16u * (q + 1u) > bytes) return false;
+        if (flg == 0u && nreg == 1u && (hi & 0xFu) == 0xEu)
+        { // A+D state packet
+            for (uint32_t i = 0; i < nloop; ++i)
+            {
+                uint64_t v, r;
+                std::memcpy(&v, gif + pos + 16u * (i + 1u), 8);
+                std::memcpy(&r, gif + pos + 16u * (i + 1u) + 8, 8);
+                pending.emplace_back(static_cast<uint8_t>(r & 0xFFu), v);
+            }
+        }
+        else if (flg == 0u)
+        {
+            DrawList d;
+            if (!decode(gif + pos, bytes - pos, d)) return false;
+            d.state.swap(pending);
+            out.push_back(std::move(d));
+        }
+        pos += 16u * (q + 1u);
+    }
+    return true;
+}
+
 bool decode(const uint8_t *gif, size_t bytes, DrawList &out)
 { // first GIF tag only; packed UV (3), RGBAQ (1), XYZF2 (4), other registers skipped
     if (bytes < 16u) return false;
