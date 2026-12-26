@@ -4442,7 +4442,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x12cab68	crypto_sslc_digest_get_info	crypto_sslc_digest_get_info	123	0	0	0	skipped	not called in the det charcreate run
 0x12caba8	crypto_sslc_digest_set_info	crypto_sslc_digest_set_info	123	0	0	0	skipped	not called in the det charcreate run
 0x10a3748	inflateSyncPoint	inflateSyncPoint	124	0	0	0	skipped	not called in the det charcreate run
-0x2f81c0	__muldi3	__muldi3	125	0	0	0	todo	
+0x2f81c0	__muldi3	__muldi3	125	0	0	0	done	replay PASS
 0x1012c80	buffer_swap__FP8buffer_ti	buffer_swap(buffer_t*, int)	125	0	0	0	skipped	not called in the det charcreate run
 0x12b3800	_sce_dnas2_symbol113	_sce_dnas2_symbol113	125	0	0	0	skipped	not called in the det charcreate run
 0x1000fa0	__Q24Base10ByteStreamRCQ24Base10ByteStream	Base::ByteStream::ByteStream(const Base::ByteStream&)	127	0	0	0	skipped	not called in the det charcreate run
@@ -4683,7 +4683,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1223a50	LeftRotate__t10VIMultiMap2ZfZii	LeftRotate__t10VIMultiMap2ZfZii	239	0	0	0	skipped	not called in the det charcreate run
 0x1226d68	LeftRotate__t5VIMap2ZiZii	LeftRotate__t5VIMap2ZiZii	239	0	0	0	skipped	not called in the det charcreate run
 0x12f1a38	sub_012F1A38	sub_012F1A38	240	0	0	0	skipped	not called in the det charcreate run
-0x2ff808	__pack_f	__pack_f	241	0	0	0	todo	
+0x2ff808	__pack_f	__pack_f	241	0	0	0	done	replay PASS (type==2 path uncovered by trace; fixed by delay-slot reasoning)
 0x1205f90	LeftRotate__t5VIMap2ZUiZii	LeftRotate__t5VIMap2ZUiZii	241	0	0	0	skipped	not called in the det charcreate run
 0x1070db8	Union__6VIBBoxRC6VIBBox	VIBBox::Union(const VIBBox&)	242	0	0	0	skipped	not called in the det charcreate run
 0x13536f8	__7ostreamiP9streambufP7ostream	ostream::ostream(int, streambuf*, ostream*)	242	0	0	0	skipped	not called in the det charcreate run
@@ -4707,7 +4707,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x11f4538	RightRotate__t10VIMultiMap2ZfZ14VIEmitterEntryi	RightRotate__t10VIMultiMap2ZfZ14VIEmitterEntryi	256	0	0	0	skipped	not called in the det charcreate run
 0x1205ca0	Erase__t6VIPool1Z13VILoaderTransi	Erase__t6VIPool1Z13VILoaderTransi	256	0	0	0	skipped	not called in the det charcreate run
 0x10c2d78	RayIntersection__C7VIPlaneRC7VIVect3T1RfR7VIVect3	VIPlane::RayIntersection(const VIVect3&, const VIVect3&, float&, VIVect3&) const	257	0	0	0	skipped	not called in the det charcreate run
-0x30bee0	_ulp	_ulp	258	0	0	0	todo	
+0x30bee0	_ulp	_ulp	258	0	0	0	done	replay PASS
 0x109a910	Add__10VIMatrix44RC10VIMatrix44T1	VIMatrix44::Add(const VIMatrix44&, const VIMatrix44&)	260	0	0	0	skipped	not called in the det charcreate run
 0x110d398	Vertex__8VIRasterRC8VIVect2I	VIRaster::Vertex(const VIVect2I&)	260	0	0	0	skipped	not called in the det charcreate run
 0x1221720	RightRotate__t5VIMap2ZiZ17VIEESurfCacheInfoi	RightRotate__t5VIMap2ZiZ17VIEESurfCacheInfoi	261	0	0	0	skipped	not called in the det charcreate run
@@ -4728,9 +4728,9 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x108b1e8	Vertex__12VICollBufferR10VIVect3S16	VICollBuffer::Vertex(VIVect3S16&)	276	0	0	0	skipped	not called in the det charcreate run
 0x1208c10	Erase__t6VIPool1ZP20VIParticleDefinitioni	Erase__t6VIPool1ZP20VIParticleDefinitioni	277	0	0	0	skipped	not called in the det charcreate run
 0x114e9f0	SetTracks__17VISceneSoundTrack	VISceneSoundTrack::SetTracks()	278	0	0	0	skipped	not called in the det charcreate run
-0x2ff610	__unpack_d	__unpack_d	281	0	0	0	todo	
+0x2ff610	__unpack_d	__unpack_d	281	0	0	0	done	replay PASS
 0x11129b8	SetGSScissoring__8VIRaster	VIRaster::SetGSScissoring()	281	0	0	0	skipped	not called in the det charcreate run
-0x2ff538	__pack_d	__pack_d	283	0	0	0	todo	
+0x2ff538	__pack_d	__pack_d	283	0	0	0	done	replay PASS
 0x11012c0	Unlock__12VIPrimBuffer	VIPrimBuffer::Unlock()	283	0	0	0	skipped	not called in the det charcreate run
 0x11ce098	sub_011CE098	sub_011CE098	283	0	0	0	skipped	not called in the det charcreate run
 0x12d9e98	sub_012D9E98	sub_012D9E98	284	0	0	0	skipped	not called in the det charcreate run
@@ -4807,7 +4807,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x104f530	xmlGetUTF8Char	xmlGetUTF8Char	483	0	0	0	skipped	not called in the det charcreate run
 0x1118388	QueryProximal__6VIZoneiR20VISceneProxQueryVars	VIZone::QueryProximal(int, VISceneProxQueryVars&)	488	0	0	0	skipped	not called in the det charcreate run
 0x1118cd8	QueryEmitters__6VIZoneiR23VISceneEmitterQueryVars	VIZone::QueryEmitters(int, VISceneEmitterQueryVars&)	488	0	0	0	skipped	not called in the det charcreate run
-0x2ff6d0	__fpcmp_parts_d	__fpcmp_parts_d	490	0	0	0	todo	
+0x2ff6d0	__fpcmp_parts_d	__fpcmp_parts_d	490	0	0	0	done	replay PASS
 0x1324110	sub_01324110	sub_01324110	501	0	0	0	skipped	not called in the det charcreate run
 0x108a168	PointInSolid__9VICapsuleRC7VIVect3	VICapsule::PointInSolid(const VIVect3&)	504	0	0	0	skipped	not called in the det charcreate run
 0x11014b0	Vertex__12VIPrimBufferR7VIVect3	VIPrimBuffer::Vertex(VIVect3&)	511	0	0	0	skipped	not called in the det charcreate run

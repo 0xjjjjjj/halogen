@@ -232,6 +232,21 @@ their logs; their PROVISIONAL and NEXT LEAD lines are there for when exploring r
   skipped; fix what is missing.
   **Purpose:** part of the game, and IPU bugs hide here.
   **Gate:** viewed frames from the middle of a movie.
+  Attempt log (round 5 item 21):
+  A1 2026-12-26: MPEG PSS intro on disc -> offline find/strings/nm + ELF pointer scan: no .pss
+  anywhere; `movies\eqoa.pss` has zero pointers (dead EQOA string); VIMoviePlay/playPss have no
+  callers. Cutscenes are in-engine `.cut` scripts; ACTINTRO.GOB holds act1intro..act5intro.cut.
+  A2 2026-12-26: plain boot reaches a movie -> run boot21 (no input, 230 s, f0-4933): stuck on the
+  memory-card "Initialize?" prompt from ~f700 to end; no movie. Viewed f700/f2400/f4933.
+  A3 2026-12-26: data card boots past prompt and intro auto-plays -> run boot21b (--mc-root copy of
+  s10, no input): title main menu, animated 3D bg, f1200-f2454 viewed; no auto-movie before title.
+  A4 2026-12-26: warp to the intro level plays a cutscene -> run warp_ai (--warp 2000:actintro from title):
+  LOADING f2200-f2600 then back to title (f3200/f4000 viewed); no cutscene on load. Boot itself loads
+  level "intro" (scePrintf "to level intro" ~f428) = the animated title bg, also no cutscene.
+  Finding: the letterboxed in-engine cutscene ("developed by snowblind studios" splash, night-forest
+  scene) was viewed at det f4300 in an earlier session (/tmp/frames_gso_view_det_4300.png, 12-25);
+  so the "intro movie" is a .cut cutscene on the new-game path, not MPEG. Next: canonical charcreate
+  det command with dump range 4050-4700 (run det_cc21).
 - [ ] **22. Soak, packaging, other hosts.** A 30-minute scripted run with no crash and no memory growth; a
   bring-your-own-disc build script (the player's ISO in, the build out, no game data in the repo) and CI; Linux
   and macOS hosts behind the same contract.
