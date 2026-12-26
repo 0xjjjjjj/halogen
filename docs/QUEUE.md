@@ -90,6 +90,8 @@ References:
   to the on-screen "Done" and press `CROSS`). If the pad route keeps failing, a `--poke FRAME:ADDR=HEX` flag that
   writes guest RAM is allowed; in the owner's slot-1 save the name "0xjjjjjj" sits at EE 0x408600 (also copies
   at 0x438910, 0x7e05e0), but the menu still has to be confirmed with the pad.
+- **HARD RULE (owner 2026-12-26): never drive menus or the front end with pad scripts.** Reach a scene with
+  `--load-save CARD:SLOT` (being built) or a recording; pad input only for the feature under test (walk, attack).
 - **Loading a saved game (2026-12-26):** `docs/load-saved-game.md`. 13 downloaded save cards are in the gitignored
   `oracle/saves/sNN/` (s10 slot0 Kelethin, s10 slot3 / s11 slot0 faydark1, s12 slot0 gnomehub, later acts too);
   always pass a `cp -rp` copy to `--mc-root`, the game writes to it. Prefer this over long pad scripts.
