@@ -1459,40 +1459,39 @@ namespace
         return kHandled;
     }
 
-    Fallback run060(VU1State &st, uint8_t *data)
-    { // 0x1460 via 0x60: bone matrices in place times the camera matrix vf1-vf4 (count at 1023.z)
-        Mem m{data};
+    Fallback boneXform(VU1State &st, Mem &m, int m0, int32_t outBase)
+    { // bone rows at qword 0.. times the matrix vf[m0..m0+3], 4 rows per bone at outBase (count 1023.z)
         float (*vf)[4] = st.vf;
         const int32_t count = m.iw(1023u, 2);
         if (count <= 0) return kOtherPc;
         float acc[4];
-        int32_t vi1 = 0, vi2 = 0, vi3 = count;
+        int32_t vi1 = 0, vi2 = outBase, vi3 = count;
         m.ld(static_cast<uint32_t>(vi1++), vf[28], 4);
         m.ld(static_cast<uint32_t>(vi1++), vf[29], 4);
         m.ld(static_cast<uint32_t>(vi1++), vf[30], 4);
         auto col = [&](float *d, int lane) {
-            for (int c = 0; c < 4; ++c) acc[c] = mul(vf[1][c], vf[28][lane]);
-            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[2][c], vf[29][lane]);
-            for (int c = 0; c < 4; ++c) d[c] = madd(acc[c], vf[3][c], vf[30][lane]);
+            for (int c = 0; c < 4; ++c) acc[c] = mul(vf[m0][c], vf[28][lane]);
+            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[m0 + 1][c], vf[29][lane]);
+            for (int c = 0; c < 4; ++c) d[c] = madd(acc[c], vf[m0 + 2][c], vf[30][lane]);
         };
         auto tail = [&]() { // w column, loads of the next bone interleaved, then vf27
-            for (int c = 0; c < 4; ++c) acc[c] = mul(vf[1][c], vf[28][3]);
+            for (int c = 0; c < 4; ++c) acc[c] = mul(vf[m0][c], vf[28][3]);
             m.ld(static_cast<uint32_t>(vi1++), vf[28], 4);
-            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[2][c], vf[29][3]);
+            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[m0 + 1][c], vf[29][3]);
             m.ld(static_cast<uint32_t>(vi1++), vf[29], 4);
-            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[3][c], vf[30][3]);
+            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[m0 + 2][c], vf[30][3]);
             m.ld(static_cast<uint32_t>(vi1++), vf[30], 4);
-            for (int c = 0; c < 4; ++c) vf[27][c] = madd(acc[c], vf[4][c], 1.0f);
-            for (int c = 0; c < 4; ++c) acc[c] = mul(vf[1][c], vf[28][0]);
+            for (int c = 0; c < 4; ++c) vf[27][c] = madd(acc[c], vf[m0 + 3][c], 1.0f);
+            for (int c = 0; c < 4; ++c) acc[c] = mul(vf[m0][c], vf[28][0]);
         };
         col(vf[24], 0); col(vf[25], 1); col(vf[26], 2);
         vi1 += 1;
         tail();
         do
         {
-            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[2][c], vf[29][0]);
+            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[m0 + 1][c], vf[29][0]);
             m.st(static_cast<uint32_t>(vi2++), vf[24]);
-            for (int c = 0; c < 4; ++c) vf[24][c] = madd(acc[c], vf[3][c], vf[30][0]);
+            for (int c = 0; c < 4; ++c) vf[24][c] = madd(acc[c], vf[m0 + 2][c], vf[30][0]);
             m.st(static_cast<uint32_t>(vi2++), vf[25]);
             m.st(static_cast<uint32_t>(vi2++), vf[26]);
             m.st(static_cast<uint32_t>(vi2++), vf[27]);
@@ -1505,7 +1504,28 @@ namespace
         std::memcpy(st.acc, acc, 16);
         st.vi[1] = static_cast<int16_t>(vi1); st.vi[2] = static_cast<int16_t>(vi2); st.vi[3] = 0;
         setFlags(st, acc, 0xFu);
-        st.pc = 0x1570u;
+        return kHandled;
+    }
+    Fallback run060(VU1State &st, uint8_t *data)
+    { // 0x1460 via 0x60: bone matrices in place times the camera matrix vf1-vf4
+        Mem m{data};
+        const Fallback r = boneXform(st, m, 1, 0);
+        if (r == kHandled) st.pc = 0x1570u;
+        return r;
+    }
+    Fallback run160(VU1State &st, uint8_t *data)
+    { // 0x720 via 0x160: matrix vf20-23 (+vf14) from ITOP, bones times it into qwords 0x100..
+        Mem m{data};
+        if (m.iw(1023u, 2) <= 0) return kOtherPc;
+        int32_t vi4 = static_cast<int16_t>(st.itop & 0x3FFu);
+        const int regs[5] = {20, 21, 22, 23, 14};
+        for (int k = 0; k < 5; ++k) m.ld(static_cast<uint32_t>(vi4++), st.vf[regs[k]], 4);
+        const Fallback r = boneXform(st, m, 20, 0x100);
+        if (r != kHandled) return r;
+        m.ld(static_cast<uint32_t>(vi4), st.vf[20], 4);
+        st.vi[4] = 0x100;
+        st.vi[9] = static_cast<int16_t>(0x8000);
+        st.pc = 0x0870u;
         return kHandled;
     }
     uint64_t fnv(const uint8_t *p, size_t n, uint64_t h = 0xcbf29ce484222325ull)
@@ -1522,6 +1542,7 @@ namespace
         {0xF0u, 0x12D8u, 0x1328u, 0x174965c6c10eec75ull}, {0x20u, 0x11E0u, 0x1238u, 0x6ad344d04390c8d5ull},
         {0x10u, 0x0FC0u, 0x1050u, 0x0bf4403d33e5fe3bull}, {0x180u, 0x0900u, 0x0A48u, 0x943463ed4dcceb9bull},
         {0x1D0u, 0x1338u, 0x1460u, 0x06d7b5a75181a67full}, {0x60u, 0x1460u, 0x1570u, 0x5d06d1e603241663ull},
+        {0x160u, 0x0720u, 0x0870u, 0x6d1b1175e78ccf96ull},
     };
     uint64_t g_lastHash = 0; // hash of the program that codeKnown accepted
     bool codeKnown(uint32_t pc)
@@ -1561,6 +1582,8 @@ Fallback run(uint32_t startPC, VU1State &st, uint8_t *data, uint32_t dataSize, s
         r = run1d0(st, data);
     else if (startPC == 0x60u)
         r = run060(st, data);
+    else if (startPC == 0x160u)
+        r = run160(st, data);
     else if (startPC == 0x3CE0u)
     {
         static thread_local std::vector<uint8_t> scratch3;
