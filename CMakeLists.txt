@@ -165,8 +165,12 @@ endif()
 # to extract the framebuffer every frame and blit it via the Platform API.
 # On Linux: uses EGL surfaceless configless context (no display server needed).
 # On Windows/macOS: would use native window platform via platform_raylib.cpp.
+# Hand-written game functions (function grind); compiled into executables so registrars run.
+file(GLOB HALOGEN_GAME_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/game/*.cpp")
+
 add_executable(halogen-render
     src/main_headless_render.cpp
+    ${HALOGEN_GAME_SOURCES}
     src/core/halogen_display.cpp  # shared display decode (round 5 item 5)
     src/platform_null.cpp
     src/native_raster.cpp
@@ -178,6 +182,7 @@ add_executable(halogen-render
 )
 target_include_directories(halogen-render PRIVATE
     ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src/game
     ${CMAKE_SOURCE_DIR}/vendor/PS2Recomp/ps2xRuntime/include
     ${CMAKE_SOURCE_DIR}/vendor/PS2Recomp/ps2xRuntime/src/lib/Kernel
     ${CMAKE_SOURCE_DIR}/vendor/PS2Recomp/ps2xIOP/include
@@ -194,6 +199,26 @@ target_link_libraries(halogen-render PRIVATE
 )
 if(MSVC)
     target_compile_options(halogen-render PRIVATE /Z7)
+endif()
+
+# Replay test for the function grind: checks src/game overrides against recorded traces.
+if(NOT WIN32)
+add_executable(halogen-grind-replay tools/grind_replay.cpp ${HALOGEN_GAME_SOURCES})
+target_include_directories(halogen-grind-replay PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src/game
+    ${CMAKE_SOURCE_DIR}/vendor/PS2Recomp/ps2xRuntime/include
+    ${CMAKE_SOURCE_DIR}/vendor/PS2Recomp/ps2xRuntime/src/lib/Kernel
+    ${CMAKE_SOURCE_DIR}/vendor/PS2Recomp/ps2xIOP/include
+    ${RECOMP_DIR}
+)
+target_link_libraries(halogen-grind-replay PRIVATE
+    -Wl,--start-group
+    recompiled_game
+    ps2_runtime
+    -Wl,--end-group
+    dl
+)
 endif()
 
 # --- Halogen platform hosts (round 5 item 5) ---
