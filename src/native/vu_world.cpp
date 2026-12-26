@@ -18,7 +18,7 @@ namespace
 {
     constexpr uint32_t kQwords = 0x400u; // VU1 data memory is 1024 qwords
 
-    float norm(float v) // operand clamp: denormal -> signed 0, inf/nan -> signed max
+    __attribute__((always_inline)) inline float norm(float v) // operand clamp: denormal -> signed 0, inf/nan -> signed max
     {
         uint32_t b;
         std::memcpy(&b, &v, 4);
@@ -28,7 +28,7 @@ namespace
         std::memcpy(&v, &b, 4);
         return v;
     }
-    bool normal(float v)
+    __attribute__((always_inline)) inline bool normal(float v)
     {
         uint32_t b;
         std::memcpy(&b, &v, 4);
@@ -36,7 +36,7 @@ namespace
         return e != 0u && e != 0xFFu;
     }
     thread_local uint32_t g_sticky = 0, g_di = 0, g_diSticky = 0; // flag accumulators for a kick
-    float fin(float host, long double exact) // FMAC result rule of the interpreter
+    __attribute__((noinline)) float fin(float host, long double exact) // FMAC result rule of the interpreter
     {
         const long double m = std::fabs(exact);
         const bool neg = std::signbit(exact);
@@ -53,24 +53,24 @@ namespace
         }
         return host;
     }
-    float mark(float r) // normal result: only the sign flag can be set
+    __attribute__((always_inline)) inline float mark(float r) // normal result: only the sign flag can be set
     {
         if (std::signbit(r)) g_sticky |= 2u;
         return r;
     }
-    float add(float a, float b)
+    __attribute__((always_inline)) inline float add(float a, float b)
     {
         a = norm(a); b = norm(b);
         const float r = a + b; // a normal host result needs no exact check
         return normal(r) ? mark(r) : fin(r, static_cast<long double>(a) + b);
     }
-    float mul(float a, float b)
+    __attribute__((always_inline)) inline float mul(float a, float b)
     {
         a = norm(a); b = norm(b);
         const float r = a * b;
         return normal(r) ? mark(r) : fin(r, static_cast<long double>(a) * b);
     }
-    float madd(float acc, float a, float b)
+    __attribute__((always_inline)) inline float madd(float acc, float a, float b)
     {
         acc = norm(acc); a = norm(a); b = norm(b);
         const float p = a * b, r = acc + p;
@@ -185,7 +185,7 @@ namespace
         g_diSticky |= di;
         return r;
     }
-    float sub(float a, float b)
+    __attribute__((always_inline)) inline float sub(float a, float b)
     {
         a = norm(a); b = norm(b);
         const float r = a - b;
