@@ -90,6 +90,9 @@ References:
   to the on-screen "Done" and press `CROSS`). If the pad route keeps failing, a `--poke FRAME:ADDR=HEX` flag that
   writes guest RAM is allowed; in the owner's slot-1 save the name "0xjjjjjj" sits at EE 0x408600 (also copies
   at 0x438910, 0x7e05e0), but the menu still has to be confirmed with the pad.
+- **Loading a saved game (2026-12-26):** `docs/load-saved-game.md`. 13 downloaded save cards are in the gitignored
+  `oracle/saves/sNN/` (s10 slot0 Kelethin, s10 slot3 / s11 slot0 faydark1, s12 slot0 gnomehub, later acts too);
+  always pass a `cp -rp` copy to `--mc-root`, the game writes to it. Prefer this over long pad scripts.
 - **Getting somewhere in the game (owner rule, 2026-12-25):** never write new menu or name-screen pad scripts.
   Character creation: the det command above. Kelethin: the script below in normal mode (verified twice), with
   `HALOGEN_HOSTCLOCK=1 HALOGEN_HOSTCLOCK_FROM=4500` to cut the waits. Anywhere else: `--warp F:ZONE` from Kelethin
