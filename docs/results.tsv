@@ -237,3 +237,5 @@ date	item	attempt	run	median	p90	status	description
 2026-12-26	r5.23	A1	run_i23a	-	-	discard	hostclock-from-boot + --load-save s10:0 + --pad-script-engine SDOWNs ef3000-3420: all fired but no walk; ef runs ~2.2x stamp rate during loads (i23cal landmarks ef6000=stamp2658, ef10000=stamp4483) so presses predate control (~stamp2900=ef~6500)
 2026-12-26	r5.23	A2	run_i23b	-	-	keep	SDOWNs ef7000-9880 every 120 ef (calibrated past control): OUIJI walks off the save point by stamp 4300 (frames viewed; guest saw ly=255); hostclock-from-boot verified at ~60 vblank/s
 2026-12-26	r5.23	A3	run_i23c	-	-	keep	second run of A2 script: same walk result at stamp 5200 (viewed); two-run confirmation for item 23 checkpoint
+2026-12-26	r5.24	B1	v2_kel	-	-	keep	Kelethin s10:0 HOSTCLOCK+NATIVE_IOP+NORASTER: efps 8.85/9.35 (0x230/0x220/0x210 native) -> 12.00/11.70/11.49 (+0x3ce0,0xf0,0x20,0x10,0x180,0x1d0,0x60); VU1Interpreter share of the game thread 35.7% -> 11.3% (includes VU0); check mode 1.05M kicks 0 mismatches
+2026-12-26	r5.24	B2	v2_fay	-	-	keep	faydark1 s10:3: efps 6.26/6.47 -> 8.25/8.99; check mode 786k kicks, 3 mismatches (0x210 at f1764, w=0 vertices during the level load)

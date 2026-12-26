@@ -9,7 +9,8 @@ def records(path):
             if len(h) < 32: return
             magic, pc, top, itop, frame, outn, ssz, cyc = struct.unpack('<8I', h)
             pre = f.read(ssz); pd = f.read(16384); post = f.read(ssz); qd = f.read(16384); out = f.read(outn)
-            yield dict(pc=pc, top=top, itop=itop, frame=frame, cyc=cyc, pre=pre, pd=pd, post=post, qd=qd, out=out)
+            code = f.read(16384) if magic == 0x32524c44 else None
+            yield dict(code=code, pc=pc, top=top, itop=itop, frame=frame, cyc=cyc, pre=pre, pd=pd, post=post, qd=qd, out=out)
 
 def vf(st, r): return struct.unpack_from('<4f', st, r * 16)
 def vi(st): return struct.unpack_from('<16i', st, 512)
