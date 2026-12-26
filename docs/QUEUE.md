@@ -58,21 +58,11 @@ The plan lives here, not in your head or in progress.md. progress.md is history;
 
 ## Direction (why the queue looks like this)
 
-End game: a native port that runs on Windows, macOS, Linux and the Pi. Round 5 (revised 2026-12-23 after a
-pre-mortem) takes the known-good route first and keeps the bets small:
-
-- **Renderer: paraLLEl-GS** (Vulkan compute GS, LGPL-3.0+, compatible with the GPL-3 runtime). `docs/parallel-gs-eval.md`
-  (Feb 2026) rendered every CoN scene it was given; a Windows build and ten GS dumps from our own build are in
-  `C:\parallel-gs\` (`build\tools\Release\parallel-gs-replayer.exe`, `dumps\halogen-*.gs`, `dumps\pngs*`).
-  WSL's Vulkan drivers cannot run it (Dozen lacks 8-bit storage, lavapipe has subgroup size 8); Windows programs
-  run from WSL (`/mnt/c/...exe`), so the agent drives the Windows build.
-- **Platform layer** (kalash / Handmade Hero pattern): one `extern "C"` contract; the host receives the GS stream
-  plus present, input, audio and file requests. Hosts: a reference host (PS2Recomp's CPU GS backend) and a Windows
-  host (paraLLEl-GS in a Vulkan window). HLE of the VU1 programs into a draw list is deferred: only where it buys
-  something the GS cannot (widescreen, resolution, speed on the Pi).
-- **PCSX2 is the oracle** for pictures (`docs/reference/`) and for data (save states unpacked in the gitignored `oracle/`).
-- Later rounds: audio (the game's own LIBSD/IRX on an emulated IOP plus SPU2 emulation, as other PS2Recomp ports
-  do), playing past character creation, packaging (bring your own disc), the Pi.
+End game: a native port for Windows, macOS, Linux (later the Pi) with its own settings, resolutions and an
+enhanced renderer. Two lanes: Codex grinds readable C++ (item 13b); the owner's agents take the hardware layer.
+- **Renderer:** paraLLEl-GS (Vulkan, LGPL) in the Windows host via `winbridge`; WSL's Vulkan cannot run it.
+- **Platform layer:** one `extern "C"` contract (`include/halogen_platform.h`); hosts in `hosts/`.
+- **Oracles:** PCSX2 pictures (`docs/reference/`), save states and GS dumps in the gitignored `oracle/` and `output/`.
 
 References:
 - `docs/reference/pcsx2-charcreate-640x448.png`: the correct character-creation scene (night village: thatched hut,
@@ -87,12 +77,7 @@ References:
     --dump-frames /tmp/frames_det_cc --dump-frames-ranges "4800-4850" > /tmp/run_det_cc.log 2>&1; echo EXIT=$?
   ```
 
-  Det-mode charcreate (item 13a, 2026-12-25): `--det-every 1` numbers frames by vblank; the landmark is the
-  character-creation wizard at vblank ~4750-5410 (the owner's older "near vblank 2300-2400" note measured the
-  menu, not the wizard: under det the difficulty/player-count menus sit at ~2300-3000 and a letterboxed intro
-  cinematic runs ~4050-4700). Two parallel runs gave byte-identical dumps over 4800-4850 (102 files), matching a
-  third independent run at the overlap (f4800/f4810); f4825 viewed = Barbarian Warrior + village. Adjust the
-  dump range as needed; the run stops itself once the last dumped frame is written.
+  Det mode numbers frames by vblank: the character-creation wizard sits at ~4750-5410, the intro movie ~4050-4700.
 
 - Past character creation (only when an item needs the game beyond it): after the class is accepted the game
   wants 20 attribute points spent before it continues. Put all 20 on the first attribute with D-pad `RIGHT`
