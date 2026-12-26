@@ -3301,3 +3301,82 @@ toolchain restore is needed for an .exe artifact.
   A5 2026-12-25: un-stubbed the 4 sceSd* names + real cid-0xA RPC delivery in ps2_syscalls::sceSifSendCmd ->
   binds succeed, TransToIOP runs (784 SetDma), but ZERO SendCmds: X(sceSifInitRpc) still stubbed, so the guest
   pool at 0x8E0440 is never built and CallRpc bails before SendCmd. Kept (progress.md Item 20).
+
+## Round 5 item 14 (archived 2026-12-25)
+
+- [x] **14. Character creation matches PCSX2.** (owner 2026-12-25: one fixed frame, no exploring.) Make frame
+  DONE (owner agents, 2026-12-25): cause = VU1 programs ran to completion at their MSCAL, before the unpacks that
+  follow it, so the first batches after a material change drew the previous mesh's UVs. Fix (vendor 8e0366e):
+  MSCAL runs at the next VIF sync point (`HALOGEN_VU1_IMMEDIATE=1` restores the old order). Evidence: det
+  character creation scene median 0.934 (was ~0.4), two runs byte-identical; Kelethin GS dump 0 of 1,148,690
+  vertices beyond their texture; movies unchanged. Method: `tools/gs_draw_stats.py` + `tools/gs_uv_*.py` on our GS
+  dump against PCSX2's (`output/...20260222084628.gs.zst`).
+  Owner agents 2026-12-25 (branch agent/gsorder, probes only): the data is right. The EE source buffers equal
+  PCSX2's eeMemory.bin (+0x800), our VRAM equals the uploads exactly, world textures (13716 exact; 15898/16094
+  1.5-4.3%) and their CLUTs match GS.bin; CD streaming ends at f4901 and the striping persists at f6400. The "glyph
+  noise" came from bugs in `tools/native-raster/i7_tex.py` (8-bit block index; use the vendor GSMem readers), and
+  fixed-page diffs against GS.bin are not a valid gate (re-uploaded slots sit +0x2100 apart). So the bug is in
+  sampling: our VU1 texture coordinates, or how the CPU rasterizer maps a 1024-wide texture over a 256-wide buffer.
+  Next: `HALOGEN_GSDUMP` our stream around f6400 and `winbridge replay` it through paraLLEl-GS. Hut coherent there
+  -> CPU rasterizer bug; still striped -> compare per-vertex ST/UV of one hut batch with PCSX2.
+  Owner 2026-12-25 (decisive): our own GS stream at character creation (HALOGEN_GSDUMP from f4600, textures
+  included) replayed through paraLLEl-GS shows the SAME striped hut and garbled skin as our CPU raster. So the
+  rasterizer is cleared: the GS commands are wrong (texture pointers or texture coordinates: TEX0/TBP, ST/UV, Q),
+  for both skinned (0x210) and world (0x220/0x230) programs, while the texture data in VRAM is right. Oracle
+  streams exist: `output/Champions of Norrath_SLUS-20565_20260222084628.gs.zst` (PCSX2 GS dump, Kelethin
+  boardwalk, renders correctly in paraLLEl-GS; decompress with python zstandard) and `output/cave.gs`. Compare our
+  Kelethin stream against it per draw: TEX0 fields, ST/UV/Q ranges per primitive, GIF tag NLOOP/REGS layout of
+  the world program's output; then trace the first wrong value back through the VU1 program (item 6 harness)
+  or its VIF unpack input (UV unpack sign/mode, `docs/quirks-leads.md` lead 10).
+  **Gate (owner, replaces the score gate):** the hut coherent in both our CPU raster and the paraLLEl-GS replay of
+  the same stream (both viewed beside the reference), and a one-line cause.
+  5250 of the canonical character-creation run look like `docs/reference/pcsx2-charcreate-640x448.png`: textures
+  (the hut's striping), colours, the lighting on the warrior. The game logic is already right; what is left is the
+  GS/VU layer, and its bugs show in any frame, so fixing this one fixes them everywhere. Data oracle:
+  `oracle/pcsx2-slot2/GS.bin` holds PCSX2's GS state with its 4 MB VRAM at the same screen. Decode its layout once
+  (PCSX2's GS freeze code), then diff our GS VRAM at f5250 against it, texture page by texture page (TBP0/PSM)
+  and CLUT by CLUT, to name the wrong texture or palette; fix it; re-score. No gameplay runs for this item.
+  **Purpose:** the picture right everywhere, from the one frame we can compare exactly.
+  **Gate:** scene score at f5250 well above the 0.43 baseline (each fix kept on two runs) and viewed beside the
+  reference; the VRAM diff method written in `docs/oracle-notes.md`.
+  Attempts A1-A7 (Kelethin version) are archived in `docs/QUEUE-done.md`; its finding: the olive facet is not
+  painted by tbp0 13728/14112/13440/13716 (sampled or suppressed); 15904/16100/14492/320/13876 were not checked.
+  Attempt log (details in docs/results.tsv r5.14 and docs/oracle-notes.md sections 6-10):
+  REOPENED (owner 2026-12-25): (a), move the stamp. Idle at character creation (no presses after START) until the
+  background uploads into the drawn pages stop, and score that settled window; PCSX2's slot 2 was saved long after
+  loading ended. If the hut striping is gone there, tick with the new stamp; if it stays, the bug is upload/draw
+  ordering (which upload a draw sees: PATH3 vs PATH1/2, MSKPATH3 buffering, FLUSHA) - chase that.
+
+  Attempt log: archived in `docs/QUEUE-done.md` (item 14, 2026-12-25); results rows are in `results.tsv`.
+
+## Round 5 item 20, emulated IOP audio (retired 2026-12-25 for native sound)
+
+- [ ] **20. Audio.** The game's own LIBSD/IRX on an emulated IOP plus SPU2 emulation, as other PS2Recomp ports do;
+  Owner 2026-12-25: your uncommitted audio work is parked on branch `codex/audio-wip` in both repos (halogen
+  9d30b41, PS2Recomp d769d42). main now has the agents' merges (determinism, VU1 speedups, Windows host, warp/poke).
+  Merge `codex/audio-wip` into main first (both repos), then continue. Audio builds need
+  `-DRECOMP_DIR=output/champions-of-norrath-upstream` (your regen); `build-render` is configured for `-stable`.
+  Owner 2026-12-25: your in-place regen of `output/champions-of-norrath-upstream` (SIF RPC un-stubbed) stops boot
+  until the IOP side works; that copy is yours. Never write `output/champions-of-norrath-stable` (the owner's agents
+  build from it).
+  the host gets audio buffers through the platform contract.
+  **Purpose:** the game has music and sound.
+  **Gate:** a WAV of 20 s in Kelethin from our build next to one from PCSX2 at the same place: music audible,
+  same tempo and pitch (spectrogram compared, owner listens).
+  Attempt log (round 5 item 20; A1-A5 details archived in docs/QUEUE-done.md):
+  A1-A3 2026-12-25: recon, noops-out, RPC-path probes -> LIBSD/SDRDRV/LGAUD load on the emulated IOP; lgaud
+  bind NULL forever; recompiled sceSdRemote/sceSifCallRpc reach real SendCmd 0x2d7690 but nothing is delivered.
+  A6 2026-12-25: un-stub X(sceSifInitRpc) too -> guest builds the pool; RPCs flow (~32 SendCmds HELLO/SDRDRV/
+  EZNET, no 0xb0/0xc0) and the game plays to kelethin ("to level intro") but silent, WAV peak 0
+  (/tmp/run_r5s20_a6.log). ~32 = pool exhaustion (packets never freed), not an artificial cap.
+  A7 2026-12-25: confirmation run of the A6 state (two-run rule) -> same: kelethin reached @400 s, silent,
+  WAV peak 0 (/tmp/run_r5s20_a7.log). Kept.
+  A8 2026-12-25: exhaustion blocks the sound-lump RPCs -> free the packet inside cid-0xA delivery after
+  handleRpc (writes re-verified vs guest _request_end 0x2d7c08) -> first a host-pointer SIGSEGV (fixed), then
+  deterministic black boot with RPC retries flowing (boot-check logs 20261225-160433/160748/161219).
+  A8e 2026-12-25: is the black boot just slow? -> 300 s obs2-script run (/tmp/run_r5s20_a8e.log): NO, livelock.
+  0 px; func 0xb0 x236 + 0xc0 "GLOBSND.LMP;1" x234 with IDENTICAL payloads every call, all recv zeros; EE
+  samples land in initLump hot loops (0x164420/0x164578); WAV peak 0. HELLO.IRX SetAlarm/CancelAlarm are silent
+  no-ops (IopKernel::dispatchThreadImport cases 35-38) so alarm-driven completion never happens.
+  Next A8f: runtime probes - handleRpc args, $16 at RPC-server entry (dispatch-key contradiction), SetAlarm args.
+  Attempt log: archived in `docs/QUEUE-done.md` (item 20, 2026-12-25); results rows are in `results.tsv`.
