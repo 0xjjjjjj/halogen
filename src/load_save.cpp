@@ -133,19 +133,30 @@ std::string copyCard(const std::string &card)
         if (!ec && fs::create_directory(dir, ec) && !ec) tmpl = dir.string();
     }
     if (tmpl.empty()) return "";
-    fs::copy(card, tmpl, fs::copy_options::recursive, ec);
-    // The browser shows the file times, so keep them.
-    for (auto it = fs::recursive_directory_iterator(card, ec); !ec && it != fs::recursive_directory_iterator();
-         it.increment(ec)) {
-        std::error_code tec;
-        const fs::path dst = fs::path(tmpl) / fs::relative(it->path(), card, tec);
-        fs::last_write_time(dst, fs::last_write_time(it->path(), tec), tec);
+    // Entry by entry (fs::copy recursive copied nothing on mingw), then the file times: the
+    // browser shows them, and adding files changes a folder's time.
+    const fs::path src(card);
+    size_t files = 0;
+    for (int pass = 0; pass < 2 && !ec; ++pass) {
+        for (auto it = fs::recursive_directory_iterator(src, ec); !ec && it != fs::recursive_directory_iterator();
+             it.increment(ec)) {
+            const fs::path dst = fs::path(tmpl) / it->path().lexically_relative(src);
+            if (pass == 1) { // best effort: Windows refuses folder times (permission denied)
+                std::error_code tec;
+                fs::last_write_time(dst, fs::last_write_time(it->path(), tec), tec);
+            } else if (it->is_directory(ec))
+                fs::create_directories(dst, ec);
+            else if (!ec && fs::copy_file(it->path(), dst, fs::copy_options::overwrite_existing, ec))
+                ++files;
+            if (ec) std::cerr << "[load-save] " << it->path().string() << ": " << ec.message() << std::endl;
+        }
     }
-    if (ec) {
-        std::cerr << "[load-save] copy of " << card << " failed: " << ec.message() << std::endl;
+    if (ec || files == 0) {
+        std::cerr << "[load-save] copy of " << card << " failed (" << files << " files)" << std::endl;
+        removeCard(tmpl);
         return "";
     }
-    std::cerr << "[load-save] card " << card << " -> " << tmpl << ", " << g_slotName << std::endl;
+    std::cerr << "[load-save] card " << card << " -> " << tmpl << " (" << files << " files)" << std::endl;
     return tmpl;
 }
 
