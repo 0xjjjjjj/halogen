@@ -5,6 +5,7 @@
 #include "ps2_runtime.h"
 #include "runtime/ps2_memory.h"
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 // ---------------------------------------------------------------------------
@@ -58,6 +59,22 @@ static void sceSdTransToIOP_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *
     {
         std::fprintf(stderr, "[tmp][r5s20] sceSdTransToIOP_noop #%d a0=0x%08x a1=0x%08x a2=0x%08x a3=0x%08x\n",
                      n, getRegU32(ctx, 4), getRegU32(ctx, 5), getRegU32(ctx, 6), getRegU32(ctx, 7));
+    }
+    // HALOGEN_SND_DUMP=file: append each upload (EE a0, a2 bytes) for an offline ADPCM decode.
+    static FILE *dump = []() -> FILE * {
+        const char *p = std::getenv("HALOGEN_SND_DUMP");
+        return p ? std::fopen(p, "wb") : nullptr;
+    }();
+    if (dump)
+    {
+        const uint32_t src = getRegU32(ctx, 4), size = getRegU32(ctx, 6);
+        if (size != 0u && size <= 0x100000u && (src & 0x1FFFFFFu) + size <= PS2_RAM_SIZE)
+        {
+            const uint32_t hdr[3] = {getRegU32(ctx, 5), size, getRegU32(ctx, 7)};
+            std::fwrite(hdr, sizeof(hdr), 1, dump);
+            std::fwrite(rdram + (src & 0x1FFFFFFu), 1, size, dump);
+            std::fflush(dump);
+        }
     }
     ctx->r[2] = _mm_setzero_si128();
 }

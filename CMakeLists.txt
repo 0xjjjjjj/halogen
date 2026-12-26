@@ -176,6 +176,7 @@ add_executable(halogen-render
     src/platform_null.cpp
     src/native_raster.cpp
     src/native/vu_world.cpp  # native VU1 world programs (item 24)
+    src/native/native_iop.cpp  # HALOGEN_NATIVE_IOP / HALOGEN_IOPSTAT (item 26)
     # Game-specific memory layout override for SLUS_205.65 (game_overrides):
     # compiled into the executable directly so its static AutoRegister runs;
     # a static-library member would be dropped at link time (no exported
