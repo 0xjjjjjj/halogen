@@ -75,7 +75,8 @@ namespace
     {
         acc = norm(acc); a = norm(a); b = norm(b);
         const float p = a * b, r = acc + p;
-        if (normal(r) && normal(p)) return mark(r);
+        // a product at FLT_MAX may be a clamped overflow: then the exact sum decides (clamp to max)
+        if (normal(r) && normal(p) && std::fabs(p) != std::numeric_limits<float>::max()) return mark(r);
         return fin(r, static_cast<long double>(acc) + static_cast<long double>(a) * b);
     }
     // MAC/status as the interpreter leaves them: last FMAC op's lanes (dest mask xyzw = 8,4,2,1)
