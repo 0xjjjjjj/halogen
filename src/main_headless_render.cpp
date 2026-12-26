@@ -4,6 +4,7 @@
 // Usage: halogen-render [--max-calls N] <elf_file> [--cd-root DIR] [--mc-root DIR] [--dump-frames DIR]
 
 #include "halogen_grind.h"
+#include "load_save.h"
 #include "ps2_runtime.h"
 #include "native_raster.h"
 #include "runtime/ee_scheduler.h"
@@ -472,6 +473,8 @@ static void printUsage(const char* prog)
               << "                         ADDR may be *PTR+OFF (write at [PTR] + OFF).\n"
               << "  --warp F:ZONE[:ENTRY] At frame F request level ZONE (e.g. faydark1),\n"
               << "                         as the debug warp menu does (newLevel).\n"
+              << "  --load-save CARD:SLOT Boot into save SLOT (0-3) of folder card CARD\n"
+              << "                         (holds mc0/), run on a fresh temp copy of it.\n"
               << "  --dump-frames DIR Write each frame to PPM in this directory\n"
               << "  --help           Show this message\n"
               << std::endl;
@@ -565,7 +568,8 @@ static bool parsePadScript(const std::string &spec)
 // ---------------------------------------------------------------------------
 int main(int argc, char* argv[])
 {
-    std::string elfPath, cdRoot, mcRootArg, frameDirStr;
+    std::string elfPath, cdRoot, mcRootArg, frameDirStr, loadSaveCard;
+    int loadSaveSlot = -1;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "--max-calls" && i + 1 < argc) {
@@ -599,6 +603,11 @@ int main(int argc, char* argv[])
                 return 1;
             }
             std::cout << "[render] warp: " << argv[i] << std::endl;
+        } else if (arg == "--load-save" && i + 1 < argc) {
+            if (!halogen::load_save::parse(argv[++i], loadSaveCard, loadSaveSlot)) {
+                std::cerr << "load-save: expected CARD:SLOT with SLOT 0-3" << std::endl;
+                return 1;
+            }
         } else if (arg == "--pad-script-engine") {
             g_padScriptEngine = true;
             std::cout << "[render] pad-script: engine-frame mode (vsyncTick)" << std::endl;
@@ -682,6 +691,11 @@ int main(int argc, char* argv[])
 
     std::cout << "[render] ELF loaded. Entry: 0x" << std::hex << runtime.cpu().pc << std::dec << std::endl;
     halogen::grind::install(runtime);
+    if (loadSaveSlot >= 0) {
+        halogen::load_save::install(runtime, loadSaveSlot);
+        mcRootArg = halogen::load_save::copyCard(loadSaveCard);
+        if (mcRootArg.empty()) return 1;
+    }
     static const bool fplog = std::getenv("HALOGEN_FPLOG") != nullptr;
     if (fplog) {
         g_drawWaitFinishedGen = runtime.lookupFunction(0x15faa0u);

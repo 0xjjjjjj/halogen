@@ -170,6 +170,7 @@ file(GLOB HALOGEN_GAME_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/game/*
 
 add_executable(halogen-render
     src/main_headless_render.cpp
+    src/load_save.cpp  # --load-save CARD:SLOT
     ${HALOGEN_GAME_SOURCES}
     src/core/halogen_display.cpp  # shared display decode (round 5 item 5)
     src/platform_null.cpp
