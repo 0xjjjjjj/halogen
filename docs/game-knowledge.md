@@ -172,3 +172,17 @@ at f16450 came before the character settled, and no sceMc call followed. Next ru
 ## Next steps
 
 - Decode `gameStateData` to set `ke_goblinQuestDone` directly if the lift route is needed.
+
+## Debug menu and level list (owner, 2026-12-25)
+
+Checked against SLUS_205.65 symbols (`_gp` = 0x4879f0):
+- `MC_Debug` (1 byte) at EE 0x485aac = `-0x1F44($gp)`. `debugCheckForPauseMenuStart__Fv` (0x17f800) loads it at
+  0x17fa00 and `beqz` at 0x17fa04 skips the debug path when it is 0. Setting it to 1 (or NOP at 0x17fa04) is the
+  reported way to enable the developer pause menu (reportedly L2+R2+Start; not verified here).
+- Related globals: `debugPauseMenuOn` 0x4842dc, `cheatOn` 0x483f54, `cheatMode` 0x484540,
+  `cheatInvulnerability` 0x4841cc, `warpMenu` 0x37f320 (1024 bytes, pointers to level names).
+- `warpMenu` levels (63), Act 1 in order: kelethin, faydark1-3, goblin1a_0/2/4/6, goblin1_f0-f2, goblin2_0-4/6,
+  orccave1-3, ruinint1, ruinint2 (reportedly the Act 1 boss; unverified). Later: gnomehub, anthill1-2, lava1-2,
+  battle1/3, gothic1-2, nas, beachhub, island2, kerriel, islcaves*, oceanc1-2, ocefloor, des1-2, grass, desert,
+  bronzeht, frozesea, cloudt, elfhub, elfhubn, khathuun_*, arena1, garden, airhub, hate1-4.
+- `--warp F:ruinint2` should request it the same way as faydark1; the boss may need quest flags set first.
