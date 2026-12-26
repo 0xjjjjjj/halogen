@@ -149,8 +149,13 @@ score (mean scene gradient under our edges).
 Result, s10:0 f3000 against the HALOGEN_A12FULL scene buffer: the platform, rails, posts, stairs,
 upper walkways and trunks line up with the left 640 px page of the 1280 px scene dump at
 `x = s/2 + 320, y = s.y + 224`; best edge shift (-2, 0) px, score 23.0 at 0,0 vs 20.1 shifted.
+Vertex-exact check (`tools/enginedraw/ed_vtxcheck.py`, with `HALOGEN_DL_REC` of the first 60
+0x230 kicks of f2940): the recorded rows equal the VU's vf1-vf4 exactly in all 60 kicks, and all
+3892 XYZF2 vertices the VU sent match a vertex projected from the cache within 1/16 px (994
+bit-exact, the rest one 12.4 unit off: float rounding of the 526336.0 bias add).
 Open: why x needs the factor 1/2 (s.x spans about +-640 on screen, y +-224): the scene dump's
-layout or a 1280-wide draw window; it does not affect the decode.
+layout or a 1280-wide draw window; it does not affect the decode
+(the matrix and GS X agree, so it is the scene dump's layout).
 
 ## 4. Next
 
