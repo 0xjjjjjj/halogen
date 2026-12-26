@@ -445,7 +445,7 @@ void onPresent(void *user, const uint8_t *, uint32_t, uint32_t, uint64_t frame)
 void usage(const char *prog)
 {
     std::cerr << "Usage: " << prog << " ELF [--cd-root DIR] [--mc-root DIR]\n"
-              << "           [--max-frames N] [--fps N] [--pad-script SPEC]\n"
+              << "           [--max-frames N] [--max-seconds S] [--fps N] [--pad-script SPEC]\n"
               << "           [--png-dir DIR [--png-frames A-B]] [--gs-dump PATH] [--dump-range A-B]\n"
               << "           [--load-save CARD:SLOT]  boot into slot 0-3 of folder card CARD (holds mc0/)\n"
               << "HALOGEN_FPLOG=1: every 5 s, engine fps and where the host and EE threads spent it.\n"
@@ -472,6 +472,7 @@ int main(int argc, char **argv)
     uint64_t maxFrames = 0;
     uint64_t pngLo = 0, pngHi = ~0ull;
     int fps = 60;
+    int maxSeconds = 0; // wall-clock stop, so a slow scene still ends with its log
     uint64_t dumpLo = 4900, dumpHi = 5600;
     for (int i = 1; i < argc; ++i)
     {
@@ -492,6 +493,7 @@ int main(int argc, char **argv)
             if (!parseRange(next(), dumpLo, dumpHi)) { usage(argv[0]); return 1; }
         }
         else if (a == "--max-frames") maxFrames = std::strtoull(next(), nullptr, 10);
+        else if (a == "--max-seconds") maxSeconds = std::atoi(next());
         else if (a == "--fps") fps = std::atoi(next());
         else if (a == "--help" || a == "-h") { usage(argv[0]); return 0; }
         else if (!a.empty() && a[0] == '-') { usage(argv[0]); return 1; }
@@ -721,6 +723,8 @@ int main(int argc, char **argv)
         if (windowed && (steps % 60) == 0 && SDL_NumJoysticks() != host.joystickCount)
             rescanControllers(host);
         if (maxFrames && halogen_core_frame_count(core) >= maxFrames)
+            break;
+        if (maxSeconds && clk::now() - runStart >= std::chrono::seconds(maxSeconds))
             break;
         if (frameNs)
         {
