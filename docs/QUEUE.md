@@ -140,8 +140,17 @@ their logs; their PROVISIONAL and NEXT LEAD lines are there for when exploring r
   A3/A4 cc1/cc2: final det charcreate command (dump 4800-4850) run twice (parallel): md5 diff EMPTY over all 102 files; f4800/f4810 also match the independent A2 run; f4825 viewed = wizard. CHARCREATE GATE PASSED (two runs identical + landmark viewed); References charcreate command replaced with the --det-every 1 version.
   A5 kel1: CROSS@5000 on the wizard opens Change Appearance (RIGHTs hit the Skin slider); CROSS@6800 -> Allocate
   Abilities w/ 20 pts left (~ef6850); CROSS@7300 -> Allocation Incomplete modal (~ef7450); killed at ef~7900.
-  A6 kel2: free-run-style 5000/5300/5700 CROSSes, RIGHTs 6100-7240, CROSS@7500 accept, name guesses 8000/8400,
-  START@12000; running with timeout 5400.
+  A6 kel2: free-run-style 3 CROSSes + RIGHTs 6100-7240: a continue-attempt raised the modal before the RIGHTs
+  (f6205 viewed), RIGHTs absorbed, CROSS@7500 dismissed it (f7605: Allocate, 20 pts left); killed at ef~7100.
+  A7 kel3: script D - 5000/5300/5600 CROSSes to reach Allocate, RIGHTs 6000-7520 (80 apart), CROSS@7800 accept,
+  name guesses 8300/8700, START@12500; windows 6400/7900/8500/10000/12000/13500; running, timeout 5400.
+- [ ] **13b. Grind: readable C++ for generated functions (standing work, never ticked).** Follow
+  `docs/grind/README.md` exactly: take the next `todo` row of `docs/grind/worklist.tsv` (`tools/grind_worklist.py
+  next`), write it in `src/game/`, pass `halogen-grind-replay`, run `tools/grind_det_check.sh` every 10 functions,
+  commit, mark it done; after 3 failed tries mark it `skipped` with a one-line reason. Log progress only in the
+  worklist and one `results.tsv` row per batch of 10 (item `r5.13b`), never in this file. When `next` has no
+  traced rows left, trace the next batch with `tools/grind_trace.sh` (a ~25-minute det run). Work this whenever no
+  item above it is open; items below it are owned by the owner's agents unless their text says otherwise.
 - [ ] **14. Character creation matches PCSX2.** (owner 2026-12-25: one fixed frame, no exploring.) Make frame
   OWNER AGENTS (2026-12-25): an owner agent is doing the stream diff; skip this item until this line is removed.
   Owner agents 2026-12-25 (branch agent/gsorder, probes only): the data is right. The EE source buffers equal
