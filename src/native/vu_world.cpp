@@ -1458,6 +1458,56 @@ namespace
         st.pc = 0x1460u;
         return kHandled;
     }
+
+    Fallback run060(VU1State &st, uint8_t *data)
+    { // 0x1460 via 0x60: bone matrices in place times the camera matrix vf1-vf4 (count at 1023.z)
+        Mem m{data};
+        float (*vf)[4] = st.vf;
+        const int32_t count = m.iw(1023u, 2);
+        if (count <= 0) return kOtherPc;
+        float acc[4];
+        int32_t vi1 = 0, vi2 = 0, vi3 = count;
+        m.ld(static_cast<uint32_t>(vi1++), vf[28], 4);
+        m.ld(static_cast<uint32_t>(vi1++), vf[29], 4);
+        m.ld(static_cast<uint32_t>(vi1++), vf[30], 4);
+        auto col = [&](float *d, int lane) {
+            for (int c = 0; c < 4; ++c) acc[c] = mul(vf[1][c], vf[28][lane]);
+            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[2][c], vf[29][lane]);
+            for (int c = 0; c < 4; ++c) d[c] = madd(acc[c], vf[3][c], vf[30][lane]);
+        };
+        auto tail = [&]() { // w column, loads of the next bone interleaved, then vf27
+            for (int c = 0; c < 4; ++c) acc[c] = mul(vf[1][c], vf[28][3]);
+            m.ld(static_cast<uint32_t>(vi1++), vf[28], 4);
+            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[2][c], vf[29][3]);
+            m.ld(static_cast<uint32_t>(vi1++), vf[29], 4);
+            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[3][c], vf[30][3]);
+            m.ld(static_cast<uint32_t>(vi1++), vf[30], 4);
+            for (int c = 0; c < 4; ++c) vf[27][c] = madd(acc[c], vf[4][c], 1.0f);
+            for (int c = 0; c < 4; ++c) acc[c] = mul(vf[1][c], vf[28][0]);
+        };
+        col(vf[24], 0); col(vf[25], 1); col(vf[26], 2);
+        vi1 += 1;
+        tail();
+        do
+        {
+            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[2][c], vf[29][0]);
+            m.st(static_cast<uint32_t>(vi2++), vf[24]);
+            for (int c = 0; c < 4; ++c) vf[24][c] = madd(acc[c], vf[3][c], vf[30][0]);
+            m.st(static_cast<uint32_t>(vi2++), vf[25]);
+            m.st(static_cast<uint32_t>(vi2++), vf[26]);
+            m.st(static_cast<uint32_t>(vi2++), vf[27]);
+            col(vf[25], 1);
+            vi3 -= 1;
+            col(vf[26], 2);
+            vi1 += 1;
+            tail();
+        } while (vi3 != 0);
+        std::memcpy(st.acc, acc, 16);
+        st.vi[1] = static_cast<int16_t>(vi1); st.vi[2] = static_cast<int16_t>(vi2); st.vi[3] = 0;
+        setFlags(st, acc, 0xFu);
+        st.pc = 0x1570u;
+        return kHandled;
+    }
     uint64_t fnv(const uint8_t *p, size_t n, uint64_t h = 0xcbf29ce484222325ull)
     {
         for (size_t i = 0; i < n; ++i) h = (h ^ p[i]) * 0x100000001b3ull;
@@ -1471,7 +1521,7 @@ namespace
         {0x3CE0u, 0x3CE0u, 0x3FF8u, 0x724f98dcc7e3c989ull},
         {0xF0u, 0x12D8u, 0x1328u, 0x174965c6c10eec75ull}, {0x20u, 0x11E0u, 0x1238u, 0x6ad344d04390c8d5ull},
         {0x10u, 0x0FC0u, 0x1050u, 0x0bf4403d33e5fe3bull}, {0x180u, 0x0900u, 0x0A48u, 0x943463ed4dcceb9bull},
-        {0x1D0u, 0x1338u, 0x1460u, 0x06d7b5a75181a67full},
+        {0x1D0u, 0x1338u, 0x1460u, 0x06d7b5a75181a67full}, {0x60u, 0x1460u, 0x1570u, 0x5d06d1e603241663ull},
     };
     uint64_t g_lastHash = 0; // hash of the program that codeKnown accepted
     bool codeKnown(uint32_t pc)
@@ -1509,6 +1559,8 @@ Fallback run(uint32_t startPC, VU1State &st, uint8_t *data, uint32_t dataSize, s
         r = run180(st, data, gif);
     else if (startPC == 0x1D0u)
         r = run1d0(st, data);
+    else if (startPC == 0x60u)
+        r = run060(st, data);
     else if (startPC == 0x3CE0u)
     {
         static thread_local std::vector<uint8_t> scratch3;
