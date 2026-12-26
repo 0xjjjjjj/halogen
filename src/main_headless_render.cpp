@@ -39,6 +39,7 @@
 // ---------------------------------------------------------------------------
 // Globals for signal handler access
 // ---------------------------------------------------------------------------
+void installNativeIop(PS2Runtime &runtime);
 static PS2Runtime* g_runtime = nullptr;
 static uint64_t g_callCount = 0;
 static uint64_t g_maxCalls = 0;
@@ -781,6 +782,7 @@ int main(int argc, char* argv[])
     }
 
     // Apply stubs — non-render stubs only
+    installNativeIop(runtime);
     std::cout << "[render] Applying non-render stubs..." << std::endl;
     auto replace_range = [&](uint32_t startAddr, uint32_t endAddr,
                               PS2Runtime::RecompiledFunction func, const char* name) {
