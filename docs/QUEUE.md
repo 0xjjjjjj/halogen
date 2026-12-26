@@ -90,7 +90,8 @@ References:
   to the on-screen "Done" and press `CROSS`). If the pad route keeps failing, a `--poke FRAME:ADDR=HEX` flag that
   writes guest RAM is allowed; in the owner's slot-1 save the name "0xjjjjjj" sits at EE 0x408600 (also copies
   at 0x438910, 0x7e05e0), but the menu still has to be confirmed with the pad.
-- **HARD RULE (owner 2026-12-26): never drive menus or the front end with pad scripts.** Reach a scene with
+- **HARD RULE (owner 2026-12-26): never write new menu or front-end pad scripts.** Existing fixed commands are
+  allowed as they are: the det character-creation command and `tools/grind_trace.sh`. Reach a scene with
   `--load-save CARD:SLOT` (merged; see `docs/load-saved-game.md`) or a recording; pad input only for the feature under test (walk, attack).
 - **Loading a saved game (2026-12-26):** `docs/load-saved-game.md`. 13 downloaded save cards are in the gitignored
   `oracle/saves/sNN/` (s10 slot0 Kelethin, s10 slot3 / s11 slot0 faydark1, s12 slot0 gnomehub, later acts too);
@@ -153,6 +154,10 @@ their logs; their PROVISIONAL and NEXT LEAD lines are there for when exploring r
   A11 kel7: UP@7900 + RIGHTx9 (8200-8680) + CROSS@8800 (X-on-DONE hypothesis, width-10 grid), rescue combo
   UP@9200+RIGHTx5+CROSS@9700; windows 8000/8900/9800/10500/12000/13500; running, timeout 5400.
 - [ ] **13b. Grind: readable C++ for generated functions (standing work, never ticked).** Follow
+  Owner 2026-12-26: tracing is allowed with `tools/grind_trace.sh` as it is, and also from saves, which covers
+  gameplay functions: run the trace recorder with `--load-save ../oracle/saves/s10:0` (Kelethin), `s10:3`
+  (faydark1) and `s12:0` (gnomehub, 2P) in normal mode with `HALOGEN_HOSTCLOCK=1`; record calls once in play.
+  Re-check overrides traced this way with the replay test; the det check stays the charcreate one.
   `docs/grind/README.md` exactly: take the next `todo` row of `docs/grind/worklist.tsv` (`tools/grind_worklist.py
   next`), write it in `src/game/`, pass `halogen-grind-replay`, run `tools/grind_det_check.sh` every 10 functions,
   commit, mark it done; after 3 failed tries mark it `skipped` with a one-line reason. A function whose trace has 0
@@ -170,7 +175,7 @@ their logs; their PROVISIONAL and NEXT LEAD lines are there for when exploring r
 - [x] **14. Character creation matches PCSX2.** DONE 2026-12-25: VU1 MSCAL deferred to the next VIF sync
   point (vendor 8e0366e); full record in `docs/QUEUE-done.md` and `docs/oracle-notes.md`.
 - [ ] **19. Full speed in gameplay.** Make Kelethin play mode run at the vblank rate.
-  OWNER AGENTS (2026-12-25): an owner agent is building the host-clock mode; skip this item until this line is removed.
+  Owned by the owner's agents through items 23-26 (native layer); Codex skips this item.
   Owner agents 2026-12-25 (merged): the VU1 interpreter is 15-20x faster in the harness (byte-identical output)
   but play-mode fps did not move; VU1 does ~2.38M cycles per engine frame (hardware ceiling ~2.5M), zero budget
   exits; CPU raster costs ~25% (`HALOGEN_GS_NORASTER=1`). Engine fps equals vblanks/s, so the limit is how vblanks
