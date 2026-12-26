@@ -226,6 +226,9 @@ Engine fps (HOSTCLOCK + NATIVE_IOP + NATIVE_VU=0x230,0x220,0x210 + GS_NORASTER, 
 two runs each): t 80-160 s 13.85 / 13.00 -> 14.64 / 14.63; t 225-300 s 9.47 / 9.42 ->
 11.09 / 11.33 (+18% in the slower phase).
 
+Default path: the det charcreate command (QUEUE References) with HALOGEN_ENGINE_DRAW unset gives
+102 frames (4800-4850) byte-identical to the native-IOP agent's det baseline /tmp/frames_io_detbase.
+
 ## 4. Next
 
 - Characters: modelDraw (0x16ae78; Bozos hook 0x16b21c after the pose is built). The 0x210/0x220
