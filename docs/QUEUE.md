@@ -129,8 +129,13 @@ their logs; their PROVISIONAL and NEXT LEAD lines are there for when exploring r
   Abilities w/ 20 pts left (~ef6850); CROSS@7300 -> Allocation Incomplete modal (~ef7450); killed at ef~7900.
   A6 kel2: free-run-style 3 CROSSes + RIGHTs 6100-7240: a continue-attempt raised the modal before the RIGHTs
   (f6205 viewed), RIGHTs absorbed, CROSS@7500 dismissed it (f7605: Allocate, 20 pts left); killed at ef~7100.
-  A7 kel3: script D - 5000/5300/5600 CROSSes to reach Allocate, RIGHTs 6000-7520 (80 apart), CROSS@7800 accept,
-  name guesses 8300/8700, START@12500; windows 6400/7900/8500/10000/12000/13500; running, timeout 5400.
+  A7 kel3: confirmed the chain: 5000C->Change Appearance, 5300C->clean Allocate; a third CROSS (5600) is a
+  continue-attempt -> modal absorbs RIGHTs (f6405); killed ef~6300.
+  A8 kel4: script E (5000/5300 CROSSes then RIGHTs): points spend (f5805: 14 left, Strength 41), CROSS@7500
+  accepts -> Character Name screen ~ef7550 (f7605); X@8200 and START@8600 do not confirm from cursor-on-"a"
+  (f8405/f9505); killed ef~8800. Det map so far: wizard ~4750, Allocate ~5350, Name ~7550.
+  A9 kel5: name-grid navigation probe (RIGHT@7900, DOWN@8200, CROSS@8500/9200, START@9600; windows 8000/8300/
+  8600/9300/9700/11000/13000); running, timeout 5400.
 - [ ] **13b. Grind: readable C++ for generated functions (standing work, never ticked).** Follow
   `docs/grind/README.md` exactly: take the next `todo` row of `docs/grind/worklist.tsv` (`tools/grind_worklist.py
   next`), write it in `src/game/`, pass `halogen-grind-replay`, run `tools/grind_det_check.sh` every 10 functions,
@@ -165,8 +170,14 @@ their logs; their PROVISIONAL and NEXT LEAD lines are there for when exploring r
   screen; `winbridge run-host [--frames A-B] [--max-frames N] [--pad-script S] [--out DIR]` runs it from the sandbox.
   WAITS ON OWNER: the live window and controller playtest (play.bat on the Windows desktop). Skip until ticked.
   Attempt log: archived in `docs/QUEUE-done.md` (item 18, 2026-12-25); results rows are in `results.tsv`.
-- [ ] **23. Native layer: host clock.** OWNER AGENTS: see item 19 (agent/hostclock); vblanks and the game's
-  clocks follow real time, CD paced by it. Deterministic mode stays the test oracle.
+- [ ] **23. Native layer: host clock.** Merged opt-in (vendor 3dfdd31): `HALOGEN_HOSTCLOCK=1` (=2 unthrottled,
+  `HALOGEN_HOSTCLOCK_FROM=V` to switch it on at vblank V, IOP catch-up cap `HALOGEN_HC_IOP`). Guest time runs at
+  real time (60 vblanks/s) but Kelethin still makes ~2 engine frames/s: one frame costs ~30 vblanks of host CPU,
+  so the frame cost (item 24, IOP interpreter ~35%) is the limit. Left: pad scripts in engine frames
+  (`--pad-script-engine`) so the mode can be on from boot.
+- [ ] **23a. faydark1 map generation fails.** OWNER AGENTS. After `--warp 11000:faydark1`, `megatileGenerate`
+  logs "Failed map, reseeding" hundreds of times (ra 0x25e7f4; `HALOGEN_R9A=1`), so the level never loads. Find
+  which check fails (float maths, rand(), a table read) and fix it. **Gate:** faydark1 loads and renders (viewed).
 - [ ] **24. Native layer: draw lists from the VU1 programs.** OWNER AGENTS. For each VU1 program (world 0x220/0x230
   first, then skinning 0x210, then the rest), read the batch the game uploads and produce the same triangles
   (positions, UV/ST/Q, colours, TEX0/state) natively in C++, without the VU1 interpreter. **Gate per program:**
@@ -174,7 +185,8 @@ their logs; their PROVISIONAL and NEXT LEAD lines are there for when exploring r
   character-creation and Kelethin frames unchanged with the native path on.
 - [ ] **25. Native layer: GPU renderer.** OWNER AGENTS. The Windows host draws the item 24 draw lists with Vulkan
   (any resolution, widescreen via the game's projection), keeping paraLLEl-GS as the "original" mode behind a
-  switch. **Gate:** both modes viewed side by side at character creation and in Kelethin; 60 fps in Kelethin.
+  switch. Build it like Aurora (Dusklight's layer): WebGPU via Dawn for D3D12/Vulkan/Metal from one
+  backend, a pipeline cache, texture-pack support, and the native layer as its own library behind the contract. **Gate:** both modes viewed side by side at character creation and in Kelethin; 60 fps in Kelethin.
 - [ ] **26. Native layer: sound without the IOP.** OWNER AGENTS. Replace the game's sound RPC servers natively
   (SDRDRV-style LIBSD calls and the game's HELLO.IRX stream protocol) with a small SPU2 mixer feeding the
   platform contract's audio; see `docs/quirks-leads.md` lead 12. Codex's emulated-IOP work is parked on branch
