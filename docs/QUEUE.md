@@ -230,6 +230,11 @@ their logs; their PROVISIONAL and NEXT LEAD lines are there for when exploring r
   IOP share 13.3% -> 0.1%, Kelethin ~20% faster, det charcreate byte-identical (`docs/native-iop.md`). The cost was
   USBD polling absent hardware; game RPCs to the IOP had been silently dropped. Next for sound: HELLO ring layout
   and rate, SDRDRV/libsd calls, a small SPU2 mixer into `IopHost::audioOutput`.
+  Progress (owner agent, merged opt-in): `HALOGEN_NATIVE_IOP=1` loads USBD/LGKBM/LGAUD/LIBSD/SDRDRV/HELLO as
+  native records and routes the game's sceSifCallRpc for HELLO 0x163a5 and SDRDRV 0x80000701 to native services:
+  IOP share 13.3% -> 0.1%, Kelethin ~20% faster, det charcreate byte-identical (`docs/native-iop.md`). The cost was
+  USBD polling absent hardware; game RPCs to the IOP had been silently dropped. Next for sound: HELLO ring layout
+  and rate, SDRDRV/libsd calls, a small SPU2 mixer into `IopHost::audioOutput`.
   (SDRDRV-style LIBSD calls and the game's HELLO.IRX stream protocol) with a small SPU2 mixer feeding the
   platform contract's audio; see `docs/quirks-leads.md` lead 12. Codex's emulated-IOP work is parked on branch
   `codex/audio-wip` (record in `docs/QUEUE-done.md`). **Gate:** music and effects in Kelethin, compared by ear
