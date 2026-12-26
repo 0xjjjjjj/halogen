@@ -315,9 +315,30 @@ void install(PS2Runtime &runtime)
     }
     else
     {
+        // [tmp] HALOGEN_GRIND_SKIP=0xADDR,0xADDR leaves those overrides on the generated code.
+        std::map<uint32_t, bool> skip;
+        if (const char *sk = std::getenv("HALOGEN_GRIND_SKIP"))
+        {
+            const std::string s(sk);
+            size_t pos = 0;
+            while (pos < s.size())
+            {
+                size_t comma = s.find(',', pos);
+                if (comma == std::string::npos)
+                    comma = s.size();
+                const std::string tok = s.substr(pos, comma - pos);
+                pos = comma + 1;
+                if (!tok.empty())
+                    skip[static_cast<uint32_t>(std::strtoul(tok.c_str(), nullptr, 0))] = true;
+            }
+        }
         size_t n = 0;
         for (const Override &o : overrides())
+        {
+            if (skip.count(o.address))
+                continue;
             n += runtime.replaceFunction(o.address, o.fn) ? 1 : 0;
+        }
         std::cerr << "[grind] " << n << " game-function overrides installed\n";
     }
     // Tracing records the generated function even when an override is installed.

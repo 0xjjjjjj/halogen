@@ -113,8 +113,78 @@ void fontColor(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g.ret(result);
 }
 
+// void fontScissor(int x, int y, int w, int h): like fontColor's chunk carve, but the
+// +0x10 qword holds a packed GS screen register: sext32(x*2) | sext32(2w-1)<<16 |
+// y<<32 | h<<48, with x,y clamped >= 0 and w <= 640, h <= 447 (slti/movz/movn on the
+// low 32 bits). dsll32 sa=0 compiles as a 32-bit shift, so y lands in the high half.
+// *kHeapHead gains 2*nmChars, kNmDirectQWords gains
+// 2*nmChars then +3, kHeapHead moves to heap+0x20, scissored is set to 1.
+void fontScissor(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(64);
+    constexpr uint32_t kHeapHead = 0x486994;       // bss: pointer whose u16 counts chars
+    constexpr uint32_t kNmChars = 0x486998;        // bss nmChars: u16 char counter
+    constexpr uint32_t kNmDirectQWords = 0x48699C; // bss nmDirectQWords: qword counter
+    constexpr uint32_t kScissored = 0x4869A4;      // bss scissored flag
+    constexpr uint32_t kHeapCursor = 0x6E93D0;     // bss: current chunk
+    constexpr uint32_t kHeapCursorPrev = 0x6E93D8; // bss: previous chunk
+    auto st64 = [&g](uint32_t a, uint64_t v) {
+        g.st32(a, static_cast<uint32_t>(v));
+        g.st32(a + 4, static_cast<uint32_t>(v >> 32));
+    };
+
+    const uint32_t head = g.ld32(kHeapHead);
+    const uint32_t chars = g.ld32(kNmChars);
+    // movz clamps w on the low 32 bits: (int32)w >= 641 -> 640.
+    uint32_t w32 = static_cast<uint32_t>(g.arg(2));
+    if (static_cast<int32_t>(w32) >= 641)
+        w32 = 640;
+    g.st16(head, static_cast<uint16_t>(g.ld16(head) + chars * 2)); // lhu/addu/sh
+    // movn clamps x and y at 0 (slti on the low 32 bits + movn $zero);
+    // movz clamps h: (int32)h >= 448 -> 447.
+    uint64_t x64 = GPR_U64(ctx, 4);
+    if (static_cast<int32_t>(static_cast<uint32_t>(x64)) < 0)
+        x64 = 0;
+    uint64_t y64 = GPR_U64(ctx, 5);
+    if (static_cast<int32_t>(static_cast<uint32_t>(y64)) < 0)
+        y64 = 0;
+    uint64_t h64 = GPR_U64(ctx, 7);
+    if (static_cast<int32_t>(static_cast<uint32_t>(h64)) >= 448)
+        h64 = 447;
+    // Packed GS register, mirroring sll/addiu/dsll/dsll32/or:
+    // sext32(2w-1) << 16 | y << 32 (dsll32 sa=0 compiles as <<32) | h << 48 | sext32(x*2).
+    const uint32_t w2m1 = (w32 << 1) - 1u; // sll $6,1 then addiu $6,-1
+    const uint64_t packed = (static_cast<uint64_t>(static_cast<int32_t>(w2m1)) << 16)
+                          | (y64 << 32)
+                          | (h64 << 48)
+                          | static_cast<uint64_t>(static_cast<int32_t>(static_cast<uint32_t>(x64) << 1));
+    const uint32_t qwords = g.ld32(kNmDirectQWords);
+    g.st32(kNmDirectQWords, qwords + chars * 2); // addu/sw at 0x172f1c
+    g.st32(kNmChars, 0);                        // sw $zero at 0x172f2c: reset the char counter
+    const uint32_t heap = g.ld32(kHeapCursor);
+    st64(heap + 0x00, 0x1000000000000000ull);    // sd $v0 (0x8000 dsll32 13)
+    st64(heap + 0x08, 14);                       // sd $a0 (0xE)
+    st64(heap + 0x18, 0x40);                     // sd $a2 (64) at chunk+0x10+8
+    st64(heap + 0x10, packed);                   // sd $a3 at chunk+0x10
+    g.st32(kHeapCursor, heap + 0x30);            // sw $a0: cursor -> next chunk
+    uint64_t q0 = 0;                             // ld $v0, 0($v1): read back what we stored
+    {
+        q0 = static_cast<uint64_t>(g.ld32(heap)) | (static_cast<uint64_t>(g.ld32(heap + 4)) << 32);
+    }
+    g.st32(kHeapCursorPrev, heap);               // sw $v1, 8($t1)
+    st64(heap + 0x00, q0 | 1);                   // ld/or $t4/sd: header ends 0x...0001
+    g.st32(kHeapHead, heap + 0x20);              // sw $a1
+    st64(heap + 0x28, 0x53);                     // sd $t3 (83)
+    st64(heap + 0x20, 0x2400000000008000ull);    // sd $t2 (0x2400 << 32 | 0x8000)
+    g.st32(kScissored, 1);                       // sw $a2
+    g.st32(kNmDirectQWords, qwords + chars * 2 + 3); // lw/addiu 3/sw in the jr delay slot
+    g.ret();
+}
+
 } // namespace
 
 HALOGEN_GAME_FUNC(0x24fb08, ascii2Sjis, Int);
 HALOGEN_GAME_FUNC(0x1744a0, fontStringSizeu, Int);
 HALOGEN_GAME_FUNC(0x172dc0, fontColor, Int);
+HALOGEN_GAME_FUNC(0x172e88, fontScissor, Void);

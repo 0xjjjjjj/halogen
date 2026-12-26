@@ -651,6 +651,24 @@ void mapiInit(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g.ret();
 }
 
+// void boxAdd(Box *dst, const Box *src): grow dst to contain src. Fields 0/4/8 keep
+// the minimum (store src when src < dst), fields 0xC/0x10/0x14 keep the maximum
+// (store src when dst < src); NaN comparisons take the "keep" side like c.lt.s.
+void boxAdd(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(32);
+    const uint32_t dst = g.arg(0);
+    const uint32_t src = g.arg(1);
+    for (uint32_t off = 0; off <= 8; off += 4) // c.lt.s $f1(src), $f0(dst) + bc1tl
+        if (g.ldf(src + off) < g.ldf(dst + off))
+            g.stf(dst + off, g.ldf(src + off));
+    for (uint32_t off = 0xC; off <= 0x14; off += 4) // c.lt.s $f0(dst), $f1(src) + bc1tl
+        if (g.ldf(dst + off) < g.ldf(src + off))
+            g.stf(dst + off, g.ldf(src + off));
+    g.ret();
+}
+
 // void boxSetEmpty(Box *box): fills the box with the two "empty" globals:
 // [0]/[4]/[8] = A and [0xC]/[0x10]/[0x14] = B.
 void boxSetEmpty(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -825,6 +843,7 @@ HALOGEN_GAME_FUNC(0x163260, animFrame, Void);
 HALOGEN_GAME_FUNC(0x2d4818, dprintStub, Void);
 HALOGEN_GAME_FUNC(0x15e068, mapiInit, Void);
 HALOGEN_GAME_FUNC(0x15a8b8, boxSetEmpty, Void);
+HALOGEN_GAME_FUNC(0x15a6b8, boxAdd, Void);
 // [bisect2] HALOGEN_GAME_FUNC(0x191a20, colorScale, Int);
 HALOGEN_GAME_FUNC(0x166f30, resourceMapCtor, Void);
 HALOGEN_GAME_FUNC(0x180d78, particleDefCtor, Void);
