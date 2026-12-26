@@ -77,3 +77,25 @@ Nothing copied; leads only.
     IOP replies on the same clock) with real-time pacing only in the video sink: deterministic, and game speed
     equals host speed up to the cap. An alternative to catch-up.
 15. **Their own MPEG-2 decoder** (a fallback for item 21) and an HLE of the game's DMA frame-send.
+
+## From ai-recomps/ChampionsOfNorrath_Recomp + BozoEngine (read-only evaluation, 2026-12-25)
+
+A native CoN port (MIT), far ahead on playability; its reference is a PS2Recomp-fork build, not PCSX2, so treat
+these as leads to verify. Nothing copied.
+16. **FPU add.s/sub.s:** one guard bit, then truncate; denormal operands are zero in every op and compare. Ours
+    (`ps2_fadd`/`ps2_fsub`, `ps2_runtime_macros.h`) round to nearest and keep denormals.
+17. **libm:** they replace only sqrt (soft double) and the float kernels (`__kernel_sinf/cosf`,
+    `__ieee754_rem_pio2f`); pow, atan2, sin, cos, exp, log, floor, ceil run as the game's own newlib. Our stubs now
+    use the right ABI (vendor 54e3e2a); running the game's own code instead is the more faithful option.
+18. **DVD9 layer 1:** 103 of 744 files (levels in BG/DATA, e.g. FAYDARK1.TEX) are only on layer 1; a plain search
+    must return layer 0's copy. Our `sceCdLayerSearchFile` treats the disc as single-layer (`main_headless_stubs.cpp`).
+19. **Loading:** `texCacheData` (0x1727e0) waits on a cache only a real GS frees; `waterStep` (0x187798) keeps data
+    in $sp across interrupts; `smoothPatch` (0x178840) costs ~10 ms on lava fields.
+20. **Memory card:** `sceMcOpen` must return fd 0 or saves fail with "data corruption"; report one card only.
+21. **Pacing:** virtual clock, real time charged at `drawWaitFinished` (0x15faa0) so the vblank comes due.
+22. **Native draw hooks** (fast mode): drawWorldPolyset 0x179c00, drawWorldObject 0x1793b8, modelDraw 0x16b21c,
+    modelDrawEffect 0x16bc34, modelDrawShadow 0x16ab70, drawWaterPatch 0x179010, drawTrails 0x185424, drawPS
+    0x185c38, fontPrint 0x173958; meshes decoded once from the stored VIF packets; textures from the .TEX lumps.
+23. **Sound:** the disc's SDRDRV/LIBSD/HELLO IRX statically translated (R3000 to C++), libsd bound to a native mixer.
+24. **VU1 test:** program at 0x12D8-0x1320, four `SQI (vi2++)` then `IBNE vi3, vi2` with vi3 = 251 must end with
+    vi2 = 256 (exoteric33/ps2-native-recomp tests/test_vu_regression.cpp).

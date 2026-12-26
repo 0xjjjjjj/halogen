@@ -187,6 +187,10 @@ their logs; their PROVISIONAL and NEXT LEAD lines are there for when exploring r
   so the frame cost (item 24, IOP interpreter ~35%) is the limit. Left: pad scripts in engine frames
   (`--pad-script-engine`) so the mode can be on from boot.
 - [ ] **23a. faydark1 map generation fails.** OWNER AGENTS. After `--warp 11000:faydark1`, `megatileGenerate`
+  Progress (owner agent, merged vendor 54e3e2a): the libm stubs used the float ABI where the game calls newlib
+  double functions (soft-float doubles in GPRs); fixed, plus CVT.W.S truncation. The map now generates (6 reseeds);
+  the load then sits in `routeMakeLattice__Fv` (0x2bfef8). Next leads: `docs/quirks-leads.md` 16-19 (FPU add/sub,
+  DVD9 layer 1, texCacheData).
   logs "Failed map, reseeding" hundreds of times (ra 0x25e7f4; `HALOGEN_R9A=1`), so the level never loads. Find
   which check fails (float maths, rand(), a table read) and fix it. **Gate:** faydark1 loads and renders (viewed).
 - [ ] **24. Native layer: draw lists from the VU1 programs.** OWNER AGENTS. For each VU1 program (world 0x220/0x230

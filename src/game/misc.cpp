@@ -38,8 +38,17 @@ void paramRunning(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g.ret(0);
 }
 
+// void creatureGetParams(): compiles to a bare jr $ra; the result is never used.
+void creatureGetParams(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(2);
+    g.ret();
+}
+
 } // namespace
 
 HALOGEN_GAME_FUNC(0x153fa8, GameObject_eRand, Int);
 HALOGEN_GAME_FUNC(0x194490, listSetCopyObject, Void);
 HALOGEN_GAME_FUNC(0x194150, paramRunning, Int);
+HALOGEN_GAME_FUNC(0x1129e8, creatureGetParams, Void);
