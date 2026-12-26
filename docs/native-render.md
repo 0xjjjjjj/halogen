@@ -261,6 +261,7 @@ faydark1 orcs), the HUD bars. VU1 interpreter per engine frame (Kelethin, HALOGE
 Engine fps (HOSTCLOCK + NATIVE_IOP + NATIVE_VU=0x230,0x220,0x210,0x3ce0,0xf0,0x20,0x10,0x180,
 0x1d0,0x60 + GS_NORASTER, Kelethin, two runs each): t 80-160 s 14.72 / 14.51 -> 18.63 / 18.54;
 t 225-300 s 10.23 / 10.28 -> 14.54 / 14.54 (+42% in the slower phase).
+Det charcreate with replace unset (ff660b5): 4800-4850 byte-identical to /tmp/frames_io_detbase.
 Open: character packets fail the cache's identity check often (9906 builds for 211 live meshes
 in 300 s): their packets are rewritten in place, so they are decoded again; a cheaper key
 (model header + LOD) would avoid the rebuilds.
