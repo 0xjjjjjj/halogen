@@ -150,7 +150,8 @@ their logs; their PROVISIONAL and NEXT LEAD lines are there for when exploring r
 - [ ] **13b. Grind: readable C++ for generated functions (standing work, never ticked).** Follow
   `docs/grind/README.md` exactly: take the next `todo` row of `docs/grind/worklist.tsv` (`tools/grind_worklist.py
   next`), write it in `src/game/`, pass `halogen-grind-replay`, run `tools/grind_det_check.sh` every 10 functions,
-  commit, mark it done; after 3 failed tries mark it `skipped` with a one-line reason. Log progress only in the
+  commit, mark it done; after 3 failed tries mark it `skipped` with a one-line reason. A function whose trace has 0
+  calls is not verifiable: mark it `skipped: untraced` instead of converting it (e.g. `creatureGetParams`). Log progress only in the
   worklist and one `results.tsv` row per batch of 10 (item `r5.13b`), never in this file. When `next` has no
   traced rows left, trace the next batch with `tools/grind_trace.sh` (a ~25-minute det run). Work this whenever no
   item above it is open; items below it are owned by the owner's agents unless their text says otherwise.
