@@ -429,3 +429,5 @@ widescreen; (3) program 0x240 chunks and the frame lag check (objects vs polyset
 - Next: HUD textures (font 14782/15836, bars, frame) from the texture lane's decode with TFX/TCC
   and the alpha test (TEST 0x3001d: ATST GREATER, AREF 0); anchor the map to the right edge and
   the bars to the left on wide targets; check menus (inventory, pause) use the same ZTST rule.
+- Det charcreate with HALOGEN_GPU_DRAW unset (f865d2c's binary, two parallel runs): 102 frames
+  4800-4850 identical to each other and to the agent/vkfx det run of the same day.
