@@ -183,6 +183,8 @@ add_executable(halogen-render
     src/native_raster.cpp
     src/native/vu_world.cpp  # native VU1 world programs (item 24)
     src/native/engine_draw.cpp  # engine-level draw list (item 25)
+    src/native/engine_tex.cpp  # HALOGEN_GPU_DRAW texture tap
+    src/native/engine_fx.cpp  # GPU-frame effects (particles)
     src/native/engine_2d.cpp  # HUD capture for HALOGEN_GPU_DRAW
     src/native/engine_2d_classify.cpp
     src/native/native_iop.cpp  # HALOGEN_NATIVE_IOP / HALOGEN_IOPSTAT (item 26)
@@ -258,6 +260,8 @@ add_executable(halogen-reference-host
     hosts/shared/halogen_gs_dump.cpp
     src/native/vu_world.cpp  # strong HalogenNativeVu1: HALOGEN_NATIVE_VU works in this host
     src/native/engine_draw.cpp  # draw list (item 25); the core installs it
+    src/native/engine_tex.cpp  # HALOGEN_GPU_DRAW texture tap
+    src/native/engine_fx.cpp
     src/native/engine_2d.cpp  # HUD capture for HALOGEN_GPU_DRAW
     src/native/engine_2d_classify.cpp
     # CoN memory-layout override: compiled into the executable so its static
@@ -279,8 +283,9 @@ endif()
 
 if(HALOGEN_HAVE_PARALLEL_GS AND NOT WIN32)
     # HALOGEN_GPU_DRAW renderer on Linux Vulkan, fed by record-mode files (docs/native-render.md 5)
-    add_executable(halogen-ed-gpu tools/enginedraw/ed_gpu.cpp hosts/windows/gpu_draw.cpp hosts/windows/gpu_draw_2d.cpp
-        src/native/engine_2d_classify.cpp)
+    add_executable(halogen-ed-gpu tools/enginedraw/ed_gpu.cpp hosts/windows/gpu_draw.cpp hosts/windows/gpu_draw_fx.cpp
+        hosts/windows/gpu_draw_tex.cpp
+        hosts/windows/gpu_draw_2d.cpp src/native/engine_2d_classify.cpp)
     target_include_directories(halogen-ed-gpu PRIVATE
         ${CMAKE_SOURCE_DIR}/hosts/windows
         ${CMAKE_SOURCE_DIR}/src/native
@@ -292,10 +297,14 @@ if(HALOGEN_HAVE_PARALLEL_GS)
     add_executable(halogen-windows-host
         hosts/windows/main.cpp
         hosts/windows/gpu_draw.cpp
+        hosts/windows/gpu_draw_tex.cpp
+        hosts/windows/gpu_draw_fx.cpp
         hosts/windows/gpu_draw_2d.cpp  # HUD pass
         hosts/shared/halogen_gs_dump.cpp
         src/native/vu_world.cpp  # strong HalogenNativeVu1: HALOGEN_NATIVE_VU works in this host
     src/native/engine_draw.cpp  # draw list (item 25); the core installs it
+    src/native/engine_tex.cpp  # HALOGEN_GPU_DRAW texture tap
+    src/native/engine_fx.cpp
     src/native/engine_2d.cpp  # HUD capture for HALOGEN_GPU_DRAW
     src/native/engine_2d_classify.cpp
         vendor/PS2Recomp/ps2xRuntime/src/lib/game_overrides_champions_of_norrath.cpp

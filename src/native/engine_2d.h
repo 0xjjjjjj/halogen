@@ -18,6 +18,8 @@ namespace engine2d
         float ofx = 0, ofy = 0;   // XYOFFSET in pixels
         uint16_t scissor[4] = {}; // x0, x1, y0, y1
         uint32_t nv = 0, seq = 0; // vertex count; order within the frame
+        uint64_t texId = 0;       // enginetex::TexImage id (0: none or not decoded)
+        uint32_t texW = 0, texH = 0;
         struct V { float x, y, s, t, q; uint16_t u, v; uint8_t rgba[4]; } v[3] = {}; // x, y: GS pixels
     };
     struct Frame

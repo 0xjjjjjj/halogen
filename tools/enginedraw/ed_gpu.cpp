@@ -1,7 +1,8 @@
-// HALOGEN_GPU_DRAW renderer, offline: ed_gpu meshes.bin frame.edf out.ppm [WxH]
+// HALOGEN_GPU_DRAW renderer, offline: ed_gpu meshes.bin frame.edf out.ppm [WxH] | ed_gpu f.gpf out.ppm [WxH]
 #include "context.hpp"
 #include "device.hpp"
 #include "gpu_draw.h"
+#include "gpu_frame_io.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -94,48 +95,60 @@ void build(const std::unordered_map<uint64_t, Mesh> &meshes, const std::vector<I
 
 int main(int argc, char **argv)
 {
-    if (argc < 4)
+    const size_t al = argc > 1 ? std::strlen(argv[1]) : 0;
+    const bool gpf = al > 4 && std::strcmp(argv[1] + al - 4, ".gpf") == 0; // HALOGEN_GPU_DRAW_DUMP file
+    if (argc < (gpf ? 3 : 4))
     {
-        std::fprintf(stderr, "usage: ed_gpu meshes.bin frame.edf out.ppm [WxH]\n");
+        std::fprintf(stderr, "usage: ed_gpu meshes.bin frame.edf out.ppm [WxH] | ed_gpu f.gpf out.ppm [WxH]\n");
         return 1;
     }
-    std::unordered_map<uint64_t, Mesh> meshes;
-    if (!readMeshes(argv[1], meshes)) return 1;
-    FILE *f = std::fopen(argv[2], "rb");
-    uint32_t hdr[4];
-    if (!f || std::fread(hdr, sizeof(hdr), 1, f) != 1 || hdr[3] != sizeof(Item))
-    {
-        std::fprintf(stderr, "bad edf\n");
-        return 1;
-    }
-    std::vector<Item> items(hdr[2]);
-    const bool okItems = std::fread(items.data(), sizeof(Item), items.size(), f) == items.size();
-    std::fclose(f);
-    if (!okItems) return 1;
     enginedraw::GpuFrame frame;
-    frame.frame = hdr[1];
-    build(meshes, items, frame);
-    // HUD primitives of the same engine frame (engine_2d dump next to the .edf), if present
-    std::string hudPath = argv[2];
-    if (size_t at = hudPath.rfind("frame_"); at != std::string::npos)
+    uint32_t hdr[4] = {};
+    if (gpf)
     {
-        hudPath.replace(at, 6, "hud_");
-        hudPath.replace(hudPath.size() - 4, 4, ".bin");
-        if (FILE *hf = std::fopen(hudPath.c_str(), "rb"))
+        if (!enginedraw::gpf::read(argv[1], frame)) { std::fprintf(stderr, "bad gpf\n"); return 1; }
+        hdr[1] = uint32_t(frame.frame);
+    }
+    else
+    {
+        std::unordered_map<uint64_t, Mesh> meshes;
+        if (!readMeshes(argv[1], meshes)) return 1;
+        FILE *f = std::fopen(argv[2], "rb");
+        if (!f || std::fread(hdr, sizeof(hdr), 1, f) != 1 || hdr[3] != sizeof(Item))
         {
-            uint32_t hh[4];
-            if (std::fread(hh, sizeof(hh), 1, hf) == 1 && hh[3] == sizeof(engine2d::Prim))
+            std::fprintf(stderr, "bad edf\n");
+            return 1;
+        }
+        std::vector<Item> items(hdr[2]);
+        const bool okItems = std::fread(items.data(), sizeof(Item), items.size(), f) == items.size();
+        std::fclose(f);
+        if (!okItems) return 1;
+        frame.frame = hdr[1];
+        build(meshes, items, frame);
+        // HUD primitives of the same engine frame (engine_2d dump next to the .edf), if present
+        std::string hudPath = argv[2];
+        if (size_t at = hudPath.rfind("frame_"); at != std::string::npos)
+        {
+            hudPath.replace(at, 6, "hud_");
+            hudPath.replace(hudPath.size() - 4, 4, ".bin");
+            if (FILE *hf = std::fopen(hudPath.c_str(), "rb"))
             {
-                std::vector<engine2d::Prim> all(hh[2]);
-                if (std::fread(all.data(), sizeof(engine2d::Prim), all.size(), hf) == all.size())
-                    engine2d::classify(all, frame.hud);
+                uint32_t hh[4];
+                if (std::fread(hh, sizeof(hh), 1, hf) == 1 && hh[3] == sizeof(engine2d::Prim))
+                {
+                    std::vector<engine2d::Prim> all(hh[2]);
+                    if (std::fread(all.data(), sizeof(engine2d::Prim), all.size(), hf) == all.size())
+                        engine2d::classify(all, frame.hud);
+                }
+                std::fclose(hf);
             }
-            std::fclose(hf);
         }
     }
 
     gpudraw::Options opt = gpudraw::optionsFromEnv();
-    if (argc > 4) std::sscanf(argv[4], "%ux%u", &opt.width, &opt.height);
+    const char *outPath = argv[gpf ? 2 : 3];
+    if (argc > (gpf ? 3 : 4)) std::sscanf(argv[gpf ? 3 : 4], "%ux%u", &opt.width, &opt.height);
+    if (gpf && opt.vtxCheck) gpudraw::vertexCheck(opt, frame);
     if (!Vulkan::Context::init_loader(nullptr)) return 1;
     Vulkan::Context ctx;
     ctx.set_num_thread_indices(1);
@@ -148,14 +161,13 @@ int main(int argc, char **argv)
     auto img = gpudraw::render(device, cache, frame, opt);
     std::vector<uint8_t> rgba;
     if (!img || !gpudraw::readback(device, *img, rgba)) return 1;
-    FILE *o = std::fopen(argv[3], "wb");
+    FILE *o = std::fopen(outPath, "wb");
     if (!o) return 1;
     std::fprintf(o, "P6\n%u %u\n255\n", opt.width, opt.height);
     for (size_t i = 0; i < rgba.size(); i += 4) std::fwrite(&rgba[i], 1, 3, o);
     std::fclose(o);
-    std::printf("ef=%u draws=%zu meshes=%zu hud=%zu %ux%u -> %s\n", hdr[1], frame.draws.size(), frame.meshes.size(),
-                frame.hud.prims.size(),
-                opt.width, opt.height, argv[3]);
+    std::printf("ef=%u draws=%zu meshes=%zu textures=%zu hud=%zu %ux%u -> %s\n", hdr[1], frame.draws.size(),
+                frame.meshes.size(), frame.textures.size(), frame.hud.prims.size(), opt.width, opt.height, outPath);
     device.wait_idle();
     return 0;
 }

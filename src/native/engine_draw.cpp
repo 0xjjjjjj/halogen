@@ -1,6 +1,7 @@
 // Engine-level draw recording, observe-only: world polysets decoded once (docs/native-render.md).
 #include "engine_draw.h"
 #include "engine_2d.h"
+#include "gpu_frame_io.h"
 
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
@@ -119,6 +120,7 @@ namespace
 
     struct Batch { const VifOp *u[6]; const VifOp *hdr; uint32_t prog; }; // hdr: 0x210/0x220 bone switches
     bool g_env = true; // HALOGEN_ENGINE_DRAW_ENV=0 keeps packets with 0x220 batches on the exact path
+    bool g_dec240 = false; // HALOGEN_GPU_DRAW: decode 0x240 batches (0x230 layout) for the GPU frame only
     std::unordered_map<uint32_t, uint32_t> g_skipMscal; // MSCAL imm of batches not decoded
     std::unordered_map<uint32_t, uint32_t> g_callers;   // drawAddToList calls per return address
 
@@ -236,11 +238,11 @@ namespace
         static int listed220 = 0;
         if (g_list && listed220 < 2)
             for (const VifOp &o : ops)
-                if ((o.cmd == 0x14u || o.cmd == 0x17u) && o.imm * 8u == 0x220u)
-                { // the ops around the first 0x220 batch
+                if ((o.cmd == 0x14u || o.cmd == 0x17u) && (o.imm * 8u == 0x220u || o.imm * 8u == 0x240u))
+                { // the ops around the first 0x220 / 0x240 batch
                     const size_t at = static_cast<size_t>(&o - ops.data()), from = at > 8u ? at - 8u : 0u;
                     std::vector<VifOp> near(ops.begin() + from, ops.begin() + std::min(ops.size(), at + 5u));
-                    listOps("mesh 0x220", addr, p, near);
+                    listOps(o.imm * 8u == 0x240u ? "mesh 0x240" : "mesh 0x220", addr, p, near);
                     ++listed220;
                     break;
                 }
@@ -253,7 +255,7 @@ namespace
             {
                 if (!called) { pending.push_back(&o); continue; }
                 if ((o.cmd & 0x6Fu) != 0x65u) ++m.skipped;
-                else if (called == 0x230u)
+                else if (called == 0x230u || called == 0x240u)
                     addBatch(m, p, Batch{{pending[0], pending[1], pending[2], pending[3], pending[4], &o}, nullptr, called});
                 else
                     addBatch(m, p, Batch{{pending[0], pending[1], pending[2], pending[4], pending[5], &o}, pending[3],
@@ -266,9 +268,10 @@ namespace
             if (o.cmd == 0x50u) m.direct.insert(m.direct.end(), p + o.data, p + o.data + o.bytes);
             if (o.cmd != 0x14u && o.cmd != 0x15u && o.cmd != 0x17u) continue;
             const uint32_t pc = o.imm * 8u;
-            const uint8_t *fmt = pc == 0x230u ? k230 : (pc == 0x210u || pc == 0x220u) ? k210 : nullptr;
-            const size_t want = pc == 0x230u ? 5u : 6u;
-            const uint32_t family = pc == 0x230u ? 0x230u : 0x210u; // 0x220 batches mix with 0x210 ones
+            const bool w230 = pc == 0x230u || (pc == 0x240u && g_dec240); // 0x240: 0x230 unpacks, UV stride 4
+            const uint8_t *fmt = w230 ? k230 : (pc == 0x210u || pc == 0x220u) ? k210 : nullptr;
+            const size_t want = w230 ? 5u : 6u;
+            const uint32_t family = w230 ? 0x230u : 0x210u; // 0x220 batches mix with 0x210 ones
             bool ok = fmt && pending.size() == want && (!m.prog || m.prog == family);
             if (ok && pc == 0x220u) ok = pending[5]->num == 2u && g_env;
             for (size_t i = 0; ok && i < want; ++i) ok = (pending[i]->cmd & 0x6Fu) == fmt[i];
@@ -338,7 +341,10 @@ namespace
     {
         if (m.skipped || m.mb.empty()) return false;
         for (const Mesh::MBatch &b : m.mb)
+        {
+            if (b.prog == 0x240u) return false; // GPU frame only: emit has no 0x240 output
             if ((b.tag[7] >> 4) != (b.prog == 0x220u ? 4u : 3u)) return false; // UV, [env UV,] RGBAQ, XYZF2
+        }
         return true;
     }
 
@@ -436,9 +442,13 @@ namespace
     std::unordered_map<uint64_t, uint32_t> g_gpuSent; // mesh key -> build number already handed over
     bool g_gpuReady = false;
     std::vector<uint64_t> g_gpuForget; // evicted on the host (under g_gpuMutex), applied at capture
+    std::string g_gpuDump;             // HALOGEN_GPU_DRAW_DUMP dir, present frames _DUMP_FRAMES=a-b
+    int g_gd0 = 0, g_gd1 = -1;
 
     // Skinned meshes (0x210 kicks in replace mode): the palette rows the VU had, per kick
-    struct GpuKick { uint64_t key; uint32_t gen; int32_t lo; float scale; std::vector<float> rows; };
+    struct GpuKick { uint64_t key; uint32_t gen; int32_t lo; float scale; std::vector<float> rows;
+                     enginetex::DrawState tex; };
+    std::unordered_map<uint64_t, enginetex::DrawState> g_polyTex; // polyset key -> state at its kick
     std::mutex g_gpuKickMutex;
     std::vector<GpuKick> g_gpuKicks; // since the last engine frame end
 
@@ -483,7 +493,7 @@ namespace
         }
     }
 
-    void gpuKick(const Mesh &m, const uint8_t *data)
+    void gpuKick(const Mesh &m, const uint8_t *data, const enginetex::DrawState &tex)
     {
         uint32_t lo = 1023u, hi = 0u;
         for (const Mesh::MBatch &b : m.mb)
@@ -497,7 +507,7 @@ namespace
                     }
             }
         if (lo > hi) return;
-        GpuKick k{(static_cast<uint64_t>(m.qwc) << 32) | m.key, m.gen, static_cast<int32_t>(lo), 0.0f, {}};
+        GpuKick k{(static_cast<uint64_t>(m.qwc) << 32) | m.key, m.gen, static_cast<int32_t>(lo), 0.0f, {}, tex};
         std::memcpy(&k.scale, data + 1023u * 16u + 4u, 4);
         const uint32_t n = std::min(hi + 4u, 1024u) - lo;
         k.rows.resize(n * 4u);
@@ -555,6 +565,7 @@ namespace
             d.mesh = key;
             d.gen = m.gen;
             d.flags = it.flags;
+            if (auto ti = g_polyTex.find(key); ti != g_polyTex.end()) d.tex = ti->second;
             f.draws.push_back(d);
         }
         std::vector<GpuKick> kicks;
@@ -562,6 +573,7 @@ namespace
             std::lock_guard<std::mutex> lk(g_gpuKickMutex);
             kicks.swap(g_gpuKicks);
         }
+        gpuFxTake(&f);
         for (const GpuKick &k : kicks)
         {
             auto mi = g_meshes.find(k.key);
@@ -595,10 +607,12 @@ namespace
             d.skinned = 1;
             d.palBase = static_cast<int32_t>(f.palette.size() / 4u) - k.lo;
             d.palScale = k.scale;
+            d.tex = k.tex;
             f.palette.insert(f.palette.end(), k.rows.begin(), k.rows.end());
             f.draws.push_back(d);
         }
         engine2d::take(f.hud);
+        enginetex::takeNew(f.textures);
         std::lock_guard<std::mutex> lk(g_gpuMutex);
         g_gpuOut = std::move(f);
         g_gpuReady = true;
@@ -681,12 +695,34 @@ namespace
             std::fprintf(stderr, "[enginedraw] skipped batches(count@mscal):%s\n", line.c_str());
         }
         engine2d::frameEnd(static_cast<uint64_t>(frame), frame >= g_f0 && frame <= g_f1 ? g_dir : std::string());
-        if (g_gpu && g_gpuWant.exchange(false)) captureGpu(static_cast<uint64_t>(frame));
+        static int dumped = -1;
+        if (g_gpu && !g_gpuDump.empty() && g_vifLogFrame >= g_gd0 && g_vifLogFrame <= g_gd1 && g_vifLogFrame != dumped)
+        { // HALOGEN_GPU_DRAW_DUMP: whole frames (every mesh) to DIR/gpu_PRESENT.gpf for ed_gpu
+            dumped = g_vifLogFrame;
+            g_gpuSent.clear();
+            captureGpu(static_cast<uint64_t>(frame));
+            GpuFrame out;
+            {
+                std::lock_guard<std::mutex> lk(g_gpuMutex);
+                out = std::move(g_gpuOut);
+                g_gpuReady = false;
+            }
+            for (const GpuFrame::Draw &d : out.draws) // whole-frame dump: every texture its draws use
+                if (d.tex.texId) enginetex::find(d.tex.texId, out.textures);
+            for (const engine2d::Prim &p : out.hud.prims)
+                if (p.texId) enginetex::find(p.texId, out.textures);
+            char name[64];
+            std::snprintf(name, sizeof(name), "/gpu_%06d.gpf", g_vifLogFrame);
+            gpf::write((g_gpuDump + name).c_str(), out);
+        }
+        else if (g_gpu && g_gpuWant.exchange(false)) captureGpu(static_cast<uint64_t>(frame));
         else if (g_gpu)
         {
             std::lock_guard<std::mutex> lk(g_gpuKickMutex);
             g_gpuKicks.clear();
+            gpuFxTake(nullptr);
         }
+        g_polyTex.clear();
         g_callers.clear();
         g_items.clear();
     }
@@ -724,10 +760,15 @@ void install(PS2Runtime &runtime)
     if (!mode || (std::strcmp(mode, "record") != 0 && std::strcmp(mode, "replace") != 0)) return;
     g_replace = std::strcmp(mode, "replace") == 0;
     if (const char *e = std::getenv("HALOGEN_ENGINE_DRAW_ENV")) g_env = std::atoi(e) != 0;
+    g_dec240 = g_gpu && !(std::getenv("HALOGEN_GPU_DRAW_240") && std::atoi(std::getenv("HALOGEN_GPU_DRAW_240")) == 0);
     if (const char *k = std::getenv("HALOGEN_ENGINE_DRAW_KINDS")) g_kinds = static_cast<uint32_t>(std::atoi(k));
     if (const char *d = std::getenv("HALOGEN_ENGINE_DRAW_DIR")) g_dir = d;
     if (const char *r = std::getenv("HALOGEN_ENGINE_DRAW_FRAMES")) std::sscanf(r, "%d-%d", &g_f0, &g_f1);
     g_list = std::getenv("HALOGEN_ENGINE_DRAW_LIST") != nullptr;
+    if (const char *d = std::getenv("HALOGEN_GPU_DRAW_DUMP")) g_gpuDump = d;
+    if (const char *r = std::getenv("HALOGEN_GPU_DRAW_DUMP_FRAMES")) std::sscanf(r, "%d-%d", &g_gd0, &g_gd1);
+    std::error_code dec;
+    if (!g_gpuDump.empty()) std::filesystem::create_directories(g_gpuDump, dec);
     std::error_code ec;
     std::filesystem::create_directories(g_dir, ec);
     std::remove((g_dir + "/meshes.bin").c_str());
@@ -873,7 +914,14 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
     std::memcpy(base, colour, 16);
     std::vector<float> env(model ? npos * 2u : 0u, 524480.0f);
     if (model) bones(m, st, data, scr, rgba, env);
-    if (model && g_gpu) gpuKick(m, data); // palette for the GPU copy (cleared at each frame end)
+    enginetex::DrawState ts;
+    if (g_gpu && enginetex::enabled() && !m.mb.empty())
+    {
+        const Mesh::MBatch &b0 = m.mb[0];
+        ts = enginetex::drawState(b0.direct.data(), b0.direct.size(), b0.tag + (b0.prog == 0x220u ? 16 : 0));
+    }
+    if (model && g_gpu) gpuKick(m, data, ts); // palette for the GPU copy (cleared at each frame end)
+    if (!model && g_gpu) g_polyTex[(static_cast<uint64_t>(m.qwc) << 32) | m.key] = ts;
     for (size_t i = 0; i < npos && !model; ++i)
     {
         float p[3];
@@ -985,6 +1033,7 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
 namespace enginedraw
 {
 bool gpuEnabled() { return g_gpu; }
+const PS2Runtime *gpuRuntime() { return g_rt; }
 
 bool gpuTake(GpuFrame &out)
 {

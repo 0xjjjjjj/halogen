@@ -18,7 +18,7 @@ namespace gpudraw
 namespace
 {
     enum Blend : uint8_t { kOpaque, kAlpha, kAdd, kMul };
-    struct V2 { float x, y, r, g, b, a; };
+    struct V2 { float x, y, u, v, r, g, b, a, mode; };
 
     // GS ALPHA (A - B) * C + D: A, B, D pick Cs, Cd or 0; C picks As, Ad or FIX
     Blend blendOf(const engine2d::Prim &p, float &alphaScale, bool &useFix)
@@ -47,50 +47,67 @@ namespace
     }
 
     void emit(std::vector<V2> &out, const engine2d::Prim &p, const engine2d::Frame &f, float sx, float sy,
-              float alphaScale, bool useFix)
+              float alphaScale, bool useFix, bool textured)
     {
-        auto vert = [&](float x, float y, const engine2d::Prim::V &c) {
+        const float mode = textured ? float(1u | (p.tcc ? 2u : 0u) | (p.tfx & 3u) << 2) : 0.0f;
+        auto vert = [&](float x, float y, const engine2d::Prim::V &c, float tu, float tv) {
             float r = c.rgba[0] / 128.0f, g = c.rgba[1] / 128.0f, b = c.rgba[2] / 128.0f;
             float a = useFix ? alphaScale : c.rgba[3] / 128.0f;
-            if (p.tme)
-            { // placeholder texel: white, half coverage (textures come from the texture lane)
+            if (p.tme && !textured)
+            { // placeholder texel: white, half coverage (texture not decoded)
                 if (p.tfx == 1u) r = g = b = 1.0f;
                 a *= p.tcc ? 0.5f : 1.0f;
             }
-            out.push_back({(x / float(f.width) * 2.0f - 1.0f) * sx, (y / float(f.height) * 2.0f - 1.0f) * sy,
-                           std::min(r, 1.0f), std::min(g, 1.0f), std::min(b, 1.0f), std::min(a, 1.0f)});
+            out.push_back({(x / float(f.width) * 2.0f - 1.0f) * sx, (y / float(f.height) * 2.0f - 1.0f) * sy, tu, tv,
+                           r, g, b, a, mode});
+        };
+        auto uv = [&](const engine2d::Prim::V &c, float &tu, float &tv) { // normalised texture coordinates
+            if (p.fst) { tu = c.u / 16.0f / float(std::max(1u, p.texW)); tv = c.v / 16.0f / float(std::max(1u, p.texH)); }
+            else { const float q = c.q != 0.0f ? c.q : 1.0f; tu = c.s / q; tv = c.t / q; }
         };
         if (p.type == 6u && p.nv >= 2)
         { // sprite: flat colour of the second vertex
             const auto &c = p.v[1];
             const float x0 = p.v[0].x, y0 = p.v[0].y, x1 = p.v[1].x, y1 = p.v[1].y;
-            vert(x0, y0, c); vert(x1, y0, c); vert(x0, y1, c);
-            vert(x1, y0, c); vert(x1, y1, c); vert(x0, y1, c);
+            float u0, v0, u1, v1;
+            uv(p.v[0], u0, v0);
+            uv(p.v[1], u1, v1);
+            vert(x0, y0, c, u0, v0); vert(x1, y0, c, u1, v0); vert(x0, y1, c, u0, v1);
+            vert(x1, y0, c, u1, v0); vert(x1, y1, c, u1, v1); vert(x0, y1, c, u0, v1);
         }
         else if (p.type >= 3u && p.type <= 5u && p.nv == 3)
         {
-            for (int i = 0; i < 3; ++i) vert(p.v[i].x, p.v[i].y, p.v[i]);
+            for (int i = 0; i < 3; ++i)
+            {
+                float tu, tv;
+                uv(p.v[i], tu, tv);
+                vert(p.v[i].x, p.v[i].y, p.v[i], tu, tv);
+            }
         }
         else if ((p.type == 1u || p.type == 2u) && p.nv >= 2)
         { // line: one buffer pixel wide quad
             const float x0 = p.v[0].x, y0 = p.v[0].y, x1 = p.v[1].x, y1 = p.v[1].y;
             const bool horiz = std::fabs(x1 - x0) >= std::fabs(y1 - y0);
             const float ox = horiz ? 0.0f : 0.5f, oy = horiz ? 0.5f : 0.0f;
-            vert(x0 - ox, y0 - oy, p.v[0]); vert(x1 - ox, y1 - oy, p.v[1]); vert(x0 + ox, y0 + oy, p.v[0]);
-            vert(x1 - ox, y1 - oy, p.v[1]); vert(x1 + ox, y1 + oy, p.v[1]); vert(x0 + ox, y0 + oy, p.v[0]);
+            vert(x0 - ox, y0 - oy, p.v[0], 0, 0); vert(x1 - ox, y1 - oy, p.v[1], 0, 0);
+            vert(x0 + ox, y0 + oy, p.v[0], 0, 0); vert(x1 - ox, y1 - oy, p.v[1], 0, 0);
+            vert(x1 + ox, y1 + oy, p.v[1], 0, 0); vert(x0 + ox, y0 + oy, p.v[0], 0, 0);
         }
     }
 }
 
-void drawHud(Device &device, CommandBuffer &cmd, const engine2d::Frame &hud, const Options &opt)
+void drawHud(Device &device, CommandBuffer &cmd, const MeshCache &cache, const engine2d::Frame &hud,
+             const Options &opt)
 {
     if (hud.prims.empty() || !hud.width || !hud.height) return;
     if (const char *s = std::getenv("HALOGEN_GPU_2D"); s && std::atoi(s) == 0) return;
     ResourceLayout vl{}, fl{};
-    vl.input_mask = 0x3u;
-    vl.output_mask = 0x1u;
-    fl.input_mask = 0x1u;
+    vl.input_mask = 0xFu;
+    vl.output_mask = 0x7u;
+    fl.input_mask = 0x7u;
     fl.output_mask = 0x1u;
+    fl.sets[0].sampled_image_mask = 1u;
+    fl.sets[0].meta[0].array_size = 1;
     Program *prog = device.request_program(kGpuDraw2DVert, sizeof(kGpuDraw2DVert), kGpuDraw2DFrag,
                                            sizeof(kGpuDraw2DFrag), &vl, &fl);
     if (!prog) return;
@@ -102,7 +119,11 @@ void drawHud(Device &device, CommandBuffer &cmd, const engine2d::Frame &hud, con
     cmd.set_depth_test(false, false);
     cmd.set_primitive_topology(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
     cmd.set_vertex_attrib(0, 0, VK_FORMAT_R32G32_SFLOAT, 0);
-    cmd.set_vertex_attrib(1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 8);
+    cmd.set_vertex_attrib(1, 0, VK_FORMAT_R32G32_SFLOAT, 8);
+    cmd.set_vertex_attrib(2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 16);
+    cmd.set_vertex_attrib(3, 0, VK_FORMAT_R32_SFLOAT, 32);
+    auto white = cache.textures.find(0);
+    const ImageView *runTex = nullptr;
     std::vector<V2> run;
     Blend runBlend = kOpaque;
     const uint16_t *runSc = nullptr;
@@ -121,6 +142,7 @@ void drawHud(Device &device, CommandBuffer &cmd, const engine2d::Frame &hud, con
     auto flush = [&]() {
         if (run.empty()) return;
         cmd.set_scissor(scissorOf(runSc));
+        if (runTex) cmd.set_texture(0, 0, *runTex, StockSampler::NearestClamp);
         cmd.set_blend_enable(runBlend != kOpaque);
         cmd.set_blend_op(VK_BLEND_OP_ADD);
         const VkBlendFactor dst = runBlend == kAlpha ? VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA
@@ -138,10 +160,16 @@ void drawHud(Device &device, CommandBuffer &cmd, const engine2d::Frame &hud, con
         float as = 1.0f;
         bool fix = false;
         const Blend b = blendOf(p, as, fix);
-        if (b != runBlend || !runSc || std::memcmp(runSc, p.scissor, sizeof(p.scissor)) != 0) flush();
+        auto t = p.tme && p.texId ? cache.textures.find(p.texId) : cache.textures.end();
+        const bool textured = t != cache.textures.end();
+        const ImageView *view = textured ? &t->second->get_view()
+                                : white != cache.textures.end() ? &white->second->get_view() : nullptr;
+        if (!view) return; // the texture path is off: no sampler to bind
+        if (b != runBlend || !runSc || std::memcmp(runSc, p.scissor, sizeof(p.scissor)) != 0 || view != runTex) flush();
         runBlend = b;
         runSc = p.scissor;
-        emit(run, p, hud, sx, sy, as, fix);
+        runTex = view;
+        emit(run, p, hud, sx, sy, as, fix, textured);
     }
     flush();
     restore();

@@ -1,0 +1,108 @@
+// GpuFrame to and from a file ("GPF1"): one handed-over frame with all of its meshes, for ed_gpu.
+#pragma once
+#include "engine_draw.h"
+
+#include <cstdio>
+#include <vector>
+
+namespace enginedraw
+{
+namespace gpf
+{
+    template <typename T> inline void putVec(FILE *f, const std::vector<T> &v)
+    {
+        const uint32_t n = static_cast<uint32_t>(v.size());
+        std::fwrite(&n, 4, 1, f);
+        if (n) std::fwrite(v.data(), sizeof(T), n, f);
+    }
+    template <typename T> inline bool getVec(FILE *f, std::vector<T> &v)
+    {
+        uint32_t n = 0;
+        if (std::fread(&n, 4, 1, f) != 1 || n > (1u << 28)) return false;
+        v.resize(n);
+        return !n || std::fread(v.data(), sizeof(T), n, f) == n;
+    }
+
+    inline bool write(const char *path, const GpuFrame &g)
+    {
+        FILE *f = std::fopen(path, "wb");
+        if (!f) return false;
+        const uint32_t hdr[4] = {0x31465047u, static_cast<uint32_t>(sizeof(GpuFrame::Draw)),
+                                 static_cast<uint32_t>(sizeof(GpuFrame::FxVertex)),
+                                 static_cast<uint32_t>(sizeof(engine2d::Prim))}; // [3]: HUD prims follow
+        std::fwrite(hdr, sizeof(hdr), 1, f);
+        std::fwrite(&g.frame, 8, 1, f);
+        std::fwrite(&g.ofx, 4, 1, f);
+        std::fwrite(&g.ofy, 4, 1, f);
+        std::fwrite(g.scissor, 2, 4, f);
+        std::fwrite(&g.fbp, 4, 1, f);
+        std::fwrite(&g.fbw, 4, 1, f);
+        const uint32_t nm = static_cast<uint32_t>(g.meshes.size());
+        std::fwrite(&nm, 4, 1, f);
+        for (const GpuFrame::MeshData &m : g.meshes)
+        {
+            std::fwrite(&m.key, 8, 1, f);
+            std::fwrite(&m.gen, 4, 1, f);
+            std::fwrite(&m.stride, 4, 1, f);
+            putVec(f, m.vtx);
+            putVec(f, m.idx);
+        }
+        putVec(f, g.draws);
+        putVec(f, g.palette);
+        putVec(f, g.fx);
+        putVec(f, g.fxBatches);
+        const uint32_t nt = static_cast<uint32_t>(g.textures.size()); // HALOGEN_GPU_DRAW_TEX images
+        std::fwrite(&nt, 4, 1, f);
+        for (const enginetex::TexImage &t : g.textures)
+        {
+            std::fwrite(&t.id, 8, 1, f);
+            std::fwrite(&t.w, 4, 1, f);
+            std::fwrite(&t.h, 4, 1, f);
+            putVec(f, t.rgba);
+        }
+        const uint32_t hud[3] = {g.hud.fbp, g.hud.width, g.hud.height};
+        std::fwrite(hud, sizeof(hud), 1, f);
+        putVec(f, g.hud.prims);
+        std::fclose(f);
+        return true;
+    }
+
+    inline bool read(const char *path, GpuFrame &g)
+    {
+        FILE *f = std::fopen(path, "rb");
+        if (!f) return false;
+        uint32_t hdr[4], nm = 0;
+        bool ok = std::fread(hdr, sizeof(hdr), 1, f) == 1 && hdr[0] == 0x31465047u &&
+                  hdr[1] == sizeof(GpuFrame::Draw) && hdr[2] == sizeof(GpuFrame::FxVertex);
+        ok = ok && std::fread(&g.frame, 8, 1, f) == 1 && std::fread(&g.ofx, 4, 1, f) == 1 &&
+             std::fread(&g.ofy, 4, 1, f) == 1 && std::fread(g.scissor, 2, 4, f) == 4 &&
+             std::fread(&g.fbp, 4, 1, f) == 1 && std::fread(&g.fbw, 4, 1, f) == 1 && std::fread(&nm, 4, 1, f) == 1;
+        for (uint32_t i = 0; ok && i < nm; ++i)
+        {
+            GpuFrame::MeshData m;
+            ok = std::fread(&m.key, 8, 1, f) == 1 && std::fread(&m.gen, 4, 1, f) == 1 &&
+                 std::fread(&m.stride, 4, 1, f) == 1 && getVec(f, m.vtx) && getVec(f, m.idx);
+            g.meshes.push_back(std::move(m));
+        }
+        ok = ok && getVec(f, g.draws) && getVec(f, g.palette) && getVec(f, g.fx) && getVec(f, g.fxBatches);
+        uint32_t nt = 0;
+        ok = ok && std::fread(&nt, 4, 1, f) == 1;
+        for (uint32_t i = 0; ok && i < nt; ++i)
+        {
+            enginetex::TexImage t;
+            ok = std::fread(&t.id, 8, 1, f) == 1 && std::fread(&t.w, 4, 1, f) == 1 &&
+                 std::fread(&t.h, 4, 1, f) == 1 && getVec(f, t.rgba);
+            g.textures.push_back(std::move(t));
+        }
+        uint32_t hud[3] = {};
+        if (ok && hdr[3] == sizeof(engine2d::Prim) && std::fread(hud, sizeof(hud), 1, f) == 1 && getVec(f, g.hud.prims))
+        { // files without the HUD (hdr[3] = 0) end after the textures
+            g.hud.fbp = hud[0];
+            g.hud.width = hud[1];
+            g.hud.height = hud[2];
+        }
+        std::fclose(f);
+        return ok;
+    }
+}
+}

@@ -1,6 +1,7 @@
 // HALOGEN_GPU_DRAW 2D layer: HUD primitives taken from the GS submit tap (docs/native-render.md 5).
 #include "engine_2d.h"
 
+#include "engine_tex.h"
 #include "runtime/gs/gs_frontend.h"
 
 #include <cmath>
@@ -65,6 +66,17 @@ namespace
         {
             const GSVertex &s = b.vertices[i];
             p.v[i] = {s.x, s.y, s.s, s.t, s.q, s.u, s.v, {s.r, s.g, s.b, s.a}};
+        }
+        if (p.tme && enginetex::enabled())
+        {
+            const GSTex0Reg &t = c.tex0;
+            const uint64_t tex0 = uint64_t(t.tbp0 & 0x3FFFu) | uint64_t(t.tbw & 0x3Fu) << 14 |
+                                  uint64_t(t.psm & 0x3Fu) << 20 | uint64_t(t.tw & 0xFu) << 26 |
+                                  uint64_t(t.th & 0xFu) << 30 | uint64_t(t.tcc & 1u) << 34 |
+                                  uint64_t(t.tfx & 3u) << 35 | uint64_t(t.cbp & 0x3FFFu) << 37 |
+                                  uint64_t(t.cpsm & 0xFu) << 51 | uint64_t(t.csm & 1u) << 55 |
+                                  uint64_t(t.csa & 0x1Fu) << 56;
+            p.texId = enginetex::decodeTex0(tex0, p.texW, p.texH);
         }
         std::lock_guard<std::mutex> lk(g_mutex);
         if (g_cur.size() >= kMaxPrims) return;

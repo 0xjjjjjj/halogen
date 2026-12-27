@@ -26,6 +26,7 @@ namespace gpudraw
         struct Entry { uint32_t gen = 0, count = 0, stride = 8; uint64_t used = 0; Vulkan::BufferHandle vbo, ibo; };
         std::unordered_map<uint64_t, Entry> entries;
         uint64_t uploads = 0, evicted = 0, taken = 0;
+        std::unordered_map<uint64_t, Vulkan::ImageHandle> textures; // TexImage::id; 0 = white
         // Every handed-over frame must pass through here, rendered or not
         void upload(Vulkan::Device &device, const enginedraw::GpuFrame &frame);
         // Keys of meshes not drawn in maxAge handed-over frames, removed (tell the engine to resend them)
@@ -36,8 +37,16 @@ namespace gpudraw
     // Draws the frame; the returned image is in TRANSFER_SRC_OPTIMAL, ready to read back
     Vulkan::ImageHandle render(Vulkan::Device &device, const MeshCache &cache, const enginedraw::GpuFrame &frame,
                                const Options &opt);
+    // Textures (gpu_draw_tex.cpp, HALOGEN_GPU_DRAW_TEX=0 turns them off): upload, program, per-draw state
+    void uploadTextures(Vulkan::Device &device, MeshCache &cache, const enginedraw::GpuFrame &frame);
+    Vulkan::Program *texturedProgram(Vulkan::Device &device, bool skinned);
+    void bindDrawState(Vulkan::CommandBuffer &cmd, const MeshCache &cache, const enginedraw::GpuFrame::Draw &d);
+    // Effects pass inside render()'s render pass (gpu_draw_fx.cpp)
+    void drawFx(Vulkan::Device &device, Vulkan::CommandBuffer &cmd, const enginedraw::GpuFrame &frame, float sx,
+                float sy, float near, float offX, float offY);
     // The frame's HUD primitives over the 3D, inside render()'s pass (gpu_draw_2d.cpp)
-    void drawHud(Vulkan::Device &device, Vulkan::CommandBuffer &cmd, const engine2d::Frame &hud, const Options &opt);
+    void drawHud(Vulkan::Device &device, Vulkan::CommandBuffer &cmd, const MeshCache &cache,
+                 const engine2d::Frame &hud, const Options &opt);
     // RGBA8 copy of a TRANSFER_SRC image (waits for the GPU)
     bool readback(Vulkan::Device &device, const Vulkan::Image &img, std::vector<uint8_t> &rgba);
 }

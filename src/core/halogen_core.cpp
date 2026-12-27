@@ -138,6 +138,7 @@ CoreState *g_observeCore = nullptr;
 int g_vifLogFrame = 0;
 void gsGifTransferObserve(const uint8_t *data, uint32_t sizeBytes, uint32_t frame)
 {
+    enginetex::feed(data, sizeBytes); // HALOGEN_GPU_DRAW textures; no-op otherwise
     CoreState *st = g_observeCore;
     if (!st || !st->ops.gs_transfer)
         return;
