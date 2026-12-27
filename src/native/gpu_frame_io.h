@@ -50,6 +50,15 @@ namespace gpf
         putVec(f, g.palette);
         putVec(f, g.fx);
         putVec(f, g.fxBatches);
+        const uint32_t nt = static_cast<uint32_t>(g.textures.size()); // HALOGEN_GPU_DRAW_TEX images
+        std::fwrite(&nt, 4, 1, f);
+        for (const enginetex::TexImage &t : g.textures)
+        {
+            std::fwrite(&t.id, 8, 1, f);
+            std::fwrite(&t.w, 4, 1, f);
+            std::fwrite(&t.h, 4, 1, f);
+            putVec(f, t.rgba);
+        }
         std::fclose(f);
         return true;
     }
@@ -72,6 +81,15 @@ namespace gpf
             g.meshes.push_back(std::move(m));
         }
         ok = ok && getVec(f, g.draws) && getVec(f, g.palette) && getVec(f, g.fx) && getVec(f, g.fxBatches);
+        uint32_t nt = 0;
+        ok = ok && std::fread(&nt, 4, 1, f) == 1;
+        for (uint32_t i = 0; ok && i < nt; ++i)
+        {
+            enginetex::TexImage t;
+            ok = std::fread(&t.id, 8, 1, f) == 1 && std::fread(&t.w, 4, 1, f) == 1 &&
+                 std::fread(&t.h, 4, 1, f) == 1 && getVec(f, t.rgba);
+            g.textures.push_back(std::move(t));
+        }
         std::fclose(f);
         return ok;
     }

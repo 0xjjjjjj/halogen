@@ -404,6 +404,43 @@ world look right; (2) try the F9 switch in a window and widen the engine's chunk
 widescreen; (3) program 0x240 chunks and the frame lag check (objects vs polysets while moving).
 
 
+### Textures, alpha test, blend (round 4, 2026-12-27, branch agent/vktex)
+
+- No `_texture` RAM decode (PARKING item 2 stays open): the textures are taken from the GS side.
+  `src/native/engine_tex.cpp` taps every GIF transfer (the strong `gsGifTransferObserve` in
+  halogen_core.cpp and main_headless_render.cpp call `enginetex::feed`) and keeps a shadow 4 MB
+  VRAM (host-to-local IMAGE transfers, all PSMs through the runtime's swizzle tables), the CLUT
+  buffer (CSM1, CLD 0-5, CT32/CT16 entries) and per context TEX0/TEX2/CLAMP/TEX1/TEST/ALPHA, TEXA.
+- Each replaced kick (`emit`, replace mode only) takes that state plus the A+D writes of the
+  packet's DIRECT head and PRIM of its GIF tag (`enginetex::drawState`), and decodes the texture
+  if PRIM.TME is set. Identity = FNV of the decoded texels (+ size): the host uploads each id once
+  (`gpu_draw_tex.cpp`, `MeshCache::textures`). Decode cache keyed by TEX0/TEXA/CLUT hash and
+  valid while the texture's VRAM pages are unchanged; in Kelethin the game re-uploads every
+  texture each frame, so the page check never hits (decodes ~ draws per frame, ~160 distinct ids).
+- Shader `gpu_draw_tex.frag` (own SPIR-V header `gpu_draw_tex_spv.h`, `make gpudraw-shaders`):
+  texel UV / 2^TW,TH, CLAMP 1/2 = clamp per axis, TEX1.MMAG linear/nearest, TCC, vertex colour
+  taken as 0x80 (lighting is not on the GPU yet), GS alpha test (ATST, AREF, AFAIL KEEP/ZB_ONLY
+  discard), output alpha = As / 128 or FIX. Blend (PRIM.ABE): (Cs-Cd)As+Cd, Cs*As+Cd, (Cd-Cs)As+Cs,
+  Cs*As, Cd-Cs*As mapped to Vulkan factors; blended draws do not write depth.
+- Kelethin s10:0 frame state (engine frame at present 2699, 205 draws): 144 skinned PSMT8 draws
+  TEST 0x7f5 ALPHA 1, 35 polysets TEST 0x87f4 ALPHA 2 ABE, 7 PSMCT32 context-2 draws with FIX blend
+  (ALPHA 0x64), a few PSMT4. All 205 draws found a texture.
+- Offline check on Linux (paraLLEl-GS does not initialise on Dozen/llvmpipe, so the Windows host
+  cannot run here): the GPF dumps below (HALOGEN_GPU_DRAW_DUMP=DIR, _DUMP_FRAMES=a-b) carry every
+  texture the frame's draws use; `halogen-ed-gpu DIR/gpu_N.gpf out.ppm` renders them.
+  HALOGEN_GPU_DRAW_TEX=0: the untextured path.
+- Result (HOSTCLOCK, machine shared with 4 agents): `/tmp/vk_out/tex_side.png`, scanout present
+  2600 (left) vs GPU engine frame at present 2699 (right): the plank platform, rails, posts,
+  stairs, lamps, tree trunks and the textured player match in look; the camera moved between the
+  two frames, so halogen-score (--ref GPU, display) is only 0.16 (round-4 one-shot dump, since
+  replaced by the per-present GPF dumps). The first in-level frame (fade-in) carries polysets
+  without kick state (untextured), so dump presents well after the HUD appears.
+- Det charcreate (feature off, this branch): two runs, 102 frames 4800-4850 identical to each
+  other and to the round-3 det run /tmp/gpudraw_det_a.
+- Next: (1) a dump trigger that writes the scanout of the same present (same-frame score);
+  (2) hash the source pages instead of decoding each re-upload (decode cost on the EE thread);
+  (3) vertex colour (lit polysets, 0x210 lights) into the shaders for MODULATE.
+
 ### Effects round (2026-12-27, agent/vkfx): 0x240 chunks, particles, Linux GPU-frame dumps
 
 - Linux dumps: `HALOGEN_GPU_DRAW=1 HALOGEN_GPU_DRAW_DUMP=DIR HALOGEN_GPU_DRAW_DUMP_FRAMES=a-b` makes

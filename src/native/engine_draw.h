@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "engine_tex.h"
+
 class PS2Runtime;
 struct VU1State;
 
@@ -40,9 +42,11 @@ namespace enginedraw
             uint32_t skinned = 0;  // 1: bone palette rows from `palette`, m and row unused
             int32_t palBase = 0;   // palette index of VU row 0 (vertex rows are VU data rows)
             float palScale = 0;    // blend weight scale (VU qword 1023.y)
+            enginetex::DrawState tex; // GS texture/test/blend state at the kick (HALOGEN_GPU_DRAW_TEX)
         };
         std::vector<Draw> draws;
         std::vector<float> palette; // VU rows (vec4) of every skinned draw, copied at the kick
+        std::vector<enginetex::TexImage> textures; // decoded since the last frame handed over
         // Effects (particles, shadows, water, trails): GS-window vertices, Q = 1/w (native-render.md 5)
         struct FxVertex { float x, y, z, q; uint8_t rgba[4]; float u, v; };
         struct FxBatch { uint32_t first, count, kind, prim; uint64_t alpha, test; }; // kind: FxKind

@@ -147,8 +147,8 @@ int main(int argc, char **argv)
     std::fprintf(o, "P6\n%u %u\n255\n", opt.width, opt.height);
     for (size_t i = 0; i < rgba.size(); i += 4) std::fwrite(&rgba[i], 1, 3, o);
     std::fclose(o);
-    std::printf("ef=%u draws=%zu meshes=%zu %ux%u -> %s\n", hdr[1], frame.draws.size(), frame.meshes.size(),
-                opt.width, opt.height, outPath);
+    std::printf("ef=%u draws=%zu meshes=%zu textures=%zu %ux%u -> %s\n", hdr[1], frame.draws.size(),
+                frame.meshes.size(), frame.textures.size(), opt.width, opt.height, outPath);
     device.wait_idle();
     return 0;
 }

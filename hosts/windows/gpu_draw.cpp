@@ -141,6 +141,7 @@ std::vector<uint64_t> MeshCache::evict(uint64_t maxAge)
 void MeshCache::upload(Device &device, const enginedraw::GpuFrame &frame)
 {
     ++taken;
+    uploadTextures(device, *this, frame);
     for (const auto &md : frame.meshes)
     {
         if (md.vtx.empty() || md.idx.empty()) continue;
@@ -195,6 +196,8 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
                                            &vl, &fl);
     auto color = device.create_image(ImageCreateInfo::render_target(opt.width, opt.height, VK_FORMAT_R8G8B8A8_UNORM));
     auto depth = device.create_image(ImageCreateInfo::render_target(opt.width, opt.height, VK_FORMAT_D32_SFLOAT));
+    Program *texProg = texturedProgram(device, false);
+    if (texProg) prog = texProg;
     if (!prog || !color || !depth) return {};
 
     auto cmd = device.request_command_buffer();
@@ -239,10 +242,13 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
             pc.row[3] = offX;
             pc.scale[3] = offY;
             cmd->push_constants(&pc, 0, sizeof(pc));
+            if (texProg) bindDrawState(*cmd, cache, d);
             cmd->draw_indexed(e->second.count);
         }
         // Skinned draws (0x210 objects and characters): palette rows as one storage buffer
         Program *skin = opt.skinned && !frame.palette.empty() ? skinProgram(device) : nullptr;
+        Program *texSkin = skin ? texturedProgram(device, true) : nullptr;
+        if (texSkin) skin = texSkin;
         if (skin)
         {
             BufferCreateInfo bi{};
@@ -272,6 +278,7 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
                 sp.info[0] = d.palBase;
                 sp.scale[3] = d.palScale;
                 cmd->push_constants(&sp, 0, sizeof(sp));
+                if (texSkin) bindDrawState(*cmd, cache, d);
                 cmd->draw_indexed(e->second.count);
             }
         }

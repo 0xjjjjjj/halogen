@@ -72,6 +72,7 @@ winhost-configure:
 # HALOGEN_GPU_DRAW shaders: GLSL to an embedded SPIR-V header (glslangValidator).
 gpudraw-shaders:
 	tools/gpudraw_shaders.sh
+	tools/gpudraw_tex_shaders.sh
 	tools/gpudraw_fx_shaders.sh
 
 winhost-build:
