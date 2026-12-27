@@ -8,6 +8,8 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <vector>
 
@@ -26,6 +28,9 @@ Options optionsFromEnv()
             o.width = w;
             o.height = h;
         }
+        float a = 0.0f, b = 0.0f; // WxH,A,B: display aspect (640x448,4,3 matches the scanout)
+        if (const char *at = std::strchr(s, ','); at && std::sscanf(at + 1, "%f,%f", &a, &b) == 2 && a > 0 && b > 0)
+            o.aspect = a / b;
     }
     if (const char *s = std::getenv("HALOGEN_GPU_DRAW_SX"))
     {
@@ -34,16 +39,114 @@ Options optionsFromEnv()
     }
     if (const char *s = std::getenv("HALOGEN_GPU_DRAW_SY")) o.gsHalfY = float(std::atof(s));
     if (const char *s = std::getenv("HALOGEN_GPU_DRAW_NEAR")) o.near = float(std::atof(s));
+    if (const char *s = std::getenv("HALOGEN_GPU_DRAW_ASPECT"))
+    {
+        float a = 0.0f, b = 0.0f;
+        const int n = std::sscanf(s, "%f:%f", &a, &b);
+        o.aspect = n == 2 && b > 0.0f ? a / b : (n == 1 ? a : 0.0f);
+    }
+    if (const char *s = std::getenv("HALOGEN_GPU_DRAW_VTXCHECK")) o.vtxCheck = std::atoi(s) != 0;
+    if (const char *s = std::getenv("HALOGEN_GPU_DRAW_SKIN")) o.skinned = std::atoi(s) != 0;
+    if (const char *s = std::getenv("HALOGEN_GPU_DRAW_EVICT")) o.evictAge = uint32_t(std::atoi(s));
     return o;
+}
+
+namespace
+{
+    // NDC = (clip / w) * s + off: the shader's x/y mapping, shared by render and vertexCheck
+    struct Proj { float sx, sy, offX, offY; };
+    Proj projection(const Options &opt, const enginedraw::GpuFrame &frame)
+    {
+        // Hor+ widescreen: keep the 4:3 vertical extent, widen x with the display aspect
+        const float aspect = opt.aspect > 0.0f ? opt.aspect : float(opt.width) / float(opt.height);
+        Proj p{(4.0f / 3.0f) / (aspect * opt.gsHalfX), 1.0f / opt.gsHalfY, 0.0f, 0.0f};
+        // Window pixel = s + 2048 - XYOFFSET; the scissor rect is the image (scanout scales it)
+        if (opt.fromRegs && frame.scissor[1] > frame.scissor[0] && frame.scissor[3] > frame.scissor[2])
+        {
+            const float hw = (frame.scissor[1] - frame.scissor[0] + 1) / 2.0f;
+            const float hh = (frame.scissor[3] - frame.scissor[2] + 1) / 2.0f;
+            p.sx = (4.0f / 3.0f) / (aspect * hw);
+            p.sy = 1.0f / hh;
+            p.offX = (2048.0f - frame.ofx - (frame.scissor[0] + hw)) * p.sx;
+            p.offY = (2048.0f - frame.ofy - (frame.scissor[2] + hh)) * p.sy;
+        }
+        return p;
+    }
+}
+
+void vertexCheck(const Options &opt, const enginedraw::GpuFrame &frame)
+{
+    if (!(frame.scissor[1] > frame.scissor[0] && frame.scissor[3] > frame.scissor[2])) return;
+    const Proj pj = projection(opt, frame);
+    std::unordered_map<uint64_t, const enginedraw::GpuFrame::MeshData *> byKey;
+    for (const auto &md : frame.meshes) byKey[md.key] = &md;
+    const float x0 = frame.scissor[0], w = frame.scissor[1] - x0 + 1.0f;
+    const float y0 = frame.scissor[2], h = frame.scissor[3] - y0 + 1.0f;
+    double maxX = 0, maxY = 0, sumX = 0, edgeX = 0;
+    uint64_t n = 0, drawsChecked = 0;
+    for (const auto &d : frame.draws)
+    {
+        auto it = byKey.find(d.mesh);
+        if (d.skinned || it == byKey.end() || it->second->stride != 8) continue;
+        ++drawsChecked;
+        const auto &v = it->second->vtx;
+        for (size_t i = 0; i + 8 <= v.size(); i += 8)
+        {
+            float c[4];
+            for (int k = 0; k < 4; ++k)
+            { // the VU's order: m0*x + m1*y + m2*z + m3, positions (raw + STROW) / 16
+                c[k] = d.m[0][k] * ((v[i] + d.row[0]) / 16.0f) + d.m[1][k] * ((v[i + 1] + d.row[1]) / 16.0f) +
+                       d.m[2][k] * ((v[i + 2] + d.row[2]) / 16.0f) + d.m[3][k];
+            }
+            if (c[3] <= 0.0f) continue;
+            const float gx = c[0] / c[3] + 2048.0f - frame.ofx, gy = c[1] / c[3] + 2048.0f - frame.ofy;
+            const float fx = (gx - x0) / w, fy = (gy - y0) / h; // where the scanout shows it (0..1)
+            if (fx < 0.0f || fx > 1.0f || fy < 0.0f || fy > 1.0f) continue;
+            const float nx = c[0] / c[3] * pj.sx + pj.offX, ny = c[1] / c[3] * pj.sy + pj.offY;
+            const double ex = std::fabs((nx + 1.0f) * 0.5f - fx) * opt.width;
+            const double ey = std::fabs((ny + 1.0f) * 0.5f - fy) * opt.height;
+            maxX = std::max(maxX, ex);
+            maxY = std::max(maxY, ey);
+            sumX += ex;
+            if (fx < 0.05f || fx > 0.95f) edgeX = std::max(edgeX, ex);
+            ++n;
+        }
+    }
+    const float aspect = opt.aspect > 0.0f ? opt.aspect : float(opt.width) / float(opt.height);
+    std::fprintf(stderr,
+                 "[gpudraw] vtxcheck ef=%llu draws=%llu vertices=%llu %ux%u aspect=%.4f target px error: "
+                 "x max %.3f mean %.3f (edges %.3f), y max %.3f\n",
+                 static_cast<unsigned long long>(frame.frame), static_cast<unsigned long long>(drawsChecked),
+                 static_cast<unsigned long long>(n), opt.width, opt.height, aspect, maxX, n ? sumX / n : 0.0, edgeX,
+                 maxY);
+}
+
+std::vector<uint64_t> MeshCache::evict(uint64_t maxAge)
+{
+    std::vector<uint64_t> gone;
+    if (!maxAge || taken <= maxAge) return gone;
+    for (auto it = entries.begin(); it != entries.end();)
+    {
+        if (it->second.used + maxAge < taken)
+        {
+            gone.push_back(it->first);
+            it = entries.erase(it);
+        }
+        else ++it;
+    }
+    evicted += gone.size();
+    return gone;
 }
 
 void MeshCache::upload(Device &device, const enginedraw::GpuFrame &frame)
 {
+    ++taken;
     for (const auto &md : frame.meshes)
     {
         if (md.vtx.empty() || md.idx.empty()) continue;
         Entry e;
         e.gen = md.gen;
+        e.stride = md.stride;
         e.count = uint32_t(md.idx.size());
         BufferCreateInfo bi{};
         bi.domain = BufferDomain::Device;
@@ -55,6 +158,28 @@ void MeshCache::upload(Device &device, const enginedraw::GpuFrame &frame)
         e.ibo = device.create_buffer(bi, md.idx.data());
         entries[md.key] = std::move(e);
         ++uploads;
+    }
+    for (const auto &d : frame.draws)
+    {
+        auto it = entries.find(d.mesh);
+        if (it != entries.end()) it->second.used = taken;
+    }
+}
+
+namespace
+{
+    Program *skinProgram(Device &device)
+    {
+        ResourceLayout vl{}, fl{};
+        vl.input_mask = 0x1Fu;
+        vl.output_mask = 0x3u;
+        vl.push_constant_size = 48;
+        vl.sets[0].storage_buffer_mask = 1u;
+        vl.sets[0].meta[0].array_size = 1;
+        fl.input_mask = 0x3u;
+        fl.output_mask = 0x1u;
+        return device.request_program(kGpuDrawSkinVert, sizeof(kGpuDrawSkinVert), kGpuDrawFrag, sizeof(kGpuDrawFrag),
+                                      &vl, &fl);
     }
 }
 
@@ -97,29 +222,16 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
         cmd->set_vertex_attrib(0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0);
         cmd->set_vertex_attrib(1, 0, VK_FORMAT_R32G32B32_SFLOAT, 12);
         cmd->set_vertex_attrib(2, 0, VK_FORMAT_R32G32_SFLOAT, 24);
-        // Hor+ widescreen: keep the 4:3 vertical extent, widen x with the target aspect
-        const float aspect = float(opt.width) / float(opt.height);
+        const Proj pj = projection(opt, frame);
         struct { float m[16], row[4], scale[4]; } pc{};
-        pc.scale[0] = (4.0f / 3.0f) / (aspect * opt.gsHalfX);
-        pc.scale[1] = 1.0f / opt.gsHalfY;
+        pc.scale[0] = pj.sx;
+        pc.scale[1] = pj.sy;
         pc.scale[2] = opt.near;
-        // Window pixel = s + 2048 - XYOFFSET; the scissor rect is the image (scanout scales it)
-        float bx = 0.0f, by = 0.0f;
-        if (opt.fromRegs && frame.scissor[1] > frame.scissor[0] && frame.scissor[3] > frame.scissor[2])
-        {
-            const float hw = (frame.scissor[1] - frame.scissor[0] + 1) / 2.0f;
-            const float hh = (frame.scissor[3] - frame.scissor[2] + 1) / 2.0f;
-            pc.scale[0] = (4.0f / 3.0f) / (aspect * hw);
-            pc.scale[1] = 1.0f / hh;
-            bx = 2048.0f - frame.ofx - (frame.scissor[0] + hw);
-            by = 2048.0f - frame.ofy - (frame.scissor[2] + hh);
-        }
-        pc.row[3] = 0.0f;
-        const float offX = bx * pc.scale[0], offY = by * pc.scale[1];
+        const float offX = pj.offX, offY = pj.offY;
         for (const auto &d : frame.draws)
         {
             auto e = cache.entries.find(d.mesh);
-            if (e == cache.entries.end() || e->second.gen != d.gen) continue; // not handed over yet
+            if (d.skinned || e == cache.entries.end() || e->second.gen != d.gen) continue; // not handed over yet
             cmd->set_vertex_binding(0, *e->second.vbo, 0, 8 * sizeof(float));
             cmd->set_index_buffer(*e->second.ibo, 0, VK_INDEX_TYPE_UINT32);
             std::memcpy(pc.m, d.m, sizeof(pc.m));
@@ -128,6 +240,40 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
             pc.scale[3] = offY;
             cmd->push_constants(&pc, 0, sizeof(pc));
             cmd->draw_indexed(e->second.count);
+        }
+        // Skinned draws (0x210 objects and characters): palette rows as one storage buffer
+        Program *skin = opt.skinned && !frame.palette.empty() ? skinProgram(device) : nullptr;
+        if (skin)
+        {
+            BufferCreateInfo bi{};
+            bi.domain = BufferDomain::Device;
+            bi.size = frame.palette.size() * sizeof(float);
+            bi.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+            auto pal = device.create_buffer(bi, frame.palette.data());
+            cmd->set_program(skin);
+            cmd->set_storage_buffer(0, 0, *pal);
+            for (int a = 0; a < 5; ++a)
+                cmd->set_vertex_attrib(a, 0, a < 2 ? VK_FORMAT_R32G32B32_SFLOAT
+                                                   : a == 2 ? VK_FORMAT_R32G32_SFLOAT : VK_FORMAT_R32G32B32A32_SFLOAT,
+                                       a == 0 ? 0 : a == 1 ? 12 : a == 2 ? 24 : a == 3 ? 32 : 48);
+            struct { int32_t info[4]; float scale[4], off[4]; } sp{};
+            sp.scale[0] = pj.sx;
+            sp.scale[1] = pj.sy;
+            sp.scale[2] = opt.near;
+            sp.off[0] = offX;
+            sp.off[1] = offY;
+            for (const auto &d : frame.draws)
+            {
+                auto e = cache.entries.find(d.mesh);
+                if (!d.skinned || e == cache.entries.end() || e->second.gen != d.gen || e->second.stride != 16)
+                    continue;
+                cmd->set_vertex_binding(0, *e->second.vbo, 0, 16 * sizeof(float));
+                cmd->set_index_buffer(*e->second.ibo, 0, VK_INDEX_TYPE_UINT32);
+                sp.info[0] = d.palBase;
+                sp.scale[3] = d.palScale;
+                cmd->push_constants(&sp, 0, sizeof(sp));
+                cmd->draw_indexed(e->second.count);
+            }
         }
     }
     cmd->end_render_pass();

@@ -434,9 +434,84 @@ namespace
     GpuFrame g_gpuOut;
     std::unordered_map<uint64_t, uint32_t> g_gpuSent; // mesh key -> build number already handed over
     bool g_gpuReady = false;
+    std::vector<uint64_t> g_gpuForget; // evicted on the host (under g_gpuMutex), applied at capture
+
+    // Skinned meshes (0x210 kicks in replace mode): the palette rows the VU had, per kick
+    struct GpuKick { uint64_t key; uint32_t gen; int32_t lo; float scale; std::vector<float> rows; };
+    std::mutex g_gpuKickMutex;
+    std::vector<GpuKick> g_gpuKicks; // since the last engine frame end
+
+    // Per stored vertex: 4 palette rows and weights from the headers (bones()' walk); w0 < 0: one bone
+    void skinOf(const Mesh &m, std::vector<float> &rows, std::vector<float> &w)
+    {
+        const size_t npos = m.pos.size() / 3u;
+        rows.assign(npos * 4u, 0.0f);
+        w.assign(npos * 4u, 0.0f);
+        for (const Mesh::MBatch &b : m.mb)
+        {
+            const size_t entries = b.hdr.size() / 4u;
+            size_t e = 0;
+            auto entry = [&](uint32_t lane) -> uint32_t { return e < entries ? b.hdr[e * 4u + lane] : 0u; };
+            float r[4] = {}, k[4] = {-1.0f, 0, 0, 0};
+            uint32_t next = 0;
+            for (uint32_t j = 0; j < b.npos; ++j)
+            {
+                if (j == next)
+                {
+                    const uint32_t a0 = entry(0), a1 = entry(1), a2 = entry(2), a3 = entry(3);
+                    ++e;
+                    for (int c = 0; c < 4; ++c) { r[c] = float(a0); k[c] = 0.0f; }
+                    if (a2 == 0xFFu) { k[0] = -1.0f; next = j + a3; }
+                    else
+                    {
+                        r[1] = float(a2); k[0] = float(a1); k[1] = float(a3);
+                        if (a1 + a3 != 255u)
+                        {
+                            const uint32_t c0 = entry(0), c1 = entry(1), c2 = entry(2), c3 = entry(3);
+                            ++e;
+                            r[2] = float(c0); k[2] = float(c1);
+                            if (c2 != 0xFFu) { r[3] = float(c2); k[3] = float(c3); }
+                        }
+                        next = j + 1u;
+                    }
+                }
+                const size_t i = b.pos0 + j;
+                if (i >= npos) break;
+                for (int c = 0; c < 4; ++c) { rows[i * 4 + c] = r[c]; w[i * 4 + c] = k[c]; }
+            }
+        }
+    }
+
+    void gpuKick(const Mesh &m, const uint8_t *data)
+    {
+        uint32_t lo = 1023u, hi = 0u;
+        for (const Mesh::MBatch &b : m.mb)
+            for (size_t e = 0; e + 4u <= b.hdr.size(); e += 4u)
+            {
+                for (uint32_t lane : {0u, 2u})
+                    if (lane == 0u || b.hdr[e + 2] != 0xFFu)
+                    {
+                        lo = std::min<uint32_t>(lo, b.hdr[e + lane]);
+                        hi = std::max<uint32_t>(hi, b.hdr[e + lane]);
+                    }
+            }
+        if (lo > hi) return;
+        GpuKick k{(static_cast<uint64_t>(m.qwc) << 32) | m.key, m.gen, static_cast<int32_t>(lo), 0.0f, {}};
+        std::memcpy(&k.scale, data + 1023u * 16u + 4u, 4);
+        const uint32_t n = std::min(hi + 4u, 1024u) - lo;
+        k.rows.resize(n * 4u);
+        std::memcpy(k.rows.data(), data + lo * 16u, n * 16u);
+        std::lock_guard<std::mutex> lk(g_gpuKickMutex);
+        g_gpuKicks.push_back(std::move(k));
+    }
 
     void captureGpu(uint64_t frame)
     {
+        {
+            std::lock_guard<std::mutex> lk(g_gpuMutex);
+            for (uint64_t k : g_gpuForget) g_gpuSent.erase(k);
+            g_gpuForget.clear();
+        }
         GpuFrame f;
         f.frame = frame;
         if (g_rt)
@@ -479,6 +554,47 @@ namespace
             d.mesh = key;
             d.gen = m.gen;
             d.flags = it.flags;
+            f.draws.push_back(d);
+        }
+        std::vector<GpuKick> kicks;
+        {
+            std::lock_guard<std::mutex> lk(g_gpuKickMutex);
+            kicks.swap(g_gpuKicks);
+        }
+        for (const GpuKick &k : kicks)
+        {
+            auto mi = g_meshes.find(k.key);
+            if (mi == g_meshes.end() || mi->second.gen != k.gen || mi->second.tris.empty()) continue;
+            const Mesh &m = mi->second;
+            uint32_t &sent = g_gpuSent[k.key];
+            if (sent != m.gen)
+            {
+                sent = m.gen;
+                GpuFrame::MeshData md;
+                md.key = k.key;
+                md.gen = m.gen;
+                md.stride = 16;
+                std::vector<float> rows, w;
+                skinOf(m, rows, w);
+                for (const Vertex &v : m.verts)
+                {
+                    for (int c = 0; c < 3; ++c) md.vtx.push_back(static_cast<float>(m.pos[v.pos * 3u + c]));
+                    for (int c = 0; c < 3; ++c) md.vtx.push_back(static_cast<float>(m.nrm[v.pos * 3u + c]));
+                    md.vtx.push_back(v.u / 16.0f);
+                    md.vtx.push_back(v.v / 16.0f);
+                    for (int c = 0; c < 4; ++c) md.vtx.push_back(rows[v.pos * 4u + c]);
+                    for (int c = 0; c < 4; ++c) md.vtx.push_back(w[v.pos * 4u + c]);
+                }
+                md.idx = m.tris;
+                f.meshes.push_back(std::move(md));
+            }
+            GpuFrame::Draw d{};
+            d.mesh = k.key;
+            d.gen = m.gen;
+            d.skinned = 1;
+            d.palBase = static_cast<int32_t>(f.palette.size() / 4u) - k.lo;
+            d.palScale = k.scale;
+            f.palette.insert(f.palette.end(), k.rows.begin(), k.rows.end());
             f.draws.push_back(d);
         }
         std::lock_guard<std::mutex> lk(g_gpuMutex);
@@ -563,6 +679,11 @@ namespace
             std::fprintf(stderr, "[enginedraw] skipped batches(count@mscal):%s\n", line.c_str());
         }
         if (g_gpu && g_gpuWant.exchange(false)) captureGpu(static_cast<uint64_t>(frame));
+        else if (g_gpu)
+        {
+            std::lock_guard<std::mutex> lk(g_gpuKickMutex);
+            g_gpuKicks.clear();
+        }
         g_callers.clear();
         g_items.clear();
     }
@@ -748,6 +869,7 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
     std::memcpy(base, colour, 16);
     std::vector<float> env(model ? npos * 2u : 0u, 524480.0f);
     if (model) bones(m, st, data, scr, rgba, env);
+    if (model && g_gpu) gpuKick(m, data); // palette for the GPU copy (cleared at each frame end)
     for (size_t i = 0; i < npos && !model; ++i)
     {
         float p[3];
@@ -876,5 +998,15 @@ bool gpuTake(GpuFrame &out)
     }
     g_gpuWant = true;
     return false;
+}
+}
+
+namespace enginedraw
+{
+void gpuForget(const std::vector<uint64_t> &keys)
+{
+    if (keys.empty()) return;
+    std::lock_guard<std::mutex> lk(g_gpuMutex);
+    g_gpuForget.insert(g_gpuForget.end(), keys.begin(), keys.end());
 }
 }

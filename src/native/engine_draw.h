@@ -26,7 +26,8 @@ namespace enginedraw
         {
             uint64_t key = 0;          // (qwc << 32) | packet address
             uint32_t gen = 0;          // build number: a rebuilt mesh replaces the GPU copy
-            std::vector<float> vtx;    // per vertex: x y z (raw s16), nx ny nz (s8), u v (texels)
+            uint32_t stride = 8;       // floats per vertex: 8, or 16 for skinned (0x210) meshes
+            std::vector<float> vtx;    // x y z (raw s16), nx ny nz (s8), u v (texels) [, 4 rows, 4 weights]
             std::vector<uint32_t> idx; // triangle list
         };
         std::vector<MeshData> meshes; // new or rebuilt since the last frame handed over
@@ -36,10 +37,16 @@ namespace enginedraw
             float row[4];    // STROW added before the VU's divide by 16 (0 when not offset mode)
             uint64_t mesh;   // MeshData::key
             uint32_t gen, flags;
+            uint32_t skinned = 0;  // 1: bone palette rows from `palette`, m and row unused
+            int32_t palBase = 0;   // palette index of VU row 0 (vertex rows are VU data rows)
+            float palScale = 0;    // blend weight scale (VU qword 1023.y)
         };
         std::vector<Draw> draws;
+        std::vector<float> palette; // VU rows (vec4) of every skinned draw, copied at the kick
     };
     bool gpuEnabled();
     // Ask the EE thread to capture the next engine frame; true once a captured frame is handed over
     bool gpuTake(GpuFrame &out);
+    // The host dropped these GPU meshes (MeshCache::evict): hand them over again when next drawn
+    void gpuForget(const std::vector<uint64_t> &keys);
 }
