@@ -19,11 +19,19 @@ namespace
     std::vector<Prim> g_last;  // the last closed frame (raw)
     uint64_t g_lastFrame = 0;
     bool g_ready = false;
+    uint32_t g_fbw3d = 0; // widest z-tested target seen this frame (under g_mutex)
     constexpr size_t kMaxPrims = 1u << 17;
 
     void tap(const GSPrimitiveBatch &b)
     {
         const GSContext &c = b.state.context;
+        const bool zte = (c.test >> 16) & 1u, always = ((c.test >> 17) & 3u) == 1u;
+        if (zte && !always)
+        { // 3D: keep only the first z-tested prim per target width (classify's start marker)
+            std::lock_guard<std::mutex> lk(g_mutex);
+            if (c.frame.fbw <= g_fbw3d) return;
+            g_fbw3d = c.frame.fbw;
+        }
         Prim p;
         p.type = static_cast<uint8_t>(b.state.prim.type);
         p.tme = b.state.prim.tme;
@@ -85,6 +93,7 @@ void frameEnd(uint64_t frame, const std::string &dumpDir)
         std::lock_guard<std::mutex> lk(g_mutex);
         all.swap(g_cur);
         g_cur.reserve(all.size());
+        g_fbw3d = 0;
     }
     if (!dumpDir.empty())
     {
