@@ -97,6 +97,7 @@ namespace
         std::vector<Vertex> verts;
         std::vector<uint32_t> tris;
         bool written = false;
+        std::vector<uint8_t> head, tail; // first and last 64 bytes, for the in-place change log
         struct Rec { int32_t pos; uint16_t u, v, w; }; // output record: position, UV, slot value (ADC bit 15)
         struct MBatch { uint8_t tag[32]; uint32_t rec0, nloop, pos0, npos, prog; std::vector<uint8_t> direct, hdr; };
         std::vector<Rec> recs;
@@ -283,9 +284,26 @@ namespace
         auto it = g_meshes.find(key);
         if (it != g_meshes.end() && it->second.check == check) { ++g_hits; return it->second; }
         ++(it == g_meshes.end() ? g_newKey : g_changed);
+        const uint8_t *p = g_ram + (addr & kRamMask);
+        const uint32_t n = qwc * 16u, k = std::min(n, 64u);
+        static int logged = 0;
+        if (it != g_meshes.end() && g_list && logged < 12)
+        { // which bytes moved: offsets of the first differences in head and tail
+            ++logged;
+            std::string d;
+            char buf[48];
+            for (uint32_t i = 0; i < k && d.size() < 120; ++i)
+                if (it->second.head[i] != p[i]) { std::snprintf(buf, sizeof(buf), " h%u:%02x>%02x", i, it->second.head[i], p[i]); d += buf; }
+            for (uint32_t i = 0; i < k && d.size() < 240; ++i)
+                if (it->second.tail[i] != p[n - k + i])
+                { std::snprintf(buf, sizeof(buf), " t%u:%02x>%02x", n - k + i, it->second.tail[i], p[n - k + i]); d += buf; }
+            std::fprintf(stderr, "[enginedraw] changed 0x%x qwc=%u:%s\n", addr, qwc, d.c_str());
+        }
         Mesh &m = g_meshes[key];
         m = Mesh{};
         m.key = addr; m.qwc = qwc; m.check = check;
+        m.head.assign(p, p + k);
+        m.tail.assign(p + n - k, p + n);
         decodeMesh(m, addr, qwc);
         ++g_built;
         return m;
