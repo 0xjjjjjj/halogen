@@ -93,6 +93,8 @@ References:
 - **HARD RULE (owner 2026-12-26): never write new menu or front-end pad scripts.** Existing fixed commands are
   allowed as they are: the det character-creation command and `tools/grind_trace.sh`. Reach a scene with
   `--load-save CARD:SLOT` (merged; see `docs/load-saved-game.md`) or a recording; pad input only for the feature under test (walk, attack).
+- **Defaults (2026-12-26):** native VU1 (exact program list) and native IOP are ON by default; det frames are
+  byte-identical to the interpreters (`HALOGEN_NATIVE_VU=0`, `HALOGEN_NATIVE_IOP=0` turn them off).
 - **Fast configuration (2026-12-26):** `HALOGEN_HOSTCLOCK=1 HALOGEN_NATIVE_IOP=1 HALOGEN_ENGINE_DRAW=replace
   HALOGEN_NATIVE_VU=0x230,0x220,0x210,0x3ce0,0xf0,0x20,0x10,0x180,0x1d0,0x60,0x3ff8,0x160,0xc0,0xb8` (+ `HALOGEN_GS_NORASTER=1`
   headless, or paraLLEl-GS in the Windows host). 0x3ff8 is the engine-draw program: leave it out and the

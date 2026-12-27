@@ -80,7 +80,7 @@ void callWrap(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 void installNativeIop(PS2Runtime &runtime)
 {
     const char *native = std::getenv("HALOGEN_NATIVE_IOP");
-    g_native = native != nullptr && std::atoi(native) > 0;
+    g_native = native == nullptr || std::atoi(native) > 0;
     g_stat = std::getenv("HALOGEN_IOPSTAT") != nullptr;
     if (!g_native && !g_stat)
         return;

@@ -123,6 +123,47 @@ void megatileItemInit(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g.ret();
 }
 
+// void MGGlobals::deactivate(MGInst *inst): clears the instance's active flag byte
+// when set and decrements the active count at this + 0xE34DC. The flag address is
+// this + (low 32 bits of ((inst - this - 0x181C) >> 2) * 0x241B1209) + 0xE34BC;
+// the mult low word acts as a multiplier here, not a division quotient.
+void mgGlobalsDeactivate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(23);
+    const uint32_t self = g.arg(0);
+    const uint32_t off = ADD32(SUB32(g.arg(1), self), 4294961124); // subu $a1,$a1,$a0; addiu -0x181C
+    const int32_t idx = SRA32(static_cast<int32_t>(off), 2);       // sra $a1,$a1,2
+    const uint32_t flagAddr = ADD32(ADD32(static_cast<uint32_t>(idx) * 0x241B1209u, self), 0xE34BCu);
+    if (g.ld8(flagAddr) != 0) // lb $v0,0($a1); beqz skips the clear when already inactive
+    {
+        g.st8(flagAddr, 0);                   // sb $zero,0($a1)
+        const uint32_t cnt = ADD32(self, 0xE34DCu); // lui 0xE + addu $a0
+        g.st32(cnt, g.ld32(cnt) - 1);        // lw; addiu -1; sw $v0,0x34DC($at)
+    }
+    g.ret();
+}
+
+// void MGGlobals::activate(MGInst *inst): mirror of deactivate. The bnez delay
+// slot sets $v1 = 1 on both paths; an already-active flag returns unchanged,
+// otherwise the flag byte is set to 1 and the count at this + 0xE34DC is bumped.
+void mgGlobalsActivate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(23);
+    const uint32_t self = g.arg(0);
+    const uint32_t off = ADD32(SUB32(g.arg(1), self), 4294961124); // subu; addiu -0x181C
+    const int32_t idx = SRA32(static_cast<int32_t>(off), 2);       // sra 2
+    const uint32_t flagAddr = ADD32(ADD32(static_cast<uint32_t>(idx) * 0x241B1209u, self), 0xE34BCu);
+    if (g.ld8(flagAddr) == 0) // lb $v0; bnez taken when already active -> jr $ra
+    {
+        g.st8(flagAddr, 1);                   // sb $v1,0($a1) ($v1 = 1 from the bnez delay slot)
+        const uint32_t cnt = ADD32(self, 0xE34DCu);
+        g.st32(cnt, g.ld32(cnt) + 1);        // lw; addiu 1; sw $v0,0x34DC($at)
+    }
+    g.ret();
+}
+
 } // namespace
 
 HALOGEN_GAME_FUNC(0x267678, mtcGetweight, Float);
@@ -134,3 +175,5 @@ HALOGEN_GAME_FUNC(0x266c90, megatileGetWidth, Int);
 HALOGEN_GAME_FUNC(0x266cb8, megatileGetHeight, Int);
 HALOGEN_GAME_FUNC(0x266dc8, megatileGetExitDir, Int);
 HALOGEN_GAME_FUNC(0x266100, megatileItemInit, Void);
+HALOGEN_GAME_FUNC(0x266a20, mgGlobalsDeactivate, Void);
+HALOGEN_GAME_FUNC(0x2669c0, mgGlobalsActivate, Void);

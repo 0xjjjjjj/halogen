@@ -144,6 +144,30 @@ void creatureGetCurrentRoutePoint(uint8_t *rdram, R5900Context *ctx, PS2Runtime 
     g.ret();
 }
 
+// int Creature::bFarFromHome(): true when the squared distance from the creature's
+// position at +0x10 to its home position at +0x308 exceeds the squared radius at
+// +0x314 (c.lt.s $f2,$f0; bc1t returns 1 via its delay slot, the daddu
+// fall-through returns 0). The fcr31 update is mirrored because the guest may
+// rely on the flags afterwards.
+void creatureBFarFromHome(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(24);
+    const uint32_t self = g.arg(0);
+    float f0 = FPU_SUB_S(g.ldf(self + 0x10), g.ldf(self + 0x308)); // sub.s $f0,$f0,$f2 (x)
+    float f3 = FPU_SUB_S(g.ldf(self + 0x14), g.ldf(self + 0x30c)); // sub.s $f3,$f3,$f5 (y)
+    float f1 = FPU_SUB_S(g.ldf(self + 0x18), g.ldf(self + 0x310)); // sub.s $f1,$f1,$f4 (z)
+    float f2 = g.ldf(self + 0x314);                                 // lwc1 $f2,0x314($a0)
+    f0 = FPU_MUL_S(f0, f0); // mul.s $f0,$f0,$f0
+    f3 = FPU_MUL_S(f3, f3); // mul.s $f3,$f3,$f3
+    f2 = FPU_MUL_S(f2, f2); // mul.s $f2,$f2,$f2
+    f1 = FPU_MUL_S(f1, f1); // mul.s $f1,$f1,$f1
+    f0 = FPU_ADD_S(f0, f3); // add.s $f0,$f0,$f3
+    f0 = FPU_ADD_S(f0, f1); // add.s $f0,$f0,$f1
+    ctx->fcr31 = FPU_C_OLT_S(f2, f0) ? (ctx->fcr31 | 0x800000) : (ctx->fcr31 & ~0x800000);
+    g.ret((ctx->fcr31 & 0x800000) ? 1u : 0u); // bc1t -> addiu 1; daddu fall-through -> 0
+}
+
 } // namespace
 
 HALOGEN_GAME_FUNC(0x112e08, creatureBExitStatePersueIdle, Int);
@@ -152,3 +176,4 @@ HALOGEN_GAME_FUNC(0x1128a8, creatureSetAnimEventFlags, Void);
 HALOGEN_GAME_FUNC(0x113460, creatureResetRouting, Int);
 HALOGEN_GAME_FUNC(0x113488, creatureMsgRoute, Int);
 HALOGEN_GAME_FUNC(0x113200, creatureGetCurrentRoutePoint, Void);
+HALOGEN_GAME_FUNC(0x112da8, creatureBFarFromHome, Int);

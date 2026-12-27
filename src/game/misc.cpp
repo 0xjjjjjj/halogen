@@ -247,6 +247,35 @@ void netPlayerIsConnected(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime
     g.ret(static_cast<uint32_t>(static_cast<uint32_t>(b) < 1u ? 1u : 0u)); // sltiu
 }
 
+// int netGetCameraCustomControl(int idx): when the global net flag byte
+// (gp - 0x41C7 = 0x483829) is nonzero, returns bit 0 of the halfword at
+// gp - 0x11E0 + idx*2 (lhu; andi $v0,$v0,1 in the jr $ra delay slot); the
+// bnez delay slot doubles idx first. With the flag zero it loads the camera
+// pointer from gp - 0x2AA0, XORs the word at +0x34 with 1 and returns 1 when
+// that value is nonzero (sltu $v0,$zero,$v0 delay slot). Re-entry at 0x135398
+// skips the charge, the flag test and the idx doubling.
+void netGetCameraCustomControl(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    uint32_t idx = g.arg(0);
+    if (ctx->pc != 0x135398)              // normal entry at 0x135378
+    {
+        g.charge(12);
+        if (g.lds8(0x483829) != 0)       // lb $v0,-0x41C7($gp); bnez -> table path
+        {
+            idx <<= 1;                   // bnez delay slot: sll $a0,$a0,1
+            g.ret(g.ld16(0x486810 + idx * 2) & 1); // lhu; jr delay slot: andi $v0,$v0,1
+            return;
+        }
+        const uint32_t cam = g.ld32(0x484f50);     // lw $v1,-0x2AA0($gp)
+        const uint64_t x = static_cast<uint64_t>(static_cast<int32_t>(g.ld32(cam + 0x34))) ^ 1u;
+        g.ret(x != 0 ? 1u : 0u);         // xori $v0,$v0,1; jr delay slot: sltu $v0,$zero,$v0
+        return;
+    }
+    // label_135398
+    g.ret(g.ld16(0x486810 + idx * 2) & 1); // lhu; andi delay slot
+}
+
 // void wakeMonster(GameObject *go): clears bit 4 of the byte at go+0x23A for a monster
 // whose flags (go+0xC) have bit 5 set but bit 6 clear.
 void wakeMonster(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -902,3 +931,4 @@ HALOGEN_GAME_FUNC(0x194700, listSafeIteratorRemove, Int);
 HALOGEN_GAME_FUNC(0x1815c8, P_FaceSprite, Void);
 HALOGEN_GAME_FUNC(0x1d0ff8, gameTreasureRamp, Float);
 HALOGEN_GAME_FUNC(0x25b968, startProgress, Void);
+HALOGEN_GAME_FUNC(0x135378, netGetCameraCustomControl, Int);
