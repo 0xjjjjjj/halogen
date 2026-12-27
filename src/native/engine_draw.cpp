@@ -1,5 +1,6 @@
 // Engine-level draw recording, observe-only: world polysets decoded once (docs/native-render.md).
 #include "engine_draw.h"
+#include "gpu_frame_io.h"
 
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
@@ -437,7 +438,9 @@ namespace
     std::vector<uint64_t> g_gpuForget; // evicted on the host (under g_gpuMutex), applied at capture
 
     // Skinned meshes (0x210 kicks in replace mode): the palette rows the VU had, per kick
-    struct GpuKick { uint64_t key; uint32_t gen; int32_t lo; float scale; std::vector<float> rows; };
+    struct GpuKick { uint64_t key; uint32_t gen; int32_t lo; float scale; std::vector<float> rows;
+                     enginetex::DrawState tex; };
+    std::unordered_map<uint64_t, enginetex::DrawState> g_polyTex; // polyset key -> state at its kick
     std::mutex g_gpuKickMutex;
     std::vector<GpuKick> g_gpuKicks; // since the last engine frame end
 
@@ -482,7 +485,7 @@ namespace
         }
     }
 
-    void gpuKick(const Mesh &m, const uint8_t *data)
+    void gpuKick(const Mesh &m, const uint8_t *data, const enginetex::DrawState &tex)
     {
         uint32_t lo = 1023u, hi = 0u;
         for (const Mesh::MBatch &b : m.mb)
@@ -496,7 +499,7 @@ namespace
                     }
             }
         if (lo > hi) return;
-        GpuKick k{(static_cast<uint64_t>(m.qwc) << 32) | m.key, m.gen, static_cast<int32_t>(lo), 0.0f, {}};
+        GpuKick k{(static_cast<uint64_t>(m.qwc) << 32) | m.key, m.gen, static_cast<int32_t>(lo), 0.0f, {}, tex};
         std::memcpy(&k.scale, data + 1023u * 16u + 4u, 4);
         const uint32_t n = std::min(hi + 4u, 1024u) - lo;
         k.rows.resize(n * 4u);
@@ -554,6 +557,7 @@ namespace
             d.mesh = key;
             d.gen = m.gen;
             d.flags = it.flags;
+            if (auto ti = g_polyTex.find(key); ti != g_polyTex.end()) d.tex = ti->second;
             f.draws.push_back(d);
         }
         std::vector<GpuKick> kicks;
@@ -594,12 +598,32 @@ namespace
             d.skinned = 1;
             d.palBase = static_cast<int32_t>(f.palette.size() / 4u) - k.lo;
             d.palScale = k.scale;
+            d.tex = k.tex;
             f.palette.insert(f.palette.end(), k.rows.begin(), k.rows.end());
             f.draws.push_back(d);
         }
+        enginetex::takeNew(f.textures);
         std::lock_guard<std::mutex> lk(g_gpuMutex);
         g_gpuOut = std::move(f);
         g_gpuReady = true;
+    }
+
+    // HALOGEN_GPU_DRAW_DUMP=file, _DUMP_AT=present: write one captured frame for ed_gpu --frame
+    bool gpuDumpDue()
+    {
+        static const char *path = std::getenv("HALOGEN_GPU_DRAW_DUMP");
+        static const char *at = std::getenv("HALOGEN_GPU_DRAW_DUMP_AT");
+        static bool done = false;
+        if (!path || done || g_vifLogFrame < (at ? std::atoi(at) : 0)) return false;
+        done = true;
+        return true;
+    }
+    void gpuDumpWrite()
+    {
+        std::lock_guard<std::mutex> lk(g_gpuMutex);
+        const bool ok = gpuframeio::write(std::getenv("HALOGEN_GPU_DRAW_DUMP"), g_gpuOut);
+        std::fprintf(stderr, "[gpudraw] dump present=%d draws=%zu meshes=%zu textures=%zu ok=%d\n", g_vifLogFrame,
+                     g_gpuOut.draws.size(), g_gpuOut.meshes.size(), g_gpuOut.textures.size(), ok ? 1 : 0);
     }
 
     void writeMeshes()
@@ -678,12 +702,16 @@ namespace
             for (auto &kv : g_skipMscal) { std::snprintf(buf, sizeof(buf), " %u@%x", kv.second, kv.first); line += buf; }
             std::fprintf(stderr, "[enginedraw] skipped batches(count@mscal):%s\n", line.c_str());
         }
+        const bool dump = g_gpu && gpuDumpDue();
+        if (dump) g_gpuWant = true;
         if (g_gpu && g_gpuWant.exchange(false)) captureGpu(static_cast<uint64_t>(frame));
         else if (g_gpu)
         {
             std::lock_guard<std::mutex> lk(g_gpuKickMutex);
             g_gpuKicks.clear();
         }
+        g_polyTex.clear();
+        if (dump) gpuDumpWrite();
         g_callers.clear();
         g_items.clear();
     }
@@ -869,7 +897,14 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
     std::memcpy(base, colour, 16);
     std::vector<float> env(model ? npos * 2u : 0u, 524480.0f);
     if (model) bones(m, st, data, scr, rgba, env);
-    if (model && g_gpu) gpuKick(m, data); // palette for the GPU copy (cleared at each frame end)
+    enginetex::DrawState ts;
+    if (g_gpu && enginetex::enabled() && !m.mb.empty())
+    {
+        const Mesh::MBatch &b0 = m.mb[0];
+        ts = enginetex::drawState(b0.direct.data(), b0.direct.size(), b0.tag + (b0.prog == 0x220u ? 16 : 0));
+    }
+    if (model && g_gpu) gpuKick(m, data, ts); // palette for the GPU copy (cleared at each frame end)
+    if (!model && g_gpu) g_polyTex[(static_cast<uint64_t>(m.qwc) << 32) | m.key] = ts;
     for (size_t i = 0; i < npos && !model; ++i)
     {
         float p[3];

@@ -2,6 +2,7 @@
 #include "context.hpp"
 #include "device.hpp"
 #include "gpu_draw.h"
+#include "gpu_frame_io.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -98,22 +99,30 @@ int main(int argc, char **argv)
         std::fprintf(stderr, "usage: ed_gpu meshes.bin frame.edf out.ppm [WxH]\n");
         return 1;
     }
-    std::unordered_map<uint64_t, Mesh> meshes;
-    if (!readMeshes(argv[1], meshes)) return 1;
-    FILE *f = std::fopen(argv[2], "rb");
-    uint32_t hdr[4];
-    if (!f || std::fread(hdr, sizeof(hdr), 1, f) != 1 || hdr[3] != sizeof(Item))
-    {
-        std::fprintf(stderr, "bad edf\n");
-        return 1;
-    }
-    std::vector<Item> items(hdr[2]);
-    const bool okItems = std::fread(items.data(), sizeof(Item), items.size(), f) == items.size();
-    std::fclose(f);
-    if (!okItems) return 1;
     enginedraw::GpuFrame frame;
-    frame.frame = hdr[1];
-    build(meshes, items, frame);
+    uint32_t hdr[4] = {};
+    if (std::strcmp(argv[1], "--frame") == 0) // ed_gpu --frame dump.gpf out.ppm [WxH]: HALOGEN_GPU_DRAW_DUMP
+    {
+        if (!gpuframeio::read(argv[2], frame)) { std::fprintf(stderr, "bad gpf\n"); return 1; }
+        hdr[1] = uint32_t(frame.frame);
+    }
+    else
+    {
+        std::unordered_map<uint64_t, Mesh> meshes;
+        if (!readMeshes(argv[1], meshes)) return 1;
+        FILE *f = std::fopen(argv[2], "rb");
+        if (!f || std::fread(hdr, sizeof(hdr), 1, f) != 1 || hdr[3] != sizeof(Item))
+        {
+            std::fprintf(stderr, "bad edf\n");
+            return 1;
+        }
+        std::vector<Item> items(hdr[2]);
+        const bool okItems = std::fread(items.data(), sizeof(Item), items.size(), f) == items.size();
+        std::fclose(f);
+        if (!okItems) return 1;
+        frame.frame = hdr[1];
+        build(meshes, items, frame);
+    }
 
     gpudraw::Options opt = gpudraw::optionsFromEnv();
     if (argc > 4) std::sscanf(argv[4], "%ux%u", &opt.width, &opt.height);
@@ -134,8 +143,8 @@ int main(int argc, char **argv)
     std::fprintf(o, "P6\n%u %u\n255\n", opt.width, opt.height);
     for (size_t i = 0; i < rgba.size(); i += 4) std::fwrite(&rgba[i], 1, 3, o);
     std::fclose(o);
-    std::printf("ef=%u draws=%zu meshes=%zu %ux%u -> %s\n", hdr[1], frame.draws.size(), frame.meshes.size(),
-                opt.width, opt.height, argv[3]);
+    std::printf("ef=%u draws=%zu meshes=%zu textures=%zu %ux%u -> %s\n", hdr[1], frame.draws.size(),
+                frame.meshes.size(), frame.textures.size(), opt.width, opt.height, argv[3]);
     device.wait_idle();
     return 0;
 }

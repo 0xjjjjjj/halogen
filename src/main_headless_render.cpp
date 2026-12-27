@@ -234,6 +234,7 @@ GsDumpWriter g_gsDumpWriter;
 
 void gsGifTransferObserve(const uint8_t *data, uint32_t sizeBytes, uint32_t frame)
 {
+    enginetex::feed(data, sizeBytes); // HALOGEN_GPU_DRAW textures; no-op otherwise
     static const char *path = std::getenv("HALOGEN_GSDUMP");
     if (!path)
         return;
