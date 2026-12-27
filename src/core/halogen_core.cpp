@@ -13,6 +13,7 @@
 #include "../native/engine_draw.h"
 #include "ps2_runtime.h"
 #include "runtime/ee_scheduler.h"
+#include "runtime/gs/gs_cpu_backend.h"
 #include "Stubs/Pad.h"
 
 #include <algorithm>
@@ -231,6 +232,7 @@ extern "C" halogen_core *halogen_core_create(const halogen_core_config *config,
         runtime.registerFunction(0x15faa0u, countDrawWaitFinished);
     enginedraw::install(runtime); // HALOGEN_ENGINE_DRAW / HALOGEN_GPU_DRAW; nothing without them
     runtime.gs().setHostPresentationMode(config->present_no_pixels == 0, false);
+    GSCpuBackend::SetHostRasterOff(config->present_no_pixels != 0); // the host draws the picture
     runtime.setMissingFunctionPolicy(PS2Runtime::MissingFunctionPolicy::Stop);
 
     st.rdram = runtime.memory().getRDRAM();
@@ -325,6 +327,11 @@ extern "C" uint64_t halogen_core_frame_count(const halogen_core *core)
 extern "C" uint64_t halogen_core_engine_frames(const halogen_core *)
 {
     return g_engineFrames.load(std::memory_order_relaxed);
+}
+
+extern "C" uint64_t halogen_core_ee_idle_ns(const halogen_core *)
+{
+    return g_eeIdleNs.load(std::memory_order_relaxed);
 }
 
 extern "C" const char *halogen_core_error(const halogen_core *core)

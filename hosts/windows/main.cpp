@@ -24,6 +24,7 @@
 #include "wsi.hpp"
 #include "command_buffer.hpp"
 #include "image.hpp"
+#include "thread_id.hpp"
 
 #include "gs_interface.hpp"
 
@@ -72,12 +73,19 @@ struct WinHost
     // paraLLEl, so a long vsync never stalls the guest. HALOGEN_WINHOST_GSLOCK=1: the old direct path.
     bool directGs = false;
     std::mutex queueMutex;
-    std::vector<uint8_t> gsQueue, gsDrain;
+    std::vector<uint8_t> gsQueue;
+    // Feed thread (HALOGEN_WINHOST_GSLOCK=3; default is the host thread at each step): drains gsQueue
+    // into paraLLEl while the host thread steps, sleeps and presents. gsMutex orders it with vsync.
+    std::thread feeder;
+    std::atomic<bool> feedStop{false};
+    std::atomic<bool> hostWants{false}; // std::mutex is unfair: the feeder steps aside for the host
     // Present stamps, as the reference host counts them (pad script keys on these).
     std::atomic<uint64_t> transfers{0};
     // HALOGEN_FPLOG profile, EE thread side: ns spent in gs_transfer (lock wait, then gif_transfer).
     bool profile = false;
     std::atomic<uint64_t> gsWaitNs{0}, gsWorkNs{0};
+    // fplog feed split: packets fed, bytes, and packets over 0.5 ms (GPU waits inside paraLLEl)
+    uint64_t feedPackets = 0, feedBytes = 0, feedSlow = 0, feedSlowNs = 0, feedImage = 0, feedImageNs = 0;
     uint64_t lastPresent = ~0ull;
     bool newPresent = false;
 };
@@ -96,11 +104,10 @@ void onGsTransfer(void *user, uint8_t path, const uint8_t *data, uint32_t size,
         std::lock_guard<std::mutex> lk(host->queueMutex);
         const auto t1 = clk::now();
         std::vector<uint8_t> &q = host->gsQueue;
-        const size_t at = q.size();
-        q.resize(at + 8 + size);
         const uint32_t hdr[2] = {path, size};
-        std::memcpy(q.data() + at, hdr, 8);
-        std::memcpy(q.data() + at + 8, data, size);
+        const auto *h = reinterpret_cast<const uint8_t *>(hdr);
+        q.insert(q.end(), h, h + 8);
+        q.insert(q.end(), data, data + size);
         if (host->profile)
         {
             const auto t2 = clk::now();
@@ -129,27 +136,77 @@ void onGsTransfer(void *user, uint8_t path, const uint8_t *data, uint32_t size,
                           host->dumpHi);
 }
 
-// Queued mode: hand everything the EE thread queued so far to paraLLEl (host thread only).
-void drainGs(WinHost &host)
+// Queued mode: hand everything the EE thread queued so far to paraLLEl. Caller holds gsMutex, so
+// the swap and the feed stay in queue order across the feed and host threads.
+bool drainGsLocked(WinHost &host)
 {
+    thread_local std::vector<uint8_t> d;
     {
         std::lock_guard<std::mutex> lk(host.queueMutex);
-        host.gsDrain.swap(host.gsQueue);
+        d.swap(host.gsQueue);
     }
-    const std::vector<uint8_t> &d = host.gsDrain;
-    std::lock_guard<std::mutex> gsLock(host.gsMutex);
+    if (d.empty())
+        return false;
+    using clk = std::chrono::steady_clock;
     for (size_t off = 0; off + 8 <= d.size();)
     {
         uint32_t hdr[2];
         std::memcpy(hdr, d.data() + off, 8);
-        host.iface->gif_transfer(hdr[0], d.data() + off + 8, hdr[1]);
+        if (host.profile)
+        {
+            const auto t0 = clk::now();
+            host.iface->gif_transfer(hdr[0], d.data() + off + 8, hdr[1]);
+            const uint64_t ns = uint64_t((clk::now() - t0).count());
+            uint64_t tag = 0;
+            if (hdr[1] >= 8) std::memcpy(&tag, d.data() + off + 8, 8);
+            ++host.feedPackets;
+            host.feedBytes += hdr[1];
+            if (((tag >> 58) & 3u) == 2u) { ++host.feedImage; host.feedImageNs += ns; } // FLG = IMAGE
+            if (ns > 500000)
+            {
+                ++host.feedSlow;
+                host.feedSlowNs += ns;
+                static int shown = 0;
+                if (shown++ < 24) // what stalls: the packet's first qwords (GIF tag, first A+D)
+                {
+                    uint64_t q[4] = {};
+                    std::memcpy(q, d.data() + off + 8, std::min<uint32_t>(hdr[1], 32));
+                    std::fprintf(stderr, "[windows-host] slow packet path=%u size=%u ms=%.2f q0=%016llx %016llx"
+                                 " q1=%016llx %016llx\n", hdr[0], hdr[1], ns / 1e6, (unsigned long long)q[1],
+                                 (unsigned long long)q[0], (unsigned long long)q[3], (unsigned long long)q[2]);
+                }
+            }
+        }
+        else
+            host.iface->gif_transfer(hdr[0], d.data() + off + 8, hdr[1]);
         off += 8 + hdr[1];
     }
-    host.gsDrain.clear();
+    d.clear();
+    return true;
+}
+
+void feedLoop(WinHost &host)
+{
+    Util::register_thread_index(0); // shares index 0 with the host thread; gsMutex serializes them
+    while (!host.feedStop.load(std::memory_order_relaxed))
+    {
+        if (host.hostWants.load(std::memory_order_acquire))
+        {
+            std::this_thread::yield();
+            continue;
+        }
+        bool fed;
+        {
+            std::lock_guard<std::mutex> gsLock(host.gsMutex);
+            fed = drainGsLocked(host);
+        }
+        if (!fed)
+            std::this_thread::sleep_for(std::chrono::microseconds(500));
+    }
 }
 
 // The scanout needs the guest's current display registers; the core hands them
-// over through halogen_core_gs_regs on the same core handle the steps use.
+// over through halogen_core_gs_regs on the same core handle the steps use. Caller holds gsMutex.
 void doVsync(GSInterface &iface, const halogen_gs_regs &regs, WinHost &host)
 {
     uint8_t priv[8192];
@@ -172,7 +229,6 @@ void doVsync(GSInterface &iface, const halogen_gs_regs &regs, WinHost &host)
         const uint64_t smode1 = (2ull << 13) | (32ull << 3);
         std::memcpy(priv + 16, &smode1, 8);
     }
-    std::lock_guard<std::mutex> gsLock(host.gsMutex);
     std::memcpy(&iface.get_priv_register_state(), priv, sizeof(PrivRegisterState));
     iface.flush();
 
@@ -267,6 +323,17 @@ void pollController(WinHost &host, halogen_pad_state &pad)
 // Live window: draw the HALOGEN_GPU_DRAW image instead of the scanout (HALOGEN_GPU_PRESENT=1 or F9)
 static bool g_enhanced = false;
 
+void showMode(SDL_Window *window)
+{
+    const bool gpu = enginedraw::gpuEnabled();
+    const char *mode = !g_enhanced ? "paraLLEl-GS (F9: Vulkan renderer)"
+                       : gpu       ? "Vulkan renderer (F9: paraLLEl-GS)"
+                                   : "paraLLEl-GS (Vulkan renderer needs HALOGEN_GPU_DRAW=1)";
+    const std::string title = std::string("halogen - Champions of Norrath - ") + mode;
+    SDL_SetWindowTitle(window, title.c_str());
+    std::cerr << "[windows-host] picture: " << mode << std::endl;
+}
+
 class SdlPlatform : public WSIPlatform
 {
 public:
@@ -303,7 +370,10 @@ public:
             if (ev.type == SDL_QUIT)
                 running = false;
             else if (ev.type == SDL_KEYDOWN && !ev.key.repeat && ev.key.keysym.sym == SDLK_F9)
+            {
                 g_enhanced = !g_enhanced; // F9: original (paraLLEl-GS) / enhanced (HALOGEN_GPU_DRAW)
+                showMode(window);
+            }
         }
     }
     void poll_input_async(Granite::InputTrackerHandler *) override {}
@@ -597,6 +667,10 @@ int main(int argc, char **argv)
             return 1;
         }
         host.iface = &iface;
+        // The guest's local-to-host reads come from the core's VRAM, never paraLLEl's: skip its GPU wait.
+        Hacks hacks;
+        hacks.unsynced_readbacks = true;
+        iface.set_hacks(hacks);
     }
 
     halogen_core_config cfg{};
@@ -622,7 +696,11 @@ int main(int argc, char **argv)
     const gpudraw::Options gpuOpt = gpudraw::optionsFromEnv(); // used with HALOGEN_GPU_DRAW=1 offscreen
     enginedraw::GpuFrame gf;
     gpudraw::MeshCache gpuMeshes;
-    host.directGs = std::getenv("HALOGEN_WINHOST_GSLOCK") != nullptr;
+    // HALOGEN_WINHOST_GSLOCK=1: EE thread feeds paraLLEl directly; =3: feed thread (hung once, opt-in);
+    // unset or 2: the host thread feeds each step
+    const int gsLockMode = std::getenv("HALOGEN_WINHOST_GSLOCK") ? std::atoi(std::getenv("HALOGEN_WINHOST_GSLOCK")) : 2;
+    host.directGs = gsLockMode == 1;
+    const bool feedThread = host.iface && gsLockMode == 3;
     if (const char *e = std::getenv("HALOGEN_GPU_PRESENT")) g_enhanced = std::atoi(e) != 0;
 
     halogen_host_ops ops{};
@@ -634,7 +712,11 @@ int main(int argc, char **argv)
         std::cerr << "[windows-host] core create failed" << std::endl;
         return 1;
     }
+    if (window)
+        showMode(window); // after core create: it installs enginedraw (gpuEnabled)
 
+    if (feedThread)
+        host.feeder = std::thread(feedLoop, std::ref(host));
     const uint64_t frameNs = fps > 0 ? 1000000000ull / fps : 0;
     auto frameStart = std::chrono::steady_clock::now();
     halogen_pad_state pad{};
@@ -644,7 +726,7 @@ int main(int argc, char **argv)
     const auto runStart = clk::now();
     auto lastLog = runStart, loopMark = runStart;
     uint64_t stepNs = 0, vsyncNs = 0, pngNs = 0, sleepNs = 0, gifNs = 0;
-    uint64_t lastEf = 0, lastPr = 0, lastWait = 0, lastWork = 0;
+    uint64_t lastEf = 0, lastPr = 0, lastWait = 0, lastWork = 0, lastIdle = 0;
     while (halogen_core_step(core, &pad, steps * frameNs) == 0 && (!platform || platform->alive(wsi)))
     {
         if (host.profile)
@@ -656,20 +738,30 @@ int main(int argc, char **argv)
                 const double dt = std::chrono::duration<double>(now - lastLog).count();
                 const uint64_t ef = halogen_core_engine_frames(core), pr = halogen_core_frame_count(core);
                 const uint64_t wait = host.gsWaitNs.load(), work = host.gsWorkNs.load();
+                const uint64_t idle = halogen_core_ee_idle_ns(core);
                 const auto pct = [dt](uint64_t ns) { return 100.0 * double(ns) / (dt * 1e9); };
+                // busy: EE wall ms per engine frame outside scheduler waits (headroom at the cap)
+                const double busyMs = ef > lastEf ? (dt * 1e3 - double(idle - lastIdle) / 1e6) / double(ef - lastEf) : 0.0;
                 std::fprintf(stderr,
                              "[windows-host] fplog t=%.1f present=%llu ef=%llu efps=%.2f pps=%.2f"
                              " host%%: step=%.0f gif=%.0f vsync=%.0f png=%.0f sleep=%.0f"
-                             " ee%%: gs_wait=%.1f gs_gif=%.1f\n",
+                             " ee%%: gs_wait=%.1f gs_gif=%.1f busy_ms=%.2f\n",
                              std::chrono::duration<double>(now - runStart).count(),
                              (unsigned long long)pr, (unsigned long long)ef, (ef - lastEf) / dt,
                              (pr - lastPr) / dt, pct(stepNs), pct(gifNs), pct(vsyncNs), pct(pngNs), pct(sleepNs),
-                             pct(wait - lastWait), pct(work - lastWork));
+                             pct(wait - lastWait), pct(work - lastWork), busyMs);
                 lastLog = now;
                 lastEf = ef;
                 lastPr = pr;
                 lastWait = wait;
                 lastWork = work;
+                lastIdle = idle;
+                std::fprintf(stderr, "[windows-host] feed pkts=%llu MB=%.1f image=%llu image_ms=%.1f slow=%llu slow_ms=%.1f\n",
+                             (unsigned long long)host.feedPackets, host.feedBytes / 1e6,
+                             (unsigned long long)host.feedImage, host.feedImageNs / 1e6,
+                             (unsigned long long)host.feedSlow, host.feedSlowNs / 1e6);
+                host.feedPackets = host.feedBytes = host.feedSlow = host.feedSlowNs = 0;
+                host.feedImage = host.feedImageNs = 0;
                 stepNs = vsyncNs = pngNs = sleepNs = gifNs = 0;
             }
         }
@@ -683,15 +775,26 @@ int main(int argc, char **argv)
         host.dump.setRegs(&regs);
         const bool presented = host.newPresent;
         host.newPresent = false;
-        if (host.iface && !host.directGs)
+        // Device work below (feed, vsync, present, frame context) is serialized by gsMutex.
+        std::unique_lock<std::mutex> gsLock(host.gsMutex, std::defer_lock);
+        const auto lockGs = [&]()
+        {
+            host.hostWants.store(true, std::memory_order_release);
+            gsLock.lock();
+            host.hostWants.store(false, std::memory_order_release);
+        };
+        if (host.iface && !host.directGs && (!feedThread || presented))
         {
             const auto d0 = clk::now();
-            drainGs(host);
+            lockGs();
+            drainGsLocked(host); // with the feed thread: only the tail queued since its last pass
             gifNs += uint64_t((clk::now() - d0).count());
         }
         if (host.iface && presented)
         {
             const auto v0 = clk::now();
+            if (!gsLock.owns_lock())
+                lockGs();
             doVsync(*host.iface, regs, host);
             vsyncNs += uint64_t((clk::now() - v0).count());
             ScanoutResult local;
@@ -782,6 +885,8 @@ int main(int argc, char **argv)
                 wsi.end_frame();
             }
         }
+        if (gsLock.owns_lock())
+            gsLock.unlock(); // the feed thread runs while this one steps and sleeps
 
         ++steps;
         // Hot-plug: rescan whenever the joystick count changes (events are pumped by WSI).
@@ -805,6 +910,9 @@ int main(int argc, char **argv)
         loopMark = clk::now();
     }
 
+    host.feedStop = true;
+    if (host.feeder.joinable())
+        host.feeder.join();
     std::cerr << "[windows-host] presents=" << halogen_core_frame_count(core)
               << " vsyncs=" << host.vsyncs.load() << " gif=" << host.transfers.load()
               << " png=" << written

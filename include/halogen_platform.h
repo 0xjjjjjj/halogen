@@ -101,7 +101,8 @@ typedef struct halogen_core_config {
   const char *load_save_card;
   int load_save_slot;   /* slot file number 0-3 */
   /* Non-zero: present() still fires per frame, but rgba is all zero. For hosts
-   * that draw the gs_transfer stream themselves; skips the VRAM copy/convert. */
+   * that draw the gs_transfer stream themselves; skips the VRAM copy/convert and
+   * the CPU rasterizer (HALOGEN_GS_NORASTER=0 keeps it on). */
   int present_no_pixels;
 } halogen_core_config;
 
@@ -119,6 +120,8 @@ int halogen_core_step(halogen_core *core, const halogen_pad_state *pad,
 uint64_t halogen_core_frame_count(const halogen_core *core);
 /* Engine frames: guest drawWaitFinished calls, the game's own frame count. */
 uint64_t halogen_core_engine_frames(const halogen_core *core);
+/* Wall ns the EE thread spent blocked in scheduler waits; busy time = wall - this. */
+uint64_t halogen_core_ee_idle_ns(const halogen_core *core);
 const char *halogen_core_error(const halogen_core *core);
 /* Snapshot of the guest GS display registers (safe between steps). */
 void halogen_core_gs_regs(const halogen_core *core, halogen_gs_regs *out);
