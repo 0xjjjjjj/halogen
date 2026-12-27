@@ -304,6 +304,8 @@ Kelethin, two runs each, machine shared with grind runs:
 | replace without 0x220 (ENV=0) | 17.48 / 17.97 | 13.69 / 14.03 |
 | replace | 17.31 / 17.01 | 14.72 / 14.68 |
 
+Det charcreate with replace unset (9a7e5e6): 4800-4850 byte-identical to /tmp/frames_io_detbase.
+
 ## 4. Next
 
 - Characters: modelDraw (0x16ae78; Bozos hook 0x16b21c after the pose is built). The 0x210/0x220
