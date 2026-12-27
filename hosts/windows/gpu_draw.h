@@ -36,6 +36,8 @@ namespace gpudraw
     // Draws the frame; the returned image is in TRANSFER_SRC_OPTIMAL, ready to read back
     Vulkan::ImageHandle render(Vulkan::Device &device, const MeshCache &cache, const enginedraw::GpuFrame &frame,
                                const Options &opt);
+    // The frame's HUD primitives over the 3D, inside render()'s pass (gpu_draw_2d.cpp)
+    void drawHud(Vulkan::Device &device, Vulkan::CommandBuffer &cmd, const engine2d::Frame &hud, const Options &opt);
     // RGBA8 copy of a TRANSFER_SRC image (waits for the GPU)
     bool readback(Vulkan::Device &device, const Vulkan::Image &img, std::vector<uint8_t> &rgba);
 }

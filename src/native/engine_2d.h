@@ -1,0 +1,38 @@
+// HALOGEN_GPU_DRAW 2D layer: the HUD's GS primitives (text, bars, map, prompts), per engine frame.
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+
+class PS2Runtime;
+
+namespace engine2d
+{
+    // One GS primitive as the game sent it (POD: dumped as-is to hud_N.bin)
+    struct Prim
+    {
+        uint8_t type = 0, tme = 0, abe = 0, fst = 0; // PRIM type and flags
+        uint32_t fbp = 0, fbw = 0, fpsm = 0, fbmsk = 0;
+        uint32_t tbp0 = 0, tbw = 0, psm = 0, tw = 0, th = 0, tcc = 0, tfx = 0, cbp = 0, cpsm = 0, csa = 0;
+        uint64_t alpha = 0, test = 0, clamp = 0;
+        float ofx = 0, ofy = 0;   // XYOFFSET in pixels
+        uint16_t scissor[4] = {}; // x0, x1, y0, y1
+        uint32_t nv = 0, seq = 0; // vertex count; order within the frame
+        struct V { float x, y, s, t, q; uint16_t u, v; uint8_t rgba[4]; } v[3] = {}; // x, y: GS pixels
+    };
+    struct Frame
+    {
+        uint64_t frame = 0;
+        uint32_t fbp = 0, width = 640, height = 448; // the display buffer the HUD is drawn into
+        std::vector<Prim> prims;                     // HUD only, in draw order, x/y in buffer pixels
+    };
+    // With HALOGEN_GPU_DRAW (and HALOGEN_GPU_2D unset or not 0): watch every GS primitive
+    void install(PS2Runtime &runtime);
+    bool enabled();
+    // Engine frame end (drawWaitFinished): closes the frame's list; dumps it when dir is non-empty
+    void frameEnd(uint64_t frame, const std::string &dumpDir);
+    // The newest closed frame's HUD primitives
+    bool take(Frame &out);
+    // HUD primitives out of one frame's raw list (the filter take() uses; for offline tools too)
+    void classify(const std::vector<Prim> &all, Frame &out);
+}

@@ -1,5 +1,6 @@
 // Engine-level draw recording, observe-only: world polysets decoded once (docs/native-render.md).
 #include "engine_draw.h"
+#include "engine_2d.h"
 
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
@@ -597,6 +598,7 @@ namespace
             f.palette.insert(f.palette.end(), k.rows.begin(), k.rows.end());
             f.draws.push_back(d);
         }
+        engine2d::take(f.hud);
         std::lock_guard<std::mutex> lk(g_gpuMutex);
         g_gpuOut = std::move(f);
         g_gpuReady = true;
@@ -678,6 +680,7 @@ namespace
             for (auto &kv : g_skipMscal) { std::snprintf(buf, sizeof(buf), " %u@%x", kv.second, kv.first); line += buf; }
             std::fprintf(stderr, "[enginedraw] skipped batches(count@mscal):%s\n", line.c_str());
         }
+        engine2d::frameEnd(static_cast<uint64_t>(frame), frame >= g_f0 && frame <= g_f1 ? g_dir : std::string());
         if (g_gpu && g_gpuWant.exchange(false)) captureGpu(static_cast<uint64_t>(frame));
         else if (g_gpu)
         {
@@ -715,6 +718,7 @@ void install(PS2Runtime &runtime)
     const char *gpu = std::getenv("HALOGEN_GPU_DRAW");
     g_gpu = gpu && std::atoi(gpu) != 0;
     g_rt = &runtime;
+    engine2d::install(runtime); // HUD capture, HALOGEN_GPU_DRAW only
     const char *mode = std::getenv("HALOGEN_ENGINE_DRAW");
     if (!mode && g_gpu) mode = "record"; // the GPU backend needs the draw list
     if (!mode || (std::strcmp(mode, "record") != 0 && std::strcmp(mode, "replace") != 0)) return;

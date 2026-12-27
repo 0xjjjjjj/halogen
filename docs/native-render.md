@@ -403,3 +403,29 @@ Next: (1) textures from `_texture*` (PARKING item 2) with alpha test, so leaf ca
 world look right; (2) try the F9 switch in a window and widen the engine's chunk cull for
 widescreen; (3) program 0x240 chunks and the frame lag check (objects vs polysets while moving).
 
+
+### HUD / 2D layer (2026-12-27, `HALOGEN_GPU_DRAW`, off with `HALOGEN_GPU_2D=0`)
+
+- Capture: a GS submit tap (`g_gsSubmitTap`, PS2Recomp gs_frontend, null = off) copies every
+  primitive into `engine2d` (src/native/engine_2d.cpp); drawWaitFinished closes the frame's list
+  and `captureGpu` puts the HUD part in `GpuFrame::hud`. Record-mode dumps add `hud_N.bin` next to
+  `frame_N.edf`; `halogen-ed-gpu` loads it when present.
+- What the HUD is (Kelethin s10:0, ef 1366, 65k primitives): each list starts with the previous
+  frame's downsample (140 sprites 1280 -> FBP 280); then the clear, the 3D (ZTST GEQUAL/GREATER),
+  particles (ZTST GREATER), and last the HUD, drawn into the same 1280x448 world target (FBP 0,
+  FBW 20) with ZTST ALWAYS and ALPHA 0x44: name text (14782), bar frame (15148), bars
+  (15196/15233/15270), level ring, minimap (7200 tristrip triangles, 14968, own SCISSOR), map
+  markers, "Save Game" box (15503-15799) and glyphs (15836). Nothing is drawn into FBP 280 after
+  the downsample. `classify` (engine_2d_classify.cpp) = target-FBW prims with ZTST ALWAYS after
+  the first z-tested one, coordinates minus XYOFFSET and the 3D's scissor origin.
+- Draw (`gpudraw::drawHud`, hosts/windows/gpu_draw_2d.cpp, in render()'s pass): sprites, triangles
+  and lines in a 4:3 rect (pillarbox centred on wide targets), per-primitive GS scissor, GS ALPHA
+  mapped to opaque / alpha / add / multiply. No textures yet: a textured primitive draws as its
+  vertex colour times a white, half-alpha placeholder texel. Shaders: tools/gpudraw_2d_shaders.sh.
+- Result: `/tmp/vk_out/hud_ef1366_G_vs_winH2600_blend.png` (Linux ef 1366 GPU frame over the Windows
+  paraLLEl-GS scanout of present 2600): bar box, name, minimap and the "Save Game" prompt sit on
+  the scanout's; the map marker is ~10 px off (different run, the player moved).
+  1920x1080: `/tmp/vk_out/hud_ef1366_G_1920x1080.png`.
+- Next: HUD textures (font 14782/15836, bars, frame) from the texture lane's decode with TFX/TCC
+  and the alpha test (TEST 0x3001d: ATST GREATER, AREF 0); anchor the map to the right edge and
+  the bars to the left on wide targets; check menus (inventory, pause) use the same ZTST rule.

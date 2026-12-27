@@ -1,5 +1,7 @@
 // Engine-level draw recording (queue item 25): meshes decoded once, a per-frame draw list.
 #pragma once
+#include "engine_2d.h"
+
 #include <cstdint>
 #include <vector>
 
@@ -43,6 +45,7 @@ namespace enginedraw
         };
         std::vector<Draw> draws;
         std::vector<float> palette; // VU rows (vec4) of every skinned draw, copied at the kick
+        engine2d::Frame hud;        // the 2D layer (HUD primitives) of the same engine frame
     };
     bool gpuEnabled();
     // Ask the EE thread to capture the next engine frame; true once a captured frame is handed over

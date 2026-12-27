@@ -1,0 +1,122 @@
+// HALOGEN_GPU_DRAW 2D layer: HUD primitives taken from the GS submit tap (docs/native-render.md 5).
+#include "engine_2d.h"
+
+#include "runtime/gs/gs_frontend.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <mutex>
+
+namespace engine2d
+{
+namespace
+{
+    bool g_on = false;
+    std::mutex g_mutex;
+    std::vector<Prim> g_cur;   // since the last engine frame end
+    std::vector<Prim> g_last;  // the last closed frame (raw)
+    uint64_t g_lastFrame = 0;
+    bool g_ready = false;
+    constexpr size_t kMaxPrims = 1u << 17;
+
+    void tap(const GSPrimitiveBatch &b)
+    {
+        const GSContext &c = b.state.context;
+        Prim p;
+        p.type = static_cast<uint8_t>(b.state.prim.type);
+        p.tme = b.state.prim.tme;
+        p.abe = b.state.prim.abe;
+        p.fst = b.state.prim.fst;
+        p.fbp = c.frame.fbp;
+        p.fbw = c.frame.fbw;
+        p.fpsm = c.frame.psm;
+        p.fbmsk = c.frame.fbmsk;
+        p.tbp0 = c.tex0.tbp0;
+        p.tbw = c.tex0.tbw;
+        p.psm = c.tex0.psm;
+        p.tw = c.tex0.tw;
+        p.th = c.tex0.th;
+        p.tcc = c.tex0.tcc;
+        p.tfx = c.tex0.tfx;
+        p.cbp = c.tex0.cbp;
+        p.cpsm = c.tex0.cpsm;
+        p.csa = c.tex0.csa;
+        p.alpha = c.alpha;
+        p.test = c.test;
+        p.clamp = c.clamp;
+        p.ofx = c.xyoffset.ofx / 16.0f;
+        p.ofy = c.xyoffset.ofy / 16.0f;
+        p.scissor[0] = c.scissor.x0;
+        p.scissor[1] = c.scissor.x1;
+        p.scissor[2] = c.scissor.y0;
+        p.scissor[3] = c.scissor.y1;
+        p.nv = b.vertexCount > 3 ? 3u : b.vertexCount;
+        for (uint32_t i = 0; i < p.nv; ++i)
+        {
+            const GSVertex &s = b.vertices[i];
+            p.v[i] = {s.x, s.y, s.s, s.t, s.q, s.u, s.v, {s.r, s.g, s.b, s.a}};
+        }
+        std::lock_guard<std::mutex> lk(g_mutex);
+        if (g_cur.size() >= kMaxPrims) return;
+        p.seq = static_cast<uint32_t>(g_cur.size());
+        g_cur.push_back(p);
+    }
+}
+
+void install(PS2Runtime &)
+{
+    const char *gpu = std::getenv("HALOGEN_GPU_DRAW");
+    const char *off = std::getenv("HALOGEN_GPU_2D");
+    g_on = gpu && std::atoi(gpu) != 0 && !(off && std::atoi(off) == 0);
+    if (!g_on) return;
+    g_gsSubmitTap = tap;
+    std::fprintf(stderr, "[engine2d] HUD capture on (GS submit tap)\n");
+}
+
+bool enabled() { return g_on; }
+
+void frameEnd(uint64_t frame, const std::string &dumpDir)
+{
+    if (!g_on) return;
+    std::vector<Prim> all;
+    {
+        std::lock_guard<std::mutex> lk(g_mutex);
+        all.swap(g_cur);
+        g_cur.reserve(all.size());
+    }
+    if (!dumpDir.empty())
+    {
+        char name[64];
+        std::snprintf(name, sizeof(name), "/hud_%06llu.bin", static_cast<unsigned long long>(frame));
+        if (FILE *f = std::fopen((dumpDir + name).c_str(), "wb"))
+        {
+            const uint32_t hdr[4] = {0x31445548u, static_cast<uint32_t>(frame), static_cast<uint32_t>(all.size()),
+                                     static_cast<uint32_t>(sizeof(Prim))};
+            std::fwrite(hdr, sizeof(hdr), 1, f);
+            std::fwrite(all.data(), sizeof(Prim), all.size(), f);
+            std::fclose(f);
+        }
+    }
+    std::lock_guard<std::mutex> lk(g_mutex);
+    g_last.swap(all);
+    g_lastFrame = frame;
+    g_ready = true;
+}
+
+bool take(Frame &out)
+{
+    std::vector<Prim> all;
+    uint64_t frame = 0;
+    {
+        std::lock_guard<std::mutex> lk(g_mutex);
+        if (!g_ready) return false;
+        all = g_last;
+        frame = g_lastFrame;
+    }
+    classify(all, out);
+    out.frame = frame;
+    return true;
+}
+}

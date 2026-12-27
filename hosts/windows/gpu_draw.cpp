@@ -276,6 +276,7 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
             }
         }
     }
+    drawHud(device, *cmd, frame.hud, opt);
     cmd->end_render_pass();
     cmd->image_barrier(*color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
