@@ -1,11 +1,13 @@
 @echo off
 rem Live window + controller. Unload the local LLM first so paraLLEl-GS gets the VRAM.
 rem Fast path by default: host clock vblanks and native engine meshes (VU1 mesh program skipped).
+rem F9 switches the picture between paraLLEl-GS (default) and the Vulkan renderer (HALOGEN_GPU_DRAW).
 rem play-original.bat runs the original path (guest clock, exact VU1); set either var to override.
 setlocal
 if not defined HALOGEN_PLAY_ORIGINAL (
   if not defined HALOGEN_HOSTCLOCK set HALOGEN_HOSTCLOCK=1
   if not defined HALOGEN_ENGINE_DRAW set HALOGEN_ENGINE_DRAW=replace
+  if not defined HALOGEN_GPU_DRAW set HALOGEN_GPU_DRAW=1
 )
 curl -s -X POST http://127.0.0.1:18080/api/models/unload/qwen4-35B-a3b >nul 2>&1
 cd /d %~dp0

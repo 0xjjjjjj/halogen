@@ -942,16 +942,19 @@ int main(int argc, char* argv[])
 
             if (fplog) {
                 static auto lastT = startTime;
-                static uint64_t lastEf = 0, lastVb = 0;
+                static uint64_t lastEf = 0, lastVb = 0, lastIdle = 0;
                 const auto nowT = std::chrono::steady_clock::now();
                 if (nowT - lastT >= std::chrono::seconds(5)) {
                     const uint64_t ef = g_engineFrames.load(std::memory_order_relaxed);
                     const uint64_t vb = runtime.memory().gs().vsyncTick.load(std::memory_order_acquire);
+                    const uint64_t idle = g_eeIdleNs.load(std::memory_order_relaxed);
                     const double dt = std::chrono::duration<double>(nowT - lastT).count();
+                    // busy: EE wall ms per engine frame outside scheduler waits (headroom at the cap)
+                    const double busyMs = ef > lastEf ? (dt * 1e3 - (idle - lastIdle) / 1e6) / double(ef - lastEf) : 0.0;
                     std::cerr << std::dec << "[render] fplog t=" << std::chrono::duration<double>(nowT - startTime).count()
                               << " vb=" << vb << " ef=" << ef << " efps=" << (ef - lastEf) / dt
-                              << " vbps=" << (vb - lastVb) / dt << std::endl;
-                    lastT = nowT; lastEf = ef; lastVb = vb;
+                              << " vbps=" << (vb - lastVb) / dt << " busy_ms=" << busyMs << std::endl;
+                    lastT = nowT; lastEf = ef; lastVb = vb; lastIdle = idle;
                 }
             }
 

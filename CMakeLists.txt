@@ -35,6 +35,13 @@ if(NOT RECOMP_DIR)
 endif()
 file(GLOB RECOMP_SOURCES CONFIGURE_DEPENDS "${RECOMP_DIR}/*.cpp")
 
+# HALOGEN_RECOMP_PREBUILT=path/librecompiled_game.a: link a library built from the same RECOMP_DIR,
+# flags and runtime headers in another tree instead of compiling the 9K files again.
+set(HALOGEN_RECOMP_PREBUILT "" CACHE FILEPATH "Prebuilt librecompiled_game.a (empty: build it)")
+if(HALOGEN_RECOMP_PREBUILT)
+    add_library(recompiled_game STATIC IMPORTED)
+    set_target_properties(recompiled_game PROPERTIES IMPORTED_LOCATION ${HALOGEN_RECOMP_PREBUILT})
+else()
 # Build as a static library (avoids re-linking 9K objects every time)
 add_library(recompiled_game STATIC ${RECOMP_SOURCES})
 target_include_directories(recompiled_game PRIVATE
@@ -69,6 +76,7 @@ else()
     endif()
     target_compile_options(recompiled_game PRIVATE -w ${HALOGEN_RECOMP_OPT_LIST})
 endif()
+endif() # HALOGEN_RECOMP_PREBUILT
 
 # [tmp] round 3 item 1 tracker definitions REMOVED by item 3 (they add a check to every
 # recompiled call and distort speed measurement). Re-add only for trace runs.
