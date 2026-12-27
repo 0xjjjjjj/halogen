@@ -1232,6 +1232,16 @@ int main(int argc, char* argv[])
                         for (const auto &r : g_dumpRanges)
                             if (frameNum >= r.first && frameNum <= r.second) { inRange = true; break; }
                     }
+                    // HALOGEN_GPU_DRAW_DUMP_AT: scanouts of the presents around the GPU dumps
+                    const int gpuWin = enginedraw::gpuDumpWindow();
+                    if (gpuWin == 1) {
+                        inRange = true;
+                        std::cerr << "[gpudump] scan present=" << frameNum << std::endl;
+                    }
+                    if (gpuWin == 2) {
+                        std::cout << "[render] GPU dump window done, stopping" << std::endl;
+                        break;
+                    }
                     if (g_dumpFrames && inRange) {
                         std::string dirStr = g_frameDir.string();
                         while (dirStr.size() > 1 && dirStr.back() == '/') dirStr.pop_back();

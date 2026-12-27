@@ -47,6 +47,7 @@ Options optionsFromEnv()
     }
     if (const char *s = std::getenv("HALOGEN_GPU_DRAW_VTXCHECK")) o.vtxCheck = std::atoi(s) != 0;
     if (const char *s = std::getenv("HALOGEN_GPU_DRAW_SKIN")) o.skinned = std::atoi(s) != 0;
+    if (const char *s = std::getenv("HALOGEN_GPU_DRAW_LIGHT")) o.light = std::atoi(s) != 0;
     if (const char *s = std::getenv("HALOGEN_GPU_DRAW_EVICT")) o.evictAge = uint32_t(std::atoi(s));
     return o;
 }
@@ -172,12 +173,12 @@ namespace
     Program *skinProgram(Device &device)
     {
         ResourceLayout vl{}, fl{};
-        vl.input_mask = 0x1Fu;
-        vl.output_mask = 0x3u;
+        vl.input_mask = 0x3Fu;
+        vl.output_mask = 0x7u;
         vl.push_constant_size = 48;
         vl.sets[0].storage_buffer_mask = 1u;
         vl.sets[0].meta[0].array_size = 1;
-        fl.input_mask = 0x3u;
+        fl.input_mask = 0x7u;
         fl.output_mask = 0x1u;
         return device.request_program(kGpuDrawSkinVert, sizeof(kGpuDrawSkinVert), kGpuDrawFrag, sizeof(kGpuDrawFrag),
                                       &vl, &fl);
@@ -187,10 +188,10 @@ namespace
 ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::GpuFrame &frame, const Options &opt)
 {
     ResourceLayout vl{}, fl{};
-    vl.input_mask = 0x7u;
-    vl.output_mask = 0x3u;
+    vl.input_mask = 0x27u;
+    vl.output_mask = 0x7u;
     vl.push_constant_size = 96;
-    fl.input_mask = 0x3u;
+    fl.input_mask = 0x7u;
     fl.output_mask = 0x1u;
     Program *prog = device.request_program(kGpuDrawVert, sizeof(kGpuDrawVert), kGpuDrawFrag, sizeof(kGpuDrawFrag),
                                            &vl, &fl);
@@ -214,6 +215,30 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
     rp.clear_color[0].float32[3] = 1.0f;
     rp.clear_depth_stencil.depth = 0.0f; // reverse Z: far is 0
     cmd->begin_render_pass(rp);
+    BufferHandle cols; // per draw and mesh vertex RGBA (binding 1, location 5), from the VU lighting
+    if (opt.light && !frame.draws.empty() && !frame.colors.empty())
+    {
+        BufferCreateInfo bi{};
+        bi.domain = BufferDomain::Device;
+        bi.size = frame.colors.size();
+        bi.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+        cols = device.create_buffer(bi, frame.colors.data());
+    }
+    // Frames without colours (older dumps): one 0x80 colour for every vertex (stride 0)
+    static const uint8_t kGrey[4] = {0x80, 0x80, 0x80, 0x80};
+    BufferHandle grey;
+    if (!cols)
+    {
+        BufferCreateInfo bi{};
+        bi.domain = BufferDomain::Device;
+        bi.size = 4;
+        bi.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+        grey = device.create_buffer(bi, kGrey);
+    }
+    auto bindColours = [&](const enginedraw::GpuFrame::Draw &d) {
+        if (cols) cmd->set_vertex_binding(1, *cols, VkDeviceSize(d.colBase) * 4u, 4);
+        else cmd->set_vertex_binding(1, *grey, 0, 0);
+    };
     if (!frame.draws.empty())
     {
         cmd->set_program(prog);
@@ -225,6 +250,7 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
         cmd->set_vertex_attrib(0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0);
         cmd->set_vertex_attrib(1, 0, VK_FORMAT_R32G32B32_SFLOAT, 12);
         cmd->set_vertex_attrib(2, 0, VK_FORMAT_R32G32_SFLOAT, 24);
+        cmd->set_vertex_attrib(5, 1, VK_FORMAT_R8G8B8A8_UNORM, 0);
         const Proj pj = projection(opt, frame);
         struct { float m[16], row[4], scale[4]; } pc{};
         pc.scale[0] = pj.sx;
@@ -236,6 +262,7 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
             auto e = cache.entries.find(d.mesh);
             if (d.skinned || e == cache.entries.end() || e->second.gen != d.gen) continue; // not handed over yet
             cmd->set_vertex_binding(0, *e->second.vbo, 0, 8 * sizeof(float));
+            bindColours(d);
             cmd->set_index_buffer(*e->second.ibo, 0, VK_INDEX_TYPE_UINT32);
             std::memcpy(pc.m, d.m, sizeof(pc.m));
             std::memcpy(pc.row, d.row, 3 * sizeof(float));
@@ -262,6 +289,7 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
                 cmd->set_vertex_attrib(a, 0, a < 2 ? VK_FORMAT_R32G32B32_SFLOAT
                                                    : a == 2 ? VK_FORMAT_R32G32_SFLOAT : VK_FORMAT_R32G32B32A32_SFLOAT,
                                        a == 0 ? 0 : a == 1 ? 12 : a == 2 ? 24 : a == 3 ? 32 : 48);
+            cmd->set_vertex_attrib(5, 1, VK_FORMAT_R8G8B8A8_UNORM, 0);
             struct { int32_t info[4]; float scale[4], off[4]; } sp{};
             sp.scale[0] = pj.sx;
             sp.scale[1] = pj.sy;
@@ -274,6 +302,7 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
                 if (!d.skinned || e == cache.entries.end() || e->second.gen != d.gen || e->second.stride != 16)
                     continue;
                 cmd->set_vertex_binding(0, *e->second.vbo, 0, 16 * sizeof(float));
+                bindColours(d);
                 cmd->set_index_buffer(*e->second.ibo, 0, VK_INDEX_TYPE_UINT32);
                 sp.info[0] = d.palBase;
                 sp.scale[3] = d.palScale;

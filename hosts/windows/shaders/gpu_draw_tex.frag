@@ -2,6 +2,7 @@
 // GS texture function, alpha test and blend input (docs/native-render.md section 5, textures).
 layout(location = 0) in vec3 vNrm;
 layout(location = 1) in vec2 vUv;
+layout(location = 2) in vec4 vCol; // vertex RGBAQ, 1.0 = 0x80
 layout(location = 0) out vec4 oColor;
 layout(set = 1, binding = 0) uniform sampler2D uTex;
 layout(push_constant) uniform PC
@@ -14,6 +15,8 @@ void main()
 {
     vec3 rgb;
     float a; // GS scale: 128 = 1.0
+    vec3 cf = floor(vCol.rgb * 128.0 + 0.5); // vertex colour, 0-255
+    float af = floor(vCol.a * 128.0 + 0.5);
     if ((pc.mode.x & 1) != 0)
     {
         vec2 sz = vec2(textureSize(uTex, 0));
@@ -22,16 +25,20 @@ void main()
         if ((pc.mode.x & 32) != 0) uv.x = clamp(uv.x, lo.x, hi.x);
         if ((pc.mode.x & 64) != 0) uv.y = clamp(uv.y, lo.y, hi.y);
         vec4 t = texture(uTex, uv);
-        rgb = t.rgb;
-        a = (pc.mode.x & 2) != 0 ? t.a * 255.0 : 128.0;
-        // MODULATE / HIGHLIGHT with vertex colour 0x80 (unlit) leave the texel; lighting is not on the GPU yet
+        vec3 ct = t.rgb * 255.0;
+        float at = t.a * 255.0;
+        bool tcc = (pc.mode.x & 2) != 0;
+        int tfx = (pc.mode.x >> 2) & 3; // GS TFX: 0 MODULATE, 1 DECAL, 2 HIGHLIGHT, 3 HIGHLIGHT2
+        vec3 c = tfx == 1 ? ct : floor(ct * cf / 128.0);
+        if (tfx >= 2) c += af;
+        rgb = clamp(c, 0.0, 255.0) / 255.0;
+        a = !tcc ? af : tfx == 0 ? floor(at * af / 128.0) : tfx == 2 ? at + af : at;
+        a = min(a, 255.0);
     }
     else
-    {
-        float l = length(vNrm) + 1e-6;
-        float shade = 0.45 + 0.55 * abs(dot(vNrm / l, normalize(vec3(0.3, 0.4, 0.87))));
-        rgb = vec3(0.85, 0.80, 0.72) * shade;
-        a = 128.0;
+    { // untextured GS primitive: the vertex colour
+        rgb = clamp(cf, 0.0, 255.0) / 255.0;
+        a = af;
     }
     if ((pc.mode.x & 16) != 0)
     {
