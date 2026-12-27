@@ -388,4 +388,15 @@ void takeNew(std::vector<TexImage> &out)
     }
     g_tap->fresh.clear();
 }
+
+bool find(uint64_t id, std::vector<TexImage> &out)
+{
+    if (!enabled()) return false;
+    for (const TexImage &t : out)
+        if (t.id == id) return true;
+    auto it = g_tap->images.find(id);
+    if (it == g_tap->images.end()) return false;
+    out.push_back(*it->second);
+    return true;
+}
 }

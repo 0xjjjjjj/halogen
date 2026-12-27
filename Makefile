@@ -73,6 +73,7 @@ winhost-configure:
 gpudraw-shaders:
 	tools/gpudraw_shaders.sh
 	tools/gpudraw_tex_shaders.sh
+	tools/gpudraw_fx_shaders.sh
 
 winhost-build:
 	ninja -C $(WINHOST_BUILD) -j16 halogen-windows-host

@@ -41,6 +41,9 @@ namespace gpudraw
     void uploadTextures(Vulkan::Device &device, MeshCache &cache, const enginedraw::GpuFrame &frame);
     Vulkan::Program *texturedProgram(Vulkan::Device &device, bool skinned);
     void bindDrawState(Vulkan::CommandBuffer &cmd, const MeshCache &cache, const enginedraw::GpuFrame::Draw &d);
+    // Effects pass inside render()'s render pass (gpu_draw_fx.cpp)
+    void drawFx(Vulkan::Device &device, Vulkan::CommandBuffer &cmd, const enginedraw::GpuFrame &frame, float sx,
+                float sy, float near, float offX, float offY);
     // RGBA8 copy of a TRANSFER_SRC image (waits for the GPU)
     bool readback(Vulkan::Device &device, const Vulkan::Image &img, std::vector<uint8_t> &rgba);
 }

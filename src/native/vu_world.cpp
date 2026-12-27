@@ -1903,6 +1903,8 @@ bool HalogenNativeVu1(uint32_t startPC, VU1State &st, uint8_t *data, uint32_t da
     if (startPC == enginedraw::kNativePc) return enginedraw::emit(st, data, gif);
     static const bool verbose = std::getenv("HALOGEN_NATIVE_VU_STAT") != nullptr;
     const vuworld::Fallback r = vuworld::run(startPC, st, data, dataSize, gif);
+    if (r == vuworld::kHandled && (startPC == 0xC0u || startPC == 0xB8u) && enginedraw::gpuEnabled())
+        enginedraw::gpuFx(1u, gif.data(), gif.size()); // particles for the GPU frame
     ++counts[r];
     uint64_t all = 0;
     for (uint64_t c : counts) all += c;

@@ -28,4 +28,6 @@ namespace enginetex
     DrawState drawState(const uint8_t *direct, size_t n, const uint8_t *tag);
     // Textures decoded since the last call (each id handed over once)
     void takeNew(std::vector<TexImage> &out);
+    // Appends texture `id` to `out` unless it is already there (whole-frame dumps)
+    bool find(uint64_t id, std::vector<TexImage> &out);
 }

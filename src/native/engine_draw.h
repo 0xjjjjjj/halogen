@@ -47,10 +47,19 @@ namespace enginedraw
         std::vector<Draw> draws;
         std::vector<float> palette; // VU rows (vec4) of every skinned draw, copied at the kick
         std::vector<enginetex::TexImage> textures; // decoded since the last frame handed over
+        // Effects (particles, shadows, water, trails): GS-window vertices, Q = 1/w (native-render.md 5)
+        struct FxVertex { float x, y, z, q; uint8_t rgba[4]; float u, v; };
+        struct FxBatch { uint32_t first, count, kind, prim; uint64_t alpha, test; }; // kind: FxKind
+        std::vector<FxVertex> fx;         // triangle list
+        std::vector<FxBatch> fxBatches;
     };
     bool gpuEnabled();
     // Ask the EE thread to capture the next engine frame; true once a captured frame is handed over
     bool gpuTake(GpuFrame &out);
+    // Effects: GIF output of a native effect kick (engine_fx.cpp); kind 1 particles
+    void gpuFx(uint32_t kind, const uint8_t *gif, size_t bytes);
+    void gpuFxTake(GpuFrame *f); // moves the effects since the last frame end into f (null: drop)
+    const PS2Runtime *gpuRuntime();
     // The host dropped these GPU meshes (MeshCache::evict): hand them over again when next drawn
     void gpuForget(const std::vector<uint64_t> &keys);
 }
