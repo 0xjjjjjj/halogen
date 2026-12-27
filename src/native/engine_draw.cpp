@@ -608,13 +608,13 @@ namespace
         g_gpuReady = true;
     }
 
-    // HALOGEN_GPU_DRAW_DUMP=file, _DUMP_AT=present: write one captured frame for ed_gpu --frame
+    // HALOGEN_GPU_DRAW_DUMP=file, _DUMP_AT=present: one in-level frame (30+ draws) for ed_gpu --frame
     bool gpuDumpDue()
     {
         static const char *path = std::getenv("HALOGEN_GPU_DRAW_DUMP");
         static const char *at = std::getenv("HALOGEN_GPU_DRAW_DUMP_AT");
         static bool done = false;
-        if (!path || done || g_vifLogFrame < (at ? std::atoi(at) : 0)) return false;
+        if (!path || done || g_vifLogFrame < (at ? std::atoi(at) : 0) || g_items.size() < 30u) return false;
         done = true;
         return true;
     }
