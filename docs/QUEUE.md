@@ -102,6 +102,12 @@ References:
 - **CPU speed (2026-12-27):** generated code now builds at `-O1 -fwrapv -fno-strict-aliasing` (was `-O0`;
   `-DHALOGEN_RECOMP_OPT=-O0` restores it; full recompiled rebuild ~6.5 min). Kelethin fast config 22 -> 56
   engine fps with the vendor upload fix; det charcreate 124/124 identical; the det run takes ~10 min, not ~25.
+- **Lean generated code (2026-12-27, agent/leancode, vendor d23c499):** headers: scalar low-lane GPR access,
+  forced inlining, one-compare RAM check (no regeneration). Emitter: ctx->pc stored only where observable
+  (memory ops store it in the READ/WRITE slow path; pure ALU/FPU and pure delay slots store nothing); pc
+  stores 1.80M -> 0.82M. Needs regeneration of the stable output. Det charcreate 124/124 identical, replay
+  351/351. Boot det to f1510: 31.2/31.9 s -> 28.1/28.9 s wall. Kelethin s10:0 fast config, EE CPU per engine
+  frame over 90 s: 21.7/17.5 ms -> 16.0/17.1 ms (noisy: the engine flips between 30 and 60 fps).
 - **Loading a saved game (2026-12-26):** `docs/load-saved-game.md`. 13 downloaded save cards are in the gitignored
   `oracle/saves/sNN/` (s10 slot0 Kelethin, s10 slot3 / s11 slot0 faydark1, s12 slot0 gnomehub, later acts too);
   always pass a `cp -rp` copy to `--mc-root`, the game writes to it. Prefer this over long pad scripts.
