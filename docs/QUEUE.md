@@ -99,6 +99,9 @@ References:
   HALOGEN_NATIVE_VU=0x230,0x220,0x210,0x3ce0,0xf0,0x20,0x10,0x180,0x1d0,0x60,0x3ff8,0x160,0xc0,0xb8` (+ `HALOGEN_GS_NORASTER=1`
   headless, or paraLLEl-GS in the Windows host). 0x3ff8 is the engine-draw program: leave it out and the
   interpreter runs stale microcode there. `HALOGEN_FPLOG=1` prints engine fps.
+- **CPU speed (2026-12-27):** generated code now builds at `-O1 -fwrapv -fno-strict-aliasing` (was `-O0`;
+  `-DHALOGEN_RECOMP_OPT=-O0` restores it; full recompiled rebuild ~6.5 min). Kelethin fast config 22 -> 56
+  engine fps with the vendor upload fix; det charcreate 124/124 identical; the det run takes ~10 min, not ~25.
 - **Loading a saved game (2026-12-26):** `docs/load-saved-game.md`. 13 downloaded save cards are in the gitignored
   `oracle/saves/sNN/` (s10 slot0 Kelethin, s10 slot3 / s11 slot0 faydark1, s12 slot0 gnomehub, later acts too);
   always pass a `cp -rp` copy to `--mc-root`, the game writes to it. Prefer this over long pad scripts.

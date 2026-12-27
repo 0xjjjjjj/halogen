@@ -61,7 +61,13 @@ set_target_properties(recompiled_game PROPERTIES
 if(MSVC)
     target_compile_options(recompiled_game PRIVATE /W0 /Z7 /Od /bigobj)
 else()
-    target_compile_options(recompiled_game PRIVATE -w -O0)
+    # Generated code opt level; wrapv/no-strict-aliasing keep guest integer and aliasing semantics
+    set(HALOGEN_RECOMP_OPT "-O1" CACHE STRING "Optimization flags for the recompiled game code (was -O0)")
+    separate_arguments(HALOGEN_RECOMP_OPT_LIST UNIX_COMMAND "${HALOGEN_RECOMP_OPT}")
+    if(NOT HALOGEN_RECOMP_OPT STREQUAL "-O0")
+        list(APPEND HALOGEN_RECOMP_OPT_LIST -fwrapv -fno-strict-aliasing)
+    endif()
+    target_compile_options(recompiled_game PRIVATE -w ${HALOGEN_RECOMP_OPT_LIST})
 endif()
 
 # [tmp] round 3 item 1 tracker definitions REMOVED by item 3 (they add a check to every
