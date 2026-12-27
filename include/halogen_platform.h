@@ -100,6 +100,9 @@ typedef struct halogen_core_config {
    * The core runs on a temp copy (it replaces mc_root) and deletes it on destroy. */
   const char *load_save_card;
   int load_save_slot;   /* slot file number 0-3 */
+  /* Non-zero: present() still fires per frame, but rgba is all zero. For hosts
+   * that draw the gs_transfer stream themselves; skips the VRAM copy/convert. */
+  int present_no_pixels;
 } halogen_core_config;
 
 typedef struct halogen_core halogen_core;

@@ -229,6 +229,7 @@ extern "C" halogen_core *halogen_core_create(const halogen_core_config *config,
     if (g_drawWaitFinished)
         runtime.registerFunction(0x15faa0u, countDrawWaitFinished);
     enginedraw::install(runtime); // HALOGEN_ENGINE_DRAW / HALOGEN_GPU_DRAW; nothing without them
+    runtime.gs().setHostPresentationMode(config->present_no_pixels == 0, false);
     runtime.setMissingFunctionPolicy(PS2Runtime::MissingFunctionPolicy::Stop);
 
     st.rdram = runtime.memory().getRDRAM();

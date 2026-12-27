@@ -706,6 +706,7 @@ int main(int argc, char* argv[])
         runtime.registerFunction(0x15faa0u, fplogDrawWaitFinished);
     }
     enginedraw::install(runtime); // HALOGEN_ENGINE_DRAW=record; after fplog so both hooks chain
+    runtime.gs().setHostPresentationMode(true, g_dumpFrames); // [tmp] A12 _R window only for dumps
 
     if (!cdRoot.empty()) {
         auto paths = PS2Runtime::getIoPaths();

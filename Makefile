@@ -79,5 +79,5 @@ winhost-build:
 winhost-deploy:
 	mkdir -p $(WINHOST_DEPLOY)/tests/fixtures
 	cp $(WINHOST_BUILD)/halogen-windows-host.exe /mnt/c/SDL2-2.32.10/lib/x64/SDL2.dll $(WINHOST_DEPLOY)/
-	cp hosts/windows/play.bat $(WINHOST_DEPLOY)/
+	cp hosts/windows/play.bat hosts/windows/play-original.bat $(WINHOST_DEPLOY)/
 	cp -r tests/fixtures/mc-empty $(WINHOST_DEPLOY)/tests/fixtures/

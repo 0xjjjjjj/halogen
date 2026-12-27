@@ -597,6 +597,7 @@ int main(int argc, char **argv)
     cfg.cd_root = cdRoot.empty() ? nullptr : cdRoot.c_str();
     cfg.mc_root = mcRoot.empty() ? nullptr : mcRoot.c_str();
     cfg.max_frames = 0; // the host stops itself, after the last present is scanned out
+    cfg.present_no_pixels = 1; // paraLLEl-GS draws the GS stream; the CPU frame would go unused
     std::string loadSaveCard; // CARD:SLOT; rfind keeps a drive colon in CARD
     if (!loadSave.empty())
     {
