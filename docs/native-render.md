@@ -266,6 +266,44 @@ Open: character packets fail the cache's identity check often (9906 builds for 2
 in 300 s): their packets are rewritten in place, so they are decoded again; a cheaper key
 (model header + LOD) would avoid the rebuilds.
 
+## 3e. Cache key and 0x220 in replace mode (2026-12-26, round 4)
+
+- Cache key is now (address, qwc). The 9906 rebuilds of round 3 were one packet sent at
+  several lengths (LODs) evicting itself. What still rebuilds (about 1300 in 300 s, logged with
+  HALOGEN_ENGINE_DRAW_LIST) are small packets (qwc 16-18 at 0x6a0000-0x6d0000) whose vertex
+  bytes the CPU rewrites every frame; they are re-decoded, which is correct and cheap.
+- 0x220 batches (MSCAL 0x44) take the 0x210 decode with a 2-qword tag unpack and 4-qword
+  records [UV, env UV, RGBAQ, XYZF2] (UV unpack STCYCL 4/1; slot values 4r+1). They may mix
+  with 0x210 batches in one packet. Index-row copies land after the own store (0x230 order).
+  The env UV is the rotated normal's xy times qword 1022.xy * 64 through the 524480.0 bias.
+  Output: second tag, records, the state packet at VU qword 0x3f6, first tag, records again
+  (run220). The cull guard band uses the same rule. HALOGEN_ENGINE_DRAW_ENV=0 disables it.
+- Kelethin replaced/refs by kind (300 s): polysets 27013/27144, objects 73873/73874, models
+  13517/15569, attachments 3586/3586 (round 3: 255/1780). faydark1: polysets 25260/25706
+  (0x240), objects 2199/2514, models 27075/27086, attachments 2183/2183.
+
+Gate (HOSTCLOCK, present f5000):
+
+| pair | mean abs | pixels > 16 | pixels > 48 |
+|---|---|---|---|
+| Kelethin exact vs exact (noise) | 0.59 | 1.27% | 0.36% |
+| Kelethin exact vs replace | 1.43 | 1.41% | 0.46% |
+| faydark1 exact vs replace | 1.87 | 3.42% | 0.69% |
+
+faydark1's extra is the moving orcs and the glow ring under the player. VU1 interpreter per
+engine frame (Kelethin, HALOGEN_VUSTAT): 0x210 656 -> 0, 0x220 168 -> 0, 0x230 283 -> 0; VU1
+cycles 1.52M -> 0.22M (what is left: 0x3ce0, 0xf0, the setup programs); engine frames per 500
+present frames 37-43 -> 129-165.
+
+Engine fps, fast configuration (QUEUE References, with 0x3ff8 and 0x160) + GS_NORASTER,
+Kelethin, two runs each, machine shared with grind runs:
+
+| mode | t 80-160 s | t 225-300 s |
+|---|---|---|
+| exact (no replace) | 12.83 / 12.85 | 9.36 / 9.45 |
+| replace without 0x220 (ENV=0) | 17.48 / 17.97 | 13.69 / 14.03 |
+| replace | 17.31 / 17.01 | 14.72 / 14.68 |
+
 ## 4. Next
 
 - Characters: modelDraw (0x16ae78; Bozos hook 0x16b21c after the pose is built). The 0x210/0x220
