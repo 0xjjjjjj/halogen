@@ -1,0 +1,139 @@
+// HALOGEN_GPU_DRAW renderer, offline: ed_gpu meshes.bin frame.edf out.ppm [WxH]
+#include "context.hpp"
+#include "device.hpp"
+#include "gpu_draw.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <unordered_map>
+#include <vector>
+
+namespace
+{
+struct Vertex { uint32_t pos; uint16_t u, v; };
+struct Mesh
+{
+    uint32_t key, qwc, check, offsetMode;
+    std::vector<int16_t> pos;
+    std::vector<int8_t> nrm;
+    std::vector<Vertex> verts;
+    std::vector<uint32_t> tris;
+};
+struct Item // must match engine_draw.cpp
+{
+    uint32_t kind, packet, qwc, record, flags, texture, list, cellWord, texOffset, nrows, nad, mscals;
+    int32_t row[4];
+    float m[6][4];
+    uint8_t reg[8];
+    uint64_t val[8];
+};
+
+bool readMeshes(const char *path, std::unordered_map<uint64_t, Mesh> &out)
+{
+    FILE *f = std::fopen(path, "rb");
+    if (!f) return false;
+    uint32_t h[8];
+    while (std::fread(h, sizeof(h), 1, f) == 1 && h[0] == 0x314D4445u)
+    {
+        Mesh m{h[1], h[2], h[3], h[4], {}, {}, {}, {}};
+        m.pos.resize(h[5] * 3u);
+        m.nrm.resize(h[5] * 3u);
+        m.verts.resize(h[6]);
+        m.tris.resize(h[7] * 3u);
+        bool ok = std::fread(m.pos.data(), 2, m.pos.size(), f) == m.pos.size();
+        ok &= std::fread(m.nrm.data(), 1, m.nrm.size(), f) == m.nrm.size();
+        ok &= std::fread(m.verts.data(), sizeof(Vertex), m.verts.size(), f) == m.verts.size();
+        ok &= std::fread(m.tris.data(), 4, m.tris.size(), f) == m.tris.size();
+        if (!ok) break;
+        out[(uint64_t(m.qwc) << 32) | m.key] = std::move(m);
+    }
+    std::fclose(f);
+    return true;
+}
+
+// Same packing as enginedraw::captureGpu, from the record-mode files.
+void build(const std::unordered_map<uint64_t, Mesh> &meshes, const std::vector<Item> &items,
+           enginedraw::GpuFrame &f)
+{
+    std::unordered_map<uint64_t, enginedraw::GpuFrame::Draw> placed;
+    for (const Item &it : items)
+    {
+        if (it.kind != 1u || it.nrows < 4u || !it.qwc) continue;
+        const uint64_t key = (uint64_t(it.qwc) << 32) | it.packet;
+        auto mi = meshes.find(key);
+        if (mi == meshes.end() || mi->second.tris.empty()) continue;
+        const Mesh &m = mi->second;
+        auto pi = placed.find(key);
+        if (pi == placed.end())
+        {
+            enginedraw::GpuFrame::Draw d{};
+            d.vertexOffset = uint32_t(f.vtx.size() / 8u);
+            d.firstIndex = uint32_t(f.idx.size());
+            d.indexCount = uint32_t(m.tris.size());
+            for (const Vertex &v : m.verts)
+            {
+                for (int c = 0; c < 3; ++c) f.vtx.push_back(float(m.pos[v.pos * 3u + c]));
+                for (int c = 0; c < 3; ++c) f.vtx.push_back(float(m.nrm[v.pos * 3u + c]));
+                f.vtx.push_back(v.u / 16.0f);
+                f.vtx.push_back(v.v / 16.0f);
+            }
+            f.idx.insert(f.idx.end(), m.tris.begin(), m.tris.end());
+            pi = placed.emplace(key, d).first;
+        }
+        enginedraw::GpuFrame::Draw d = pi->second;
+        std::memcpy(d.m, it.m, sizeof(d.m));
+        for (int c = 0; c < 3; ++c) d.row[c] = m.offsetMode == 1u ? float(it.row[c]) : 0.0f;
+        d.row[3] = 0.0f;
+        d.flags = it.flags;
+        f.draws.push_back(d);
+    }
+}
+}
+
+int main(int argc, char **argv)
+{
+    if (argc < 4)
+    {
+        std::fprintf(stderr, "usage: ed_gpu meshes.bin frame.edf out.ppm [WxH]\n");
+        return 1;
+    }
+    std::unordered_map<uint64_t, Mesh> meshes;
+    if (!readMeshes(argv[1], meshes)) return 1;
+    FILE *f = std::fopen(argv[2], "rb");
+    uint32_t hdr[4];
+    if (!f || std::fread(hdr, sizeof(hdr), 1, f) != 1 || hdr[3] != sizeof(Item))
+    {
+        std::fprintf(stderr, "bad edf\n");
+        return 1;
+    }
+    std::vector<Item> items(hdr[2]);
+    const bool okItems = std::fread(items.data(), sizeof(Item), items.size(), f) == items.size();
+    std::fclose(f);
+    if (!okItems) return 1;
+    enginedraw::GpuFrame frame;
+    frame.frame = hdr[1];
+    build(meshes, items, frame);
+
+    gpudraw::Options opt = gpudraw::optionsFromEnv();
+    if (argc > 4) std::sscanf(argv[4], "%ux%u", &opt.width, &opt.height);
+    if (!Vulkan::Context::init_loader(nullptr)) return 1;
+    Vulkan::Context ctx;
+    ctx.set_num_thread_indices(1);
+    if (!ctx.init_instance_and_device(nullptr, 0, nullptr, 0)) return 1;
+    Vulkan::Device device;
+    device.set_context(ctx);
+    device.init_frame_contexts(2);
+    auto img = gpudraw::render(device, frame, opt);
+    std::vector<uint8_t> rgba;
+    if (!img || !gpudraw::readback(device, *img, rgba)) return 1;
+    FILE *o = std::fopen(argv[3], "wb");
+    if (!o) return 1;
+    std::fprintf(o, "P6\n%u %u\n255\n", opt.width, opt.height);
+    for (size_t i = 0; i < rgba.size(); i += 4) std::fwrite(&rgba[i], 1, 3, o);
+    std::fclose(o);
+    std::printf("ef=%u draws=%zu tris=%zu %ux%u -> %s\n", hdr[1], frame.draws.size(), frame.idx.size() / 3,
+                opt.width, opt.height, argv[3]);
+    device.wait_idle();
+    return 0;
+}

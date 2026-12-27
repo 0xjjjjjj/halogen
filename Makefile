@@ -8,7 +8,7 @@ WINHOST_BUILD := build-win
 WINHOST_DEPLOY ?= /mnt/c/halogen-winhost
 RECOMP_DIR ?= $(HOME)/git/halogen/output/champions-of-norrath-stable
 
-.PHONY: winhost-configure winhost-build winhost-deploy win-configure win-build win-package win-deploy win-run win-all clean-win render boot-check
+.PHONY: gpudraw-shaders winhost-configure winhost-build winhost-deploy win-configure win-build win-package win-deploy win-run win-all clean-win render boot-check
 
 LABEL ?= run
 SECONDS ?= 25
@@ -68,6 +68,10 @@ winhost-configure:
 		-DPS2X_ENABLE_SCCACHE=OFF -DPS2X_ENABLE_AGRESSIVE_LOGS=OFF \
 		-DFETCHCONTENT_SOURCE_DIR_RAYLIB=$(HOME)/git/halogen/build-render/_deps/raylib-src \
 		-DFETCHCONTENT_FULLY_DISCONNECTED=ON
+
+# HALOGEN_GPU_DRAW shaders: GLSL to an embedded SPIR-V header (glslangValidator).
+gpudraw-shaders:
+	tools/gpudraw_shaders.sh
 
 winhost-build:
 	ninja -C $(WINHOST_BUILD) -j16 halogen-windows-host

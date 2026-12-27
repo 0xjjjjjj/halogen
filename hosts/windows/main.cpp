@@ -27,6 +27,7 @@
 
 #include "gs_interface.hpp"
 
+#include "gpu_draw.h"
 #include "halogen_gs_dump.h"
 #include "halogen_padscript.h"
 #include "halogen_platform.h"
@@ -610,6 +611,7 @@ int main(int argc, char **argv)
         cfg.load_save_slot = loadSave[c + 1] - '0';
     }
     host.profile = std::getenv("HALOGEN_FPLOG") != nullptr;
+    const gpudraw::Options gpuOpt = gpudraw::optionsFromEnv(); // used with HALOGEN_GPU_DRAW=1 offscreen
     host.directGs = std::getenv("HALOGEN_WINHOST_GSLOCK") != nullptr;
 
     halogen_host_ops ops{};
@@ -698,6 +700,18 @@ int main(int argc, char **argv)
                     if (saveScanout(*device, *local.image, (std::filesystem::path(pngDir) / name).string()))
                         ++written;
                     pngNs += uint64_t((clk::now() - p0).count());
+                }
+                enginedraw::GpuFrame gf;
+                if (enginedraw::gpuEnabled() && f + 2 >= pngLo && f <= pngHi && enginedraw::gpuTake(gf) &&
+                    f >= pngLo)
+                { // the engine frame drawn just before this present, next to the scanout
+                    char name[32];
+                    std::snprintf(name, sizeof(name), "frame_%06llu_G.png", static_cast<unsigned long long>(f));
+                    auto img = gpudraw::render(*device, gf, gpuOpt);
+                    const bool ok = img && saveScanout(*device, *img, (std::filesystem::path(pngDir) / name).string());
+                    std::fprintf(stderr, "[gpudraw] present=%llu ef=%llu draws=%zu tris=%zu %ux%u %s\n",
+                                 static_cast<unsigned long long>(f), static_cast<unsigned long long>(gf.frame),
+                                 gf.draws.size(), gf.idx.size() / 3, gpuOpt.width, gpuOpt.height, ok ? name : "FAILED");
                 }
                 device->next_frame_context();
             }

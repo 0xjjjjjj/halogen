@@ -14,4 +14,22 @@ namespace enginedraw
     constexpr uint32_t kNativePc = 0x3FF8u;
     // Called by the native VU1 hook for kNativePc: GIF bytes of the mesh in slot ITOP
     bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif);
+
+    // HALOGEN_GPU_DRAW: one engine frame's world polysets as GPU-ready buffers (docs/native-render.md 5)
+    struct GpuFrame
+    {
+        uint64_t frame = 0; // engine frame (drawWaitFinished count)
+        std::vector<float> vtx;    // per vertex: x y z (raw s16), nx ny nz (s8), u v (texels)
+        std::vector<uint32_t> idx; // triangle list, relative to the draw's vertex offset
+        struct Draw
+        {
+            float m[4][4];   // clip rows vf1-vf4: clip = m0*x + m1*y + m2*z + m3
+            float row[4];    // STROW added before the VU's divide by 16 (0 when not offset mode)
+            uint32_t firstIndex, indexCount, vertexOffset, flags;
+        };
+        std::vector<Draw> draws;
+    };
+    bool gpuEnabled();
+    // Ask the EE thread to capture the next engine frame; true once a captured frame is handed over
+    bool gpuTake(GpuFrame &out);
 }

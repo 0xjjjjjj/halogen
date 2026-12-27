@@ -308,6 +308,11 @@ Det charcreate with replace unset (9a7e5e6): 4800-4850 byte-identical to /tmp/fr
 
 ## 4. Next
 
+- GPU backend (section 5): run it in the Windows host. Blocked for agents: winbridge only passes
+  HALOGEN_HOSTCLOCK/NATIVE_VU/FPLOG/GS_NORASTER/WINHOST_GSLOCK, so HALOGEN_GPU_DRAW (and
+  HALOGEN_ENGINE_DRAW, HALOGEN_GPU_DRAW_SIZE) need adding to its HOST_ENV list (owner). The host
+  code is built and deployed default-off; offline it was proved with `halogen-ed-gpu` on Linux.
+
 - Characters: modelDraw (0x16ae78; Bozos hook 0x16b21c after the pose is built). The 0x210/0x220
   layouts are known byte-exact in vu_world.cpp; record the pose palette and the model's packet,
   skin on the GPU (palette of 1-4 bones per batch).
@@ -317,3 +322,45 @@ Det charcreate with replace unset (9a7e5e6): 4800-4850 byte-identical to /tmp/fr
 - Textures: decode `_texture` texels/CLUT from RAM, or read the disc's .TEX lumps.
 - Replace mode: skip the REF (or the whole drawAddToList call) for recorded items and draw them
   natively; the exact path stays as `original`.
+
+## 5. GPU backend (`HALOGEN_GPU_DRAW=1`, 2026-12-27, first step)
+
+API: Vulkan (owner decision). The prototype reuses the Granite device that paraLLEl-GS already
+creates in the Windows host; the renderer (`hosts/windows/gpu_draw.cpp`) uses only Granite and
+core Vulkan, so the same file builds on Linux (`halogen-ed-gpu`). macOS would go through MoltenVK.
+
+- Engine side (`engine_draw.cpp`): with HALOGEN_GPU_DRAW=1 the draw list is recorded even without
+  HALOGEN_ENGINE_DRAW (record mode then). `gpuTake` asks the EE thread to pack the next engine
+  frame's polysets: each mesh once (raw s16 position, s8 normal, UV in texels; triangle list) plus
+  per draw the 4 clip rows, STROW and flags. The host takes it at the next present.
+- Shader (`hosts/windows/shaders/gpu_draw.vert`): `clip = M * ((pos + row) / 16, 1)`, exactly the
+  0x230 transform. `gl_Position = (clip.x * kx, clip.y * ky, near, clip.w)`: x and y divide by w
+  as on the VU; depth is reverse Z (near / w, GREATER, cleared to 0), so the 2^65-scaled lane 2 is
+  not needed. kx = (4/3) / (aspect * 640), ky = 1 / 224 (GS pixels at the frame edge, section 3);
+  Hor+ widescreen: the vertical extent stays, x widens with the target aspect. No culling.
+- Fragment: untextured, normal shade times a 16-texel UV checker. SPIR-V is embedded
+  (`gpu_draw_spv.h`, `make gpudraw-shaders`); the standalone Granite build has no reflection, so
+  the resource layouts are given by hand.
+- Windows host, offscreen: for presents in --png-frames it writes `frame_N_G.png` (size from
+  HALOGEN_GPU_DRAW_SIZE, default 1920x1080; HALOGEN_GPU_DRAW_SX/_SY/_NEAR override kx, ky, near)
+  next to the scanout `frame_N_H.png`. Not run yet (winbridge env list, section 4).
+- The winhost and reference host did not link before this change (vu_world.cpp calls
+  `enginedraw::emit`, engine_draw.cpp was not in them); the core now installs enginedraw, which
+  does nothing without the variables.
+
+Offline proof (Linux, Dozen on the 4090 and llvmpipe): `halogen-render` with
+`HALOGEN_HOSTCLOCK=1 HALOGEN_ENGINE_DRAW=record HALOGEN_ENGINE_DRAW_FRAMES=1-4000`, s10:0, then
+`halogen-ed-gpu meshes.bin frame_001469.edf out.ppm 1920x1080`: 36 polyset draws, 6750 triangles,
+platform, rails, stairs, walkways and trunks depth-correct at 1920x1080 and 640x448.
+
+Open: scale against the game's display. The 640x448 display frame (present 2400, camera static
+over engine frames 1300-2000) shows the platform larger than the GPU image with kx/ky above;
+x looks right at the top of the stairs, y does not. Derive kx, ky and the centre from the
+frame's XYOFFSET_1, SCISSOR_1, FRAME_1 and DISPLAY2 instead of section 3's dump layout.
+
+Next: (1) calibrate the mapping from the GS registers and view both PNGs side by side in the
+Windows host; (2) keep meshes resident on the GPU (upload on cache build, not per frame), add
+world objects and models (0x210 palette rows as a per-draw storage buffer); (3) textures from
+`_texture*` (PARKING item 2), then present the GPU image in the window behind an
+original/enhanced switch, with the engine's chunk cull widened for widescreen.
+

@@ -6,11 +6,13 @@
 #include "runtime/ps2_vu1.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <string>
-#include <sys/stat.h>
+#include <filesystem>
 #include <unordered_map>
 #include <vector>
 
@@ -423,6 +425,55 @@ namespace
         g_items.push_back(it);
     }
 
+    // HALOGEN_GPU_DRAW: the host asks (g_gpuWant), endFrame fills g_gpuOut, the host takes it.
+    bool g_gpu = false;
+    std::atomic<bool> g_gpuWant{false};
+    std::mutex g_gpuMutex;
+    GpuFrame g_gpuOut;
+    bool g_gpuReady = false;
+
+    void captureGpu(uint64_t frame)
+    {
+        GpuFrame f;
+        f.frame = frame;
+        struct Placed { uint32_t vertexOffset, firstIndex, indexCount; };
+        std::unordered_map<uint64_t, Placed> placed;
+        for (const Item &it : g_items)
+        {
+            if (it.kind != 1u || it.nrows < 4u || !it.qwc) continue;
+            const uint64_t key = (static_cast<uint64_t>(it.qwc) << 32) | it.packet;
+            auto mi = g_meshes.find(key);
+            if (mi == g_meshes.end() || mi->second.tris.empty()) continue;
+            const Mesh &m = mi->second;
+            auto pi = placed.find(key);
+            if (pi == placed.end())
+            {
+                Placed pl{static_cast<uint32_t>(f.vtx.size() / 8u), static_cast<uint32_t>(f.idx.size()),
+                          static_cast<uint32_t>(m.tris.size())};
+                for (const Vertex &v : m.verts)
+                {
+                    for (int c = 0; c < 3; ++c) f.vtx.push_back(static_cast<float>(m.pos[v.pos * 3u + c]));
+                    for (int c = 0; c < 3; ++c) f.vtx.push_back(static_cast<float>(m.nrm[v.pos * 3u + c]));
+                    f.vtx.push_back(v.u / 16.0f);
+                    f.vtx.push_back(v.v / 16.0f);
+                }
+                f.idx.insert(f.idx.end(), m.tris.begin(), m.tris.end());
+                pi = placed.emplace(key, pl).first;
+            }
+            GpuFrame::Draw d{};
+            std::memcpy(d.m, it.m, sizeof(d.m));
+            for (int c = 0; c < 3; ++c) d.row[c] = m.offsetMode == 1u ? static_cast<float>(it.row[c]) : 0.0f;
+            d.firstIndex = pi->second.firstIndex;
+            d.indexCount = pi->second.indexCount;
+            d.vertexOffset = pi->second.vertexOffset;
+            d.flags = it.flags;
+            f.draws.push_back(d);
+        }
+        std::lock_guard<std::mutex> lk(g_gpuMutex);
+        g_gpuOut = std::move(f);
+        g_gpuReady = true;
+    }
+
     void writeMeshes()
     {
         FILE *f = std::fopen((g_dir + "/meshes.bin").c_str(), "ab");
@@ -493,11 +544,13 @@ namespace
             std::string line;
             char buf[32];
             for (auto &kv : g_callers) { std::snprintf(buf, sizeof(buf), " %u@%x", kv.second, kv.first); line += buf; }
-            std::fprintf(stderr, "[enginedraw] f=%d callers(count@ra):%s\n", frame, line.c_str());
+            std::fprintf(stderr, "[enginedraw] f=%d present=%d callers(count@ra):%s\n", frame, g_vifLogFrame,
+                         line.c_str());
             line.clear();
             for (auto &kv : g_skipMscal) { std::snprintf(buf, sizeof(buf), " %u@%x", kv.second, kv.first); line += buf; }
             std::fprintf(stderr, "[enginedraw] skipped batches(count@mscal):%s\n", line.c_str());
         }
+        if (g_gpu && g_gpuWant.exchange(false)) captureGpu(static_cast<uint64_t>(frame));
         g_callers.clear();
         g_items.clear();
     }
@@ -526,7 +579,10 @@ namespace
 
 void install(PS2Runtime &runtime)
 {
+    const char *gpu = std::getenv("HALOGEN_GPU_DRAW");
+    g_gpu = gpu && std::atoi(gpu) != 0;
     const char *mode = std::getenv("HALOGEN_ENGINE_DRAW");
+    if (!mode && g_gpu) mode = "record"; // the GPU backend needs the draw list
     if (!mode || (std::strcmp(mode, "record") != 0 && std::strcmp(mode, "replace") != 0)) return;
     g_replace = std::strcmp(mode, "replace") == 0;
     if (const char *e = std::getenv("HALOGEN_ENGINE_DRAW_ENV")) g_env = std::atoi(e) != 0;
@@ -534,7 +590,8 @@ void install(PS2Runtime &runtime)
     if (const char *d = std::getenv("HALOGEN_ENGINE_DRAW_DIR")) g_dir = d;
     if (const char *r = std::getenv("HALOGEN_ENGINE_DRAW_FRAMES")) std::sscanf(r, "%d-%d", &g_f0, &g_f1);
     g_list = std::getenv("HALOGEN_ENGINE_DRAW_LIST") != nullptr;
-    ::mkdir(g_dir.c_str(), 0755);
+    std::error_code ec;
+    std::filesystem::create_directories(g_dir, ec);
     std::remove((g_dir + "/meshes.bin").c_str());
     g_addToList = runtime.lookupFunction(kDrawAddToList);
     g_waitFinished = runtime.lookupFunction(kDrawWaitFinished);
@@ -783,5 +840,28 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
         gif.insert(gif.end(), records.begin(), records.end());
     }
     return true;
+}
+}
+
+namespace enginedraw
+{
+bool gpuEnabled() { return g_gpu; }
+
+bool gpuTake(GpuFrame &out)
+{
+    if (!g_gpu) return false;
+    {
+        std::lock_guard<std::mutex> lk(g_gpuMutex);
+        if (g_gpuReady)
+        {
+            out = std::move(g_gpuOut);
+            g_gpuOut = GpuFrame{};
+            g_gpuReady = false;
+            g_gpuWant = true;
+            return true;
+        }
+    }
+    g_gpuWant = true;
+    return false;
 }
 }
