@@ -52,6 +52,10 @@ namespace enginedraw
     bool gpuEnabled();
     // Ask the EE thread to capture the next engine frame; true once a captured frame is handed over
     bool gpuTake(GpuFrame &out);
+    // Effects: GIF output of a native effect kick (engine_fx.cpp); kind 1 particles
+    void gpuFx(uint32_t kind, const uint8_t *gif, size_t bytes);
+    void gpuFxTake(GpuFrame *f); // moves the effects since the last frame end into f (null: drop)
+    const PS2Runtime *gpuRuntime();
     // The host dropped these GPU meshes (MeshCache::evict): hand them over again when next drawn
     void gpuForget(const std::vector<uint64_t> &keys);
 }

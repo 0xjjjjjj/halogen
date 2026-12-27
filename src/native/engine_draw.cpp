@@ -569,6 +569,7 @@ namespace
             std::lock_guard<std::mutex> lk(g_gpuKickMutex);
             kicks.swap(g_gpuKicks);
         }
+        gpuFxTake(&f);
         for (const GpuKick &k : kicks)
         {
             auto mi = g_meshes.find(k.key);
@@ -707,6 +708,7 @@ namespace
         {
             std::lock_guard<std::mutex> lk(g_gpuKickMutex);
             g_gpuKicks.clear();
+            gpuFxTake(nullptr);
         }
         g_callers.clear();
         g_items.clear();
@@ -1010,6 +1012,7 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
 namespace enginedraw
 {
 bool gpuEnabled() { return g_gpu; }
+const PS2Runtime *gpuRuntime() { return g_rt; }
 
 bool gpuTake(GpuFrame &out)
 {

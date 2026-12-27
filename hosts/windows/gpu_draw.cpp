@@ -275,6 +275,7 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
                 cmd->draw_indexed(e->second.count);
             }
         }
+        drawFx(device, *cmd, frame, pj.sx, pj.sy, opt.near, offX, offY);
     }
     cmd->end_render_pass();
     cmd->image_barrier(*color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,

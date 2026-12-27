@@ -403,3 +403,28 @@ Next: (1) textures from `_texture*` (PARKING item 2) with alpha test, so leaf ca
 world look right; (2) try the F9 switch in a window and widen the engine's chunk cull for
 widescreen; (3) program 0x240 chunks and the frame lag check (objects vs polysets while moving).
 
+
+### Effects round (2026-12-27, agent/vkfx): 0x240 chunks, particles, Linux GPU-frame dumps
+
+- Linux dumps: `HALOGEN_GPU_DRAW=1 HALOGEN_GPU_DRAW_DUMP=DIR HALOGEN_GPU_DRAW_DUMP_FRAMES=a-b` makes
+  halogen-render write whole GpuFrames (every mesh, `DIR/gpu_PRESENT.gpf`, `src/native/gpu_frame_io.h`)
+  at engine frame ends inside that present range; `halogen-ed-gpu f.gpf out.ppm WxH` renders them (and
+  runs vertexCheck). Pick a range of a few presents: not every present ends an engine frame.
+- Program 0x240 (polyset batches with MSCAL 0x48): the VIF shape is 0x230's (pos V3-16, nrm V3-8, idx
+  V3-16, stitch V4-16, two GIF tags, MSCAL 0x48, then the UV V2-16 with STCYCL 4/1). With HALOGEN_GPU_DRAW
+  the batches go into the mesh (HALOGEN_GPU_DRAW_240=0: off); `replaceable()` rejects meshes holding one, so
+  replace mode still sends their REF to the interpreter. Second-layer UVs (vf14/vf17 rows) not decoded.
+  Gate: `tools/enginedraw/ed_vtxcheck_gpf.py` with `HALOGEN_DL_REC` + `HALOGEN_DL_PCS=0x240` from present
+  3000, faydark1 s10:3: 400 kicks, 21380 of 21380 XYZF2 within 1/16 px of the GPF's projected vertices (4408
+  bit-exact, the rest the 526336.0 bias rounding, as for 0x230). Picture `/tmp/vk_out/fx_240_f3000.png`.
+- Particles (0xc0/0xb8, native): with HALOGEN_GPU_DRAW the handled kick's GIF output goes to
+  `enginedraw::gpuFx` (`src/native/engine_fx.cpp`): PRIM / A+D ALPHA_1 and TEST_1 tracked, ALPHA_1 and
+  TEST_1 before the kick from the GS frontend snapshot, triangles / strips / fans / sprites into
+  `GpuFrame::fx` + `fxBatches`. `hosts/windows/gpu_draw_fx.cpp` draws them after the meshes in the same
+  pass: GS blend (A-B)*C+D mapped to lerp / additive / reverse-subtract, FIX alpha, alpha test GEQUAL /
+  GREATER, depth near*Q only when Q is sent (shaders `gpu_draw_fx.*`, `tools/gpudraw_fx_shaders.sh`, run
+  by `make gpudraw-shaders`). Kelethin s10:0: sprites, PRIM 0x156 (sprite, TME, ABE, FST: UV, so no Q),
+  ALPHA 0x48 (Cs*As + Cd), TEST 0x71001; 11 batches / 330 sprites in the frame at present 2601, all of them
+  outside the scissor in that frame, so nothing visible yet. Not gated: no UV-only depth (GS Z vs our
+  near/w is not mapped), and the program's 3-stage pipeline may send last kick's quads first.
+- Not started: shadows (modelDrawShadow 0x16ab70), water (0x179010), trails (0x185424), modelDrawEffect.
