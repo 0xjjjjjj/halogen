@@ -94,6 +94,8 @@ void texClearAlwaysLoadedPages(uint8_t *rdram, R5900Context *ctx, PS2Runtime *ru
 }
 
 constexpr uint32_t kTexCacheWriteIdx = 0x486978; // int write index (lw -0x1078($gp))
+constexpr uint32_t kTexUncompBufferLocked = 0x4840a2; // byte textureUncompBufferLocked (gp - 0x394E)
+constexpr uint32_t kNeedToClearCacheBuffer = 0x484108; // byte needToClearCacheBuffer (gp - 0x38E8)
 constexpr uint32_t kTexCacheReadIdx = 0x48697C;  // int read index (lw -0x1074($gp))
 constexpr uint32_t kTexCacheTable = 0x6E9180;    // {void *tex; int data;}[64] ring (lui 0x6F + addiu -0x6E80)
 
@@ -115,6 +117,27 @@ void texCacheData(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g.ret();
 }
 
+// void texturePrepareToLockCacheBuffer(): flag the uncomp buffer as locked;
+// charge 3; $v0 carries 1 into the store.
+void texPrepareToLockCacheBuffer(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(3);
+    g.st8(kTexUncompBufferLocked, 1); // sb $v0 (addiu $v0, $zero, 1)
+    g.ret();
+}
+
+// void textureReleaseCacheBuffer(): clear the locked flag and ask the cache
+// refill to run; charge 4; $v0 = 1 stored into needToClearCacheBuffer.
+void texReleaseCacheBuffer(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(4);
+    g.st8(kTexUncompBufferLocked, 0);       // sb $zero
+    g.st8(kNeedToClearCacheBuffer, 1);      // delay slot: sb $v0
+    g.ret();
+}
+
 } // namespace
 
 HALOGEN_GAME_FUNC(0x172650, textureLock, Void);
@@ -125,3 +148,5 @@ HALOGEN_GAME_FUNC(0x172ab0, texNormalizedHeight, Int);
 HALOGEN_GAME_FUNC(0x172998, texIsDecompressing, Int);
 HALOGEN_GAME_FUNC(0x172940, texClearAlwaysLoadedPages, Void);
 HALOGEN_GAME_FUNC(0x1727e0, texCacheData, Void);
+HALOGEN_GAME_FUNC(0x172a28, texPrepareToLockCacheBuffer, Void);
+HALOGEN_GAME_FUNC(0x172a58, texReleaseCacheBuffer, Void);

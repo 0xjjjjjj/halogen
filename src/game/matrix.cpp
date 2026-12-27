@@ -400,6 +400,26 @@ void matUntransform34Vec(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g.ret();
 }
 
+// void matIdent(Matrix33 *m): identity matrix - 1.0f bits on the diagonal words
+// 0x0/0x10/0x20, zero elsewhere; charge 12; $at only ever holds the 1.0f bits.
+void matIdent33(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(12);
+    const uint32_t m = g.arg(0);
+    constexpr uint32_t one = 0x3f800000u;
+    g.st32(m + 0x00, one);
+    g.st32(m + 0x04, 0);
+    g.st32(m + 0x08, 0);
+    g.st32(m + 0x0c, 0);
+    g.st32(m + 0x10, one);
+    g.st32(m + 0x14, 0);
+    g.st32(m + 0x18, 0);
+    g.st32(m + 0x1c, 0);
+    g.st32(m + 0x20, one);
+    g.ret();
+}
+
 } // namespace
 
 // [det-skip batch15] 2026-12-26: det charcreate frames 4800-4850 diverge from generated-only
@@ -437,3 +457,4 @@ void matUntransform34Vec(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 // [bisect2] HALOGEN_GAME_FUNC(0x159880, matTransform, Void);
 HALOGEN_GAME_FUNC(0x159b98, matTransform34Vec, Void);
 HALOGEN_GAME_FUNC(0x159c38, matUntransform34Vec, Void);
+HALOGEN_GAME_FUNC(0x159090, matIdent33, Void);

@@ -33,7 +33,16 @@ void hudResetFadeScreen(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g.ret();
 }
 
+// void playerPrintPaperDoll(int): no-op in this build; charge 2.
+void playerPrintPaperDoll(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(2);
+    g.ret();
+}
+
 } // namespace
 
 HALOGEN_GAME_FUNC(0x1c7688, hudClearInfoMessage, Void);
 HALOGEN_GAME_FUNC(0x1c7da0, hudResetFadeScreen, Void);
+HALOGEN_GAME_FUNC(0x1ac258, playerPrintPaperDoll, Void);

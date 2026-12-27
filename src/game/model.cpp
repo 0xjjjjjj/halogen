@@ -59,9 +59,21 @@ void modelSetGlobalShadowBrightness(uint8_t *rdram, R5900Context *ctx, PS2Runtim
     g.ret();
 }
 
+// int modelGetNmShadowPoints(modelHeader *m): pointer word 4 past the per-model
+// shadow block selected by byte m[0x24] * 16; charge 5.
+void modelGetNmShadowPoints(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(5);
+    const uint32_t m = g.arg(0);
+    const uint32_t block = m + (g.ld8(m + 0x24) << 4); // sll 4; addu into $a0
+    g.ret(static_cast<uint32_t>(static_cast<int32_t>(g.ld32(block + 4)))); // delay slot lw 0x4
+}
+
 } // namespace
 
 HALOGEN_GAME_FUNC(0x16cc68, modelSetNoZWrite, Void);
 HALOGEN_GAME_FUNC(0x16cd20, modelResetOptionalParams, Void);
 HALOGEN_GAME_FUNC(0x16cbe0, modelSetShadowScale, Void);
 HALOGEN_GAME_FUNC(0x16ccf8, modelSetGlobalShadowBrightness, Void);
+HALOGEN_GAME_FUNC(0x16cd50, modelGetNmShadowPoints, Int);

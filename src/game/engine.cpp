@@ -157,6 +157,7 @@ void worldQueryLightMap(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 }
 
 constexpr uint32_t kWorldDoors = 0x54;       // _worldHeader *doors at +0x54
+constexpr uint32_t kMapRevealed = 0x4868bc; // int _3map$revealed (gp - 0x1134)
 constexpr uint32_t kWorldDoorStride = 28;   // bytes per door (index * 7 * 4)
 constexpr uint32_t kWorldDoorFlag = 0x6;    // u16 flags inside a door
 constexpr uint32_t kWorldCollList = 0x20;     // _worldHeader *collision list at +0x20
@@ -206,6 +207,14 @@ void worldSetDoorCollision(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtim
     g.ret();
 }
 
+// int map::isRevealed(): the 3map revealed flag word; charge 2.
+void mapIsRevealed(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(2);
+    g.ret(static_cast<uint32_t>(static_cast<int32_t>(g.ld32(kMapRevealed))));
+}
+
 } // namespace
 
 HALOGEN_GAME_FUNC(0x191300, engineGetField, Int);
@@ -222,3 +231,4 @@ HALOGEN_GAME_FUNC(0x17c368, worldQueryLightMap, Float);
 HALOGEN_GAME_FUNC(0x17d318, worldReleaseDoor, Void);
 HALOGEN_GAME_FUNC(0x17d348, worldSetDoorCollision, Void);
 HALOGEN_GAME_FUNC(0x17b740, worldSetViewCenter, Void);
+HALOGEN_GAME_FUNC(0x15e138, mapIsRevealed, Int);
