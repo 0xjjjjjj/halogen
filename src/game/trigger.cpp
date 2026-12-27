@@ -19,9 +19,9 @@ void triggerMsgLoad(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 }
 
 // int Trigger::objectInside(GameObject *obj): tests the point at a1+0x10/+0x14
-// against the box at a0+0x4C..0x58 with four c.le.s compares. Returns 0 when the
-// first (x-min) compare fails, 1 when all four pass and py <= box+0x58, and
-// leaves $v0 untouched on the other failing paths, exactly as generated. The
+// against the box at a0+0x4C..0x58 with four c.le.s compares. The delay slot of
+// the first bc1f zeroes $v0 on every path, so a failing compare returns 0; only
+// all-four-pass (py <= box+0x58) returns 1. The
 // fcr31 updates are mirrored because the guest may rely on the flags afterwards.
 void triggerObjectInside(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
@@ -32,23 +32,23 @@ void triggerObjectInside(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     const float px = g.ldf(pt + 0x10);      // lwc1 $f2,0x10($a1)
     const float bxmin = g.ldf(box + 0x4c);  // lwc1 $f0,0x4C($a0)
     ctx->fcr31 = FPU_C_OLE_S(bxmin, px) ? (ctx->fcr31 | 0x800000) : (ctx->fcr31 & ~0x800000);
-    if (!(ctx->fcr31 & 0x800000))           // bc1f -> end; delay slot daddu $v0,$zero,$zero
+    SET_GPR_U64(ctx, 2, 0);                 // bc1f delay slot: daddu $v0,$zero,$zero, every path
+    if (!(ctx->fcr31 & 0x800000))           // bc1f -> end, $v0 = 0
     {
-        SET_GPR_U64(ctx, 2, 0);
         g.ret();
         return;
     }
     const float py = g.ldf(pt + 0x14);      // lwc1 $f1,0x14($a1)
     const float b50 = g.ldf(box + 0x50);
     ctx->fcr31 = FPU_C_OLE_S(b50, py) ? (ctx->fcr31 | 0x800000) : (ctx->fcr31 & ~0x800000);
-    if (!(ctx->fcr31 & 0x800000))           // bc1f -> end, $v0 keeps its entry value
+    if (!(ctx->fcr31 & 0x800000))           // bc1f -> end, $v0 = 0 (first delay slot)
     {
         g.ret();
         return;
     }
     const float b54 = g.ldf(box + 0x54);
     ctx->fcr31 = FPU_C_OLE_S(px, b54) ? (ctx->fcr31 | 0x800000) : (ctx->fcr31 & ~0x800000);
-    if (!(ctx->fcr31 & 0x800000))           // c.le.s $f2,$f0; bc1f -> end, $v0 unchanged
+    if (!(ctx->fcr31 & 0x800000))           // c.le.s $f2,$f0; bc1f -> end, $v0 = 0
     {
         g.ret();
         return;

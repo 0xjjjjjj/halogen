@@ -75,14 +75,16 @@ void creatureResetRouting(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime
     g.stf(self + 0x104, -1.0f);          // swc1 $f0,0x104($a0), $f0 = -1.0 (mtc1 0xBF80)
     g.st32(self + 0x2c4, 0);             // sw $zero,0x2C4($a0)
     g.st32(self + 0x248, 0xFFFFFFFFu);   // sw $v0 (-1),0x248($a0)
-    g.ret(0xFFFFFFFFu);                  // jr $ra delay slot: swc1 $f0 (-1.0),0x108; $v0 = -1
+    g.stf(self + 0x108, -1.0f);          // jr $ra delay slot: swc1 $f0,0x108($a0)
+    g.ret(0xFFFFFFFFu);                  // $v0 = -1; jr $ra
 }
 
-// void Creature::msg_route(int mode): mode != 0 clears the +0x2CC word and
-// returns; mode == 0 clears +0x2C4, then bumps the route count: +0x248/+0x244
-// get -1 and +0x2CC gets old+1 (jr $ra delay slot), returned in $v0. Re-entry
-// at 0x113498 (some callers jump into the middle) skips eeCharge and the beqz
-// dispatcher, exactly like the generated switch on ctx->pc.
+// void Creature::msg_route(int mode): the beqz delay slot clears +0x2C4 on both
+// paths; mode != 0 additionally clears +0x2CC and returns. mode == 0 falls into
+// label_113498 which bumps the route count: +0x248/+0x244 get -1 and +0x2CC
+// gets old+1 (jr $ra delay slot), returned in $v0. Re-entry at 0x113498 (some
+// callers jump into the middle) skips eeCharge and the beqz dispatcher, exactly
+// like the generated switch on ctx->pc.
 void creatureMsgRoute(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     Guest g{rdram, ctx, runtime};
@@ -90,13 +92,13 @@ void creatureMsgRoute(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     if (ctx->pc != 0x113498)              // normal entry at 0x113488
     {
         g.charge(11);
+        g.st32(self + 0x2c4, 0);          // beqz delay slot: sw $zero,0x2C4($a0), both paths
         if (g.arg(1) != 0)                // beqz $a1 not taken
         {
             g.st32(self + 0x2cc, 0);      // jr $ra delay slot: sw $zero,0x2CC($a0)
             g.ret();                      // $v0 keeps its entry value, as generated
             return;
         }
-        g.st32(self + 0x2c4, 0);          // beqz delay slot: sw $zero,0x2C4($a0)
     }
     // label_113498
     uint32_t count = g.ld32(self + 0x2cc); // lw $v0,0x2CC($a0)
