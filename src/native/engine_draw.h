@@ -43,6 +43,11 @@ namespace enginedraw
         };
         std::vector<Draw> draws;
         std::vector<float> palette; // VU rows (vec4) of every skinned draw, copied at the kick
+        // Effects (particles, shadows, water, trails): GS-window vertices, Q = 1/w (native-render.md 5)
+        struct FxVertex { float x, y, z, q; uint8_t rgba[4]; float u, v; };
+        struct FxBatch { uint32_t first, count, kind, prim; uint64_t alpha, test; }; // kind: FxKind
+        std::vector<FxVertex> fx;         // triangle list
+        std::vector<FxBatch> fxBatches;
     };
     bool gpuEnabled();
     // Ask the EE thread to capture the next engine frame; true once a captured frame is handed over
