@@ -6,6 +6,7 @@
 #include "runtime/gs/ps2_gs_psmct16.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <iostream>
 
 namespace halogen::display {
@@ -162,6 +163,13 @@ bool extractFrame(PS2Runtime& runtime, std::vector<uint8_t>& outPixels,
                           << " size=" << outRight->size() << std::endl;
             }
         }
+        // HALOGEN_SCANOUT_FIELD=0: keep all rows. In Kelethin/charcreate the shown FBP 280 holds the
+        // whole 448-row frame (the game's downsample), so the collapse line-doubles the top half.
+        static const bool collapse = [] {
+            const char *e = std::getenv("HALOGEN_SCANOUT_FIELD");
+            return !(e && std::atoi(e) == 0);
+        }();
+        if (collapse)
         {
             const FieldCollapse fc = fieldCollapseFor(runtime.memory().gs());
             if (fc.active && outH >= fc.fieldRows)

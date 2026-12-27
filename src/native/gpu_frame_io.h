@@ -3,6 +3,7 @@
 #include "engine_draw.h"
 
 #include <cstdio>
+#include <cstring>
 #include <vector>
 
 namespace enginedraw
@@ -63,6 +64,7 @@ namespace gpf
         const uint32_t hud[3] = {g.hud.fbp, g.hud.width, g.hud.height};
         std::fwrite(hud, sizeof(hud), 1, f);
         putVec(f, g.hud.prims);
+        putVec(f, g.colors); // vertex colours (Draw::colBase)
         std::fclose(f);
         return true;
     }
@@ -72,8 +74,10 @@ namespace gpf
         FILE *f = std::fopen(path, "rb");
         if (!f) return false;
         uint32_t hdr[4], nm = 0;
+        // hdr[1]: Draw size; files from before the vertex colours (8 bytes shorter) still read
+        const size_t oldDraw = sizeof(GpuFrame::Draw) - 8u;
         bool ok = std::fread(hdr, sizeof(hdr), 1, f) == 1 && hdr[0] == 0x31465047u &&
-                  hdr[1] == sizeof(GpuFrame::Draw) && hdr[2] == sizeof(GpuFrame::FxVertex);
+                  (hdr[1] == sizeof(GpuFrame::Draw) || hdr[1] == oldDraw) && hdr[2] == sizeof(GpuFrame::FxVertex);
         ok = ok && std::fread(&g.frame, 8, 1, f) == 1 && std::fread(&g.ofx, 4, 1, f) == 1 &&
              std::fread(&g.ofy, 4, 1, f) == 1 && std::fread(g.scissor, 2, 4, f) == 4 &&
              std::fread(&g.fbp, 4, 1, f) == 1 && std::fread(&g.fbw, 4, 1, f) == 1 && std::fread(&nm, 4, 1, f) == 1;
@@ -84,7 +88,18 @@ namespace gpf
                  std::fread(&m.stride, 4, 1, f) == 1 && getVec(f, m.vtx) && getVec(f, m.idx);
             g.meshes.push_back(std::move(m));
         }
-        ok = ok && getVec(f, g.draws) && getVec(f, g.palette) && getVec(f, g.fx) && getVec(f, g.fxBatches);
+        if (ok && hdr[1] == oldDraw)
+        {
+            std::vector<uint8_t> raw;
+            uint32_t n = 0;
+            ok = std::fread(&n, 4, 1, f) == 1 && n < (1u << 24);
+            raw.resize(size_t(n) * oldDraw);
+            ok = ok && (!n || std::fread(raw.data(), oldDraw, n, f) == n);
+            g.draws.assign(n, GpuFrame::Draw{});
+            for (uint32_t i = 0; ok && i < n; ++i) std::memcpy(&g.draws[i], raw.data() + i * oldDraw, oldDraw);
+        }
+        else ok = ok && getVec(f, g.draws);
+        ok = ok && getVec(f, g.palette) && getVec(f, g.fx) && getVec(f, g.fxBatches);
         uint32_t nt = 0;
         ok = ok && std::fread(&nt, 4, 1, f) == 1;
         for (uint32_t i = 0; ok && i < nt; ++i)
@@ -100,6 +115,7 @@ namespace gpf
             g.hud.fbp = hud[0];
             g.hud.width = hud[1];
             g.hud.height = hud[2];
+            if (!getVec(f, g.colors)) g.colors.clear();
         }
         std::fclose(f);
         return ok;

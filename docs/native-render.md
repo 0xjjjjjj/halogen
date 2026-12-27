@@ -503,3 +503,53 @@ widescreen; (3) program 0x240 chunks and the frame lag check (objects vs polyset
   the bars to the left on wide targets; check menus (inventory, pause) use the same ZTST rule.
 - Det charcreate with HALOGEN_GPU_DRAW unset (f865d2c's binary, two parallel runs): 102 frames
   4800-4850 identical to each other and to the agent/vkfx det run of the same day.
+
+### Lighting and the same-present comparison (2026-12-27, agent/vklight)
+
+- Vertex colours: `emit` keeps, per stored vertex, the RGBAQ bytes the GS reads (low byte of each
+  lane: lit 0x230 point lights with N.L, the 0x210/0x220 lights, or colour qword 1020).
+  `captureGpu` expands them per draw and mesh vertex into `GpuFrame::colors` (`Draw::colBase`,
+  `Draw::lit`); draws without a kick (record mode, 0x240 meshes) get 0x80. The shaders read them as
+  a second vertex stream (location 5, R8G8B8A8_UNORM). `gpu_draw_tex.frag` applies the GS TFX:
+  MODULATE Ct*Cf>>7, DECAL, HIGHLIGHT / HIGHLIGHT2 (+Af), alpha At*Af>>7 or Af without TCC.
+  HALOGEN_GPU_DRAW_LIGHT=0 gives the previous shader (texel as is, alpha 0x80). GPF files carry the
+  colours at the end; files with the older Draw size still read.
+- Polysets keep one colour set per mesh key per frame (last kick wins); a mesh drawn twice in a
+  frame with different lights gets the last one's colours.
+- Kelethin s10:0 frame state: all 36 polysets unlit (colour 0x80), the 0x210 world objects at the
+  cap (0x80), characters lit (mean ~55-118). Most skinned draws are TFX HIGHLIGHT2 with Af = 0.
+- Comparison fix: the Linux scanout (`extractFrame`) line-doubled the top 224 rows (field
+  collapse for interlaced SMODE2), but the shown FBP 280 holds the whole 448-row frame (the game's
+  downsample), so the "scanout" was the top half stretched. HALOGEN_SCANOUT_FIELD=0 keeps all rows
+  (default unchanged, det frames identical). Same present: `HALOGEN_GPU_DRAW_DUMP_AT=K` (with
+  `_N`, `_MIN`) dumps N engine frames K frames into the first >= 50-draw run that starts at present
+  MIN or later, as `gpu_eE.gpf`, while halogen-render writes the scanout of every present in that
+  window; `tools/enginedraw/gpu_pair.py DUMP LOG OUT` renders them, finds the engine-frame lag
+  (scanout P shows the frame captured K frame ends before P) and writes OUT/frame_P.png next to
+  that present's frame_P.ppm for `halogen-score OUT`.
+- Scores (Kelethin s10:0, HOSTCLOCK, replace, 68 presents 4665-4732, player standing still, so the
+  lag search is flat: 0.8723-0.8724 for lags 0-3):
+
+| comparison | halogen-score median |
+|---|---|
+| texture round (other run's Windows scanout, round 4) | 0.16 |
+| field-collapsed scanout, same run, lit | 0.27 |
+| full scanout, same present, previous shader (LIGHT=0) | 0.866 |
+| full scanout, same present, lit | 0.873 |
+
+  The jump is the comparison; lighting adds little to an edge score here because the world is unlit.
+  Pictures: `/tmp/vk_out/light_p4700_H_unlit_lit_side.png` (scanout, previous, lit),
+  `light_p4700_H_G_player_zoom.png`, HUD with HALOGEN_GPU_DRAW_TEX=0 `light_hud_notex_e1432.png`.
+- Still wrong: the player. The scanout shows a white robe and tall hat, the GPU frame a dark
+  armoured figure: not lighting (colours are the VU's) but texture/CLUT or the 0x220 second pass
+  (env map from the state packet at qword 0x3f6, additive), which the GPU does not draw yet.
+- HUD with HALOGEN_GPU_DRAW_TEX=0: texture 0 (white) is created before the TEX switch, so the HUD
+  draws with placeholders.
+- Windows host: with HALOGEN_GPU_DRAW=1 the live window shows the Vulkan image by default (F9 or
+  HALOGEN_GPU_PRESENT=0: paraLLEl-GS); play.bat sets HALOGEN_GPU_DRAW=1, play-original.bat does
+  not, so it stays on paraLLEl-GS. Compiled (mingw, prebuilt recompiled lib), not run.
+- Det charcreate with all of this off (this build): 102 frames 4800-4850 byte-identical to the
+  agent/vkhud det runs a and b (/tmp/vkhud_det2).
+- Next: (1) the player: check its texture/CLUT against the scanout and draw the 0x220 env pass;
+  (2) a moving-camera same-present run (pad walk) to pin the lag; (3) GS flat shading (PRIM.IIP=0)
+  and per-instance polyset colours.

@@ -23,19 +23,27 @@ namespace
         }();
         return on != 0;
     }
+    bool lightOn() // HALOGEN_GPU_DRAW_LIGHT=0: the texel as is (the renderer before vertex colours)
+    {
+        static const bool on = [] {
+            const char *s = std::getenv("HALOGEN_GPU_DRAW_LIGHT");
+            return !(s && std::atoi(s) == 0);
+        }();
+        return on;
+    }
     uint64_t bits(uint64_t v, int lo, int n) { return (v >> lo) & ((1ull << n) - 1ull); }
 }
 
 void uploadTextures(Device &device, MeshCache &cache, const enginedraw::GpuFrame &frame)
 {
-    if (!texOn()) return;
     if (!cache.textures.count(0))
-    {
+    { // texture 0 = white; the HUD pass binds it for untextured primitives even with HALOGEN_GPU_DRAW_TEX=0
         const uint32_t white = 0x80FFFFFFu;
         ImageInitialData init{&white, 1, 1};
         cache.textures[0] = device.create_image(ImageCreateInfo::immutable_2d_image(1, 1, VK_FORMAT_R8G8B8A8_UNORM),
                                                 &init);
     }
+    if (!texOn()) return;
     for (const auto &t : frame.textures)
     {
         if (!t.id || !t.w || !t.h || t.rgba.size() != size_t(t.w) * t.h || cache.textures.count(t.id)) continue;
@@ -49,15 +57,15 @@ Program *texturedProgram(Device &device, bool skinned)
 {
     if (!texOn()) return nullptr;
     ResourceLayout vl{}, fl{};
-    vl.input_mask = skinned ? 0x1Fu : 0x7u;
-    vl.output_mask = 0x3u;
+    vl.input_mask = skinned ? 0x3Fu : 0x27u;
+    vl.output_mask = 0x7u;
     vl.push_constant_size = skinned ? 48 : 96;
     if (skinned)
     {
         vl.sets[0].storage_buffer_mask = 1u;
         vl.sets[0].meta[0].array_size = 1;
     }
-    fl.input_mask = 0x3u;
+    fl.input_mask = 0x7u;
     fl.output_mask = 0x1u;
     fl.push_constant_size = 128;
     fl.sets[1].sampled_image_mask = 1u;
@@ -81,7 +89,7 @@ void bindDrawState(CommandBuffer &cmd, const MeshCache &cache, const enginedraw:
     const uint64_t tex0 = s.st.tex0, test = s.st.test, alpha = s.st.alpha;
     fp.mode[0] = (textured ? 1 : 0) | int(bits(tex0, 34, 1)) << 1 | int(bits(tex0, 35, 2)) << 2 |
                  int(bits(test, 0, 1)) << 4 | int(bits(s.st.clamp, 0, 2) == 1 || bits(s.st.clamp, 0, 2) == 2) << 5 |
-                 int(bits(s.st.clamp, 2, 2) == 1 || bits(s.st.clamp, 2, 2) == 2) << 6;
+                 int(bits(s.st.clamp, 2, 2) == 1 || bits(s.st.clamp, 2, 2) == 2) << 6 | (lightOn() ? 0 : 128);
     fp.test[0] = int(bits(test, 1, 3));
     fp.test[1] = int(bits(test, 4, 8));
     fp.test[2] = int(bits(test, 12, 2));

@@ -5,6 +5,7 @@ layout(location = 1) in vec3 aNrm;    // s8 normal
 layout(location = 2) in vec2 aUv;     // texels
 layout(location = 3) in vec4 aBone;   // VU data rows of up to 4 palette matrices
 layout(location = 4) in vec4 aWeight; // header weights (times scale); x < 0: one bone, weight 1
+layout(location = 5) in vec4 aCol;    // RGBAQ bytes from the VU lighting (UNORM: 0x80 = 128/255)
 layout(std430, set = 0, binding = 0) readonly buffer Palette { vec4 rows[]; } pal;
 layout(push_constant) uniform PC
 {
@@ -14,6 +15,7 @@ layout(push_constant) uniform PC
 } pc;
 layout(location = 0) out vec3 vNrm;
 layout(location = 1) out vec2 vUv;
+layout(location = 2) out vec4 vCol; // GS scale: 1.0 = 0x80
 mat4 bone(float r)
 {
     int b = pc.info.x + int(r);
@@ -32,4 +34,5 @@ void main()
     gl_Position = vec4(c.x * pc.scale.x + pc.off.x * c.w, c.y * pc.scale.y + pc.off.y * c.w, pc.scale.z, c.w);
     vNrm = mat3(m) * aNrm;
     vUv = aUv;
+    vCol = aCol * (255.0 / 128.0);
 }

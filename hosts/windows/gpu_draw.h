@@ -16,6 +16,7 @@ namespace gpudraw
         float aspect = 0.0f;  // display aspect of the target; 0 = width / height (square pixels)
         bool vtxCheck = true; // per-vertex projection check of the first frames (HALOGEN_GPU_DRAW_VTXCHECK=0: off)
         bool skinned = true;     // HALOGEN_GPU_DRAW_SKIN=0: polysets only
+        bool light = true;       // HALOGEN_GPU_DRAW_LIGHT=0: vertex colour 0x80 (unlit) instead of the VU's
         uint32_t evictAge = 600; // drop GPU meshes not drawn in this many handed-over frames (0 = never)
     };
     // HALOGEN_GPU_DRAW_SIZE=WxH[,A,B], _ASPECT=A:B or float, _SX / _SY override the GS half extents

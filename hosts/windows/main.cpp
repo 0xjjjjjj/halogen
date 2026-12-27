@@ -329,7 +329,7 @@ void pollController(WinHost &host, halogen_pad_state &pad)
     pad.ry = stick(-static_cast<int>(SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_RIGHTY)));
 }
 
-// Live window: draw the HALOGEN_GPU_DRAW image instead of the scanout (HALOGEN_GPU_PRESENT=1 or F9)
+// Live window: with HALOGEN_GPU_DRAW=1 the Vulkan image by default; F9 / HALOGEN_GPU_PRESENT=0: scanout
 static bool g_enhanced = false;
 
 void showMode(SDL_Window *window)
@@ -722,6 +722,7 @@ int main(int argc, char **argv)
     const int gsLockMode = std::getenv("HALOGEN_WINHOST_GSLOCK") ? std::atoi(std::getenv("HALOGEN_WINHOST_GSLOCK")) : 2;
     host.directGs = gsLockMode == 1;
     const bool feedThread = host.iface && gsLockMode == 3;
+    if (const char *e = std::getenv("HALOGEN_GPU_DRAW")) g_enhanced = std::atoi(e) != 0; // Vulkan picture default
     if (const char *e = std::getenv("HALOGEN_GPU_PRESENT")) g_enhanced = std::atoi(e) != 0;
 
     halogen_host_ops ops{};

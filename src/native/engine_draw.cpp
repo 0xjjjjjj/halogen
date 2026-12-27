@@ -444,11 +444,17 @@ namespace
     std::vector<uint64_t> g_gpuForget; // evicted on the host (under g_gpuMutex), applied at capture
     std::string g_gpuDump;             // HALOGEN_GPU_DRAW_DUMP dir, present frames _DUMP_FRAMES=a-b
     int g_gd0 = 0, g_gd1 = -1;
+    // _DUMP_AT=K: K engine frames into a run of >= 50 draws that began at present _DUMP_MIN or later,
+    // dump _DUMP_N engine frames
+    int g_gdAt = -1, g_gdN = 6, g_gdLevel = 0, g_gdDone = 0, g_gdMin = 0;
+    std::atomic<int> g_gdWindow{0};
+    int g_gdTail = 0; // presents of scanout after the last dump (host side, gpuDumpWindow)
 
     // Skinned meshes (0x210 kicks in replace mode): the palette rows the VU had, per kick
     struct GpuKick { uint64_t key; uint32_t gen; int32_t lo; float scale; std::vector<float> rows;
-                     enginetex::DrawState tex; };
-    std::unordered_map<uint64_t, enginetex::DrawState> g_polyTex; // polyset key -> state at its kick
+                     enginetex::DrawState tex; std::vector<uint8_t> col; };
+    struct PolyKick { enginetex::DrawState tex; std::vector<uint8_t> col; }; // col: RGBA per stored vertex
+    std::unordered_map<uint64_t, PolyKick> g_polyTex; // polyset key -> state and colours at its kick
     std::mutex g_gpuKickMutex;
     std::vector<GpuKick> g_gpuKicks; // since the last engine frame end
 
@@ -493,7 +499,7 @@ namespace
         }
     }
 
-    void gpuKick(const Mesh &m, const uint8_t *data, const enginetex::DrawState &tex)
+    void gpuKick(const Mesh &m, const uint8_t *data, const enginetex::DrawState &tex, std::vector<uint8_t> &col)
     {
         uint32_t lo = 1023u, hi = 0u;
         for (const Mesh::MBatch &b : m.mb)
@@ -507,7 +513,8 @@ namespace
                     }
             }
         if (lo > hi) return;
-        GpuKick k{(static_cast<uint64_t>(m.qwc) << 32) | m.key, m.gen, static_cast<int32_t>(lo), 0.0f, {}, tex};
+        GpuKick k{(static_cast<uint64_t>(m.qwc) << 32) | m.key, m.gen, static_cast<int32_t>(lo), 0.0f, {}, tex, {}};
+        k.col.swap(col);
         std::memcpy(&k.scale, data + 1023u * 16u + 4u, 4);
         const uint32_t n = std::min(hi + 4u, 1024u) - lo;
         k.rows.resize(n * 4u);
@@ -525,6 +532,14 @@ namespace
         }
         GpuFrame f;
         f.frame = frame;
+        // Per draw one RGBA per mesh vertex: the kick's VU colours, else 0x80 (record mode, 0x240 meshes)
+        auto colours = [&f](const Mesh &m, const std::vector<uint8_t> *col, GpuFrame::Draw &d) {
+            const bool ok = col && col->size() == m.pos.size() / 3u * 4u;
+            d.colBase = static_cast<uint32_t>(f.colors.size() / 4u);
+            d.lit = ok ? 1u : 0u;
+            for (const Vertex &v : m.verts)
+                for (int c = 0; c < 4; ++c) f.colors.push_back(ok ? (*col)[v.pos * 4u + c] : uint8_t(0x80));
+        };
         if (g_rt)
         {
             const GSContext &c = g_rt->gs().getDebugSnapshot().ctx[0]; // world draws use context 1
@@ -565,7 +580,9 @@ namespace
             d.mesh = key;
             d.gen = m.gen;
             d.flags = it.flags;
-            if (auto ti = g_polyTex.find(key); ti != g_polyTex.end()) d.tex = ti->second;
+            const auto ti = g_polyTex.find(key);
+            if (ti != g_polyTex.end()) d.tex = ti->second.tex;
+            colours(m, ti != g_polyTex.end() ? &ti->second.col : nullptr, d);
             f.draws.push_back(d);
         }
         std::vector<GpuKick> kicks;
@@ -608,6 +625,7 @@ namespace
             d.palBase = static_cast<int32_t>(f.palette.size() / 4u) - k.lo;
             d.palScale = k.scale;
             d.tex = k.tex;
+            colours(m, &k.col, d);
             f.palette.insert(f.palette.end(), k.rows.begin(), k.rows.end());
             f.draws.push_back(d);
         }
@@ -696,7 +714,19 @@ namespace
         }
         engine2d::frameEnd(static_cast<uint64_t>(frame), frame >= g_f0 && frame <= g_f1 ? g_dir : std::string());
         static int dumped = -1;
-        if (g_gpu && !g_gpuDump.empty() && g_vifLogFrame >= g_gd0 && g_vifLogFrame <= g_gd1 && g_vifLogFrame != dumped)
+        bool atDump = false;
+        if (g_gdAt >= 0 && g_gdWindow.load() < 2)
+        { // auto window: the scanouts of these presents are written too (gpuDumpWindow)
+            const bool level = g_items.size() >= 50u && (g_gdLevel || g_vifLogFrame >= g_gdMin);
+            g_gdLevel = level ? g_gdLevel + 1 : 0; // a streak must start at present _DUMP_MIN or later
+            if (g_gdLevel > g_gdAt && g_gdDone < g_gdN)
+            {
+                atDump = true;
+                g_gdWindow = 1;
+            }
+        }
+        if (g_gpu && !g_gpuDump.empty() &&
+            (atDump || (g_vifLogFrame >= g_gd0 && g_vifLogFrame <= g_gd1 && g_vifLogFrame != dumped)))
         { // HALOGEN_GPU_DRAW_DUMP: whole frames (every mesh) to DIR/gpu_PRESENT.gpf for ed_gpu
             dumped = g_vifLogFrame;
             g_gpuSent.clear();
@@ -712,8 +742,12 @@ namespace
             for (const engine2d::Prim &p : out.hud.prims)
                 if (p.texId) enginetex::find(p.texId, out.textures);
             char name[64];
-            std::snprintf(name, sizeof(name), "/gpu_%06d.gpf", g_vifLogFrame);
+            if (atDump) std::snprintf(name, sizeof(name), "/gpu_e%06d.gpf", frame);
+            else std::snprintf(name, sizeof(name), "/gpu_%06d.gpf", g_vifLogFrame);
             gpf::write((g_gpuDump + name).c_str(), out);
+            std::fprintf(stderr, "[gpudump] ef=%d present=%d draws=%zu hud=%zu -> %s\n", frame, g_vifLogFrame,
+                         out.draws.size(), out.hud.prims.size(), name + 1);
+            if (atDump && ++g_gdDone >= g_gdN) g_gdTail = g_vifLogFrame + 12;
         }
         else if (g_gpu && g_gpuWant.exchange(false)) captureGpu(static_cast<uint64_t>(frame));
         else if (g_gpu)
@@ -767,6 +801,9 @@ void install(PS2Runtime &runtime)
     g_list = std::getenv("HALOGEN_ENGINE_DRAW_LIST") != nullptr;
     if (const char *d = std::getenv("HALOGEN_GPU_DRAW_DUMP")) g_gpuDump = d;
     if (const char *r = std::getenv("HALOGEN_GPU_DRAW_DUMP_FRAMES")) std::sscanf(r, "%d-%d", &g_gd0, &g_gd1);
+    if (const char *r = std::getenv("HALOGEN_GPU_DRAW_DUMP_AT")) g_gdAt = std::atoi(r);
+    if (const char *r = std::getenv("HALOGEN_GPU_DRAW_DUMP_N")) g_gdN = std::max(1, std::atoi(r));
+    if (const char *r = std::getenv("HALOGEN_GPU_DRAW_DUMP_MIN")) g_gdMin = std::atoi(r);
     std::error_code dec;
     if (!g_gpuDump.empty()) std::filesystem::create_directories(g_gpuDump, dec);
     std::error_code ec;
@@ -920,8 +957,6 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
         const Mesh::MBatch &b0 = m.mb[0];
         ts = enginetex::drawState(b0.direct.data(), b0.direct.size(), b0.tag + (b0.prog == 0x220u ? 16 : 0));
     }
-    if (model && g_gpu) gpuKick(m, data, ts); // palette for the GPU copy (cleared at each frame end)
-    if (!model && g_gpu) g_polyTex[(static_cast<uint64_t>(m.qwc) << 32) | m.key] = ts;
     for (size_t i = 0; i < npos && !model; ++i)
     {
         float p[3];
@@ -963,6 +998,20 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
         scr[i * 3] = clip[0] * q + bxy;
         scr[i * 3 + 1] = clip[1] * q + bxy;
         scr[i * 3 + 2] = clip[2] * q + bz;
+    }
+    if (g_gpu)
+    { // GPU copy: RGBAQ bytes per stored vertex as the GS reads them (low byte of each lane)
+        std::vector<uint8_t> col(npos * 4u);
+        for (size_t i = 0; i < npos; ++i)
+            for (int c = 0; c < 4; ++c)
+            {
+                uint32_t bits;
+                if (lit) std::memcpy(&bits, &rgba[i * 4u + c], 4);
+                else std::memcpy(&bits, colour + c * 4, 4);
+                col[i * 4u + c] = static_cast<uint8_t>(bits & 0xFFu);
+            }
+        if (model) gpuKick(m, data, ts, col); // palette for the GPU copy (cleared at each frame end)
+        else g_polyTex[(static_cast<uint64_t>(m.qwc) << 32) | m.key] = {ts, std::move(col)};
     }
     for (const Mesh::MBatch &b : m.mb)
     {
@@ -1056,6 +1105,13 @@ bool gpuTake(GpuFrame &out)
 
 namespace enginedraw
 {
+int gpuDumpWindow()
+{
+    const int w = g_gdWindow.load();
+    if (w == 1 && g_gdDone >= g_gdN && g_gdTail && g_vifLogFrame > g_gdTail) g_gdWindow = 2;
+    return g_gdWindow.load();
+}
+
 void gpuForget(const std::vector<uint64_t> &keys)
 {
     if (keys.empty()) return;
