@@ -367,9 +367,39 @@ line up with the scanout; an edge-correlation search finds no vertical error (sc
 ambiguous. The Linux halogen-render dump of round 1 does not show the same view as the Windows
 scanout at a matching frame, which is why round 1 looked off; compare against the H scanout.
 
-Next: (1) settle the horizontal residual with a vertex-exact check (project the VU's XYZF2 list
-of one kick both ways, as ed_vtxcheck does) and evict unused GPU meshes; (2) world objects and
-models (0x210 palette rows as a per-draw storage buffer); (3) textures from
-`_texture*` (PARKING item 2), then present the GPU image in the window behind an
-original/enhanced switch, with the engine's chunk cull widened for widescreen.
+### Round 3 (2026-12-27): residual settled, eviction, skinned draws, live switch
+
+- Vertex check (`gpudraw::vertexCheck`, on for the first 3 handed-over frames with meshes; off
+  with HALOGEN_GPU_DRAW_VTXCHECK=0): every vertex of the frame's new meshes is projected the VU's
+  way (clip / w + 2048 - XYOFFSET, which ed_vtxcheck matched to the 12.4 XYZF2 of the kicks) and
+  through the shader's NDC mapping; the error is printed in target pixels. Present 2600, Kelethin
+  s10:0, 640x448, 36 draws, 6730 vertices: display aspect 4:3 gives x 0.000 / y 0.000; the
+  square-pixel rule (aspect = 640/448) gives x max 21.3 px, mean 8.9 px, y 0. So the round-2
+  residual was the Hor+ rule applied to a 640x448 target as if its pixels were square; the
+  scanout is 4:3 with non-square pixels. `HALOGEN_GPU_DRAW_SIZE=640x448,4,3` sets the display
+  aspect (default: width / height, right for square-pixel windows). Half-pixel centre offset
+  (GS samples at integer coordinates) is below 0.25 target px and not corrected.
+- Eviction: `MeshCache::evict` drops meshes not drawn in 600 handed-over frames
+  (HALOGEN_GPU_DRAW_EVICT, 0 = never); `enginedraw::gpuForget` makes the engine send them again.
+- World objects and characters (replace mode only): each 0x210/0x220 kick copies the VU palette
+  rows its headers use (rows lo..hi+3) and qword 1023.y; skinned meshes carry 4 rows + 4 weights
+  per vertex (skinOf, the bones() header walk; w0 < 0 = one bone, weight 1).
+  `gpu_draw_skin.vert` blends up to 4 palette matrices from one storage buffer per frame
+  (HALOGEN_GPU_DRAW_SKIN=0: polysets only). Present 2600: 206 draws (36 polysets, 170 skinned).
+  Railings, posts, stairs and the player line up with the scanout in the blend
+  (`/tmp/gpudraw_out/r3_f2600_H_G_blend.png`). The kicks of an engine frame end are the DMA the
+  game sent since the previous frame end, so objects may lag polysets by a frame (not seen here).
+  Leaf cards are alpha-tested on the GS; untextured they draw as solid quads over the background.
+- Live window: HALOGEN_GPU_PRESENT=1 or F9 shows the GPU image (rendered at the swapchain size)
+  instead of the paraLLEl-GS scanout; default is the scanout. Not tried in a window yet (the bridge
+  runs offscreen).
+- The winbridge env whitelist has no HALOGEN_GPU_DRAW_ASPECT/_VTXCHECK/_PRESENT/_SKIN/_EVICT, and
+  values allow only letters, digits and commas, hence the `WxH,A,B` form and the check on by default.
+- Det charcreate with all of this off (this build, two parallel runs): 102 frames 4800-4850
+  identical to each other, f4825 is the wizard. /tmp/frames_io_detbase no longer exists, so no
+  comparison against the older baseline.
+
+Next: (1) textures from `_texture*` (PARKING item 2) with alpha test, so leaf cards and HUD-less
+world look right; (2) try the F9 switch in a window and widen the engine's chunk cull for
+widescreen; (3) program 0x240 chunks and the frame lag check (objects vs polysets while moving).
 
