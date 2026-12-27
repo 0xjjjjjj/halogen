@@ -10,11 +10,15 @@ using halogen::grind::Guest;
 constexpr uint32_t kCameraMode = 0x34; // int camera mode
 constexpr uint32_t kCameraYaw = 0x68;  // short camera yaw
 constexpr uint32_t kCameraPitch = 0x6a; // short camera pitch
+constexpr uint32_t kCameraTargetNum = 0x161; // u8 lock-on target number
 constexpr uint32_t kCameraCutWasActive = 0x16d; // u8 cutscene-was-active flag
 constexpr uint32_t kCamZoomAnchorA = 0x54;   // int zoom anchor A base/index
 constexpr uint32_t kCamZoomAnchorB = 0x58;   // int zoom anchor B base/index
 constexpr uint32_t kCamDist = 0x8c;          // float stored distance
 constexpr uint32_t kCamZoomScale = 0x90;     // float zoom scale cap
+constexpr uint32_t kCamMaxHeight = 0xa4;     // float max-height cap
+constexpr uint32_t kCamPitchTable = 0x6c;    // short pitch table, one entry per level
+constexpr uint32_t kCamPlayerCountScale = 0xc8; // float reset to 1.0 by playerCountChanged
 constexpr uint32_t kCamZoomNear = 0xb0;      // float near zoom anchor value
 constexpr uint32_t kCamZoomFar = 0xb8;       // float far zoom anchor value
 constexpr uint32_t kCamZoomOut = 0xd8;       // float computed zoom-out value
@@ -86,6 +90,61 @@ void Camera_SetZoomDistance(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runti
     g.ret();
 }
 
+// void Camera::SetMaxHeight(float h): stores the cap at 0xA4 (swc1 in the jr $ra
+// delay slot).
+void Camera_SetMaxHeight(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(2);
+    g.stf(g.arg(0) + kCamMaxHeight, g.farg(0)); // swc1 $f12,0xA4($a0)
+    g.ret();
+}
+
+// int Camera::GetYaw(): returns the sign-extended short yaw at 0x68 (lh in the
+// jr $ra delay slot).
+void Camera_GetYaw(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(2);
+    g.ret(static_cast<uint32_t>(g.lds16(g.arg(0) + kCameraYaw))); // lh $v0,0x68($a0)
+}
+
+// int Camera::GetTargetNum(): returns the sign-extended lock-on target byte at
+// 0x161 (lb in the jr $ra delay slot).
+void Camera_GetTargetNum(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(2);
+    g.ret(static_cast<uint32_t>(g.lds8(g.arg(0) + kCameraTargetNum))); // lb $v0,0x161($a0)
+}
+
+// void Camera::playerCountChanged(): resets the float at 0xC8 to 1.0f (lui/mtc1
+// build the bits; swc1 runs in the jr $ra delay slot).
+void Camera_PlayerCountChanged(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(4);
+    g.stf(g.arg(0) + kCamPlayerCountScale, 1.0f); // swc1 $f0,0xC8($a0)
+    g.ret();
+}
+
+// void Camera::SetPitchAtLevel(int level, int pitch): writes pitch into the
+// per-level table at 0x6C (stride 2; sh in the bne delay slot); when `level`
+// equals the word at 0x54 it also updates the live pitch short at 0x6A.
+void Camera_SetPitchAtLevel(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(8);
+    const uint32_t cam = g.arg(0);
+    const uint32_t level = g.arg(1);
+    const uint32_t pitch = g.arg(2);
+    const uint32_t slot = cam + level * 2 + kCamPitchTable; // sll 1; addu; 0x6C base
+    g.st16(slot, static_cast<uint16_t>(pitch));             // delay slot: sh $a2,0x6C($v0)
+    if (level == g.ld32(cam + 0x54))                        // bne $a1,$v1 not taken
+        g.st16(cam + kCameraPitch, static_cast<uint16_t>(pitch)); // sh $a2,0x6A($a0)
+    g.ret();
+}
+
 } // namespace
 
 HALOGEN_GAME_FUNC(0x26faf8, Camera_SetYaw, Void);
@@ -93,3 +152,8 @@ HALOGEN_GAME_FUNC(0x26fb00, Camera_SetPitch, Void);
 HALOGEN_GAME_FUNC(0x26fc60, Camera_GetMode, Int);
 HALOGEN_GAME_FUNC(0x26fc30, Camera_SetCutWasActive, Void);
 HALOGEN_GAME_FUNC(0x26fb08, Camera_SetZoomDistance, Void);
+HALOGEN_GAME_FUNC(0x26fb78, Camera_SetMaxHeight, Void);
+HALOGEN_GAME_FUNC(0x26fc40, Camera_GetYaw, Int);
+HALOGEN_GAME_FUNC(0x26fc88, Camera_GetTargetNum, Int);
+HALOGEN_GAME_FUNC(0x26fde0, Camera_PlayerCountChanged, Void);
+HALOGEN_GAME_FUNC(0x26fb80, Camera_SetPitchAtLevel, Void);

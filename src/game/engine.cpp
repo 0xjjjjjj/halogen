@@ -11,6 +11,10 @@ constexpr uint32_t kEngineDisplayDisable = 0x48440c; // int engineDisplayDisable
 constexpr uint32_t kFarClip = 0x4869d8;              // float farClip
 constexpr float kMaxFarClip = 1800.0f;
 constexpr uint32_t kCompositeAlpha = 0x484428;       // int compositeAlpha, then compositeR/G/B
+constexpr uint32_t kVideoModeGate = 0x48441c;   // int video-mode gate word (gp - 0x35D4)
+constexpr uint32_t kVideoMode = 0x4843e4;       // int current video mode (gp - 0x360C)
+constexpr uint32_t kVideoModePrev = 0x484474;   // int video-mode mirror (gp - 0x357C)
+constexpr uint32_t kVideoModeFlip = 0x4843e0;   // int mode^1 written on change (gp - 0x3610)
 constexpr uint32_t kCompositeR = 0x48442c;
 constexpr uint32_t kCompositeG = 0x484430;
 constexpr uint32_t kCompositeB = 0x484434;
@@ -158,6 +162,8 @@ void worldQueryLightMap(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 
 constexpr uint32_t kWorldDoors = 0x54;       // _worldHeader *doors at +0x54
 constexpr uint32_t kMapRevealed = 0x4868bc; // int _3map$revealed (gp - 0x1134)
+constexpr uint32_t kWorldToMapScale = 0x47ff40;   // float world->map scale (gp - 0x7AB0)
+constexpr uint32_t kWorldToMapOffsets = 0x483e80; // float pair: map offsets x,y (gp - 0x3B70)
 constexpr uint32_t kWorldDoorStride = 28;   // bytes per door (index * 7 * 4)
 constexpr uint32_t kWorldDoorFlag = 0x6;    // u16 flags inside a door
 constexpr uint32_t kWorldCollList = 0x20;     // _worldHeader *collision list at +0x20
@@ -215,6 +221,60 @@ void mapIsRevealed(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g.ret(static_cast<uint32_t>(static_cast<int32_t>(g.ld32(kMapRevealed))));
 }
 
+// void map::worldToMap(Point2 *world, float *outX, float *outY): world -> map
+// coords: out = offset + (coord * 0.25f * scale), with the two muls kept in that
+// order (mul.s chain). The final swc1 for y runs in the jr $ra delay slot.
+void mapWorldToMap(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(17);
+    const uint32_t world = g.arg(0);
+    const float scale = g.ldf(kWorldToMapScale);   // lwc1 $f2,-0x7AB0($gp)
+    const float offsX = g.ldf(kWorldToMapOffsets); // lwc1 $f1,0($v0)
+    const float offsY = g.ldf(kWorldToMapOffsets + 4);
+    float t = g.ldf(world) * 0.25f;               // mul.s $f0,$f0,$f3 (0x3E800000)
+    t *= scale;                                   // mul.s $f0,$f0,$f2
+    g.stf(g.arg(1), offsX + t);                  // add.s $f1; swc1 $f1,0($a1)
+    t = g.ldf(world + 4) * 0.25f;                // lwc1 $f0,0x4($a0)
+    t *= scale;
+    g.stf(g.arg(2), offsY + t);                  // delay slot: swc1 $f1,0($a2)
+    g.ret();
+}
+
+// void engineSetVideoMode(bool mode): applies a video-mode change only when the
+// gate word (gp-0x35D4) is zero, compositeAlpha (gp-0x35C8) is >= 128 and the
+// current mode (gp-0x360C) differs from `mode`; then stores mode at gp-0x357C
+// and gp-0x360C and mode^1 at gp-0x3610. Every path leaves $v0 as the generated
+// code does (delay-slot loads still run on taken branches).
+void engineSetVideoMode(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(13);
+    const uint32_t gate = g.ld32(kVideoModeGate);   // lw $v0,-0x35D4($gp)
+    const uint32_t alpha = g.ld32(kCompositeAlpha); // delay slot: lw $v0,-0x35C8($gp)
+    if (gate != 0)                                  // bnez $v0
+    {
+        g.ret(alpha);
+        return;
+    }
+    if (alpha < 128)                               // slti $v0,$v0,0x80 + bnez
+    {
+        g.ret(g.ld32(kVideoMode));                 // delay slot: lw $v0,-0x360C($gp)
+        return;
+    }
+    const uint32_t cur = g.ld32(kVideoMode);       // second bnez delay slot
+    const uint32_t mode = g.arg(0);
+    if (cur == mode)                               // beq $v0,$a0
+    {
+        g.ret(mode ^ 1u);                          // delay slot: xori $v0,$a0,1
+        return;
+    }
+    g.st32(kVideoModePrev, mode);                 // sw $a0,-0x357C($gp)
+    g.st32(kVideoMode, mode);                     // sw $a0,-0x360C($gp)
+    g.st32(kVideoModeFlip, mode ^ 1u);            // sw $v0,-0x3610($gp), $v0 = mode^1
+    g.ret(mode ^ 1u);
+}
+
 } // namespace
 
 HALOGEN_GAME_FUNC(0x191300, engineGetField, Int);
@@ -232,3 +292,5 @@ HALOGEN_GAME_FUNC(0x17d318, worldReleaseDoor, Void);
 HALOGEN_GAME_FUNC(0x17d348, worldSetDoorCollision, Void);
 HALOGEN_GAME_FUNC(0x17b740, worldSetViewCenter, Void);
 HALOGEN_GAME_FUNC(0x15e138, mapIsRevealed, Int);
+HALOGEN_GAME_FUNC(0x15e0f0, mapWorldToMap, Void);
+HALOGEN_GAME_FUNC(0x1913a0, engineSetVideoMode, Void);

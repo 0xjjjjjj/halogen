@@ -1,0 +1,152 @@
+// Creature accessors and message stubs (creature module).
+#include "halogen_grind.h"
+
+namespace {
+
+using halogen::grind::Guest;
+
+constexpr uint32_t kCreatureExitState = 0x31a; // short creature exit/pursue state word
+
+// int Creature::bExitStatePersueIdle(): true when the short state word at 0x31A
+// is zero (sltiu $v0,$v0,1 runs in the jr $ra delay slot).
+void creatureBExitStatePersueIdle(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(3);
+    const int32_t state = g.lds16(g.arg(0) + kCreatureExitState); // lh $v0,0x31A($a0)
+    g.ret(state == 0 ? 1u : 0u);                                  // delay slot: sltiu $v0,$v0,1
+}
+
+// void Creature::msg_collisionWorld(GameObject *, Point3 *p): copies the 12 bytes
+// of `p` into a temporary stack slot -- the ldl/ldr + sdl/sdr pairs collapse to one
+// unaligned qword copy plus a word -- and returns; $sp is decremented then restored.
+void creatureMsgCollisionWorld(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(9);
+    const uint32_t sp = GPR_U32(ctx, 29) - 0x10; // addiu $sp,$sp,-0x10
+    SET_GPR_S32(ctx, 29, static_cast<int32_t>(sp));
+    const uint32_t p = g.arg(1);
+    const uint64_t q = static_cast<uint64_t>(g.ld32(p)) | (static_cast<uint64_t>(g.ld32(p + 4)) << 32);
+    g.st32(sp, static_cast<uint32_t>(q));       // sdl $v0,0x7($sp) + sdr $v0,0x0($sp)
+    g.st32(sp + 4, static_cast<uint32_t>(q >> 32));
+    g.st32(sp + 8, g.ld32(p + 8));              // lw $v1,0x8($a1); sw $v1,0x8($sp)
+    SET_GPR_S32(ctx, 29, static_cast<int32_t>(sp + 0x10)); // jr delay slot: addiu $sp,$sp,0x10
+    g.ret();
+}
+
+// void Creature::setAnimEventFlags(int idx, char a, float x, char b, float y,
+// char c, float z, char d, float w): writes four anim-event slots at
+// ld32(this+0x24) + idx*8; the slot's payload pointer is the word at +4. The
+// store pairs land at +0x18/+0x14, +0x20/+0x1C, +0x28/+0x24 and +0x30/+0x2C of
+// the payload. The generated code reloads the slot pointer before every pair;
+// the reloads are kept so a store that aliases it behaves identically.
+void creatureSetAnimEventFlags(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(22);
+    const uint32_t base = g.ld32(g.arg(0) + 0x24);   // lw $v0,0x24($a0)
+    const uint32_t idx = g.arg(1) * 8;              // sll $a1,$a1,3
+    uint32_t ev = g.ld32(base + idx + 4);           // lw $v1,0x4($v0)
+    g.st8(ev + 0x18, g.arg(2));                     // sb $a2,0x18($v1)
+    g.stf(ev + 0x14, g.farg(0));                    // swc1 $f12,0x14($v1)
+    ev = g.ld32(g.ld32(g.arg(0) + 0x24) + idx + 4); // reload before pair 2
+    g.st8(ev + 0x20, g.arg(3));                     // sb $a3,0x20($v1)
+    g.stf(ev + 0x1c, g.farg(1));                    // swc1 $f13,0x1C($v1)
+    ev = g.ld32(g.ld32(g.arg(0) + 0x24) + idx + 4); // reload before pair 3
+    g.st8(ev + 0x28, g.arg(4));                     // sb $t0,0x28($v1)
+    g.stf(ev + 0x24, g.farg(2));                    // swc1 $f14,0x24($v1)
+    ev = g.ld32(g.ld32(g.arg(0) + 0x24) + idx + 4); // reload before pair 4
+    g.st8(ev + 0x30, g.arg(5));                     // sb $t1,0x30($v1)
+    g.stf(ev + 0x2c, g.farg(3));                    // jr delay slot: swc1 $f15,0x2C($v1)
+    g.ret();
+}
+
+// void Creature::resetRouting(): clears the routing state at +0x2C4/+0x2CC and
+// resets the two route indices at +0x244/+0x248 to -1; stores -1.0f floats at
+// +0x104/+0x108 (swc1 in the jr $ra delay slot). Always leaves -1 in $v0.
+void creatureResetRouting(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(10);
+    const uint32_t self = g.arg(0);
+    g.st32(self + 0x2cc, 0);              // sw $zero,0x2CC($a0)
+    g.st32(self + 0x244, 0xFFFFFFFFu);   // sw $v0 (-1),0x244($a0)
+    g.stf(self + 0x104, -1.0f);          // swc1 $f0,0x104($a0), $f0 = -1.0 (mtc1 0xBF80)
+    g.st32(self + 0x2c4, 0);             // sw $zero,0x2C4($a0)
+    g.st32(self + 0x248, 0xFFFFFFFFu);   // sw $v0 (-1),0x248($a0)
+    g.ret(0xFFFFFFFFu);                  // jr $ra delay slot: swc1 $f0 (-1.0),0x108; $v0 = -1
+}
+
+// void Creature::msg_route(int mode): mode != 0 clears the +0x2CC word and
+// returns; mode == 0 clears +0x2C4, then bumps the route count: +0x248/+0x244
+// get -1 and +0x2CC gets old+1 (jr $ra delay slot), returned in $v0. Re-entry
+// at 0x113498 (some callers jump into the middle) skips eeCharge and the beqz
+// dispatcher, exactly like the generated switch on ctx->pc.
+void creatureMsgRoute(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    const uint32_t self = g.arg(0);
+    if (ctx->pc != 0x113498)              // normal entry at 0x113488
+    {
+        g.charge(11);
+        if (g.arg(1) != 0)                // beqz $a1 not taken
+        {
+            g.st32(self + 0x2cc, 0);      // jr $ra delay slot: sw $zero,0x2CC($a0)
+            g.ret();                      // $v0 keeps its entry value, as generated
+            return;
+        }
+        g.st32(self + 0x2c4, 0);          // beqz delay slot: sw $zero,0x2C4($a0)
+    }
+    // label_113498
+    uint32_t count = g.ld32(self + 0x2cc); // lw $v0,0x2CC($a0)
+    const uint32_t neg1 = 0xFFFFFFFFu;    // addiu $v1,$zero,-1
+    g.st32(self + 0x248, neg1);           // sw $v1,0x248($a0)
+    count += 1;                           // addiu $v0,$v0,1
+    g.st32(self + 0x244, neg1);           // sw $v1,0x244($a0)
+    g.st32(self + 0x2cc, count);          // jr $ra delay slot: sw $v0,0x2CC($a0)
+    g.ret(count);
+}
+
+// void Creature::getCurrentRoutePoint(void *out): copies three floats to out.
+// The route index at this+0x2C4 selects the source: below 16, the two ints at
+// base+4/base+8 (base = this + idx*8 + 0x240) converted with cvt.s.w; otherwise
+// (-1.0, -1.0, -1.0). Built on the stack frame like generated (the ldl/ldr +
+// sdl/sdr pair is a plain 12-byte copy), then $sp is restored in the jr delay
+// slot. $v0 keeps the out pointer, as generated.
+void creatureGetCurrentRoutePoint(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(28);
+    const uint32_t out = g.arg(0);
+    const uint32_t self = g.arg(1);
+    const int32_t idx = static_cast<int32_t>(g.ld32(self + 0x2c4)); // lw $a2,0x2C4($a1)
+    const uint32_t sp = GPR_U32(ctx, 29) - 0x10; // addiu $sp,$sp,-0x10
+    SET_GPR_S32(ctx, 29, static_cast<int32_t>(sp));
+    g.stf(sp + 8, -1.0f);                 // swc1 $f0,0x8($sp), $f0 = -1.0 (mtc1 0xBF80)
+    const uint32_t base = self + static_cast<uint32_t>(idx) * 8 + 0x240; // sll 3; addiu; addu $a3,$a1,$v1
+    g.stf(sp, -1.0f);                    // swc1 $f0,0x0($sp)
+    if (idx < 16)                        // slti $a2,$a2,0x10; beqz taken when idx >= 16
+    {
+        g.stf(sp, FPU_CVT_S_W(g.ld32(base + 4)));   // lwc1 $f0,0x4($a1); cvt.s.w; swc1 $f0,0x0($sp)
+        g.stf(sp + 4, FPU_CVT_S_W(g.ld32(base + 8))); // lwc1 $f1,0x8($a3); cvt.s.w; swc1 $f1,0x4($sp)
+    }
+    else
+    {
+        g.stf(sp + 4, -1.0f);            // beqz delay slot: swc1 $f0,0x4($sp)
+    }
+    g.st32(out, g.ld32(sp));             // sdr $v1,0x0($a0) + lwl/ldr pair = 12-byte copy
+    g.st32(out + 4, g.ld32(sp + 4));     // sdl $v1,0x7($a0) covers out+4..7
+    g.st32(out + 8, g.ld32(sp + 8));     // lw $a1,0x8($sp); sw $a1,0x8($a0)
+    SET_GPR_S32(ctx, 29, static_cast<int32_t>(sp + 0x10)); // jr delay slot: addiu $sp,$sp,0x10
+    g.ret();
+}
+
+} // namespace
+
+HALOGEN_GAME_FUNC(0x112e08, creatureBExitStatePersueIdle, Int);
+HALOGEN_GAME_FUNC(0x113708, creatureMsgCollisionWorld, Void);
+HALOGEN_GAME_FUNC(0x1128a8, creatureSetAnimEventFlags, Void);
+HALOGEN_GAME_FUNC(0x113460, creatureResetRouting, Int);
+HALOGEN_GAME_FUNC(0x113488, creatureMsgRoute, Int);
+HALOGEN_GAME_FUNC(0x113200, creatureGetCurrentRoutePoint, Void);

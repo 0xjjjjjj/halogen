@@ -60,6 +60,16 @@ void fontStringSizeu(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     generatedFunction(0x173140)(rdram, ctx, runtime);
 }
 
+// int fontStringSize(Font *, char *, int): tail thunk into the real
+// _fontStringSize at 0x172AB8 (sd/ld $ra prologue is dead scratch, omitted;
+// the addiu $sp delay slot only undoes the prologue's -0x10).
+void fontStringSize(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(5);
+    generatedFunction(0x172AB8)(rdram, ctx, runtime);
+}
+
 // unsigned fontColor(unsigned pos, int alpha, int flag): bumps the font-texture
 // heap cursor: carves a 0x30-byte chunk out of the block at kHeapCursor, writes
 // its header qwords, and chains the cursors. *kHeapHead (u16) accumulates 2*nmChars;
@@ -186,5 +196,6 @@ void fontScissor(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 
 HALOGEN_GAME_FUNC(0x24fb08, ascii2Sjis, Int);
 HALOGEN_GAME_FUNC(0x1744a0, fontStringSizeu, Int);
+HALOGEN_GAME_FUNC(0x174390, fontStringSize, Int);
 HALOGEN_GAME_FUNC(0x172dc0, fontColor, Int);
 HALOGEN_GAME_FUNC(0x172e88, fontScissor, Void);

@@ -17,6 +17,9 @@ constexpr uint32_t kPauseGate = 0x483f30;      // int pause gate (gp - 0x3AC0)
 constexpr uint32_t kPauseResetFlag = 0x484300; // uchar pause reset flag (gp - 0x36F0)
 constexpr uint32_t kPauseArray = 0x486cc0;   // uchar saved-pause slots (gp - 0xD30)
 constexpr uint32_t kPauseCountdown = 0x483f1c; // int pause countdown (gp - 0x3AD4)
+constexpr uint32_t kProgressFlag = 0x486ca0;   // progress flag, cleared by startProgress (gp - 0xD50)
+constexpr uint32_t kGameRampF1 = 0x48068c;     // float ramp factor (gp - 0x7364)
+constexpr uint32_t kGameRampF0 = 0x484cac;     // float ramp factor (gp - 0x2D44)
 constexpr uint32_t kGameLinePoints = 0x8d57a8; // gameLinePath point table (lui 0x8D + 0x57A8)
 
 // unsigned GameObject::eRand(): steps the object's LCG and returns the high 16 bits.
@@ -218,6 +221,32 @@ void netPlayerIsLocal(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g.ret((uint32_t)(int32_t)flag);
 }
 
+// int netPlayerIsConnected(int player): 1 while the global net flag byte
+// (gp - 0x41C7) is zero; else 0 once `player` reaches the limit word at
+// 0x48385c; else the connection byte one past netPlayerIsLocal's status byte
+// (0x4e0000 + player*0x44E0 + 0x6755), returned as 1 when that byte is zero
+// (sltiu $v0,$v0,1; a negative byte fails the unsigned compare).
+void netPlayerIsConnected(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(15);
+    const int32_t flag = g.lds8(0x483829); // lb $v1,-0x41C7($gp)
+    if (flag == 0) // beqz $v1
+    {
+        g.ret(1); // delay slot: addiu $v0,$zero,1
+        return;   // explicit return: no fall-through into the slt path
+    }
+    const int32_t limit = static_cast<int32_t>(g.ld32(0x48385c)); // lw $v1,-0x4194($gp)
+    if (g.sarg(0) >= limit) // slt + beqz: a0 >= limit returns 0
+    {
+        g.ret(0); // delay slot: daddu $v0,$zero,$zero
+        return;
+    }
+    const uint32_t prod = (uint32_t)((int64_t)(int32_t)g.arg(0) * (int64_t)0x44e0); // mult
+    const int8_t b = g.lds8(0x4e0000u + prod + 0x6755u); // lb $v0,0x6755($v0)
+    g.ret(static_cast<uint32_t>(static_cast<uint32_t>(b) < 1u ? 1u : 0u)); // sltiu
+}
+
 // void wakeMonster(GameObject *go): clears bit 4 of the byte at go+0x23A for a monster
 // whose flags (go+0xC) have bit 5 set but bit 6 clear.
 void wakeMonster(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -322,6 +351,16 @@ void popPause(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     }
     g.st32(kPauseCountdown, 60); // sw $v0,-0x3AD4($gp)
     g.ret(60);
+}
+
+// void startProgress(): clears the progress flag; the sw $zero in the jr $ra
+// delay slot stores to -0xD50($gp).
+void startProgress(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(2);
+    g.st32(kProgressFlag, 0); // sw $zero,-0xD50($gp), jr $ra delay slot
+    g.ret();
 }
 
 // int gameLineGetNextPoint(gameLinePathState *state, int offset, Point3 *out): walks the
@@ -805,6 +844,17 @@ void listSafeIteratorRemove(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runti
         g.ret();                                 // jr $ra
 }
 
+// float gameTreasureRamp(): product of two global ramp floats; the mul.s runs
+// in the jr $ra delay slot.
+void gameTreasureRamp(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(4);
+    const float f0 = g.ldf(kGameRampF0); // lwc1 $f0,-0x2D44($gp)
+    const float f1 = g.ldf(kGameRampF1); // lwc1 $f1,-0x7364($gp)
+    g.retf(f0 * f1);                     // delay slot: mul.s $f0,$f0,$f1
+}
+
 } // namespace
 
 HALOGEN_GAME_FUNC(0x153fa8, GameObject_eRand, Int);
@@ -830,6 +880,7 @@ HALOGEN_GAME_FUNC(0x1d4048, scriptSuperClear, Void);
 HALOGEN_GAME_FUNC(0x24f978, convertEnd, Int);
 HALOGEN_GAME_FUNC(0x25bbd0, newMode, Void);
 HALOGEN_GAME_FUNC(0x1353a8, netPlayerIsLocal, Int);
+HALOGEN_GAME_FUNC(0x135150, netPlayerIsConnected, Int);
 HALOGEN_GAME_FUNC(0x113c90, wakeMonster, Void);
 HALOGEN_GAME_FUNC(0x265da0, staticInitGuard1, Void);
 HALOGEN_GAME_FUNC(0x174328, staticInitGuard2, Void);
@@ -849,3 +900,5 @@ HALOGEN_GAME_FUNC(0x166f30, resourceMapCtor, Void);
 HALOGEN_GAME_FUNC(0x180d78, particleDefCtor, Void);
 HALOGEN_GAME_FUNC(0x194700, listSafeIteratorRemove, Int);
 HALOGEN_GAME_FUNC(0x1815c8, P_FaceSprite, Void);
+HALOGEN_GAME_FUNC(0x1d0ff8, gameTreasureRamp, Float);
+HALOGEN_GAME_FUNC(0x25b968, startProgress, Void);

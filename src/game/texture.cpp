@@ -4,6 +4,7 @@
 namespace {
 
 using halogen::grind::Guest;
+using halogen::grind::generatedFunction;
 
 // struct _texture fields used here.
 constexpr uint32_t kTexCached = 0x18;     // s16: nonzero when the texture lives in the page cache
@@ -93,6 +94,22 @@ void texClearAlwaysLoadedPages(uint8_t *rdram, R5900Context *ctx, PS2Runtime *ru
     g.ret();
 }
 
+constexpr uint32_t kAlwaysLoadedTable = 0x6E9390; // {void *tex; int data;} ring (lui 0x6F + addiu -0x6C70)
+
+// void texAddAlwaysLoadedPage(int p): append {p, 0} to the always-loaded page
+// ring at kAlwaysLoadedTable; the index counter bumps in the jr $ra delay slot.
+void texAddAlwaysLoadedPage(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(11);
+    const uint32_t idx = g.ld32(kAlwaysLoadedPageCount);   // lw $a1,-0x106C($gp)
+    const uint32_t entry = kAlwaysLoadedTable + idx * 8;   // sll 3; addu $v0/$a2,$v1
+    g.st32(entry, g.arg(0));                               // sw $a0,0x0($v0)
+    g.st32(entry + 4, 0);                                  // sw $zero,0x4($a2), $a2 == entry
+    g.st32(kAlwaysLoadedPageCount, idx + 1);              // jr delay slot: sw $a1,-0x106C($gp)
+    g.ret();
+}
+
 constexpr uint32_t kTexCacheWriteIdx = 0x486978; // int write index (lw -0x1078($gp))
 constexpr uint32_t kTexUncompBufferLocked = 0x4840a2; // byte textureUncompBufferLocked (gp - 0x394E)
 constexpr uint32_t kNeedToClearCacheBuffer = 0x484108; // byte needToClearCacheBuffer (gp - 0x38E8)
@@ -138,6 +155,17 @@ void texReleaseCacheBuffer(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtim
     g.ret();
 }
 
+// void textureLockCacheBufferImmediate(): marks the uncomp buffer locked with
+// count 100, then tail-jumps into the real textureLockCacheBuffer at 0x171138
+// (sd/ld $ra prologue and the addiu $sp delay slot are dead scratch).
+void texLockCacheBufferImmediate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(7);
+    g.st8(kTexUncompBufferLocked, 100); // sb $v0,-0x394E($gp), $v0 = 0x64
+    generatedFunction(0x171138)(rdram, ctx, runtime);
+}
+
 } // namespace
 
 HALOGEN_GAME_FUNC(0x172650, textureLock, Void);
@@ -150,3 +178,5 @@ HALOGEN_GAME_FUNC(0x172940, texClearAlwaysLoadedPages, Void);
 HALOGEN_GAME_FUNC(0x1727e0, texCacheData, Void);
 HALOGEN_GAME_FUNC(0x172a28, texPrepareToLockCacheBuffer, Void);
 HALOGEN_GAME_FUNC(0x172a58, texReleaseCacheBuffer, Void);
+HALOGEN_GAME_FUNC(0x172a38, texLockCacheBufferImmediate, Void);
+HALOGEN_GAME_FUNC(0x172948, texAddAlwaysLoadedPage, Void);

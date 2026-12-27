@@ -174,8 +174,12 @@ their logs; their PROVISIONAL and NEXT LEAD lines are there for when exploring r
   allowed as they are, and save-based tracing (`--load-save s10:0`/`s10:3`/`s12:0`, normal mode,
   `HALOGEN_HOSTCLOCK=1`) covers gameplay functions; `grind_det_check.sh`'s 7-press script is the det
   charcreate command itself. Smoke run gt1 (12 addrs, s10:0): 6/12 traces filled - route works.
-  Retrying the 4,572 leaf-no-loop "not called in det charcreate" rows from saves: A17 Kelethin, then
-  faydark1/gnomehub for whatever is still empty.
+  Retried the 4,572 leaf-no-loop "not called in det charcreate" rows from saves (A17-A23): Kelethin
+  idle+SDOWN walk filled 52, faydark1 idle 28, gnomehub 15 before a stochastic SIGTERM cut it short;
+  merged into oracle/traces and marked todo. Scene pools are thin (PARKING 2026-12-26). Six new
+  overrides converted from save traces (matIdent33, texPrepareToLockCacheBuffer, texReleaseCacheBuffer,
+  mapIsRevealed, modelGetNmShadowPoints, playerPrintPaperDoll), replay ALL 268/268; det PASS 124/124
+  twice (batch17 at 267 overrides, batch18 at all 268: runs/grind/20261226-185509 and -191401).
 - [x] **14. Character creation matches PCSX2.** DONE 2026-12-25: VU1 MSCAL deferred to the next VIF sync
   point (vendor 8e0366e); full record in `docs/QUEUE-done.md` and `docs/oracle-notes.md`.
 - [ ] **19. Full speed in gameplay.** Make Kelethin play mode run at the vblank rate.

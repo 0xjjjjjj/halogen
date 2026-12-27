@@ -70,6 +70,28 @@ void modelGetNmShadowPoints(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runti
     g.ret(static_cast<uint32_t>(static_cast<int32_t>(g.ld32(block + 4)))); // delay slot lw 0x4
 }
 
+// void modelSetHalo(HaloDef *def, int nm): stores the halo pointer at kHalos and
+// the count at kNmHalos (the count sw runs in the jr $ra delay slot).
+void modelSetHalo(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(3);
+    g.st32(kHalos, g.arg(0));  // sw $a0,-0x396C($gp)
+    g.st32(kNmHalos, g.arg(1)); // delay slot: sw $a1,-0x3968($gp)
+    g.ret();
+}
+
+// void modelSetAttachmentFlip(): sets bit 0x80 of the model option flags word
+// (kModelOption); the sw runs in the jr $ra delay slot.
+void modelSetAttachmentFlip(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(4);
+    const uint32_t opts = g.ld32(kModelOption); // lw $v0,-0x3964($gp)
+    g.st32(kModelOption, opts | 0x80);          // ori $v0,$v0,0x80; delay slot: sw
+    g.ret();
+}
+
 } // namespace
 
 HALOGEN_GAME_FUNC(0x16cc68, modelSetNoZWrite, Void);
@@ -77,3 +99,5 @@ HALOGEN_GAME_FUNC(0x16cd20, modelResetOptionalParams, Void);
 HALOGEN_GAME_FUNC(0x16cbe0, modelSetShadowScale, Void);
 HALOGEN_GAME_FUNC(0x16ccf8, modelSetGlobalShadowBrightness, Void);
 HALOGEN_GAME_FUNC(0x16cd50, modelGetNmShadowPoints, Int);
+HALOGEN_GAME_FUNC(0x16cbe8, modelSetHalo, Void);
+HALOGEN_GAME_FUNC(0x16cc58, modelSetAttachmentFlip, Void);

@@ -193,6 +193,26 @@ void lightResetOptionalParams(uint8_t *rdram, R5900Context *ctx, PS2Runtime *run
     g.ret();
 }
 
+// void lightSetAmbientOffset(short *offsets): charAmbient[i] = the scene's
+// ambient byte (kScene+0x30+i) plus offsets[i], clamped at zero -- the emitted
+// movz moves when the slt (0 < v) is false, so non-positive sums store 0.
+// Stores are shorts to kCharAmbient ($gp-0x11A0), i = 0..3.
+void lightSetAmbientOffset(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(29);
+    const uint32_t offs = g.arg(0);
+    for (int i = 0; i < 4; i++)
+    {
+        const int32_t base = g.ld8(kScene + 0x30 + i); // lbu ambient byte, zero-extended
+        int32_t v = base + g.lds16(offs + 2 * i);      // lh offsets[i]; addu
+        if (v <= 0)                                    // slt $a2=0 < v; movz moves on false
+            v = 0;
+        g.st16(kCharAmbient + 2 * i, static_cast<uint16_t>(v)); // sh $v1/$a1/$a3/$t1,0/2/4/6($t2)
+    }
+    g.ret();
+}
+
 } // namespace
 
 HALOGEN_GAME_FUNC(0x13eac0, lightGlobalCharLightScale, Void);
@@ -202,3 +222,4 @@ HALOGEN_GAME_FUNC(0x13e7d0, lightSetAmbientOnly, Void);
 HALOGEN_GAME_FUNC(0x13eb28, lightDeactivate, Void);
 HALOGEN_GAME_FUNC(0x13d230, lightAdd, Void);
 HALOGEN_GAME_FUNC(0x13cb88, lightResetOptionalParams, Void);
+HALOGEN_GAME_FUNC(0x13e730, lightSetAmbientOffset, Void);
