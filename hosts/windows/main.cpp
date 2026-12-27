@@ -264,6 +264,9 @@ void pollController(WinHost &host, halogen_pad_state &pad)
     pad.ry = stick(-static_cast<int>(SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_RIGHTY)));
 }
 
+// Live window: draw the HALOGEN_GPU_DRAW image instead of the scanout (HALOGEN_GPU_PRESENT=1 or F9)
+static bool g_enhanced = false;
+
 class SdlPlatform : public WSIPlatform
 {
 public:
@@ -296,8 +299,12 @@ public:
     {
         SDL_Event ev;
         while (SDL_PollEvent(&ev))
+        {
             if (ev.type == SDL_QUIT)
                 running = false;
+            else if (ev.type == SDL_KEYDOWN && !ev.key.repeat && ev.key.keysym.sym == SDLK_F9)
+                g_enhanced = !g_enhanced; // F9: original (paraLLEl-GS) / enhanced (HALOGEN_GPU_DRAW)
+        }
     }
     void poll_input_async(Granite::InputTrackerHandler *) override {}
 
@@ -616,6 +623,7 @@ int main(int argc, char **argv)
     enginedraw::GpuFrame gf;
     gpudraw::MeshCache gpuMeshes;
     host.directGs = std::getenv("HALOGEN_WINHOST_GSLOCK") != nullptr;
+    if (const char *e = std::getenv("HALOGEN_GPU_PRESENT")) g_enhanced = std::atoi(e) != 0;
 
     halogen_host_ops ops{};
     ops.gs_transfer = &onGsTransfer;
@@ -705,7 +713,18 @@ int main(int argc, char **argv)
                     pngNs += uint64_t((clk::now() - p0).count());
                 }
                 if (enginedraw::gpuEnabled() && f + 60 >= pngLo && f <= pngHi && enginedraw::gpuTake(gf))
-                    gpuMeshes.upload(*device, gf); // gf stays the newest: presents outpace engine frames
+                { // gf stays the newest: presents outpace engine frames
+                    static int checks = 0;
+                    if (gpuOpt.vtxCheck && !gf.meshes.empty() && checks++ < 3)
+                    { // as configured, and with the other aspect rule (4:3 display / square pixels)
+                        gpudraw::vertexCheck(gpuOpt, gf);
+                        gpudraw::Options other = gpuOpt;
+                        other.aspect = gpuOpt.aspect > 0.0f ? 0.0f : 4.0f / 3.0f;
+                        gpudraw::vertexCheck(other, gf);
+                    }
+                    gpuMeshes.upload(*device, gf);
+                    enginedraw::gpuForget(gpuMeshes.evict(gpuOpt.evictAge));
+                }
                 if (enginedraw::gpuEnabled() && f >= pngLo && f <= pngHi && !gf.draws.empty())
                 { // the newest engine frame drawn before this present, next to the scanout
                     char name[32];
@@ -714,12 +733,13 @@ int main(int argc, char **argv)
                     auto img = gpudraw::render(*device, gpuMeshes, gf, opt);
                     const bool ok = img && saveScanout(*device, *img, (std::filesystem::path(pngDir) / name).string());
                     std::fprintf(stderr,
-                                 "[gpudraw] present=%llu ef=%llu draws=%zu meshes=%zu uploads=%llu %ux%u %s"
+                                 "[gpudraw] present=%llu ef=%llu draws=%zu meshes=%zu uploads=%llu evicted=%llu %ux%u %s"
                                  " xyoff=%.1f,%.1f scissor=%u-%u,%u-%u fbp=%u fbw=%u smode2=%llx dispfb2=%llx display2=%llx"
                                  "\n",
                                  static_cast<unsigned long long>(f), static_cast<unsigned long long>(gf.frame),
                                  gf.draws.size(), gpuMeshes.entries.size(),
-                                 static_cast<unsigned long long>(gpuMeshes.uploads), opt.width, opt.height,
+                                 static_cast<unsigned long long>(gpuMeshes.uploads),
+                                 static_cast<unsigned long long>(gpuMeshes.evicted), opt.width, opt.height,
                                  ok ? name : "FAILED",
                                  gf.ofx, gf.ofy, gf.scissor[0], gf.scissor[1], gf.scissor[2], gf.scissor[3], gf.fbp,
                                  gf.fbw, static_cast<unsigned long long>(regs.smode2),
@@ -730,6 +750,22 @@ int main(int argc, char **argv)
             }
             else if (wsi.begin_frame())
             {
+                ImageHandle gpuImg;
+                if (g_enhanced && enginedraw::gpuEnabled())
+                { // enhanced: the newest engine frame drawn at the window size
+                    if (enginedraw::gpuTake(gf))
+                    {
+                        gpuMeshes.upload(*device, gf);
+                        enginedraw::gpuForget(gpuMeshes.evict(gpuOpt.evictAge));
+                    }
+                    if (!gf.draws.empty())
+                    {
+                        gpudraw::Options opt = gpuOpt;
+                        opt.width = device->get_swapchain_view().get_image().get_width();
+                        opt.height = device->get_swapchain_view().get_image().get_height();
+                        gpuImg = gpudraw::render(*device, gpuMeshes, gf, opt);
+                    }
+                }
                 auto cmd = device->request_command_buffer();
                 auto rp = device->get_swapchain_render_pass(SwapchainRenderPass::ColorOnly);
                 rp.clear_color[0].float32[0] = 0.0f;
@@ -738,7 +774,9 @@ int main(int argc, char **argv)
                 rp.clear_color[0].float32[3] = 1.0f;
                 cmd->begin_render_pass(rp);
                 cmd->end_render_pass();
-                if (local.image)
+                if (gpuImg)
+                    blit(*cmd, device->get_swapchain_view().get_image(), *gpuImg, 0, 0);
+                else if (local.image)
                     blit(*cmd, device->get_swapchain_view().get_image(), *local.image, 0, 0);
                 device->submit(cmd);
                 wsi.end_frame();

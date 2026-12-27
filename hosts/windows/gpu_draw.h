@@ -13,18 +13,26 @@ namespace gpudraw
         float gsHalfX = 640.0f, gsHalfY = 224.0f; // GS pixels at the 4:3 frame's edges (section 3)
         float near = 1.0f;                        // reverse Z: depth = near / w
         bool fromRegs = true; // window from XYOFFSET_1 and SCISSOR_1 (HALOGEN_GPU_DRAW_SX turns it off)
+        float aspect = 0.0f;  // display aspect of the target; 0 = width / height (square pixels)
+        bool vtxCheck = true; // per-vertex projection check of the first frames (HALOGEN_GPU_DRAW_VTXCHECK=0: off)
+        bool skinned = true;     // HALOGEN_GPU_DRAW_SKIN=0: polysets only
+        uint32_t evictAge = 600; // drop GPU meshes not drawn in this many handed-over frames (0 = never)
     };
-    // HALOGEN_GPU_DRAW_SIZE=WxH, HALOGEN_GPU_DRAW_SX / _SY override the GS half extents
+    // HALOGEN_GPU_DRAW_SIZE=WxH[,A,B], _ASPECT=A:B or float, _SX / _SY override the GS half extents
     Options optionsFromEnv();
     // GPU copies of the engine's meshes, uploaded once per build (a rebuild replaces the entry)
     struct MeshCache
     {
-        struct Entry { uint32_t gen = 0, count = 0; Vulkan::BufferHandle vbo, ibo; };
+        struct Entry { uint32_t gen = 0, count = 0, stride = 8; uint64_t used = 0; Vulkan::BufferHandle vbo, ibo; };
         std::unordered_map<uint64_t, Entry> entries;
-        uint64_t uploads = 0;
+        uint64_t uploads = 0, evicted = 0, taken = 0;
         // Every handed-over frame must pass through here, rendered or not
         void upload(Vulkan::Device &device, const enginedraw::GpuFrame &frame);
+        // Keys of meshes not drawn in maxAge handed-over frames, removed (tell the engine to resend them)
+        std::vector<uint64_t> evict(uint64_t maxAge);
     };
+    // Shader projection vs the VU's (clip / w + 2048 - XYOFFSET, ed_vtxcheck): max target-pixel error
+    void vertexCheck(const Options &opt, const enginedraw::GpuFrame &frame);
     // Draws the frame; the returned image is in TRANSFER_SRC_OPTIMAL, ready to read back
     Vulkan::ImageHandle render(Vulkan::Device &device, const MeshCache &cache, const enginedraw::GpuFrame &frame,
                                const Options &opt);
