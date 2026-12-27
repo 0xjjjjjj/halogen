@@ -255,6 +255,7 @@ add_executable(halogen-reference-host
     hosts/reference/main.cpp
     hosts/shared/halogen_gs_dump.cpp
     src/native/vu_world.cpp  # strong HalogenNativeVu1: HALOGEN_NATIVE_VU works in this host
+    src/native/engine_draw.cpp  # draw list (item 25); the core installs it
     # CoN memory-layout override: compiled into the executable so its static
     # AutoRegister runs (same reason halogen-render lists it).
     vendor/PS2Recomp/ps2xRuntime/src/lib/game_overrides_champions_of_norrath.cpp
@@ -272,15 +273,28 @@ target_link_libraries(halogen-reference-host PRIVATE
 )
 endif()
 
+if(HALOGEN_HAVE_PARALLEL_GS AND NOT WIN32)
+    # HALOGEN_GPU_DRAW renderer on Linux Vulkan, fed by record-mode files (docs/native-render.md 5)
+    add_executable(halogen-ed-gpu tools/enginedraw/ed_gpu.cpp hosts/windows/gpu_draw.cpp)
+    target_include_directories(halogen-ed-gpu PRIVATE
+        ${CMAKE_SOURCE_DIR}/hosts/windows
+        ${CMAKE_SOURCE_DIR}/src/native
+    )
+    target_link_libraries(halogen-ed-gpu PRIVATE granite-vulkan granite-util granite-volk)
+endif()
+
 if(HALOGEN_HAVE_PARALLEL_GS)
     add_executable(halogen-windows-host
         hosts/windows/main.cpp
+        hosts/windows/gpu_draw.cpp
         hosts/shared/halogen_gs_dump.cpp
         src/native/vu_world.cpp  # strong HalogenNativeVu1: HALOGEN_NATIVE_VU works in this host
+    src/native/engine_draw.cpp  # draw list (item 25); the core installs it
         vendor/PS2Recomp/ps2xRuntime/src/lib/game_overrides_champions_of_norrath.cpp
     )
     target_include_directories(halogen-windows-host PRIVATE
         ${CMAKE_SOURCE_DIR}/hosts/shared
+        ${CMAKE_SOURCE_DIR}/src/native
         ${CMAKE_SOURCE_DIR}/vendor/parallel-gs/gs
         ${CMAKE_SOURCE_DIR}/vendor/parallel-gs/dump
         ${CMAKE_SOURCE_DIR}/vendor/parallel-gs/Granite/vulkan

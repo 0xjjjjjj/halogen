@@ -6,11 +6,13 @@
 #include "runtime/ps2_vu1.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <string>
-#include <sys/stat.h>
+#include <filesystem>
 #include <unordered_map>
 #include <vector>
 
@@ -91,6 +93,7 @@ namespace
     struct Mesh
     {
         uint32_t key = 0, qwc = 0, check = 0, offsetMode = 0, batches = 0, skipped = 0;
+        uint32_t gen = 0;  // build number (GPU copy identity)
         uint32_t prog = 0; // 0x230 (world chunk) or 0x210 (model: bone-switch header per batch)
         std::vector<int16_t> pos;  // xyz per stored vertex, as unpacked (V3-16)
         std::vector<int8_t> nrm;   // xyz per stored vertex (V3-8)
@@ -305,7 +308,7 @@ namespace
         m.head.assign(p, p + k);
         m.tail.assign(p + n - k, p + n);
         decodeMesh(m, addr, qwc);
-        ++g_built;
+        m.gen = static_cast<uint32_t>(++g_built);
         return m;
     }
 
@@ -423,6 +426,66 @@ namespace
         g_items.push_back(it);
     }
 
+    // HALOGEN_GPU_DRAW: the host asks (g_gpuWant), endFrame fills g_gpuOut, the host takes it.
+    bool g_gpu = false;
+    PS2Runtime *g_rt = nullptr;
+    std::atomic<bool> g_gpuWant{false};
+    std::mutex g_gpuMutex;
+    GpuFrame g_gpuOut;
+    std::unordered_map<uint64_t, uint32_t> g_gpuSent; // mesh key -> build number already handed over
+    bool g_gpuReady = false;
+
+    void captureGpu(uint64_t frame)
+    {
+        GpuFrame f;
+        f.frame = frame;
+        if (g_rt)
+        {
+            const GSContext &c = g_rt->gs().getDebugSnapshot().ctx[0]; // world draws use context 1
+            f.ofx = c.xyoffset.ofx / 16.0f;
+            f.ofy = c.xyoffset.ofy / 16.0f;
+            const uint16_t sc[4] = {c.scissor.x0, c.scissor.x1, c.scissor.y0, c.scissor.y1};
+            std::memcpy(f.scissor, sc, sizeof(sc));
+            f.fbp = c.frame.fbp;
+            f.fbw = c.frame.fbw;
+        }
+        for (const Item &it : g_items)
+        {
+            if (it.kind != 1u || it.nrows < 4u || !it.qwc) continue;
+            const uint64_t key = (static_cast<uint64_t>(it.qwc) << 32) | it.packet;
+            auto mi = g_meshes.find(key);
+            if (mi == g_meshes.end() || mi->second.tris.empty()) continue;
+            const Mesh &m = mi->second;
+            uint32_t &sent = g_gpuSent[key];
+            if (sent != m.gen)
+            {
+                sent = m.gen;
+                GpuFrame::MeshData md;
+                md.key = key;
+                md.gen = m.gen;
+                for (const Vertex &v : m.verts)
+                {
+                    for (int c = 0; c < 3; ++c) md.vtx.push_back(static_cast<float>(m.pos[v.pos * 3u + c]));
+                    for (int c = 0; c < 3; ++c) md.vtx.push_back(static_cast<float>(m.nrm[v.pos * 3u + c]));
+                    md.vtx.push_back(v.u / 16.0f);
+                    md.vtx.push_back(v.v / 16.0f);
+                }
+                md.idx = m.tris;
+                f.meshes.push_back(std::move(md));
+            }
+            GpuFrame::Draw d{};
+            std::memcpy(d.m, it.m, sizeof(d.m));
+            for (int c = 0; c < 3; ++c) d.row[c] = m.offsetMode == 1u ? static_cast<float>(it.row[c]) : 0.0f;
+            d.mesh = key;
+            d.gen = m.gen;
+            d.flags = it.flags;
+            f.draws.push_back(d);
+        }
+        std::lock_guard<std::mutex> lk(g_gpuMutex);
+        g_gpuOut = std::move(f);
+        g_gpuReady = true;
+    }
+
     void writeMeshes()
     {
         FILE *f = std::fopen((g_dir + "/meshes.bin").c_str(), "ab");
@@ -493,11 +556,13 @@ namespace
             std::string line;
             char buf[32];
             for (auto &kv : g_callers) { std::snprintf(buf, sizeof(buf), " %u@%x", kv.second, kv.first); line += buf; }
-            std::fprintf(stderr, "[enginedraw] f=%d callers(count@ra):%s\n", frame, line.c_str());
+            std::fprintf(stderr, "[enginedraw] f=%d present=%d callers(count@ra):%s\n", frame, g_vifLogFrame,
+                         line.c_str());
             line.clear();
             for (auto &kv : g_skipMscal) { std::snprintf(buf, sizeof(buf), " %u@%x", kv.second, kv.first); line += buf; }
             std::fprintf(stderr, "[enginedraw] skipped batches(count@mscal):%s\n", line.c_str());
         }
+        if (g_gpu && g_gpuWant.exchange(false)) captureGpu(static_cast<uint64_t>(frame));
         g_callers.clear();
         g_items.clear();
     }
@@ -526,7 +591,11 @@ namespace
 
 void install(PS2Runtime &runtime)
 {
+    const char *gpu = std::getenv("HALOGEN_GPU_DRAW");
+    g_gpu = gpu && std::atoi(gpu) != 0;
+    g_rt = &runtime;
     const char *mode = std::getenv("HALOGEN_ENGINE_DRAW");
+    if (!mode && g_gpu) mode = "record"; // the GPU backend needs the draw list
     if (!mode || (std::strcmp(mode, "record") != 0 && std::strcmp(mode, "replace") != 0)) return;
     g_replace = std::strcmp(mode, "replace") == 0;
     if (const char *e = std::getenv("HALOGEN_ENGINE_DRAW_ENV")) g_env = std::atoi(e) != 0;
@@ -534,7 +603,8 @@ void install(PS2Runtime &runtime)
     if (const char *d = std::getenv("HALOGEN_ENGINE_DRAW_DIR")) g_dir = d;
     if (const char *r = std::getenv("HALOGEN_ENGINE_DRAW_FRAMES")) std::sscanf(r, "%d-%d", &g_f0, &g_f1);
     g_list = std::getenv("HALOGEN_ENGINE_DRAW_LIST") != nullptr;
-    ::mkdir(g_dir.c_str(), 0755);
+    std::error_code ec;
+    std::filesystem::create_directories(g_dir, ec);
     std::remove((g_dir + "/meshes.bin").c_str());
     g_addToList = runtime.lookupFunction(kDrawAddToList);
     g_waitFinished = runtime.lookupFunction(kDrawWaitFinished);
@@ -783,5 +853,28 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
         gif.insert(gif.end(), records.begin(), records.end());
     }
     return true;
+}
+}
+
+namespace enginedraw
+{
+bool gpuEnabled() { return g_gpu; }
+
+bool gpuTake(GpuFrame &out)
+{
+    if (!g_gpu) return false;
+    {
+        std::lock_guard<std::mutex> lk(g_gpuMutex);
+        if (g_gpuReady)
+        {
+            out = std::move(g_gpuOut);
+            g_gpuOut = GpuFrame{};
+            g_gpuReady = false;
+            g_gpuWant = true;
+            return true;
+        }
+    }
+    g_gpuWant = true;
+    return false;
 }
 }

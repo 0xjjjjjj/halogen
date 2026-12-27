@@ -308,6 +308,8 @@ Det charcreate with replace unset (9a7e5e6): 4800-4850 byte-identical to /tmp/fr
 
 ## 4. Next
 
+- GPU backend: section 5, "Next".
+
 - Characters: modelDraw (0x16ae78; Bozos hook 0x16b21c after the pose is built). The 0x210/0x220
   layouts are known byte-exact in vu_world.cpp; record the pose palette and the model's packet,
   skin on the GPU (palette of 1-4 bones per batch).
@@ -317,3 +319,57 @@ Det charcreate with replace unset (9a7e5e6): 4800-4850 byte-identical to /tmp/fr
 - Textures: decode `_texture` texels/CLUT from RAM, or read the disc's .TEX lumps.
 - Replace mode: skip the REF (or the whole drawAddToList call) for recorded items and draw them
   natively; the exact path stays as `original`.
+
+## 5. GPU backend (`HALOGEN_GPU_DRAW=1`, 2026-12-27, first step)
+
+API: Vulkan (owner decision). The prototype reuses the Granite device that paraLLEl-GS already
+creates in the Windows host; the renderer (`hosts/windows/gpu_draw.cpp`) uses only Granite and
+core Vulkan, so the same file builds on Linux (`halogen-ed-gpu`). macOS would go through MoltenVK.
+
+- Engine side (`engine_draw.cpp`): with HALOGEN_GPU_DRAW=1 the draw list is recorded even without
+  HALOGEN_ENGINE_DRAW (record mode then). `gpuTake` asks the EE thread to pack the next engine
+  frame's polysets: each mesh once (raw s16 position, s8 normal, UV in texels; triangle list) plus
+  per draw the 4 clip rows, STROW and flags. The host takes it at the next present.
+- Shader (`hosts/windows/shaders/gpu_draw.vert`): `clip = M * ((pos + row) / 16, 1)`, exactly the
+  0x230 transform. `gl_Position = (clip.x * kx, clip.y * ky, near, clip.w)`: x and y divide by w
+  as on the VU; depth is reverse Z (near / w, GREATER, cleared to 0), so the 2^65-scaled lane 2 is
+  not needed. kx = (4/3) / (aspect * 640), ky = 1 / 224 (GS pixels at the frame edge, section 3);
+  Hor+ widescreen: the vertical extent stays, x widens with the target aspect. No culling.
+- Fragment: untextured, normal shade times a 16-texel UV checker. SPIR-V is embedded
+  (`gpu_draw_spv.h`, `make gpudraw-shaders`); the standalone Granite build has no reflection, so
+  the resource layouts are given by hand.
+- Windows host, offscreen: for presents in --png-frames it writes `frame_N_G.png` (size from
+  HALOGEN_GPU_DRAW_SIZE, default 1920x1080) next to the scanout `frame_N_H.png`. Presents outpace
+  engine frames, so the host keeps the newest handed-over frame (taken from 60 presents early).
+- The winhost and reference host did not link before this change (vu_world.cpp calls
+  `enginedraw::emit`, engine_draw.cpp was not in them); the core now installs enginedraw, which
+  does nothing without the variables.
+- Mesh cache on the GPU (round 2): `GpuFrame::meshes` carries a mesh only when its build number
+  (`Mesh::gen`) was not handed over yet; draws refer to it by (key, gen). `gpudraw::MeshCache`
+  uploads each into its own vertex/index buffer once; a rebuild replaces the entry. Not evicted.
+
+Offline (Linux, Dozen on the 4090 and llvmpipe): `halogen-ed-gpu meshes.bin frame.edf out.ppm
+WxH` renders record-mode files (`HALOGEN_ENGINE_DRAW=record`) with the same renderer.
+
+### Projection from the GS registers (round 2)
+
+Logged at capture (GS frontend context 1, Kelethin s10:0): XYOFFSET_1 = (1408, 1824), SCISSOR_1 =
+0-1279 x 0-447, FRAME_1 FBP 0 FBW 20 (1280 wide); DISPFB2 = FBP 280, FBW 10 (640), DBX = DBY = 0;
+DISPLAY2 DW 2560 MAGH 4 (640 pixels), DH 447; SMODE2 = 1 (interlaced, frame mode). So the world
+is drawn into a 1280x448 target and the game itself halves it into the 640-wide display buffer:
+window = s + 2048 - XYOFFSET = (s.x + 640, s.y + 224), and the scissor rect is the image. The
+renderer now takes centre and half extents from SCISSOR_1 and XYOFFSET_1 (fromRegs; setting
+HALOGEN_GPU_DRAW_SX falls back to fixed 640/224). For this frame that equals section 3's values.
+
+Side by side (present 3000, 640x448, `/tmp/gpudraw_out`): stairs, rails, posts and the walkway
+line up with the scanout; an edge-correlation search finds no vertical error (scale 1.00, shift
+0-3 px) and leaves a horizontal fit within about 13 px / 6% that the plank textures make
+ambiguous. The Linux halogen-render dump of round 1 does not show the same view as the Windows
+scanout at a matching frame, which is why round 1 looked off; compare against the H scanout.
+
+Next: (1) settle the horizontal residual with a vertex-exact check (project the VU's XYZF2 list
+of one kick both ways, as ed_vtxcheck does) and evict unused GPU meshes; (2) world objects and
+models (0x210 palette rows as a per-draw storage buffer); (3) textures from
+`_texture*` (PARKING item 2), then present the GPU image in the window behind an
+original/enhanced switch, with the engine's chunk cull widened for widescreen.
+

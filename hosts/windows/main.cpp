@@ -27,6 +27,7 @@
 
 #include "gs_interface.hpp"
 
+#include "gpu_draw.h"
 #include "halogen_gs_dump.h"
 #include "halogen_padscript.h"
 #include "halogen_platform.h"
@@ -610,6 +611,9 @@ int main(int argc, char **argv)
         cfg.load_save_slot = loadSave[c + 1] - '0';
     }
     host.profile = std::getenv("HALOGEN_FPLOG") != nullptr;
+    const gpudraw::Options gpuOpt = gpudraw::optionsFromEnv(); // used with HALOGEN_GPU_DRAW=1 offscreen
+    enginedraw::GpuFrame gf;
+    gpudraw::MeshCache gpuMeshes;
     host.directGs = std::getenv("HALOGEN_WINHOST_GSLOCK") != nullptr;
 
     halogen_host_ops ops{};
@@ -698,6 +702,28 @@ int main(int argc, char **argv)
                     if (saveScanout(*device, *local.image, (std::filesystem::path(pngDir) / name).string()))
                         ++written;
                     pngNs += uint64_t((clk::now() - p0).count());
+                }
+                if (enginedraw::gpuEnabled() && f + 60 >= pngLo && f <= pngHi && enginedraw::gpuTake(gf))
+                    gpuMeshes.upload(*device, gf); // gf stays the newest: presents outpace engine frames
+                if (enginedraw::gpuEnabled() && f >= pngLo && f <= pngHi && !gf.draws.empty())
+                { // the newest engine frame drawn before this present, next to the scanout
+                    char name[32];
+                    std::snprintf(name, sizeof(name), "frame_%06llu_G.png", static_cast<unsigned long long>(f));
+                    const gpudraw::Options &opt = gpuOpt;
+                    auto img = gpudraw::render(*device, gpuMeshes, gf, opt);
+                    const bool ok = img && saveScanout(*device, *img, (std::filesystem::path(pngDir) / name).string());
+                    std::fprintf(stderr,
+                                 "[gpudraw] present=%llu ef=%llu draws=%zu meshes=%zu uploads=%llu %ux%u %s"
+                                 " xyoff=%.1f,%.1f scissor=%u-%u,%u-%u fbp=%u fbw=%u smode2=%llx dispfb2=%llx display2=%llx"
+                                 "\n",
+                                 static_cast<unsigned long long>(f), static_cast<unsigned long long>(gf.frame),
+                                 gf.draws.size(), gpuMeshes.entries.size(),
+                                 static_cast<unsigned long long>(gpuMeshes.uploads), opt.width, opt.height,
+                                 ok ? name : "FAILED",
+                                 gf.ofx, gf.ofy, gf.scissor[0], gf.scissor[1], gf.scissor[2], gf.scissor[3], gf.fbp,
+                                 gf.fbw, static_cast<unsigned long long>(regs.smode2),
+                                 static_cast<unsigned long long>(regs.dispfb2),
+                                 static_cast<unsigned long long>(regs.display2));
                 }
                 device->next_frame_context();
             }

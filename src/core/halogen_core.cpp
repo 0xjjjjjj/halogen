@@ -10,6 +10,7 @@
 
 #include "halogen_display.h"
 #include "../load_save.h"
+#include "../native/engine_draw.h"
 #include "ps2_runtime.h"
 #include "runtime/ee_scheduler.h"
 #include "Stubs/Pad.h"
@@ -227,6 +228,7 @@ extern "C" halogen_core *halogen_core_create(const halogen_core_config *config,
     g_drawWaitFinished = runtime.lookupFunction(0x15faa0u);
     if (g_drawWaitFinished)
         runtime.registerFunction(0x15faa0u, countDrawWaitFinished);
+    enginedraw::install(runtime); // HALOGEN_ENGINE_DRAW / HALOGEN_GPU_DRAW; nothing without them
     runtime.setMissingFunctionPolicy(PS2Runtime::MissingFunctionPolicy::Stop);
 
     st.rdram = runtime.memory().getRDRAM();
