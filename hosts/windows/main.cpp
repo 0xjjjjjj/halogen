@@ -35,6 +35,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -74,6 +75,10 @@ struct WinHost
     bool directGs = false;
     std::mutex queueMutex;
     std::vector<uint8_t> gsQueue;
+    // Backpressure: the EE waits (bounded) while gsQueue holds more than queueCap bytes, so a GPU
+    // slower than the guest slows the guest instead of growing an unbounded backlog (frozen picture).
+    std::condition_variable queueDrained;
+    size_t queueCap = 24u << 20;
     // Feed thread (HALOGEN_WINHOST_GSLOCK=3; default is the host thread at each step): drains gsQueue
     // into paraLLEl while the host thread steps, sleeps and presents. gsMutex orders it with vsync.
     std::thread feeder;
@@ -101,7 +106,10 @@ void onGsTransfer(void *user, uint8_t path, const uint8_t *data, uint32_t size,
     {
         using clk = std::chrono::steady_clock;
         const auto t0 = clk::now();
-        std::lock_guard<std::mutex> lk(host->queueMutex);
+        std::unique_lock<std::mutex> lk(host->queueMutex);
+        if (host->queueCap && host->gsQueue.size() > host->queueCap) // 200 ms bound: never a hard hang
+            host->queueDrained.wait_for(lk, std::chrono::milliseconds(200),
+                                        [host] { return host->gsQueue.size() <= host->queueCap; });
         const auto t1 = clk::now();
         std::vector<uint8_t> &q = host->gsQueue;
         const uint32_t hdr[2] = {path, size};
@@ -145,6 +153,7 @@ bool drainGsLocked(WinHost &host)
         std::lock_guard<std::mutex> lk(host.queueMutex);
         d.swap(host.gsQueue);
     }
+    host.queueDrained.notify_all();
     if (d.empty())
         return false;
     using clk = std::chrono::steady_clock;
@@ -671,6 +680,18 @@ int main(int argc, char **argv)
         Hacks hacks;
         hacks.unsynced_readbacks = true;
         iface.set_hacks(hacks);
+        const char *fpl = std::getenv("HALOGEN_FPLOG");
+        // paraLLEl advances the Vulkan frame context (waits on old GPU work) every Nth submit, not each
+        const char *fcp = std::getenv("HALOGEN_WINHOST_FCP");
+        iface.set_frame_context_period(fcp ? uint32_t(std::atoi(fcp)) : 8u);
+        if (const char *cap = std::getenv("HALOGEN_WINHOST_QUEUE_MB")) // 0: unbounded (old behavior)
+            host.queueCap = size_t(std::atoi(cap)) << 20;
+        if (fpl && std::atoi(fpl) >= 2) // FPLOG=2: GPU ms per paraLLEl stage in the fplog pgs line
+        {
+            DebugMode dm;
+            dm.timestamps = true;
+            iface.set_debug_mode(dm);
+        }
     }
 
     halogen_core_config cfg{};
@@ -696,7 +717,7 @@ int main(int argc, char **argv)
     const gpudraw::Options gpuOpt = gpudraw::optionsFromEnv(); // used with HALOGEN_GPU_DRAW=1 offscreen
     enginedraw::GpuFrame gf;
     gpudraw::MeshCache gpuMeshes;
-    // HALOGEN_WINHOST_GSLOCK=1: EE thread feeds paraLLEl directly; =3: feed thread (hung once, opt-in);
+    // HALOGEN_WINHOST_GSLOCK=1: EE thread feeds paraLLEl directly; =3: feed thread (opt-in, see PARKING);
     // unset or 2: the host thread feeds each step
     const int gsLockMode = std::getenv("HALOGEN_WINHOST_GSLOCK") ? std::atoi(std::getenv("HALOGEN_WINHOST_GSLOCK")) : 2;
     host.directGs = gsLockMode == 1;
@@ -762,6 +783,42 @@ int main(int argc, char **argv)
                              (unsigned long long)host.feedSlow, host.feedSlowNs / 1e6);
                 host.feedPackets = host.feedBytes = host.feedSlow = host.feedSlowNs = 0;
                 host.feedImage = host.feedImageNs = 0;
+                if (host.iface)
+                { // where paraLLEl blocks: count/ms per site (submit holds nextfc; pressure holds render+submit)
+                    std::unique_lock<std::mutex> sl(host.gsMutex, std::defer_lock);
+                    if (feedThread) sl.lock();
+                    const StallStats st = host.iface->consume_stall_stats();
+                    const FlushStats fs = host.iface->consume_flush_stats();
+                    static double gpuLast[int(TimestampType::Count)] = {};
+                    double gpu[int(TimestampType::Count)];
+                    for (int i = 0; i < int(TimestampType::Count); ++i)
+                    {
+                        const double t = host.iface->get_accumulated_timestamps(TimestampType(i));
+                        gpu[i] = (t - gpuLast[i]) * 1e3;
+                        gpuLast[i] = t;
+                    }
+                    if (sl.owns_lock()) sl.unlock();
+                    std::fprintf(stderr, "[windows-host] pgs prims=%u passes=%u copies=%u palettes=%u scratchMB=%.0f"
+                                 " imageMB=%.0f why=%llu/%llu/%llu/%llu/%llu/%llu gpu_ms sync=%.0f copy=%.0f pal=%.0f"
+                                 " tex=%.0f setup=%.0f bin=%.0f shade=%.0f rb=%.0f vsync=%.0f\n",
+                                 fs.num_primitives, fs.num_render_passes, fs.num_copies, fs.num_palette_updates,
+                                 fs.allocated_scratch_memory / 1e6, fs.allocated_image_memory / 1e6,
+                                 (unsigned long long)st.pressure_why[0], (unsigned long long)st.pressure_why[1],
+                                 (unsigned long long)st.pressure_why[2], (unsigned long long)st.pressure_why[3],
+                                 (unsigned long long)st.pressure_why[4], (unsigned long long)st.pressure_why[5],
+                                 gpu[0], gpu[1], gpu[2], gpu[3], gpu[4], gpu[5], gpu[6], gpu[7], gpu[8]);
+                    static const char *names[STALL_COUNT] = {"wait_tl", "submit", "nextfc", "render",
+                                                             "mkimage", "cacheup", "transfer", "pressure"};
+                    std::string line = "[windows-host] stall";
+                    for (int i = 0; i < STALL_COUNT; ++i)
+                    {
+                        char b[64];
+                        std::snprintf(b, sizeof(b), " %s=%llu/%.1f", names[i], (unsigned long long)st.count[i],
+                                      st.ns[i] / 1e6);
+                        line += b;
+                    }
+                    std::fprintf(stderr, "%s\n", line.c_str());
+                }
                 stepNs = vsyncNs = pngNs = sleepNs = gifNs = 0;
             }
         }
@@ -913,6 +970,11 @@ int main(int argc, char **argv)
     host.feedStop = true;
     if (host.feeder.joinable())
         host.feeder.join();
+    {
+        std::lock_guard<std::mutex> lk(host.queueMutex);
+        host.queueCap = 0; // the EE may still transfer while it stops: never wait for a drain now
+    }
+    host.queueDrained.notify_all();
     std::cerr << "[windows-host] presents=" << halogen_core_frame_count(core)
               << " vsyncs=" << host.vsyncs.load() << " gif=" << host.transfers.load()
               << " png=" << written
@@ -928,7 +990,15 @@ int main(int argc, char **argv)
     for (int i = 0; i < 50 && !stopped; ++i)
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     if (device)
+    { // paraLLEl keeps command buffers open between transfers; Granite's wait_idle waits for every
+      // requested buffer to be submitted, so submit them first (the feed-thread shutdown hang)
+        if (host.iface)
+        {
+            std::lock_guard<std::mutex> lk(host.gsMutex);
+            host.iface->flush();
+        }
         device->wait_idle();
+    }
     for (SDL_GameController *c : host.controllers)
         SDL_GameControllerClose(c);
     if (windowed)
