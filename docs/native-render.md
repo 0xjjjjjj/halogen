@@ -429,3 +429,14 @@ widescreen; (3) program 0x240 chunks and the frame lag check (objects vs polyset
   cannot run here): `HALOGEN_GPU_DRAW_DUMP=f.gpf HALOGEN_GPU_DRAW_DUMP_AT=present` writes the
   first captured frame at or after that present from halogen-render (any host);
   `halogen-ed-gpu --frame f.gpf out.ppm` renders it. HALOGEN_GPU_DRAW_TEX=0: the untextured path.
+- Result (HOSTCLOCK, machine shared with 4 agents): `/tmp/vk_out/tex_side.png`, scanout present
+  2600 (left) vs GPU engine frame at present 2699 (right): the plank platform, rails, posts,
+  stairs, lamps, tree trunks and the textured player match in look; the camera moved between the
+  two frames, so halogen-score (--ref GPU, display) is only 0.16. HALOGEN_GPU_DRAW_DUMP needs
+  the scanout dump range to cover the dump present; the first in-level frame (fade-in) carries
+  polysets without kick state (untextured), so pick AT well after the HUD appears.
+- Det charcreate (feature off, this branch): two runs, 102 frames 4800-4850 identical to each
+  other and to the round-3 det run /tmp/gpudraw_det_a.
+- Next: (1) a dump trigger that writes the scanout of the same present (same-frame score);
+  (2) hash the source pages instead of decoding each re-upload (decode cost on the EE thread);
+  (3) vertex colour (lit polysets, 0x210 lights) into the shaders for MODULATE.
