@@ -67,6 +67,9 @@ struct Guest {
     // Cycle charge: an override must charge exactly what the generated code charged (det mode).
     void charge(uint32_t cycles) { runtime->eeCharge(cycles); }
 
+    // Loop back-edge as generated: `if (g.backedge(0x2cb438, 7)) return;` with live state in ctx.
+    bool backedge(uint32_t pc, uint32_t cycles) { ctx->pc = pc; return runtime->eeCheckpointDue(cycles); }
+
     // Return to the caller ($ra) with nothing, an int in $v0 (sign-extended), or a float in $f0.
     void ret() { ctx->pc = GPR_U32(ctx, 31); }
     void ret(uint32_t v) { SET_GPR_S32(ctx, 2, v); ret(); }

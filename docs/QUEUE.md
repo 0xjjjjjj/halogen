@@ -172,25 +172,14 @@ their logs; their PROVISIONAL and NEXT LEAD lines are there for when exploring r
   worklist and one `results.tsv` row per batch of 10 (item `r5.13b`), never in this file. When `next` has no
   traced rows left, trace the next batch with `tools/grind_trace.sh` (a ~25-minute det run). Work this whenever no
   item above it is open; items below it are owned by the owner's agents unless their text says otherwise.
-  RESOLVED 2026-12-26 (owner commit 767e59f): the det charcreate command and `tools/grind_trace.sh` are
-  allowed as they are, and save-based tracing (`--load-save s10:0`/`s10:3`/`s12:0`, normal mode,
-  `HALOGEN_HOSTCLOCK=1`) covers gameplay functions; `grind_det_check.sh`'s 7-press script is the det
-  charcreate command itself. Smoke run gt1 (12 addrs, s10:0): 6/12 traces filled - route works.
-  Retried the 4,572 leaf-no-loop "not called in det charcreate" rows from saves (A17-A23): Kelethin
-  idle+SDOWN walk filled 52, faydark1 idle 28, gnomehub 15 before a stochastic SIGTERM cut it short;
-  merged into oracle/traces and marked todo. Scene pools are thin (PARKING 2026-12-26). Six new
-  overrides converted from save traces (matIdent33, texPrepareToLockCacheBuffer, texReleaseCacheBuffer,
-  mapIsRevealed, modelGetNmShadowPoints, playerPrintPaperDoll), replay ALL 268/268; det PASS 124/124
-  twice (batch17 at 267 overrides, batch18 at all 268: runs/grind/20261226-185509 and -191401).
-  Codex 2026-12-26 (batch27): 351 overrides installed; replay ALL 351/351; DET PASS 124/124
-  (runs/grind/20261226-230948_grind-13b-batch27). The worklist is exhausted inside the current
-  rules: 0 todo leaf-no-loop rows remain (all done or skipped with reasons); what is left is 243
-  loop-leaves and 3,630 non-leaf rows, both excluded by the grind README's leaf-only/no-loop rule.
-  The save-trace retries (A17-A23) already consumed every row the s10/s12 scenes could fill.
-  WAITS ON OWNER: scope decision for 13b - extend to loop-leaves (`grind_worklist.py next --loops`;
-  an override would run the whole loop atomically, skipping the scheduler's mid-function yield, so
-  det timing could change), extend to non-leaf rows, or pause/close the item. All other open items
-  are owner-owned or already WAITS ON OWNER (18, 22) / Codex-skips (19, 24-27).
+  Status 2026-12-26: 351 overrides, replay 351/351, DET PASS 124/124 (batch27); leaf-no-loop rows exhausted.
+  Owner 2026-12-27, scope widened: (1) loop-leaves now: use `tools/grind_worklist.py next --loops`. Charge
+  like the generated code does, block by block (a `g.charge(N)` where the generated code charges,
+  plus `if (g.backedge(LOOP_PC, N)) return;` on each back-edge with the generated N, after writing
+  every live register back to ctx, so a yield resumes exactly as the generated code would). Run `tools/grind_det_check.sh` every 5 loop functions instead of 10; if it fails, bisect the batch,
+  mark the culprit `skipped: det timing` and go on. (2) When `next --loops` is empty, non-leaf rows whose callees
+  are all `done`: call each callee through the guest call path the generated code uses (never inline it), same
+  det gate. Do not stop for owner on this item again until both pools are empty.
 - [x] **14. Character creation matches PCSX2.** DONE 2026-12-25: VU1 MSCAL deferred to the next VIF sync
   point (vendor 8e0366e); full record in `docs/QUEUE-done.md` and `docs/oracle-notes.md`.
 - [ ] **19. Full speed in gameplay.** Make Kelethin play mode run at the vblank rate.

@@ -22,9 +22,8 @@ How it fits together:
 
 ## Rules for a rewrite
 
-- Only leaf functions without loops for now: `callees` = 0 and `loop` = 0 in the work list
-  (`grind_worklist.py next` only offers those). Loops yield to the scheduler mid-function; overrides
-  of them would change det timing.
+- Order: leaves without loops, then leaves with loops (`next --loops`, det check every 5), then
+  non-leaf rows whose callees are all done. See QUEUE item 13b for the current scope.
 - Charge exactly the generated constant: copy `runtime->eeCharge(Nu)` from the generated file as
   `g.charge(N)`, first thing in the function. The replay test fails on any other number.
 - Go through `Guest` (`include/halogen_grind.h`) for all guest memory: `g.ld32/ld16/lds16/ld8/lds8/ldf`
