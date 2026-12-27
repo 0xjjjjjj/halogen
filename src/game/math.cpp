@@ -184,6 +184,67 @@ void ef1Noise(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g.retf(FPU_MUL_S(r, 3.0517578125e-05f));                 // jr delay: mul.s $f0,$f0,$f4 (0x38000000 = 2^-15)
 }
 
+// float rayHit(Point3 *o, Point3 *dir, Point3 *cen, Point3 *scl): distance along
+// `dir` from `o` to the ellipsoid at `cen` scaled by `scl`; -1 when the ray start
+// is inside (dot >= 0) or behind (t < 0). The scaled offset is rounded through a
+// stack frame, then projected back onto dir; the result is t^2 over that
+// projection, clamped by the 0x47FEC4/0x47FEC8 constants for small projections.
+void rayHit(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(73);
+    const uint32_t sp = GPR_U32(ctx, 29) - 0x20; // addiu $sp,$sp,-0x20
+    SET_GPR_S32(ctx, 29, static_cast<int32_t>(sp));
+    const uint32_t o = g.arg(0);
+    const uint32_t dir = g.arg(1);
+    const uint32_t cen = g.arg(2);
+    const uint32_t scl = g.arg(3);
+    const float sx = g.ldf(scl), sy = g.ldf(scl + 4), sz = g.ldf(scl + 8);
+    const float dx = g.ldf(dir), dy = g.ldf(dir + 4), dz = g.ldf(dir + 8);
+    const float cx = g.ldf(cen), cy = g.ldf(cen + 4), cz = g.ldf(cen + 8);
+    const float ox = g.ldf(o), oy = g.ldf(o + 4), oz = g.ldf(o + 8);
+    const float dot = FPU_ADD_S(FPU_ADD_S(FPU_MUL_S(dx, sx), FPU_MUL_S(dy, sy)), FPU_MUL_S(dz, sz));
+    if (FPU_C_OLE_S(0.0f, dot)) // c.le.s $f5,$f4 + bc1t -> -1.0
+    {
+        SET_GPR_S32(ctx, 29, static_cast<int32_t>(sp + 0x20)); // jr delay: addiu $sp,$sp,0x20
+        g.retf(-1.0f);
+        return;
+    }
+    const float t = FPU_ADD_S(
+        FPU_ADD_S(FPU_MUL_S(sx, FPU_SUB_S(ox, cx)), FPU_MUL_S(sy, FPU_SUB_S(oy, cy))),
+        FPU_MUL_S(sz, FPU_SUB_S(oz, cz))); // bc1t delay slot: add.s $f4,$f0,$f1
+    if (t < 0.0f) // c.lt.s + bc1fl (not taken): -1.0 without the scaled copy
+    {
+        SET_GPR_S32(ctx, 29, static_cast<int32_t>(sp + 0x20));
+        g.retf(-1.0f);
+        return;
+    }
+    // bc1fl delay slot + frame stores: scaled offset copied through sp[0x10..0x1B]
+    g.stf(sp + 0x10, FPU_MUL_S(sx, t)); // mul.s $f2,$f8,$f4; swc1 $f2,0($v0)
+    g.stf(sp + 0x14, FPU_MUL_S(sy, t)); // swc1 $f1,0x14($sp)
+    g.stf(sp + 0x18, FPU_MUL_S(sz, t)); // swc1 $f0,0x18($sp)
+    for (int i = 0; i < 3; ++i) // ldl/ldr + lw / sdl/sdr + sw: plain 12-byte copy
+        g.st32(sp + 4 * static_cast<uint32_t>(i), g.ld32(sp + 0x10 + 4 * static_cast<uint32_t>(i)));
+    float f0 = FPU_ADD_S(
+        FPU_ADD_S(FPU_MUL_S(g.ldf(sp), dx), FPU_MUL_S(g.ldf(sp + 4), dy)),
+        FPU_MUL_S(g.ldf(sp + 8), dz)); // lwc1/mul/add chain
+    f0 = FPU_NEG_S(f0);                // neg.s $f0
+    const float f1 = FPU_ABS_S(f0);    // abs.s $f1
+    float r;
+    if (FPU_C_OLT_S(g.ldf(0x47FEC4u), f1)) // c.lt.s $f3,$f1 + bc1f not taken
+    {
+        r = FPU_DIV_S(t, f0);           // div.s $f0,$f4,$f0 (DZ flag unobserved)
+        r = FPU_MUL_S(t, r);            // b delay slot: mul.s $f0,$f4,$f0
+    }
+    else
+    {
+        r = FPU_MUL_S(t, g.ldf(0x47FEC8u)); // lwc1 -0x7B28($gp); mul.s
+        r = FPU_MUL_S(t, r);                // mul.s $f0,$f4,$f0
+    }
+    SET_GPR_S32(ctx, 29, static_cast<int32_t>(sp + 0x20)); // jr delay: addiu $sp,$sp,0x20
+    g.retf(r);
+}
+
 } // namespace
 
 HALOGEN_GAME_FUNC(0x155fc0, evalHermite3D, Void);
@@ -191,5 +252,6 @@ HALOGEN_GAME_FUNC(0x15a070, icos, Float);
 HALOGEN_GAME_FUNC(0x15a100, isin, Float);
 HALOGEN_GAME_FUNC(0x159330, evalHermite, Float);
 HALOGEN_GAME_FUNC(0x159f90, quatNormalize, Void);
+HALOGEN_GAME_FUNC(0x157308, rayHit, Float);
 // [bisect2] HALOGEN_GAME_FUNC(0x15a610, lerpShortRot, Int);
 // [bisect2] HALOGEN_GAME_FUNC(0x15a540, ef1Noise, Float);

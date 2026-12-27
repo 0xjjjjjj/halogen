@@ -145,6 +145,71 @@ void Camera_SetPitchAtLevel(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runti
     g.ret();
 }
 
+// void Camera::SetDistanceAtLevel(int level, float dist): stores dist into the
+// per-level table at 0xB0 + level*4 (swc1 in the bne delay slot). Only when
+// `level` equals the word at 0x54 does it also run the SetZoomDistance lerp:
+// [0x8C] = dist, t = (dist - [0xB0]) / ([0xB8] - [0xB0]) (DZ flag on a zero
+// span), [0xD8] = 1 - t, [0xFC] = arrB + (arrA - arrB) * min(1.0f, [0x90]).
+void Camera_SetDistanceAtLevel(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(33);
+    const uint32_t cam = g.arg(0);
+    const uint32_t level = g.arg(1);
+    const float dist = g.farg(0);
+    const uint32_t anchor = cam + 0xc;                       // addiu $a2,$a0,0xC
+    const uint32_t slot = cam + kCamZoomNear + level * 4;   // sll 2; addiu 0xB0; addu $v0,$a0,$v0
+    // bne compares the full 64-bit registers: raw $a1 vs the sign-extended word
+    if (GPR_U64(g.ctx, 5) != static_cast<int64_t>(static_cast<int32_t>(g.ld32(cam + kCamZoomAnchorA))))
+    {
+        g.stf(slot, dist);                                  // delay slot: swc1 $f12,0($v0)
+        g.ret();
+        return;
+    }
+    float f2 = g.ldf(cam + kCamZoomNear);           // lwc1 $f0,0xB0($a0)
+    float f1 = g.ldf(cam + kCamZoomFar);            // lwc1 $f1,0xB8($a0)
+    float f3 = 1.0f;                                // lui $at,0x3F80; mtc1 $at,$f3
+    f1 = FPU_SUB_S(f1, f2);                         // sub.s $f1,$f1,$f0
+    f2 = g.ldf(cam + kCamZoomScale);               // lwc1 $f2,0x90($a0)
+    float f0 = FPU_SUB_S(dist, g.ldf(cam + kCamZoomNear)); // sub.s $f0,$f12,$f0 ($f0 still near)
+    f2 = std::min(f3, f2);                         // min.s $f2,$f3,$f2
+    uint32_t v0 = g.ld32(cam + kCamZoomAnchorB) << 2; // lw $v0,0x58($a0); sll 2
+    g.stf(cam + kCamDist, dist);                   // swc1 $f12,0x8C($a0)
+    if (f1 == 0.0f)
+        g.ctx->fcr31 |= 0x100000;                  // div.s by zero sets the DZ flag
+    f0 = FPU_DIV_S(f0, f1);                        // div.s $f0,$f0,$f1
+    v0 += anchor;                                  // addu $v0,$v0,$a2
+    f3 = FPU_SUB_S(f3, f0);                        // sub.s $f3,$f3,$f0
+    g.stf(cam + kCamZoomOut, f3);                  // swc1 $f3,0xD8($a0)
+    f1 = g.ldf(v0 + kCamZoomNear);                // lwc1 $f1,0xB0($v0): entry[[0x58]]
+    f0 = g.ldf(anchor + kCamZoomNear + level * 4); // lwc1 $f0,0($a3): entry[level]
+    f0 = FPU_MUL_S(FPU_SUB_S(f0, f1), f2);        // sub.s; mul.s $f0,$f0,$f2
+    f1 = FPU_ADD_S(f1, f0);                       // add.s $f1,$f1,$f0
+    g.stf(cam + kCamZoomTarget, f1);             // swc1 $f1,0xFC($a0)
+    g.ret();
+}
+
+// void Camera::enforceMaxSpeed(Point3 *p): clamps each velocity component in
+// place; x and y to [-3, 3], z to [-1, 1]. The bc1tl/bc1fl pairs are likely
+// branches, so the clamp store only runs when its comparison passes; strict
+// compares leave NaN untouched.
+void Camera_enforceMaxSpeed(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(37);
+    const uint32_t p = g.arg(1); // $a1: Point3* ($a0 is `this`, unused)
+    for (int i = 0; i < 3; ++i) {
+        const uint32_t off = static_cast<uint32_t>(4 * i);
+        const float lim = (i == 2) ? 1.0f : 3.0f;
+        const float v = g.ldf(p + off);
+        if (FPU_C_OLT_S(lim, v))
+            g.stf(p + off, lim);      // bc1tl taken: swc1 $f1 in delay slot
+        else if (FPU_C_OLT_S(v, -lim))
+            g.stf(p + off, -lim);     // bc1fl not-taken path stores the min
+    }
+    g.ret();
+}
+
 } // namespace
 
 HALOGEN_GAME_FUNC(0x26faf8, Camera_SetYaw, Void);
@@ -157,3 +222,5 @@ HALOGEN_GAME_FUNC(0x26fc40, Camera_GetYaw, Int);
 HALOGEN_GAME_FUNC(0x26fc88, Camera_GetTargetNum, Int);
 HALOGEN_GAME_FUNC(0x26fde0, Camera_PlayerCountChanged, Void);
 HALOGEN_GAME_FUNC(0x26fb80, Camera_SetPitchAtLevel, Void);
+HALOGEN_GAME_FUNC(0x26fba0, Camera_SetDistanceAtLevel, Void);
+HALOGEN_GAME_FUNC(0x26fdf0, Camera_enforceMaxSpeed, Void);

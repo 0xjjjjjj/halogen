@@ -168,6 +168,16 @@ void creatureBFarFromHome(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime
     g.ret((ctx->fcr31 & 0x800000) ? 1u : 0u); // bc1t -> addiu 1; daddu fall-through -> 0
 }
 
+// int Creature::getModel(): the model object is the word at +0x24; the returned
+// handle is the word at +0xC of that (lw in the jr $ra delay slot).
+void creatureGetModel(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(3);
+    const uint32_t model = g.ld32(g.arg(0) + 0x24); // lw $v1,0x24($a0)
+    g.ret(g.ld32(model + 0xc));                    // delay slot: lw $v0,0xC($v1)
+}
+
 } // namespace
 
 HALOGEN_GAME_FUNC(0x112e08, creatureBExitStatePersueIdle, Int);
@@ -177,3 +187,4 @@ HALOGEN_GAME_FUNC(0x113460, creatureResetRouting, Int);
 HALOGEN_GAME_FUNC(0x113488, creatureMsgRoute, Int);
 HALOGEN_GAME_FUNC(0x113200, creatureGetCurrentRoutePoint, Void);
 HALOGEN_GAME_FUNC(0x112da8, creatureBFarFromHome, Int);
+HALOGEN_GAME_FUNC(0x30d570, creatureGetModel, Int);

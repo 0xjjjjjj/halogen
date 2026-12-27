@@ -420,6 +420,175 @@ void matIdent33(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g.ret();
 }
 
+// void matUntransform(Point3 *p, Matrix33 *m, float *v) (0x1597e0): p = m * v with m
+// row-major (rows at 0x0/0xC/0x18, stride 4). The generated code shuttles the 12
+// source bytes through a $sp scratch (ldl/ldr/lw then sdl/sdr/sw); with the ABI's
+// 16-aligned $sp that shuttle is an identity copy, so store the floats directly.
+void matUntransform(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(40);
+    const uint32_t p = g.arg(0); // $a0 Point3 *out
+    const uint32_t m = g.arg(1); // $a1 Matrix33 *
+    const uint32_t v = g.arg(2); // $a2 float[3] *in
+    const uint32_t sp = GPR_U32(ctx, 29) - 0x10; // addiu $sp,$sp,-0x10
+    const float vx = g.ldf(v), vy = g.ldf(v + 4), vz = g.ldf(v + 8);
+    g.stf(sp + 0x0, vx);         // sdl/sdr mirror the ldl/ldr pair: scratch = copy of v
+    g.stf(sp + 0x4, vy);
+    g.stf(sp + 0x8, vz);         // sw $v1,0x8($sp)
+    // Row sums keep the generated left-associative order: (r0*vx + r1*vy) + r2*vz.
+    g.stf(p + 0x0, FPU_ADD_S(FPU_ADD_S(FPU_MUL_S(g.ldf(m + 0x0), vx),
+                                        FPU_MUL_S(g.ldf(m + 0x4), vy)),
+                             FPU_MUL_S(g.ldf(m + 0x8), vz)));
+    g.stf(p + 0x4, FPU_ADD_S(FPU_ADD_S(FPU_MUL_S(g.ldf(m + 0xC), vx),
+                                        FPU_MUL_S(g.ldf(m + 0x10), vy)),
+                             FPU_MUL_S(g.ldf(m + 0x14), vz)));
+    g.stf(p + 0x8, FPU_ADD_S(FPU_ADD_S(FPU_MUL_S(g.ldf(m + 0x18), vx),
+                                        FPU_MUL_S(g.ldf(m + 0x1C), vy)),
+                             FPU_MUL_S(g.ldf(m + 0x20), vz)));
+    SET_GPR_S32(ctx, 29, static_cast<int32_t>(sp + 0x10)); // jr delay: addiu $sp,$sp,0x10
+    g.ret();
+}
+
+// Quaternion -> rotation matrix core shared by quatToMat(Matrix33*) (0x15a2b0) and
+// quatToMat(Matrix34*) (0x15a380): identical float pipeline. norm2 sums in the
+// generated order ((q0^2+q1^2)+q2^2)+q3^2, t = 2.0f/norm2 with a DZ-flagged div,
+// then the standard matrix; stores hit 0x1C/0x18/0x0C/0x20/0x00/0x10/0x04/0x08 and
+// 0x14 in the jr delay slot.
+static void quatToMatCore(Guest &g, uint32_t m, uint32_t q)
+{
+    const float a = g.ldf(q + 0x0), b = g.ldf(q + 0x4), c = g.ldf(q + 0x8), d = g.ldf(q + 0xC);
+    float n2 = FPU_MUL_S(a, a);                   // $f0 = q0*q0
+    n2 = FPU_ADD_S(n2, FPU_MUL_S(b, b));          // + q1*q1
+    n2 = FPU_ADD_S(n2, FPU_MUL_S(c, c));          // + q2*q2
+    n2 = FPU_ADD_S(n2, FPU_MUL_S(d, d));          // + q3*q3
+    if (n2 == 0.0f)
+        g.ctx->fcr31 |= 0x100000;                 // div.s DZ flag
+    const float t = FPU_DIV_S(2.0f, n2);          // div.s $f3,$f3,$f0 ($f3 = mtc1 0x40000000)
+    const float f1 = FPU_MUL_S(c, t);             // $f1 = q2*t
+    const float f0 = FPU_MUL_S(b, t);             // $f0 = q1*t
+    const float f3 = FPU_MUL_S(a, t);             // $f3 = q0*t
+    const float p2 = FPU_MUL_S(c, f1);            // $f2 = q2*$f1
+    float f8 = FPU_MUL_S(b, f0);                  // $f8 = q1*$f0
+    float f7 = FPU_MUL_S(a, f3);                  // $f7 = q0*$f3
+    const float f12 = FPU_MUL_S(d, f1);           // $f12 = q3*$f1
+    float f10 = FPU_MUL_S(a, f1);                 // $f10 = q0*$f1
+    float f6 = FPU_MUL_S(b, f1);                  // $f6 = q1*$f1
+    float f9 = FPU_ADD_S(f7, f8);                 // $f9 = $f7+$f8
+    const float j3 = FPU_MUL_S(d, f3);            // $f3 = q3*$f3
+    float k4 = FPU_MUL_S(a, f0);                  // $f4 = q0*$f0
+    const float l5 = FPU_MUL_S(d, f0);            // $f5 = q3*$f0
+    f7 = FPU_ADD_S(f7, p2);                       // $f7 += $f2
+    f8 = FPU_ADD_S(f8, p2);                       // $f8 += $f2
+    const float s1c = FPU_SUB_S(f6, j3);          // $f0 = $f6-$f3  -> 0x1C
+    const float s18 = FPU_ADD_S(f10, l5);         // $f1 = $f10+$f5 -> 0x18
+    const float s0c = FPU_SUB_S(k4, f12);         // $f2 = $f4-$f12 -> 0x0C
+    const float s20 = FPU_SUB_S(1.0f, f9);        // $f9 = 1-$f9    -> 0x20
+    const float s00 = FPU_SUB_S(1.0f, f8);        // $f8 = 1-$f8    -> 0x00
+    g.stf(m + 0x1C, s1c);
+    const float s10 = FPU_SUB_S(1.0f, f7);        // $f11 = 1-$f7   -> 0x10
+    g.stf(m + 0x18, s18);
+    k4 = FPU_ADD_S(k4, f12);                      // $f4 += $f12    -> 0x04
+    g.stf(m + 0x0C, s0c);
+    f10 = FPU_SUB_S(f10, l5);                     // $f10 -= $f5    -> 0x08
+    g.stf(m + 0x20, s20);
+    f6 = FPU_ADD_S(f6, j3);                       // $f6 += $f3     -> 0x14 (jr delay)
+    g.stf(m + 0x00, s00);
+    g.stf(m + 0x10, s10);
+    g.stf(m + 0x04, k4);
+    g.stf(m + 0x08, f10);
+    g.stf(m + 0x14, f6);
+}
+
+// void quatToMat(Matrix33 *m, Quat *q) (0x15a2b0)
+void quatToMatM33(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(52);
+    quatToMatCore(g, g.arg(0), g.arg(1));
+    g.ret();
+}
+
+// void quatToMat(Matrix34 *m, Quat *q) (0x15a380): Matrix33 pipeline plus three
+// sw $zero of the translation column (0x2C/0x24/0x28 in generated order).
+void quatToMatM34(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(55);
+    const uint32_t m = g.arg(0);
+    g.st32(m + 0x2C, 0);                          // sw $zero,0x2C($a0)
+    g.st32(m + 0x24, 0);                          // sw $zero,0x24($a0)
+    g.st32(m + 0x28, 0);                          // sw $zero,0x28($a0)
+    quatToMatCore(g, m, g.arg(1));
+    g.ret();
+}
+
+// void matToQuaternion(Quat *out, Matrix34 *m) (0x157e20): trace > 0 fast path,
+// else pick the largest diagonal (table at 0x463138 = {1,2,0} permutes which
+// slot is the "w" slot), sqrt the discriminant, scale by 0.5/sqrt.
+void matToQuaternion(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(146);
+    const uint32_t out = g.arg(0), m = g.arg(1);
+    const uint32_t sp = GPR_U32(ctx, 29) - 0x20; // addiu $sp,$sp,-0x20 (local scratch only)
+    const float zero = 0.0f;                     // mtc1 $zero,$f6
+    const float f3 = g.ldf(m + 0x00);           // lwc1 $f3,0($t1)
+    const float f2 = g.ldf(m + 0x10);           // lwc1 $f2,0x10($t1)
+    const float f4 = g.ldf(m + 0x20);           // lwc1 $f4,0x20($t1)
+    const float trace = FPU_ADD_S(FPU_ADD_S(f3, f2), f4); // add.s $f0 / add.s $f1
+    // Copy the slot-permutation table {W0,W1,W2} to sp+0x10 (ldl/ldr/sdl/sdr/lw/sw).
+    const uint32_t W0 = g.ld32(0x463138), W1 = g.ld32(0x46313c), W2 = g.ld32(0x463140);
+    g.st32(sp + 0x10, W0);
+    g.st32(sp + 0x14, W1);
+    g.st32(sp + 0x18, W2);
+    if (FPU_C_OLT_S(zero, trace))
+    {
+        // bc1f not taken: trace > 0.
+        const float sr = FPU_SQRT_S(FPU_ADD_S(trace, 1.0f)); // sqrt.trace+1)
+        g.stf(out + 0x0C, FPU_MUL_S(sr, 0.5f));              // swc1 $f1,0xC($t4)
+        const float isr = FPU_DIV_S(0.5f, sr);               // div.s $f5,$f2,$f5 (unconditional)
+        g.stf(out + 0x00, FPU_MUL_S(FPU_SUB_S(g.ldf(m + 0x14), g.ldf(m + 0x1C)), isr));
+        g.stf(out + 0x04, FPU_MUL_S(FPU_SUB_S(g.ldf(m + 0x18), g.ldf(m + 0x08)), isr));
+        g.stf(out + 0x08, FPU_MUL_S(FPU_SUB_S(g.ldf(m + 0x04), g.ldf(m + 0x0C)), isr)); // b delay slot
+        g.ret();
+        return;
+    }
+    // label_157ee8: permutation path. t3 = (f3 < f2) ? 1 : 0.
+    uint32_t t3 = FPU_C_OLT_S(f3, f2) ? 1u : 0u;
+    float diag = g.ldf(m + (t3 << 4)); // lwc1 $f0,0($v0)
+    if (!FPU_C_OLT_S(diag, f4))        // bc1f taken: force the third diagonal
+    {
+        t3 = 2;
+        diag = g.ldf(m + 0x20);
+    }
+    const uint32_t a0 = t3 << 2;       // sll $a0,$t3,2 (delay slot on both paths)
+    const uint32_t t2 = g.ld32(sp + 0x10 + a0);  // lw $t2,($v1) = W[t3]
+    const uint32_t a2 = g.ld32(sp + 0x10 + (t2 << 2)); // lw $a2,($v0) = W[t2]
+    const float off1 = g.ldf(m + (t2 << 4));      // lwc1 $f1,0($v1)
+    const float off2 = g.ldf(m + (a2 << 4));      // lwc1 $f0,0($v0)
+    const float q = FPU_ADD_S(FPU_SUB_S(diag, FPU_ADD_S(off1, off2)), 1.0f);
+    float sq = FPU_SQRT_S(q);
+    g.stf(sp + a0, FPU_MUL_S(sq, 0.5f));          // bc1t delay slot: unconditional
+    if (!FPU_C_EQ_S(sq, zero))                    // bc1t not taken: divide
+        sq = FPU_DIV_S(0.5f, sq);
+    // Index math (0x157f98-0x157fcc): pairs are (t3,t2,a2) in cyclic order, so the
+    // three store slots {a0, t2*4, a2*4} are exactly {0,4,8}.
+    const float A = FPU_MUL_S(FPU_SUB_S(g.ldf(m + ((t2 * 3 + a2) << 2)), g.ldf(m + ((a2 * 3 + t2) << 2))), sq);
+    g.stf(sp + 0x0C, A);                          // swc1 $f3,0xC($sp)
+    const float B = FPU_MUL_S(FPU_ADD_S(g.ldf(m + ((t3 * 3 + t2) << 2)), g.ldf(m + ((t2 * 3 + t3) << 2))), sq);
+    g.stf(sp + (t2 << 2), B);                    // swc1 $f1,0($t1), t1 = sp+t2*4
+    const float C = FPU_MUL_S(FPU_ADD_S(g.ldf(m + ((t3 * 3 + a2) << 2)), g.ldf(m + ((a2 * 3 + t3) << 2))), sq);
+    g.stf(sp + (a2 << 2), C);                    // swc1 $f0,0($v0), v0 = sp+a2*4
+    // Read the four slots back, then store to out in generated order.
+    const float s0 = g.ldf(sp), s4 = g.ldf(sp + 4), s8 = g.ldf(sp + 8), sc = g.ldf(sp + 0x0C);
+    g.stf(out + 0x00, s0);
+    g.stf(out + 0x0C, sc);
+    g.stf(out + 0x04, s4);
+    g.stf(out + 0x08, s8);
+    g.ret();
+}
+
 } // namespace
 
 // [det-skip batch15] 2026-12-26: det charcreate frames 4800-4850 diverge from generated-only
@@ -458,3 +627,7 @@ void matIdent33(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 HALOGEN_GAME_FUNC(0x159b98, matTransform34Vec, Void);
 HALOGEN_GAME_FUNC(0x159c38, matUntransform34Vec, Void);
 HALOGEN_GAME_FUNC(0x159090, matIdent33, Void);
+HALOGEN_GAME_FUNC(0x1597e0, matUntransform, Void);
+HALOGEN_GAME_FUNC(0x15a2b0, quatToMatM33, Void);
+HALOGEN_GAME_FUNC(0x15a380, quatToMatM34, Void);
+HALOGEN_GAME_FUNC(0x157e20, matToQuaternion, Void);

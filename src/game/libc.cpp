@@ -827,4 +827,50 @@ label_2ff7e8:
     g.ret(); // bare jr $ra; $v0 holds the result (0 on the equal paths)
 }
 
+// int rlcompare(const void *a, const void *b) (0x31a2a8): qsort-style comparator on
+// the float at +4 of each object; returns -1/0/1. NaN in either operand falls to 0.
+void rlCompare(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(11);
+    const float fa = g.ldf(g.arg(0) + 4); // lwc1 $f1,0x4($a0)
+    const float fb = g.ldf(g.arg(1) + 4); // lwc1 $f0,0x4($a1)
+    if (FPU_C_OLT_S(fa, fb))              // c.lt.s + bc1t; addiu $v0,-1 is the delay slot
+    {
+        g.ret(0xFFFFFFFFu);
+        return;
+    }
+    if (FPU_C_OLT_S(fb, fa))              // c.lt.s + bc1t; addiu $v0,1 delay slot
+    {
+        g.ret(1);
+        return;
+    }
+    g.ret(0);                             // daddu $v0,$zero,$zero
+}
+
+// int setjmp(jmp_buf *buf) (0x3038d8): saves s0-s7/$fp/$sp/$ra as 16-byte sq register
+// vectors plus f24-f31, returns 0; longjmp restores control from buf.
+void gameSetjmp(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(22);
+    const uint32_t buf = g.arg(0);
+    WRITE128(buf + 0x00, GPR_VEC(ctx, 16)); // sq $s0
+    WRITE128(buf + 0x10, GPR_VEC(ctx, 17)); // sq $s1
+    WRITE128(buf + 0x20, GPR_VEC(ctx, 18)); // sq $s2
+    WRITE128(buf + 0x30, GPR_VEC(ctx, 19)); // sq $s3
+    WRITE128(buf + 0x40, GPR_VEC(ctx, 20)); // sq $s4
+    WRITE128(buf + 0x50, GPR_VEC(ctx, 21)); // sq $s5
+    WRITE128(buf + 0x60, GPR_VEC(ctx, 22)); // sq $s6
+    WRITE128(buf + 0x70, GPR_VEC(ctx, 23)); // sq $s7
+    WRITE128(buf + 0x80, GPR_VEC(ctx, 30)); // sq $fp
+    for (int i = 0; i < 8; ++i)             // swc1 $f24-$f31
+        g.stf(buf + 0x90 + static_cast<uint32_t>(i) * 4, ctx->f[24 + i]);
+    WRITE128(buf + 0xB0, GPR_VEC(ctx, 29)); // sq $sp
+    WRITE128(buf + 0xC0, GPR_VEC(ctx, 31)); // sq $ra
+    g.ret(0);                               // daddu $v0,$zero,$zero; jr $ra
+}
+
 HALOGEN_GAME_FUNC(0x2ff6d0, libFpcmpPartsD, Int);
+HALOGEN_GAME_FUNC(0x31a2a8, rlCompare, Int);
+HALOGEN_GAME_FUNC(0x3038d8, gameSetjmp, Int);

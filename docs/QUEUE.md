@@ -182,6 +182,15 @@ their logs; their PROVISIONAL and NEXT LEAD lines are there for when exploring r
   overrides converted from save traces (matIdent33, texPrepareToLockCacheBuffer, texReleaseCacheBuffer,
   mapIsRevealed, modelGetNmShadowPoints, playerPrintPaperDoll), replay ALL 268/268; det PASS 124/124
   twice (batch17 at 267 overrides, batch18 at all 268: runs/grind/20261226-185509 and -191401).
+  Codex 2026-12-26 (batch27): 351 overrides installed; replay ALL 351/351; DET PASS 124/124
+  (runs/grind/20261226-230948_grind-13b-batch27). The worklist is exhausted inside the current
+  rules: 0 todo leaf-no-loop rows remain (all done or skipped with reasons); what is left is 243
+  loop-leaves and 3,630 non-leaf rows, both excluded by the grind README's leaf-only/no-loop rule.
+  The save-trace retries (A17-A23) already consumed every row the s10/s12 scenes could fill.
+  WAITS ON OWNER: scope decision for 13b - extend to loop-leaves (`grind_worklist.py next --loops`;
+  an override would run the whole loop atomically, skipping the scheduler's mid-function yield, so
+  det timing could change), extend to non-leaf rows, or pause/close the item. All other open items
+  are owner-owned or already WAITS ON OWNER (18, 22) / Codex-skips (19, 24-27).
 - [x] **14. Character creation matches PCSX2.** DONE 2026-12-25: VU1 MSCAL deferred to the next VIF sync
   point (vendor 8e0366e); full record in `docs/QUEUE-done.md` and `docs/oracle-notes.md`.
 - [ ] **19. Full speed in gameplay.** Make Kelethin play mode run at the vblank rate.

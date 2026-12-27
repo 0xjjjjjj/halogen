@@ -20,6 +20,9 @@ constexpr uint32_t kPauseCountdown = 0x483f1c; // int pause countdown (gp - 0x3A
 constexpr uint32_t kProgressFlag = 0x486ca0;   // progress flag, cleared by startProgress (gp - 0xD50)
 constexpr uint32_t kGameRampF1 = 0x48068c;     // float ramp factor (gp - 0x7364)
 constexpr uint32_t kGameRampF0 = 0x484cac;     // float ramp factor (gp - 0x2D44)
+constexpr uint32_t kCloseToCameraFocus = 0x37ee90; // global float pair x,y used by gameCloseToCamera
+constexpr uint32_t kBrowserUndoSrc = 0x7f7fc0;     // 64-byte browser undo block source
+constexpr uint32_t kBrowserUndoDst = 0x8d1500;     // copy destination of prepareBrowserUndo
 constexpr uint32_t kGameLinePoints = 0x8d57a8; // gameLinePath point table (lui 0x8D + 0x57A8)
 
 // unsigned GameObject::eRand(): steps the object's LCG and returns the high 16 bits.
@@ -389,6 +392,19 @@ void startProgress(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     Guest g{rdram, ctx, runtime};
     g.charge(2);
     g.st32(kProgressFlag, 0); // sw $zero,-0xD50($gp), jr $ra delay slot
+    g.ret();
+}
+
+// void prepareBrowserUndo(): copies the 64-byte undo block from 0x7F7FC0 to
+// 0x8D1500. The generated code is four unrolled ldl/ldr + sdl/sdr pairs; both
+// addresses are qword-aligned, so every pair collapses to one READ64/WRITE64
+// (each store even repeats the same qword right after its sdl).
+void prepareBrowserUndo(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(37);
+    for (uint32_t off = 0; off < 64; off += 8)
+        WRITE64(kBrowserUndoDst + off, READ64(kBrowserUndoSrc + off));
     g.ret();
 }
 
@@ -884,6 +900,241 @@ void gameTreasureRamp(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g.retf(f0 * f1);                     // delay slot: mul.s $f0,$f0,$f1
 }
 
+// int gameCloseToCamera(Point3 *p): 1 when p is within +/-480.0f of the focus
+// pair at 0x37EE90 on both axes, 0 when p.x is above the range. The x-below,
+// y-above and y-below exits have nop delay slots and return the caller's $v1
+// untouched through the jr $ra move (game-code quirk, mirrored bit-for-bit).
+// fcr31 is mirrored on every c.le.s as the guest may rely on the flags.
+void gameCloseToCamera(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(26);
+    constexpr float kLim = 480.0f;                   // mtc1 $at(0x43F00000),$f3
+    const uint32_t p = g.arg(0);
+    const float fx = g.ldf(kCloseToCameraFocus);    // lwc1 $f2,0($v0)
+    const float px = g.ldf(p);                      // lwc1 $f1,0($a0)
+    ctx->fcr31 = FPU_C_OLE_S(px, FPU_ADD_S(fx, kLim)) ? (ctx->fcr31 | 0x800000) : (ctx->fcr31 & ~0x800000);
+    // 0x1d0e2c: daddu $v1,$zero,$zero -- bc1f delay slot, executes taken or not
+    SET_GPR_U64(ctx, 3, 0);
+    if (!(ctx->fcr31 & 0x800000))                   // bc1f: x above range
+    {
+        g.ret(0);                                   // move $v0,$v1 in the jr delay ($v1 just cleared)
+        return;
+    }
+    if (!FPU_C_OLE_S(FPU_SUB_S(fx, kLim), px))     // c.le.s $f0,$f1; bc1f (nop delay)
+    {
+        SET_GPR_U64(ctx, 2, GPR_U64(ctx, 3));      // move $v0,$v1 = 0
+        g.ret();
+        return;
+    }
+    const float fy = g.ldf(kCloseToCameraFocus + 4); // lwc1 $f1,0x4($v0)
+    const float py = g.ldf(p + 4);                   // lwc1 $f2,0x4($a0)
+    ctx->fcr31 = FPU_C_OLE_S(py, FPU_ADD_S(fy, kLim)) ? (ctx->fcr31 | 0x800000) : (ctx->fcr31 & ~0x800000);
+    if (!(ctx->fcr31 & 0x800000))                   // bc1f: y above range (nop delay)
+    {
+        SET_GPR_U64(ctx, 2, GPR_U64(ctx, 3));      // move $v0,$v1 = 0
+        g.ret();
+        return;
+    }
+    if (FPU_C_OLE_S(FPU_SUB_S(fy, kLim), py))      // c.le.s $f0,$f2; bc1tl taken
+    {
+        SET_GPR_S32(ctx, 3, 1);                    // delay: addiu $v1,$zero,1
+        g.ret(1);                                  // move $v0,$v1 in the jr delay
+        return;
+    }
+    SET_GPR_U64(ctx, 2, GPR_U64(ctx, 3));          // fall-through (y below range): $v1 = 0
+    g.ret();
+}
+
+// void Vehicle::setMassAndIBody() (0x277d60): from the box dims at 0x374/0x378/
+// 0x37C/0x380 and two gp globals (-0x577C scale, -0x5778 density) rewrites 0x29C
+// (raw dim), 0x2A0 (1/dim) and the inertia diagonal 0x4BC/0x4C0/0x4C4 plus their
+// inverses 0x4C8/0x4CC/0x4D0. Every div.s sets the DZ flag on a zero divisor.
+void setMassAndIBody(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(44);
+    const uint32_t v = g.arg(0); // $a0 Vehicle*
+    const uint32_t gp = GPR_U32(ctx, 28);
+    const float scale = g.ldf(ADD32(gp, 0xFFFFA884u));   // lwc1 $f4,-0x577C($gp)
+    const float density = g.ldf(ADD32(gp, 0xFFFFA888u)); // lwc1 $f6,-0x5778($gp)
+    float f0 = FPU_MUL_S(g.ldf(v + 0x378), scale);       // $f0 = dim_x * scale
+    float f2 = FPU_MUL_S(g.ldf(v + 0x37C), scale);       // $f2 = dim_z * scale
+    float f1 = FPU_MUL_S(g.ldf(v + 0x380), scale);       // $f1 = dim_y * scale
+    const float d = g.ldf(v + 0x374);                    // $f3 = raw dim
+    g.stf(v + 0x29C, d);                                // swc1 $f3 (before $f3 is reused)
+    f0 = FPU_MUL_S(f0, f0);                             // squares
+    f2 = FPU_MUL_S(f2, f2);
+    f1 = FPU_MUL_S(f1, f1);
+    if (d == 0.0f)
+        g.ctx->fcr31 |= 0x100000;                       // div.s $f7,$f5,$f3 DZ
+    const float iz = FPU_DIV_S(1.0f, d);               // $f7 = 1/d ($f5 = mtc1 0x3F800000)
+    // Diagonal terms: (d * (sum of two squared scaled dims)) * density, in chain order.
+    const float exx = FPU_MUL_S(FPU_MUL_S(d, FPU_ADD_S(f0, f2)), density); // $f4 -> 0x4C0
+    const float eyy = FPU_MUL_S(FPU_MUL_S(d, FPU_ADD_S(f0, f1)), density); // $f0 -> 0x4C4
+    const float ezz = FPU_MUL_S(FPU_MUL_S(d, FPU_ADD_S(f1, f2)), density); // $f3 -> 0x4BC
+    g.stf(v + 0x2A0, iz);
+    g.stf(v + 0x4C0, exx);
+    g.stf(v + 0x4C4, eyy);
+    g.stf(v + 0x4BC, ezz);
+    if (exx == 0.0f)
+        g.ctx->fcr31 |= 0x100000;                       // div.s $f1,$f5,$f4 DZ
+    const float ixx = FPU_DIV_S(1.0f, exx);
+    if (eyy == 0.0f)
+        g.ctx->fcr31 |= 0x100000;                       // div.s $f0,$f5,$f0 DZ
+    const float iyy = FPU_DIV_S(1.0f, eyy);
+    if (ezz == 0.0f)
+        g.ctx->fcr31 |= 0x100000;                       // div.s $f5,$f5,$f3 DZ
+    const float izz = FPU_DIV_S(1.0f, ezz);
+    g.stf(v + 0x4CC, ixx);
+    g.stf(v + 0x4D0, iyy);
+    g.stf(v + 0x4C8, izz);                             // jr delay: swc1 $f5
+    g.ret();
+}
+
+// int moreRecent(int a, int b): 1 when table entry a is more recent than b in
+// the 64-byte-slot list at 0x42E400. Keys compare as u16 at +0xE, then u8 at
+// +0xD and +0xC, then a packed 24-bit key from bytes 0xB..0x9; ties favor a.
+void moreRecent(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(48);
+    const uint32_t A = 0x42E400u + (g.arg(0) << 6); // lui 0x43 + addiu -0x1C00 + sll 6
+    const uint32_t B = 0x42E400u + (g.arg(1) << 6);
+    const uint32_t u16A = g.ld16(A + 0xE); // lhu $v1,0xE($a2)
+    const uint32_t u16B = g.ld16(B + 0xE); // lhu $a0,0xE($t0)
+    if (u16A < u16B)
+    {
+        g.ret(0); // bnez: a older -> 0
+        return;
+    }
+    if (u16B < u16A)
+    {
+        g.ret(1); // bnez: b older -> 1
+        return;
+    }
+    const uint32_t u8A = g.ld8(A + 0xD); // lbu $v1,0xD($a2)
+    const uint32_t u8B = g.ld8(B + 0xD); // lbu $a0,0xD($t0)
+    if (u8A < u8B)
+    {
+        g.ret(0);
+        return;
+    }
+    if (u8B < u8A)
+    {
+        g.ret(1);
+        return;
+    }
+    const uint32_t cA = g.ld8(A + 0xC); // lbu $v1,0xC($a2)
+    const uint32_t cB = g.ld8(B + 0xC); // lbu $a0,0xC($t0)
+    if (cA < cB)
+    {
+        g.ret(0);
+        return;
+    }
+    if (cB < cA)
+    {
+        g.ret(1);
+        return;
+    }
+    const uint32_t keyA = (g.ld8(A + 0xB) << 16) | (g.ld8(A + 0xA) << 8) | g.ld8(A + 0x9);
+    const uint32_t keyB = (g.ld8(B + 0xB) << 16) | (g.ld8(B + 0xA) << 8) | g.ld8(B + 0x9);
+    g.ret(keyA >= keyB ? 1 : 0); // sltu/sltiu: (keyA < keyB) ? 0 : 1
+}
+
+// void swap<unsigned short>(unsigned short *&a, unsigned short *&b) (0x316460):
+// exchanges the 16-bit words at *a and *b (lh/lhu + sh; sh truncates, sign irrelevant).
+void swapUShort(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(5);
+    const uint32_t a = g.arg(0), b = g.arg(1);
+    const uint32_t va = g.ld16(a), vb = g.ld16(b);
+    g.st16(a, vb);
+    g.st16(b, va);
+    g.ret();
+}
+
+// void swap<float>(float *&a, float *&b) (0x316478): exchanges the floats at *a and *b.
+void swapFloat(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(5);
+    const uint32_t a = g.arg(0), b = g.arg(1);
+    const float va = g.ldf(a), vb = g.ldf(b);
+    g.stf(a, vb);
+    g.stf(b, va);
+    g.ret();
+}
+
+// void GameObject::msg_load(char *) (0x312e78): empty stub; jr $ra with a daddu delay slot.
+void gameObjectMsgLoad(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(2);
+    g.ret();
+}
+
+// 64-bit load/store through the ldl/ldr and sdl/sdr pairs the recompiler emits for
+// 8-byte struct accesses (mask expressions transcribed from the generated code; both
+// pairs equal a byte-wise unaligned access at all 8 alignments, checked offline).
+// The load pair never lets $v0's entry value survive, so ldl starts from zero.
+uint64_t ld64u(Guest &g, uint32_t a)
+{
+    const uint32_t la = (a + 7) & ~7u;               // ldl $v0,7(a)
+    const uint32_t lshift = (7 - ((a + 7) & 7u)) << 3;
+    uint64_t v0 = ld64(g, la) << lshift;
+    const uint32_t roff = a & 7u;                   // ldr $v0,0(a)
+    if (roff == 0)
+        return ld64(g, a);
+    const uint64_t rkeep = ~0ull << ((8 - roff) << 3);
+    return (v0 & rkeep) | (ld64(g, a & ~7u) >> (roff << 3));
+}
+
+void st64u(Guest &g, uint32_t a, uint64_t v)
+{
+    const uint32_t sa = (a + 7) & ~7u;              // sdl $v0,7(a)
+    const uint32_t sshift = (7 - ((a + 7) & 7u)) << 3;
+    const uint64_t smask = ~0ull >> sshift;
+    st64(g, sa, (ld64(g, sa) & ~smask) | ((v >> sshift) & smask));
+    const uint32_t roff = a & 7u;                  // sdr $v0,0(a)
+    const uint32_t rshift = roff << 3;
+    const uint64_t rmask = ~0ull << rshift;
+    st64(g, a & ~7u, (ld64(g, a & ~7u) & ~rmask) | ((v << rshift) & rmask));
+}
+
+// void swap<RouteHeap>(RouteHeap *&, RouteHeap *&) (0x31a3c8): exchanges the 8-byte
+// structs at *a and *b through a stack temp (the generated code's spill area).
+void swapRouteHeap8(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(15);
+    const uint32_t a = g.arg(0), b = g.arg(1);
+    const uint32_t sp = GPR_U32(ctx, 29) - 0x10; // addiu $sp,$sp,-0x10 (scratch only)
+    const uint64_t va = ld64u(g, a);             // ldl/ldr pair on $a0
+    st64u(g, sp, va);                            // sdl/sdr pair on $sp
+    const uint64_t vb = ld64u(g, b);             // ldl/ldr pair on $a1
+    st64u(g, a, vb);                             // sdl/sdr pair on $a0
+    st64u(g, b, ld64u(g, sp));                   // reload the temp, store on $a1
+    g.ret();
+}
+
+// void swap<RouteBuffer>(RouteBuffer *&, RouteBuffer *&) (0x31a408): same 8-byte swap;
+// traced calls pass 4-aligned pointers, so the unaligned path really runs here.
+void swapRouteBuffer8(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(15);
+    const uint32_t a = g.arg(0), b = g.arg(1);
+    const uint32_t sp = GPR_U32(ctx, 29) - 0x10;
+    const uint64_t va = ld64u(g, a);
+    st64u(g, sp, va);
+    const uint64_t vb = ld64u(g, b);
+    st64u(g, a, vb);
+    st64u(g, b, ld64u(g, sp));
+    g.ret();
+}
+
 } // namespace
 
 HALOGEN_GAME_FUNC(0x153fa8, GameObject_eRand, Int);
@@ -930,5 +1181,14 @@ HALOGEN_GAME_FUNC(0x180d78, particleDefCtor, Void);
 HALOGEN_GAME_FUNC(0x194700, listSafeIteratorRemove, Int);
 HALOGEN_GAME_FUNC(0x1815c8, P_FaceSprite, Void);
 HALOGEN_GAME_FUNC(0x1d0ff8, gameTreasureRamp, Float);
+HALOGEN_GAME_FUNC(0x1d0e08, gameCloseToCamera, Int);
 HALOGEN_GAME_FUNC(0x25b968, startProgress, Void);
+HALOGEN_GAME_FUNC(0x25bbf0, prepareBrowserUndo, Void);
+HALOGEN_GAME_FUNC(0x277d60, setMassAndIBody, Void);
 HALOGEN_GAME_FUNC(0x135378, netGetCameraCustomControl, Int);
+HALOGEN_GAME_FUNC(0x2562d8, moreRecent, Int);
+HALOGEN_GAME_FUNC(0x316460, swapUShort, Void);
+HALOGEN_GAME_FUNC(0x316478, swapFloat, Void);
+HALOGEN_GAME_FUNC(0x31a3c8, swapRouteHeap8, Void);
+HALOGEN_GAME_FUNC(0x31a408, swapRouteBuffer8, Void);
+HALOGEN_GAME_FUNC(0x312e78, gameObjectMsgLoad, Void);

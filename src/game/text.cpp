@@ -192,6 +192,74 @@ void fontScissor(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g.ret();
 }
 
+// void drawTexture(Packet&, int, int, int, int, int, int, int, int, int): writes one
+// texture block into the GS packet at $a0 and advances the packet word by 0x20. The
+// state at kScanMask picks the variant: (flag && state==2) || (!flag && state==3)
+// emits the plain block (x/y pairs +4 each); the swapped condition emits the fractal
+// variant whose first coordinate packs ((a1>>1)<<4)+arg instead of arg+4, and stores
+// the advance word before the block. flag = a3 & 0x10. Args: Packet& in $4, seven
+// ints in $5-$11, two more ints in the caller frame at [sp]/[sp+8] (st1/st2 below,
+// both loaded unconditionally: the lw $17 sits in a non-likely beqz delay slot).
+// The prologue saves the caller's full 64-bit $s0/$s1 to the new frame (sd to
+// [sp-0x10]/[sp-8] after addiu -0x10) and reuses the registers as st2/st1; state is
+// reloaded after the first block. Each generated sd ORs two sign-extended 32-bit
+// pieces: both words are written, low = u32 OR, high = shi(x)|shi(y); caller-resident
+// pieces ($a2/$a4 moved whole) keep the caller's upper half.
+void drawTexture(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(75);
+    constexpr uint32_t kScanMask = 0x4869ac; // lw -0x1044($gp): block-select state
+    const uint32_t sp = GPR_U32(ctx, 29);   // entry $sp (generated code adds -0x10 first)
+    const uint32_t pkt = g.arg(0);          // $t8 = $a0
+    const bool flag = (g.arg(3) & 0x10) != 0; // andi $14,$13,0x10 ($13 = whole $a3)
+
+    const uint64_t s0 = GPR_U64(ctx, 16);  // sd $16,0($sp): caller's $s0
+    const uint64_t s1 = GPR_U64(ctx, 17);  // sd $17,8($sp): caller's $s1
+    g.st32(sp - 16, static_cast<uint32_t>(s0));
+    g.st32(sp - 12, static_cast<uint32_t>(s0 >> 32));
+    g.st32(sp - 8, static_cast<uint32_t>(s1));
+    g.st32(sp - 4, static_cast<uint32_t>(s1 >> 32));
+
+    const uint32_t st2 = g.ld32(sp + 8); // lw $16,0x18($sp)
+    const uint32_t st1 = g.ld32(sp);     // lw $17,0x10($sp): beqz delay slot, always runs
+    uint32_t state = g.ld32(kScanMask);
+
+    // The runtime sign-extends every 32-bit ALU result (SET_GPR_S32) while OR keeps
+    // the full 64 bits; sext() reproduces that extension for the sd writes below.
+    auto sext = [](uint32_t v) {
+        return static_cast<uint64_t>(static_cast<int32_t>(v));
+    };
+    auto sll16 = [](uint32_t v) { return static_cast<uint32_t>(v << 16); };
+    auto st64 = [&g](uint32_t a, uint64_t v) {
+        g.st32(a, static_cast<uint32_t>(v));
+        g.st32(a + 4, static_cast<uint32_t>(v >> 32));
+    };
+
+    if ((flag ? state == 2 : state == 3)) // beqz $14 picks the state==3 / state==2 test
+    {
+        const uint32_t ptr = g.ld32(pkt); // lw $4,0($12) at 0x173334
+        st64(ptr + 0x00, sext(g.arg(6) + 4) | sext(sll16(g.arg(7) + 4))); // or/sd $2
+        st64(ptr + 0x08, GPR_U64(ctx, 6) | sext(sll16(g.arg(3))));        // or/sd $15|$3
+        st64(ptr + 0x10, sext(st1 + 4) | sext(sll16(st2 + 4)));           // or/sd $7|$6
+        st64(ptr + 0x18, GPR_U64(ctx, 8) | sext(sll16(g.arg(5))));        // or/sd $24|$8
+        g.st32(pkt, ptr + 0x20);      // sw $2,0($12): advance the packet
+        state = g.ld32(kScanMask);    // lw at 0x173378, after the block
+    }
+    if ((flag ? state == 3 : state == 2))
+    {
+        const uint32_t ptr = g.ld32(pkt); // lw $7,0($12) at 0x1733a4, before the sw below
+        const uint32_t half = static_cast<uint32_t>(static_cast<int32_t>(g.arg(1)) >> 1); // sra $2,$25,1
+        const uint32_t vinit = half << 4;                                                  // sll $2,$2,4
+        g.st32(pkt, ptr + 0x20);       // sw $2,0($12) at 0x1733e0: advance first
+        st64(ptr + 0x00, sext(g.arg(6) + 4) | sext(sll16(vinit + g.arg(7)))); // addu $2,$2,$11
+        st64(ptr + 0x08, GPR_U64(ctx, 6) | sext(sll16(g.arg(3))));            // or/sd $15|$5
+        st64(ptr + 0x10, sext(st1 + 4) | sext(sll16(vinit + st2)));           // addu $3,$2,$16
+        st64(ptr + 0x18, GPR_U64(ctx, 8) | sext(sll16(g.arg(5))));            // or/sd $24|$9
+    }
+    g.ret();
+}
+
 } // namespace
 
 HALOGEN_GAME_FUNC(0x24fb08, ascii2Sjis, Int);
@@ -199,3 +267,4 @@ HALOGEN_GAME_FUNC(0x1744a0, fontStringSizeu, Int);
 HALOGEN_GAME_FUNC(0x174390, fontStringSize, Int);
 HALOGEN_GAME_FUNC(0x172dc0, fontColor, Int);
 HALOGEN_GAME_FUNC(0x172e88, fontScissor, Void);
+HALOGEN_GAME_FUNC(0x1732d8, drawTexture, Void);

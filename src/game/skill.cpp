@@ -2101,6 +2101,39 @@ void SkillHateEffect_initRamps(uint8_t *rdram, R5900Context *ctx, PS2Runtime *ru
     g.ret();
 }
 
+// int Skill::evaluateCreatureRampAtRank(int creature, int rank) (0x3135e8): skill value
+// for a creature at a rank; 0 when rank is 0 or below the creature's ramp threshold,
+// otherwise round-to-nearest of base + scale * (rank - ramp).
+void skillEvaluateCreatureRampAtRank(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(39);
+    const uint32_t self = g.arg(0);
+    const int32_t creature = g.sarg(1), rank = g.sarg(2);
+    if (rank == 0) // beqz $a2 -> jr $ra with $v0 = 0 (sll $t0 delay slot writes nothing read)
+    {
+        g.ret(0);
+        return;
+    }
+    const uint32_t ent2 = self + static_cast<uint32_t>(creature) * 2; // addu $a0,$t0,$a3
+    const int32_t ramp = g.lds16(ent2 + 0x38);                        // lh $v1,0x38($a0)
+    if (static_cast<int64_t>(rank) < ramp)                            // slt on full-width signed
+    {
+        g.ret(0);
+        return;
+    }
+    // mtc1/cvt.s.w of the 32-bit subu difference; lh $a0,0x42($v1) is the base.
+    const float x = FPU_CVT_S_W(static_cast<int32_t>(
+        static_cast<uint32_t>(rank) - static_cast<uint32_t>(ramp)));
+    const float base = FPU_CVT_S_W(g.lds16(ent2 + 0x42));
+    const float scale = g.ldf(self + static_cast<uint32_t>(creature) * 4 + 0x4C); // lwc1 $f0,0x4C($v0)
+    float y = FPU_ADD_S(base, FPU_MUL_S(scale, x)); // mul.s $f0,$f0,$f3; add.s $f1,$f1,$f0
+    // c.le.s $f2,$f1 picks +0.5/-0.5 before cvt.w.s. One exit only: g.ret() just
+    // sets the guest pc, so a second g.ret() below would overwrite the first result.
+    const float z = FPU_C_OLE_S(0.0f, y) ? FPU_ADD_S(y, 0.5f) : FPU_SUB_S(y, 0.5f);
+    g.ret(static_cast<uint32_t>(FPU_CVT_W_S(z)));
+}
+
 } // namespace
 
 HALOGEN_GAME_FUNC(0x28d810, SkillShock_SkillShock, Void);
@@ -2212,3 +2245,4 @@ HALOGEN_GAME_FUNC(0x15ea40, SkillHateBeam_initRamps, Void);
 HALOGEN_GAME_FUNC(0x15ea90, SkillBallOfHate_initRamps, Void);
 HALOGEN_GAME_FUNC(0x15eae0, SkillDiseaseEffect_initRamps, Void);
 HALOGEN_GAME_FUNC(0x15eb40, SkillHateEffect_initRamps, Void);
+HALOGEN_GAME_FUNC(0x3135e8, skillEvaluateCreatureRampAtRank, Int);

@@ -162,6 +162,9 @@ void worldQueryLightMap(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 
 constexpr uint32_t kWorldDoors = 0x54;       // _worldHeader *doors at +0x54
 constexpr uint32_t kMapRevealed = 0x4868bc; // int _3map$revealed (gp - 0x1134)
+constexpr uint32_t kWillDrawCounter = 0x4844c8;      // int counter (gp - 0x3528)
+constexpr uint32_t kWillDrawCounterBase = 0x4844c4; // int base (gp - 0x352C)
+constexpr uint32_t kWillDrawDistance = 0x484468;    // int distance (gp - 0x3588)
 constexpr uint32_t kWorldToMapScale = 0x47ff40;   // float world->map scale (gp - 0x7AB0)
 constexpr uint32_t kWorldToMapOffsets = 0x483e80; // float pair: map offsets x,y (gp - 0x3B70)
 constexpr uint32_t kWorldDoorStride = 28;   // bytes per door (index * 7 * 4)
@@ -221,6 +224,36 @@ void mapIsRevealed(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g.ret(static_cast<uint32_t>(static_cast<int32_t>(g.ld32(kMapRevealed))));
 }
 
+// int map::willDraw(_worldHeader *header, float scale): the header argument is
+// ignored. Returns 0 when both self +0x6C and +0x70 are zero; otherwise d =
+// [gp-0x3588] - (([gp-0x3528] - [gp-0x352C]) >> 3) in 32-bit sra, and 0 when
+// d < 12000 (signed). Else 1 only when the mfc1-zero-extended cvt.w.s(scale)
+// pattern is >= 2 (the slti/sltiu pair at 0x15e184/88), so negatives count too.
+void mapWillDraw(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(21);
+    const uint32_t self = g.arg(0);
+    if (g.ld32(self + 0x6C) == 0)             // bnez $v0 -> 0x15e15c; delay lw $v1,[gp-0x3528]
+    {
+        if (g.ld32(self + 0x70) == 0)         // beqz -> 0; daddu $v0,$zero,$zero delay
+        {
+            g.ret(0);
+            return;
+        }
+    }
+    const uint32_t tick = g.ld32(kWillDrawCounter); // lw $v1,-0x3528($gp): delay slot or 0x15e158 reload
+    const int32_t shifted = static_cast<int32_t>(tick - g.ld32(kWillDrawCounterBase)) >> 3; // subu; sra 3
+    const int32_t dist = static_cast<int32_t>(g.ld32(kWillDrawDistance) - static_cast<uint32_t>(shifted)); // subu
+    if (dist < 12000)                         // slti 0x2EE0; bnez -> 0; daddu delay
+    {
+        g.ret(0);
+        return;
+    }
+    const uint32_t bits = static_cast<uint32_t>(FPU_CVT_W_S(g.farg(0))); // cvt.w.s $f0,$f12; mfc1 zero-extends
+    g.ret(bits >= 2u ? 1u : 0u);             // slti <2; sltiu <1 -> 1 only when pattern >= 2
+}
+
 // void map::worldToMap(Point2 *world, float *outX, float *outY): world -> map
 // coords: out = offset + (coord * 0.25f * scale), with the two muls kept in that
 // order (mul.s chain). The final swc1 for y runs in the jr $ra delay slot.
@@ -275,6 +308,73 @@ void engineSetVideoMode(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g.ret(mode ^ 1u);
 }
 
+// void translate(PolysetHeader *h, int dx, int dy, int dz) (0x26bd00): shifts the
+// header's float bbox corners (0x8..0x1C, x/y/z cycling) by d*4.0f (sll 2; mtc1;
+// cvt.s.w) and its int extents (0x28/0x2C/0x30 = x/y/z) by d*16 (sll 4; addu).
+void polysetTranslate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(40);
+    const uint32_t h = g.arg(0);
+    const uint32_t dx = g.arg(1), dy = g.arg(2), dz = g.arg(3);
+    const float fx = FPU_CVT_S_W(static_cast<int32_t>(dx << 2)); // sll $v0,$a1,2; cvt.s.w $f7
+    const float fy = FPU_CVT_S_W(static_cast<int32_t>(dy << 2)); // sll $v1,$a2,2; cvt.s.w $f6
+    const float fz = FPU_CVT_S_W(static_cast<int32_t>(dz << 2)); // sll $t0,$a3,2; cvt.s.w $f8
+    g.stf(h + 0x8, FPU_ADD_S(g.ldf(h + 0x8), fx));
+    g.stf(h + 0xC, FPU_ADD_S(g.ldf(h + 0xC), fy));
+    g.stf(h + 0x10, FPU_ADD_S(g.ldf(h + 0x10), fz));
+    g.stf(h + 0x14, FPU_ADD_S(g.ldf(h + 0x14), fx));
+    g.stf(h + 0x18, FPU_ADD_S(g.ldf(h + 0x18), fy));
+    g.stf(h + 0x1C, FPU_ADD_S(g.ldf(h + 0x1C), fz));
+    g.st32(h + 0x28, g.ld32(h + 0x28) + (dx << 4)); // addu $t0,$t0,$a1(<<4); sw
+    g.st32(h + 0x2C, g.ld32(h + 0x2C) + (dy << 4)); // addu $v1,$v1,$a2(<<4); sw
+    g.st32(h + 0x30, g.ld32(h + 0x30) + (dz << 4)); // addu $v0,$v0,$a3(<<4); sw
+    g.ret();
+}
+
+// int getSegmentBlocks(_worldHeader *wh, int base, int extra): block count for
+// terrain segment `base + extra*100`; every out-of-range case returns 0 (each
+// early exit's delay slot leaves $v0 = 0).
+void getSegmentBlocks(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(45);
+    const uint32_t wh = g.arg(0);                        // daddu $a3,$a0,$zero
+    const uint32_t idx = g.arg(1) + g.arg(2) * 100u;    // sll/addu chain: a1 += a2*100
+    const int32_t lo = g.lds16(0x485C4Eu);              // lh $t0,-0x1DA2($gp)
+    if (static_cast<int32_t>(idx) < lo)                 // slt + bnez -> jr $ra
+    {
+        g.ret(0);
+        return;
+    }
+    const int32_t hi = g.lds16(0x485C50u);              // lh $v1,-0x1DA0($gp)
+    if (hi < static_cast<int32_t>(idx))                 // bnez -> jr $ra ($v0 still 0)
+    {
+        g.ret(0);
+        return;
+    }
+    const uint32_t off = static_cast<uint32_t>(static_cast<int32_t>(idx) - lo); // subu/sll 1
+    const int32_t tab = g.lds16(0x430750u + (off << 1)); // lui 0x43 + lh 0x750
+    const int32_t w58 = static_cast<int32_t>(g.ld32(wh + 0x58)); // lw $a0,0x58($a3)
+    if (tab < w58)                                      // slt + bnez -> jr (zeroes $v0)
+    {
+        g.ret(0);
+        return;
+    }
+    const int32_t w5C = static_cast<int32_t>(g.ld32(wh + 0x5C)); // lw $v0,0x5C($a3)
+    if (w5C < tab)                                     // beql not taken -> jr (zeroes $v0)
+    {
+        g.ret(0);
+        return;
+    }
+    const uint32_t e = static_cast<uint32_t>(tab - w5C) << 3;    // beql delay slot + sll 3
+    const int32_t f = static_cast<int32_t>(g.ld32(g.ld32(wh + 0x64) + e + 4)); // lw $v1,0x4($v0)
+    int32_t r = 0x1FFFF + f;                       // lui/ori 0x0001FFFF + addu
+    if (r < 0)                                     // slti + movn
+        r = 0x3FFFE + f;                          // lui/ori 0x0003FFFE + addu
+    g.ret(SRA32(static_cast<uint32_t>(r), 17));   // sra $v0,$v0,17
+}
+
 } // namespace
 
 HALOGEN_GAME_FUNC(0x191300, engineGetField, Int);
@@ -292,5 +392,8 @@ HALOGEN_GAME_FUNC(0x17d318, worldReleaseDoor, Void);
 HALOGEN_GAME_FUNC(0x17d348, worldSetDoorCollision, Void);
 HALOGEN_GAME_FUNC(0x17b740, worldSetViewCenter, Void);
 HALOGEN_GAME_FUNC(0x15e138, mapIsRevealed, Int);
+HALOGEN_GAME_FUNC(0x15e140, mapWillDraw, Int);
+HALOGEN_GAME_FUNC(0x26bd00, polysetTranslate, Void);
 HALOGEN_GAME_FUNC(0x15e0f0, mapWorldToMap, Void);
 HALOGEN_GAME_FUNC(0x1913a0, engineSetVideoMode, Void);
+HALOGEN_GAME_FUNC(0x17d1e0, getSegmentBlocks, Int);

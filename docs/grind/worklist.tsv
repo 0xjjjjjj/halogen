@@ -609,7 +609,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x13e730	lightSetAmbientOffset__FPs	lightSetAmbientOffset(short*)	125	0	0	0	done	
 0x296790	initRamps__18SkillDiseaseShield	SkillDiseaseShield::initRamps()	125	0	0	0	done	replay PASS, det PASS (grind-13b-batch5 2026-12-26)
 0x2ac360	initRamps__16SkillColdWeapons	SkillColdWeapons::initRamps()	125	0	0	0	done	replay PASS, det PASS (grind-13b-batch5 2026-12-26)
-0x15e140	willDraw__3mapP12_worldHeaderf	map::willDraw(_worldHeader*, float)	127	0	0	0	todo	retraced from save gt2 (Kelethin idle)
+0x15e140	willDraw__3mapP12_worldHeaderf	map::willDraw(_worldHeader*, float)	127	0	0	0	done	
 0x20fa78	canGrab__11SpiderQueen	SpiderQueen::canGrab()	127	0	0	0	skipped	not called in the det charcreate run
 0x194700	_$_16ListSafeIterator	ListSafeIterator::~ListSafeIterator()	130	0	0	0	done	replay PASS
 0x159d80	matConvertToGL__FPfP8Matrix33P6Point3	matConvertToGL(float*, Matrix33*, Point3*)	131	0	0	0	skipped	not called in the det charcreate run
@@ -622,15 +622,15 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x29fb70	initRamps__14SkillColdArrow	SkillColdArrow::initRamps()	137	0	0	0	done	replay PASS, det PASS (grind-13b-batch5 2026-12-26)
 0x159550	matTrans__FP8Matrix34fff	matTrans(Matrix34*, float, float, float)	140	0	0	0	done	replay PASS
 0x138758	amx_GetAddr	amx_GetAddr	141	0	0	0	done	replay PASS, det PASS (grind-13b-batch5 2026-12-26)
-0x26fba0	SetDistanceAtLevel__6Cameraif	Camera::SetDistanceAtLevel(int, float)	142	0	0	0	todo	retraced from save gt2 (Kelethin idle)
+0x26fba0	SetDistanceAtLevel__6Cameraif	Camera::SetDistanceAtLevel(int, float)	142	0	0	0	done	
 0x26c100	DisableZooming__6Camera	Camera::DisableZooming()	143	0	0	0	skipped	not called in the det charcreate run
 0x2be038	initRamps__17SkillShockOfFrost	SkillShockOfFrost::initRamps()	143	0	0	0	done	replay PASS, det PASS (grind-13b-batch5 2026-12-26)
 0x16c9c8	modelGetChangePresence__FP12_modelHeaderi	modelGetChangePresence(_modelHeader*, int)	144	0	0	0	skipped	not called in the det charcreate run
 0x13eac8	_$_5Light	Light::~Light()	145	0	0	0	skipped	tail-calls __builtin_delete (func_2FEDF0); not a leaf
-0x1d0e08	gameCloseToCamera__FP6Point3	gameCloseToCamera(Point3*)	145	0	0	0	todo	retraced from save gt2 (Kelethin idle)
+0x1d0e08	gameCloseToCamera__FP6Point3	gameCloseToCamera(Point3*)	145	0	0	0	done	
 0x277e30	startGuessForce__7Vehicle	Vehicle::startGuessForce()	146	0	0	0	skipped	not called in the det charcreate run
 0x20faf0	start__3WebG6Point3T1i	start__3WebG6Point3T1i	149	0	0	0	skipped	not called in the det charcreate run
-0x25bbf0	prepareBrowserUndo__Fv	prepareBrowserUndo()	149	0	0	0	todo	retraced from save gt2 (Kelethin idle)
+0x25bbf0	prepareBrowserUndo__Fv	prepareBrowserUndo()	149	0	0	0	done	
 0x25bc88	undoBrowser__Fv	undoBrowser()	149	0	0	0	skipped	not called in the det charcreate run
 0x2a1be0	initRamps__14SkillMultiFire	SkillMultiFire::initRamps()	149	0	0	0	done	replay PASS, det PASS (grind-13b-batch6 2026-12-26) | replay PASS
 0x25b9b8	popPause__Fi	popPause(int)	150	0	0	0	done	replay PASS, det PASS (grind-13b-batch6 2026-12-26) | replay PASS
@@ -646,12 +646,12 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x15a070	icos__Fi	icos(int)	157	0	0	0	done	replay PASS, det PASS (all23 2026-12-25)
 0x159410	matMakeCharViewMatrix__FP8Matrix44fffffff	matMakeCharViewMatrix(Matrix44*, float, float, float, float, float, float, float)	158	0	0	0	done	replay PASS
 0x1594b0	matMakeWorldViewMatrix__FP8Matrix44fffffff	matMakeWorldViewMatrix(Matrix44*, float, float, float, float, float, float, float)	158	0	0	0	done	replay PASS
-0x1597e0	matUntransform__FP6Point3P8Matrix33T0	matUntransform(Point3*, Matrix33*, Point3*)	158	0	0	0	todo	retraced from save gt2 (Kelethin idle)
+0x1597e0	matUntransform__FP6Point3P8Matrix33T0	matUntransform(Point3*, Matrix33*, Point3*)	158	0	0	0	done	
 0x159880	matTransform__FP6Point3P8Matrix33T0	matTransform(Point3*, Matrix33*, Point3*)	158	0	0	0	done	replay PASS
 0x159b98	matTransform34Vec__FP6Point3P8Matrix34T0	matTransform34Vec(Point3*, Matrix34*, Point3*)	158	0	0	0	done	replay PASS
 0x159c38	matUntransform34Vec__FP6Point3P8Matrix34T0	matUntransform34Vec(Point3*, Matrix34*, Point3*)	158	0	0	0	done	replay PASS
 0x17b740	worldSetViewCenter__Fv	worldSetViewCenter()	158	0	0	0	done	replay PASS
-0x26bd00	translate__FP13PolysetHeaderiii	translate(PolysetHeader*, int, int, int)	158	0	0	0	todo	save-trace faydark gt4
+0x26bd00	translate__FP13PolysetHeaderiii	translate(PolysetHeader*, int, int, int)	158	0	0	0	done	
 0x15a7b8	boxIntersects__FP3BoxP6Point3	boxIntersects(Box*, Point3*)	159	0	0	0	skipped	not called in the det charcreate run
 0x15a100	isin__Fi	isin(int)	160	0	0	0	done	replay PASS, det PASS (all23 2026-12-25)
 0x1815c8	P_FaceSprite__FG6Point3ffiiiiP8_texturesi	P_FaceSprite__FG6Point3ffiiiiP8_texturesi	160	0	0	0	done	replay PASS
@@ -662,7 +662,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x168378	processAnalogInput__FiiPfT2	processAnalogInput(int, int, float*, float*)	168	0	0	0	done	replay PASS, det PASS (grind-13b-batch15d 2026-12-26)
 0x1803c0	P_SetParticleSystemMatrix__FiP8Matrix34	P_SetParticleSystemMatrix(int, Matrix34*)	170	0	0	0	skipped	not called in the det charcreate run
 0x191a20	colorScale__FUif	colorScale(unsigned int, float)	170	0	0	0	done	replay PASS
-0x277d60	setMassAndIBody__7Vehicle	Vehicle::setMassAndIBody()	170	0	0	0	todo	save-trace gnomehub gt5
+0x277d60	setMassAndIBody__7Vehicle	Vehicle::setMassAndIBody()	170	0	0	0	done	
 0x1abc60	playerCanBlock__Fii	playerCanBlock(int, int)	171	0	0	0	skipped	not called in the det charcreate run
 0x159648	matTrans__FP8Matrix44fff	matTrans(Matrix44*, float, float, float)	173	0	0	0	skipped	det check mismatch: matrix pair interaction, see PARKING batch15
 0x2b3510	initRamps__15SkillFrostStorm	SkillFrostStorm::initRamps()	173	0	0	0	done	replay PASS, det PASS (grind-13b-batch6 2026-12-26) | replay PASS
@@ -670,7 +670,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x159ae0	matTransform__FP6Point3P8Matrix34T0	matTransform(Point3*, Matrix34*, Point3*)	176	0	0	0	skipped	det check mismatch: matrix pair interaction, see PARKING batch15
 0x24f750	soundChangePitch__Fif	soundChangePitch(int, float)	176	0	0	0	skipped	not called in the det charcreate run
 0x2b31a0	initRamps__16SkillShockOfFire	SkillShockOfFire::initRamps()	176	0	0	0	done	replay PASS, det PASS (grind-13b-batch6 2026-12-26) | replay PASS
-0x184b78	P_LightningIsLive__Fi	P_LightningIsLive(int)	179	0	0	0	todo	save-trace gnomehub gt5
+0x184b78	P_LightningIsLive__Fi	P_LightningIsLive(int)	179	0	0	0	done	
 0x1945f0	listInsert__FP8ListHeadP10__listNodePv	listInsert(ListHead*, __listNode*, void*)	179	0	0	0	skipped	not called in the det charcreate run
 0x155e48	getWaveletMat__9WaveMakerifP8Matrix33	WaveMaker::getWaveletMat(int, float, Matrix33*)	182	0	0	0	skipped	not called in the det charcreate run
 0x194520	listMutualLink__FP8ListHeadPvT0T1	listMutualLink(ListHead*, void*, ListHead*, void*)	184	0	0	0	skipped	not called in the det charcreate run
@@ -681,7 +681,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x266be8	removeInstance__9MGGlobalsP6MGInst	MGGlobals::removeInstance(MGInst*)	191	0	0	0	skipped	not called in the det charcreate run
 0x172dc0	fontColor__FUiii	fontColor(unsigned int, int, int)	193	0	0	0	done	replay PASS
 0x159ec0	quatMul__FP4QuatN20	quatMul(Quat*, Quat*, Quat*)	194	0	0	0	skipped	not called in the det charcreate run
-0x15a2b0	quatToMat__FP8Matrix33P4Quat	quatToMat(Matrix33*, Quat*)	194	0	0	0	todo	save-trace gnomehub gt5
+0x15a2b0	quatToMat__FP8Matrix33P4Quat	quatToMat(Matrix33*, Quat*)	194	0	0	0	done	
 0x15a6b8	boxAdd__FP3BoxT0	boxAdd(Box*, Box*)	194	0	0	0	done	replay PASS, det PASS (grind-13b-batch15d 2026-12-26)
 0x15a738	boxAdd__FP3BoxP6Point3	boxAdd(Box*, Point3*)	194	0	0	0	skipped	not called in the det charcreate run
 0x15bef8	quaternionToMatrixT__FP8Matrix33P4Quat	quaternionToMatrixT(Matrix33*, Quat*)	194	0	0	0	skipped	not called in the det charcreate run
@@ -689,35 +689,35 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1682d0	padBigRumble__Fiff	padBigRumble(int, float, float)	198	0	0	0	skipped	not called in the det charcreate run
 0x159920	matTransform__FP6Point3P8Matrix44T0	matTransform(Point3*, Matrix44*, Point3*)	203	0	0	0	skipped	det check mismatch: matrix pair interaction, see PARKING batch15
 0x159a00	matUntransform__FP6Point3P8Matrix44T0	matUntransform(Point3*, Matrix44*, Point3*)	203	0	0	0	skipped	not called in the det charcreate run
-0x15a380	quatToMat__FP8Matrix34P4Quat	quatToMat(Matrix34*, Quat*)	203	0	0	0	todo	retraced from save gt2 (Kelethin idle)
+0x15a380	quatToMat__FP8Matrix34P4Quat	quatToMat(Matrix34*, Quat*)	203	0	0	0	done	
 0x15a460	quatToVUMat__FP10VUMatrix34P4Quat	quatToVUMat(VUMatrix34*, Quat*)	203	0	0	0	skipped	not called in the det charcreate run
 0x16c5c0	modelGetWeaponTrailPos__FP12_modelHeaderP6Point3T1	modelGetWeaponTrailPos(_modelHeader*, Point3*, Point3*)	204	0	0	0	skipped	not called in the det charcreate run
-0x26fdf0	enforceMaxSpeed__6CameraP6Point3	Camera::enforceMaxSpeed(Point3*)	208	0	0	0	todo	save-trace gnomehub gt5
+0x26fdf0	enforceMaxSpeed__6CameraP6Point3	Camera::enforceMaxSpeed(Point3*)	208	0	0	0	done	
 0x1abff0	playerNewQuickSpellToggle__6PlayerP3pad	Player::playerNewQuickSpellToggle(pad*)	209	0	0	0	skipped	not called in the det charcreate run
 0x15a610	lerpShortRot__Fssfff	lerpShortRot(short, short, float, float, float)	211	0	0	0	done	replay PASS
 0x266660	getEdgeSafe__C10MGWorldmapiii	MGWorldmap::getEdgeSafe(int, int, int) const	212	0	0	0	skipped	not called in the det charcreate run
 0x15a900	quaternionToMatrix__FPfP4Quat	quaternionToMatrix(float*, Quat*)	215	0	0	0	skipped	not called in the det charcreate run
 0x24c5f8	soundMakePersistant__Fi	soundMakePersistant(int)	215	0	0	0	skipped	not called in the det charcreate run
 0x113b40	findEnemyLeadPosition__8CreaturefP6Point3	Creature::findEnemyLeadPosition(float, Point3*)	216	0	0	0	skipped	not called in the det charcreate run
-0x17d1e0	getSegmentBlocks__FP12_worldHeaderii	getSegmentBlocks(_worldHeader*, int, int)	217	0	0	0	todo	save-trace faydark gt4
+0x17d1e0	getSegmentBlocks__FP12_worldHeaderii	getSegmentBlocks(_worldHeader*, int, int)	217	0	0	0	done	
 0x13c348	amxDecayPlayerLights__FP5__amxPi	amxDecayPlayerLights(__amx*, int*)	219	0	0	0	skipped	not called in the det charcreate run
 0x1eee68	addTurnAnimation__3Cat	Cat::addTurnAnimation()	220	0	0	0	skipped	not called in the det charcreate run
 0x15b600	bodyAddForce__FP5_bodyP6Point3N31	bodyAddForce(_body*, Point3*, Point3*, Point3*, Point3*)	224	0	0	0	skipped	not called in the det charcreate run
 0x112960	creatureBossHPScale__Fv	creatureBossHPScale()	228	0	0	0	skipped	not called in the det charcreate run
 0x172e88	fontScissor__Fiiii	fontScissor(int, int, int, int)	230	0	0	0	done	replay PASS, det PASS (grind-13b-batch15d 2026-12-26)
 0x181660	P_Line__FG6Point3T0UcUcUcUcUcUcUcUcf	P_Line__FG6Point3T0UcUcUcUcUcUcUcUcf	235	0	0	0	skipped	not called in the det charcreate run
-0x2562d8	moreRecent__Fii	moreRecent(int, int)	237	0	0	0	todo	retraced from save gt2 (Kelethin idle)
+0x2562d8	moreRecent__Fii	moreRecent(int, int)	237	0	0	0	done	
 0x160128	animAddTransitionTo__FP14AnimationStateP15AnimationHeaderfi	animAddTransitionTo(AnimationState*, AnimationHeader*, float, int)	241	0	0	0	done	replay PASS, det PASS (grind-13b-batch15d 2026-12-26)
-0x13eb60	lightUpdatePosition__FP5Light	lightUpdatePosition(Light*)	244	0	0	0	todo	retraced from save gt2 (Kelethin idle)
+0x13eb60	lightUpdatePosition__FP5Light	lightUpdatePosition(Light*)	244	0	0	0	done	
 0x272bb8	backupJustForces__7Vehicle	Vehicle::backupJustForces()	244	0	0	0	skipped	not called in the det charcreate run
-0x1ac1d0	playerGetMarkerColor__Fii	playerGetMarkerColor(int, int)	246	0	0	0	todo	save-trace gnomehub gt5
+0x1ac1d0	playerGetMarkerColor__Fii	playerGetMarkerColor(int, int)	246	0	0	0	done	
 0x15a9f0	bodyGetVelocity__FP5_bodyP6Point3T1	bodyGetVelocity(_body*, Point3*, Point3*)	248	0	0	0	skipped	not called in the det charcreate run
 0x13d230	lightAdd__FP5Light	lightAdd(Light*)	257	0	0	0	done	replay PASS, det PASS (grind-13b-batch6 2026-12-26) | replay PASS
-0x13d2f8	lightActivate__FP5Light	lightActivate(Light*)	257	0	0	0	todo	retraced from save gt2 (Kelethin idle)
-0x1d05f8	gameButtonToIcon__Fi	gameButtonToIcon(int)	260	0	0	0	todo	retraced from save gt2 (Kelethin idle)
-0x183dd0	P_ExtendTrail__FiG6Point3	P_ExtendTrail__FiG6Point3	262	0	0	0	todo	save-trace gnomehub gt5
+0x13d2f8	lightActivate__FP5Light	lightActivate(Light*)	257	0	0	0	done	
+0x1d05f8	gameButtonToIcon__Fi	gameButtonToIcon(int)	260	0	0	0	done	
+0x183dd0	P_ExtendTrail__FiG6Point3	P_ExtendTrail__FiG6Point3	262	0	0	0	done	
 0x280760	changeHairColor__Fii	changeHairColor(int, int)	263	0	0	0	done	replay PASS, det PASS (grind-13b-batch6 2026-12-26) | replay PASS
-0x184be0	P_MoveLightning__FiG6Point3T1ii	P_MoveLightning__FiG6Point3T1ii	264	0	0	0	todo	save-trace gnomehub gt5
+0x184be0	P_MoveLightning__FiG6Point3T1ii	P_MoveLightning__FiG6Point3T1ii	264	0	0	0	done	
 0x155fc0	evalHermite3D__FfP6Point3N41	evalHermite3D(float, Point3*, Point3*, Point3*, Point3*, Point3*)	266	0	0	0	done	replay PASS, det PASS (grind-13b-batch6 2026-12-26) | replay PASS
 0x186a70	__eq__19ParticleEmitterDataRC19ParticleEmitterData	ParticleEmitterData::__eq(const ParticleEmitterData&)	271	0	0	0	done	replay PASS, det PASS (grind-13b-batch6 2026-12-26) | replay PASS
 0x280810	changeBeard__Fii	changeBeard(int, int)	274	0	0	0	done	replay PASS, det PASS (grind-13b-batch6 2026-12-26) | replay PASS
@@ -729,26 +729,26 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x143630	objectUpdateInGrid__FP10GameObject	objectUpdateInGrid(GameObject*)	291	0	0	0	done	replay PASS, det PASS (grind-13b-batch6 2026-12-26) | replay PASS
 0x27ec78	changeHairStyle__Fii	changeHairStyle(int, int)	292	0	0	0	done	replay PASS, det PASS (grind-13b-batch6 2026-12-26) | replay PASS
 0x24cc10	soundChangeVolume__Fiff	soundChangeVolume(int, float, float)	294	0	0	0	done	replay PASS, det PASS (grind-13b-batch6 2026-12-26) | replay PASS
-0x157308	rayHit__FP6Point3N30	rayHit(Point3*, Point3*, Point3*, Point3*)	304	0	0	0	todo	save-trace gnomehub gt5
-0x266ce0	getSolidity__C12MegatileInstii	MegatileInst::getSolidity(int, int) const	305	0	0	0	todo	save-trace faydark gt4
+0x157308	rayHit__FP6Point3N30	rayHit(Point3*, Point3*, Point3*, Point3*)	304	0	0	0	done	
+0x266ce0	getSolidity__C12MegatileInstii	MegatileInst::getSolidity(int, int) const	305	0	0	0	done	
 0x160010	animAddOneShot__FP14AnimationStateP15AnimationHeaderffi	animAddOneShot(AnimationState*, AnimationHeader*, float, float, int)	308	0	0	0	skipped	not called in the det charcreate run
 0x157668	matMakeTransYaw__FP8Matrix34G6Point3s	matMakeTransYaw__FP8Matrix34G6Point3s	327	0	0	0	skipped	det check mismatch: matrix pair interaction, see PARKING batch15
 0x1577d0	matMakeTransYawScale__FP8Matrix34G6Point3sf	matMakeTransYawScale__FP8Matrix34G6Point3sf	333	0	0	0	skipped	det check mismatch: matrix pair interaction, see PARKING batch15
-0x266340	addPossible__Q26MGInst5ExitsP12MegatileInstiiiiif	MGInst::Exits::addPossible(MegatileInst*, int, int, int, int, int, float)	342	0	0	0	todo	save-trace faydark gt4
-0x1732d8	drawTexture__FR6Packetiiiiiiiii	drawTexture(Packet&, int, int, int, int, int, int, int, int, int)	349	0	0	0	todo	retraced from save gt2 (Kelethin idle)
+0x266340	addPossible__Q26MGInst5ExitsP12MegatileInstiiiiif	MGInst::Exits::addPossible(MegatileInst*, int, int, int, int, int, float)	342	0	0	0	done	
+0x1732d8	drawTexture__FR6Packetiiiiiiiii	drawTexture(Packet&, int, int, int, int, int, int, int, int, int)	349	0	0	0	done	
 0x157140	quatTransform__FP6Point3P4QuatT0	quatTransform(Point3*, Quat*, Point3*)	377	0	0	0	skipped	not called in the det charcreate run
 0x158380	boxTransform__FP3BoxP8Matrix34	boxTransform(Box*, Matrix34*)	389	0	0	0	skipped	not called in the det charcreate run
 0x24cd38	pan__FG6Point3ffPfT3	pan__FG6Point3ffPfT3	389	0	0	0	done	replay PASS, det PASS (grind-13b-batch6 2026-12-26) | replay PASS
 0x183ed0	P_ExtendSwoosh__FiG6Point3T1f	P_ExtendSwoosh__FiG6Point3T1f	394	0	0	0	skipped	not called in the det charcreate run
-0x1846d0	moveFractalLine__FP4Boltfi	moveFractalLine(Bolt*, float, int)	402	0	0	0	todo	save-trace gnomehub gt5
+0x1846d0	moveFractalLine__FP4Boltfi	moveFractalLine(Bolt*, float, int)	402	0	0	0	skipped	all 20 traced calls flagged kFlagNotReturned (recursive fn: first C++ segment returns to 0x184854, not ra); replay skips flagged calls, only depth-0 calls verifiable and none recorded
 0x24fb08	Ascii2Sjis__FUc	Ascii2Sjis(unsigned char)	402	0	0	0	done	replay PASS, det PASS (grind-13b-batch6 2026-12-26) | replay PASS
 0x158f10	colorScale__FfUi	colorScale(float, unsigned int)	421	0	0	0	skipped	not called in the det charcreate run
 0x1b25b8	getMoveDir__FiiiP12screenStruct	getMoveDir(int, int, int, screenStruct*)	433	0	0	0	skipped	not called in the det charcreate run
 0x2748a0	doBrakes__7Vehicle	Vehicle::doBrakes()	442	0	0	0	skipped	not called in the det charcreate run
-0x2651e0	getExitYpos__C12MegatileInsti	MegatileInst::getExitYpos(int) const	463	0	0	0	todo	save-trace faydark gt4
-0x2650c0	getExitXpos__C12MegatileInsti	MegatileInst::getExitXpos(int) const	466	0	0	0	todo	save-trace faydark gt4
+0x2651e0	getExitYpos__C12MegatileInsti	MegatileInst::getExitYpos(int) const	463	0	0	0	done	
+0x2650c0	getExitXpos__C12MegatileInsti	MegatileInst::getExitXpos(int) const	466	0	0	0	done	
 0x1b9e38	shopRunMouseLogic__FiiP12screenStructi	shopRunMouseLogic(int, int, screenStruct*, int)	474	0	0	0	skipped	not called in the det charcreate run
-0x157e20	matToQuaternion__FP4QuatP8Matrix34	matToQuaternion(Quat*, Matrix34*)	530	0	0	0	todo	save-trace gnomehub gt5
+0x157e20	matToQuaternion__FP4QuatP8Matrix34	matToQuaternion(Quat*, Matrix34*)	530	0	0	0	done	
 0x157430	segmentLineHit__FP6Point3N50	segmentLineHit(Point3*, Point3*, Point3*, Point3*, Point3*, Point3*)	542	0	0	0	skipped	not called in the det charcreate run
 0x193e20	lerpColor__FUiUif	lerpColor(unsigned int, unsigned int, float)	797	0	0	0	done	replay PASS, det PASS (grind-13b-batch6 2026-12-26) | replay PASS
 0x163260	animFrame__Fv	animFrame()	979	0	0	0	done	replay PASS, det PASS (grind-13b-batch6 2026-12-26) | replay PASS
@@ -1622,7 +1622,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x30fba0	getModel__3NPC	NPC::getModel()	44	0	0	0	done	replay PASS, det PASS (grind-13b-batch8 2026-12-26)
 0x3113c8	getCollisionEffect__15AnimatedMissile	AnimatedMissile::getCollisionEffect()	44	0	0	0	skipped	not called in the det charcreate run
 0x312e10	__nw__10GameObjectUi	GameObject::__nw(unsigned int)	44	0	0	0	skipped	not called in the det charcreate run
-0x312e78	msg_load__10GameObjectPc	GameObject::msg_load(char*)	44	0	0	0	todo	retraced from save gt2 (Kelethin idle)
+0x312e78	msg_load__10GameObjectPc	GameObject::msg_load(char*)	44	0	0	0	done	
 0x312e80	msg_save__10GameObjectPc	GameObject::msg_save(char*)	44	0	0	0	skipped	not called in the det charcreate run
 0x312ee0	msg_getPokeName__10GameObjectPUsi	GameObject::msg_getPokeName(unsigned short*, int)	44	0	0	0	skipped	not called in the det charcreate run
 0x3130e0	getModel__10GameObject	GameObject::getModel()	44	0	0	0	skipped	not called in the det charcreate run
@@ -2396,7 +2396,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x2ff978	atof	atof	47	0	0	0	skipped	harness: generated atof fails its own trace self-check on 2 calls (parses '.1' at vsync 7, reads unrecorded page 0x100000 via libc bignum path); see PARKING
 0x2ffaf8	__errno	__errno	47	0	0	0	skipped	not called in the det charcreate run
 0x30aed8	_localeconv_r	_localeconv_r	47	0	0	0	skipped	not called in the det charcreate run
-0x30d570	getModel__8Creature	Creature::getModel()	47	0	0	0	todo	retraced from save gt2 (Kelethin idle)
+0x30d570	getModel__8Creature	Creature::getModel()	47	0	0	0	done	
 0x30e830	getSkillRank__6Playeri	Player::getSkillRank(int)	47	0	0	0	skipped	not called in the det charcreate run
 0x31abd0	contained_p__16__user_type_infoQ216__user_type_info8sub_kind	__user_type_info::contained_p(__user_type_info::sub_kind)	47	0	0	0	skipped	not called in the det charcreate run
 0x31abe0	contained_public_p__16__user_type_infoQ216__user_type_info8sub_kind	__user_type_info::contained_public_p(__user_type_info::sub_kind)	47	0	0	0	skipped	not called in the det charcreate run
@@ -3036,8 +3036,8 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x304758	strdup	strdup	53	0	0	0	skipped	not called in the det charcreate run
 0x306318	strtok	strtok	53	0	0	0	skipped	not called in the det charcreate run
 0x3131a0	swap__H1Zi_RX01T0_v	swap__H1Zi_RX01T0_v	53	0	0	0	done	replay PASS, det PASS
-0x316460	swap__H1Zs_RX01T0_v	swap__H1Zs_RX01T0_v	53	0	0	0	todo	retraced from save gt2 (Kelethin idle)
-0x316478	swap__H1Zf_RX01T0_v	swap__H1Zf_RX01T0_v	53	0	0	0	todo	retraced from save gt2 (Kelethin idle)
+0x316460	swap__H1Zs_RX01T0_v	swap__H1Zs_RX01T0_v	53	0	0	0	done	
+0x316478	swap__H1Zf_RX01T0_v	swap__H1Zf_RX01T0_v	53	0	0	0	done	
 0x31a990	__9type_infoPCc	type_info::type_info(const char*)	53	0	0	0	skipped	not called in the det charcreate run
 0x31abb8	__16__user_type_infoPCc	__user_type_info::__user_type_info(const char*)	53	0	0	0	skipped	not called in the det charcreate run
 0x10018d0	__Q34Base10ByteStream12ReadIteratorRCQ34Base10ByteStream12ReadIterator	Base::ByteStream::ReadIterator::ReadIterator(const Base::ByteStream::ReadIterator&)	53	0	0	0	skipped	not called in the det charcreate run
@@ -4026,8 +4026,8 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x10c3678	ll_insert_after__FP5lnodeT0	ll_insert_after(lnode*, lnode*)	82	0	0	0	skipped	not called in the det charcreate run
 0x2f0db0	isnan	isnan	83	0	0	0	skipped	not called in the det charcreate run
 0x2f8180	copysignf	copysignf	83	0	0	0	skipped	not called in the det charcreate run
-0x31a3c8	swap__H1Z9RouteHeap_RX01T0_v	swap__H1Z9RouteHeap_RX01T0_v	83	0	0	0	todo	retraced from save gt2 (Kelethin idle)
-0x31a408	swap__H1Z11RouteBuffer_RX01T0_v	swap__H1Z11RouteBuffer_RX01T0_v	83	0	0	0	todo	retraced from save gt2 (Kelethin idle)
+0x31a3c8	swap__H1Z9RouteHeap_RX01T0_v	swap__H1Z9RouteHeap_RX01T0_v	83	0	0	0	done	
+0x31a408	swap__H1Z11RouteBuffer_RX01T0_v	swap__H1Z11RouteBuffer_RX01T0_v	83	0	0	0	done	
 0x1005d58	__Q210TcpManager9TcpParamsRCQ210TcpManager9TcpParams	TcpManager::TcpParams::TcpParams(const TcpManager::TcpParams&)	83	0	0	0	skipped	not called in the det charcreate run
 0x101c7e0	ipaddress_read__FP11ipaddress_tPCv	ipaddress_read(ipaddress_t*, const void*)	83	0	0	0	skipped	not called in the det charcreate run
 0x1048068	Distance__C7VIVect2RC7VIVect2	VIVect2::Distance(const VIVect2&) const	83	0	0	0	skipped	not called in the det charcreate run
@@ -4061,7 +4061,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x2d15e0	subhour	subhour	86	0	0	0	skipped	not called in the det charcreate run
 0x2ec298	gsm_destroy	gsm_destroy	86	0	0	0	skipped	not called in the det charcreate run
 0x2fa0b8	eh_context_free	eh_context_free	86	0	0	0	skipped	not called in the det charcreate run
-0x31a2a8	rlcompare__FPCvT0	rlcompare(const void*, const void*)	86	0	0	0	todo	retraced from save gt2 (Kelethin idle)
+0x31a2a8	rlcompare__FPCvT0	rlcompare(const void*, const void*)	86	0	0	0	done	
 0x1000778	__13VISpellEffect	VISpellEffect::VISpellEffect()	86	0	0	0	skipped	not called in the det charcreate run
 0x105cb28	xmlFreeRefList	xmlFreeRefList	86	0	0	0	skipped	not called in the det charcreate run
 0x1099548	Pop__11VIClipStack	VIClipStack::Pop()	86	0	0	0	skipped	not called in the det charcreate run
@@ -4236,7 +4236,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x1357590	sub_01357590	sub_01357590	97	0	0	0	skipped	not called in the det charcreate run
 0x13575f0	sub_013575F0	sub_013575F0	97	0	0	0	skipped	not called in the det charcreate run
 0x2fd2a8	_$_9type_info	type_info::~type_info()	98	0	0	0	skipped	not called in the det charcreate run
-0x3038d8	setjmp	setjmp	98	0	0	0	todo	save-trace faydark gt4
+0x3038d8	setjmp	setjmp	98	0	0	0	done	
 0x31aa30	_$_8bad_cast	bad_cast::~bad_cast()	98	0	0	0	skipped	not called in the det charcreate run
 0x31aac8	_$_10bad_typeid	bad_typeid::~bad_typeid()	98	0	0	0	skipped	not called in the det charcreate run
 0x31b388	_$_9exception	exception::~exception()	98	0	0	0	skipped	not called in the det charcreate run
@@ -4599,7 +4599,7 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x110a938	Frustum__8VIRasterR10VIMatrix44ffffff	VIRaster::Frustum(VIMatrix44&, float, float, float, float, float, float)	182	0	0	0	skipped	not called in the det charcreate run
 0x1316f28	sub_01316F28	sub_01316F28	182	0	0	0	skipped	not called in the det charcreate run
 0x313548	evaluateRampAtRank__5Skillii	Skill::evaluateRampAtRank(int, int)	183	0	0	0	skipped	not called in the det charcreate run
-0x3135e8	evaluateCreatureRampAtRank__5Skillii	Skill::evaluateCreatureRampAtRank(int, int)	183	0	0	0	todo	save-trace faydark gt4
+0x3135e8	evaluateCreatureRampAtRank__5Skillii	Skill::evaluateCreatureRampAtRank(int, int)	183	0	0	0	done	
 0x12f94f8	SIO_fd_non_fatal_error	SIO_fd_non_fatal_error	183	0	0	0	skipped	not called in the det charcreate run
 0x12f9590	SIO_sock_non_fatal_error	SIO_sock_non_fatal_error	183	0	0	0	skipped	not called in the det charcreate run
 0x1354138	__7ostreami	ostream::ostream(int)	183	0	0	0	skipped	not called in the det charcreate run
