@@ -23,6 +23,14 @@ namespace
         }();
         return on != 0;
     }
+    bool lightOn() // HALOGEN_GPU_DRAW_LIGHT=0: the texel as is (the renderer before vertex colours)
+    {
+        static const bool on = [] {
+            const char *s = std::getenv("HALOGEN_GPU_DRAW_LIGHT");
+            return !(s && std::atoi(s) == 0);
+        }();
+        return on;
+    }
     uint64_t bits(uint64_t v, int lo, int n) { return (v >> lo) & ((1ull << n) - 1ull); }
 }
 
@@ -81,7 +89,7 @@ void bindDrawState(CommandBuffer &cmd, const MeshCache &cache, const enginedraw:
     const uint64_t tex0 = s.st.tex0, test = s.st.test, alpha = s.st.alpha;
     fp.mode[0] = (textured ? 1 : 0) | int(bits(tex0, 34, 1)) << 1 | int(bits(tex0, 35, 2)) << 2 |
                  int(bits(test, 0, 1)) << 4 | int(bits(s.st.clamp, 0, 2) == 1 || bits(s.st.clamp, 0, 2) == 2) << 5 |
-                 int(bits(s.st.clamp, 2, 2) == 1 || bits(s.st.clamp, 2, 2) == 2) << 6;
+                 int(bits(s.st.clamp, 2, 2) == 1 || bits(s.st.clamp, 2, 2) == 2) << 6 | (lightOn() ? 0 : 128);
     fp.test[0] = int(bits(test, 1, 3));
     fp.test[1] = int(bits(test, 4, 8));
     fp.test[2] = int(bits(test, 12, 2));

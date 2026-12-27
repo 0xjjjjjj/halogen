@@ -7,7 +7,7 @@ layout(location = 0) out vec4 oColor;
 layout(set = 1, binding = 0) uniform sampler2D uTex;
 layout(push_constant) uniform PC
 {
-    layout(offset = 96) ivec4 mode; // x: bit0 tex, bit1 TCC, bits2-3 TFX, bit4 ATE, bit5/6 clamp U/V
+    layout(offset = 96) ivec4 mode; // x: bit0 tex, bit1 TCC, bits2-3 TFX, bit4 ATE, bit5/6 clamp U/V, bit7 unlit
     vec4 blend;                     // x: FIX / 128, y: 1 when the blend C is FIX
     ivec4 test;                     // x: ATST, y: AREF, z: AFAIL
 } pc;
@@ -17,6 +17,8 @@ void main()
     float a; // GS scale: 128 = 1.0
     vec3 cf = floor(vCol.rgb * 128.0 + 0.5); // vertex colour, 0-255
     float af = floor(vCol.a * 128.0 + 0.5);
+    bool unlit = (pc.mode.x & 128) != 0; // HALOGEN_GPU_DRAW_LIGHT=0: texel as is, alpha 0x80 without TCC
+    if (unlit) { cf = vec3(128.0); af = 128.0; }
     if ((pc.mode.x & 1) != 0)
     {
         vec2 sz = vec2(textureSize(uTex, 0));
@@ -28,7 +30,7 @@ void main()
         vec3 ct = t.rgb * 255.0;
         float at = t.a * 255.0;
         bool tcc = (pc.mode.x & 2) != 0;
-        int tfx = (pc.mode.x >> 2) & 3; // GS TFX: 0 MODULATE, 1 DECAL, 2 HIGHLIGHT, 3 HIGHLIGHT2
+        int tfx = unlit ? 0 : (pc.mode.x >> 2) & 3; // GS TFX: 0 MODULATE, 1 DECAL, 2 HIGHLIGHT, 3 HIGHLIGHT2
         vec3 c = tfx == 1 ? ct : floor(ct * cf / 128.0);
         if (tfx >= 2) c += af;
         rgb = clamp(c, 0.0, 255.0) / 255.0;
