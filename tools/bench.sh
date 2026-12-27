@@ -9,7 +9,8 @@ Prints the median engine fps of N runs, the mean EE busy ms per engine frame (fp
 load average; appends a row to docs/results.tsv (median column = efps, p90 column = busy ms).
 linux: build-render/halogen-render, runs in parallel (the CPU GS rasterizer draws the picture).
 win: winbridge run-host on the deployed C:\halogen-winhost build, runs one after another.
-Only fplog lines with t >= T count (default 90 s: past the save load, in Kelethin).
+efps = engine-frame delta over fplog lines with t >= T (default 90 s: in Kelethin); a stalled
+Windows host loop prints no fplog lines, so such runs show nan (host thread saturated).
 U
   exit 2
 }
@@ -55,9 +56,9 @@ fi
 load=$(cut -d' ' -f1-3 /proc/loadavg)
 
 stats=$(for f in "$out"/run*.log; do
-  grep -a "fplog t=" "$f" | sed -E 's/.*fplog t=([0-9.]+).* efps=([0-9.]+).* busy_ms=([0-9.]+).*/\1 \2 \3/' |
-    awk -v from="$from" '$1 >= from { n++; e += $2; b += $3 }
-      END { if (n) printf "%.2f %.2f %d\n", e/n, b/n, n; else print "nan nan 0" }'
+  grep -a "fplog t=" "$f" | sed -E 's/.*fplog t=([0-9.]+).* ef=([0-9]+).* busy_ms=([0-9.]+).*/\1 \2 \3/' |
+    awk -v from="$from" '$1 >= from { if (!n) { t0 = $1; e0 = $2 } n++; t1 = $1; e1 = $2; b += $3 }
+      END { if (n > 1) printf "%.2f %.2f %d\n", (e1 - e0) / (t1 - t0), b/n, n; else print "nan nan 0" }'
 done)
 echo "$stats" | awk '{ printf "run %d: efps %s busy_ms %s (%s samples)\n", NR, $1, $2, $3 }'
 med=$(echo "$stats" | awk '{print $1}' | sort -g |

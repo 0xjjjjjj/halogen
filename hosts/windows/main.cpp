@@ -667,8 +667,7 @@ int main(int argc, char **argv)
             return 1;
         }
         host.iface = &iface;
-        // The guest's local-to-host reads come from the core's VRAM, never from paraLLEl, so its
-        // readback (a GPU wait, ~30 ms each, ~11/s in Kelethin) can skip the sync.
+        // The guest's local-to-host reads come from the core's VRAM, never paraLLEl's: skip its GPU wait.
         Hacks hacks;
         hacks.unsynced_readbacks = true;
         iface.set_hacks(hacks);
