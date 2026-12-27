@@ -258,8 +258,7 @@ their logs; their PROVISIONAL and NEXT LEAD lines are there for when exploring r
   Kelethin = 21 meshes, ~21k triangles, all 3892 GS vertices within 1/16 px of the VU's output. Next:
   drawWorldObject (0x210 + bone palette), modelDraw, textures, then a GPU backend and a replace mode.
   (any resolution, widescreen via the game's projection), keeping paraLLEl-GS as the "original" mode behind a
-  switch. Build it like Aurora (Dusklight's layer): WebGPU via Dawn for D3D12/Vulkan/Metal from one
-  backend, a pipeline cache, texture-pack support, and the native layer as its own library behind the contract. **Gate:** both modes viewed side by side at character creation and in Kelethin; 60 fps in Kelethin.
+  switch. Build it on Vulkan (owner 2026-12-27; macOS later via MoltenVK): a pipeline cache, texture-pack support, and the native layer as its own library behind the contract. **Gate:** both modes viewed side by side at character creation and in Kelethin; 60 fps in Kelethin.
 - [ ] **26. Native layer: sound without the IOP.** OWNER AGENTS. Replace the game's sound RPC servers natively
   Progress (owner agent, merged opt-in): `HALOGEN_NATIVE_IOP=1` loads USBD/LGKBM/LGAUD/LIBSD/SDRDRV/HELLO as
   native records and routes the game's sceSifCallRpc for HELLO 0x163a5 and SDRDRV 0x80000701 to native services:
