@@ -359,10 +359,12 @@ static uint64_t g_detDone = 0;    // last vsyncTick the main loop released
 static bool g_detQuit = false;
 static bool g_detDispatchDone = false;
 
+void HalogenGifLogMark(unsigned long long tick); // [tmp] vendor packet-log marker
 static void detVblankHook(uint64_t tick)
 {
     if (tick % g_detEvery != 0)
         return;
+    HalogenGifLogMark(tick);
     std::unique_lock<std::mutex> lock(g_detMu);
     g_detPosted = tick;
     g_detCv.notify_all();
