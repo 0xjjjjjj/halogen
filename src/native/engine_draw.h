@@ -19,13 +19,23 @@ namespace enginedraw
     struct GpuFrame
     {
         uint64_t frame = 0; // engine frame (drawWaitFinished count)
-        std::vector<float> vtx;    // per vertex: x y z (raw s16), nx ny nz (s8), u v (texels)
-        std::vector<uint32_t> idx; // triangle list, relative to the draw's vertex offset
+        float ofx = 0, ofy = 0;      // XYOFFSET_1 in pixels (GS frontend state at capture)
+        uint16_t scissor[4] = {};    // SCISSOR_1 x0, x1, y0, y1
+        uint32_t fbp = 0, fbw = 0;   // FRAME_1 base (2048-word pages) and width (64-pixel units)
+        struct MeshData // sent once per mesh build; the GPU keeps it until the key is rebuilt
+        {
+            uint64_t key = 0;          // (qwc << 32) | packet address
+            uint32_t gen = 0;          // build number: a rebuilt mesh replaces the GPU copy
+            std::vector<float> vtx;    // per vertex: x y z (raw s16), nx ny nz (s8), u v (texels)
+            std::vector<uint32_t> idx; // triangle list
+        };
+        std::vector<MeshData> meshes; // new or rebuilt since the last frame handed over
         struct Draw
         {
             float m[4][4];   // clip rows vf1-vf4: clip = m0*x + m1*y + m2*z + m3
             float row[4];    // STROW added before the VU's divide by 16 (0 when not offset mode)
-            uint32_t firstIndex, indexCount, vertexOffset, flags;
+            uint64_t mesh;   // MeshData::key
+            uint32_t gen, flags;
         };
         std::vector<Draw> draws;
     };

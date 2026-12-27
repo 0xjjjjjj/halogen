@@ -6,15 +6,15 @@ layout(location = 2) in vec2 aUv;  // texels
 layout(push_constant) uniform PC
 {
     mat4 clip;   // columns = VU rows vf1-vf4
-    vec4 row;    // STROW (xyz)
-    vec4 scale;  // x, y: GS pixels to NDC; z: near constant (reverse Z = near / w)
+    vec4 row;    // STROW (xyz); w: NDC x offset of the display centre
+    vec4 scale;  // x, y: GS pixels to NDC; z: near (reverse Z = near / w); w: NDC y offset
 } pc;
 layout(location = 0) out vec3 vNrm;
 layout(location = 1) out vec2 vUv;
 void main()
 {
     vec4 c = pc.clip * vec4((aPos + pc.row.xyz) / 16.0, 1.0);
-    gl_Position = vec4(c.x * pc.scale.x, c.y * pc.scale.y, pc.scale.z, c.w);
+    gl_Position = vec4(c.x * pc.scale.x + pc.row.w * c.w, c.y * pc.scale.y + pc.scale.w * c.w, pc.scale.z, c.w);
     vNrm = aNrm;
     vUv = aUv;
 }

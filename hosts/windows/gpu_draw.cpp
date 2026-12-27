@@ -27,13 +27,38 @@ Options optionsFromEnv()
             o.height = h;
         }
     }
-    if (const char *s = std::getenv("HALOGEN_GPU_DRAW_SX")) o.gsHalfX = float(std::atof(s));
+    if (const char *s = std::getenv("HALOGEN_GPU_DRAW_SX"))
+    {
+        o.gsHalfX = float(std::atof(s));
+        o.fromRegs = false;
+    }
     if (const char *s = std::getenv("HALOGEN_GPU_DRAW_SY")) o.gsHalfY = float(std::atof(s));
     if (const char *s = std::getenv("HALOGEN_GPU_DRAW_NEAR")) o.near = float(std::atof(s));
     return o;
 }
 
-ImageHandle render(Device &device, const enginedraw::GpuFrame &frame, const Options &opt)
+void MeshCache::upload(Device &device, const enginedraw::GpuFrame &frame)
+{
+    for (const auto &md : frame.meshes)
+    {
+        if (md.vtx.empty() || md.idx.empty()) continue;
+        Entry e;
+        e.gen = md.gen;
+        e.count = uint32_t(md.idx.size());
+        BufferCreateInfo bi{};
+        bi.domain = BufferDomain::Device;
+        bi.size = md.vtx.size() * sizeof(float);
+        bi.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+        e.vbo = device.create_buffer(bi, md.vtx.data());
+        bi.size = md.idx.size() * sizeof(uint32_t);
+        bi.usage = VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
+        e.ibo = device.create_buffer(bi, md.idx.data());
+        entries[md.key] = std::move(e);
+        ++uploads;
+    }
+}
+
+ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::GpuFrame &frame, const Options &opt)
 {
     ResourceLayout vl{}, fl{};
     vl.input_mask = 0x7u;
@@ -46,19 +71,6 @@ ImageHandle render(Device &device, const enginedraw::GpuFrame &frame, const Opti
     auto color = device.create_image(ImageCreateInfo::render_target(opt.width, opt.height, VK_FORMAT_R8G8B8A8_UNORM));
     auto depth = device.create_image(ImageCreateInfo::render_target(opt.width, opt.height, VK_FORMAT_D32_SFLOAT));
     if (!prog || !color || !depth) return {};
-
-    BufferHandle vbo, ibo;
-    if (!frame.vtx.empty() && !frame.idx.empty())
-    {
-        BufferCreateInfo bi{};
-        bi.domain = BufferDomain::Device;
-        bi.size = frame.vtx.size() * sizeof(float);
-        bi.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
-        vbo = device.create_buffer(bi, frame.vtx.data());
-        bi.size = frame.idx.size() * sizeof(uint32_t);
-        bi.usage = VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
-        ibo = device.create_buffer(bi, frame.idx.data());
-    }
 
     auto cmd = device.request_command_buffer();
     RenderPassInfo rp{};
@@ -74,7 +86,7 @@ ImageHandle render(Device &device, const enginedraw::GpuFrame &frame, const Opti
     rp.clear_color[0].float32[3] = 1.0f;
     rp.clear_depth_stencil.depth = 0.0f; // reverse Z: far is 0
     cmd->begin_render_pass(rp);
-    if (vbo && ibo)
+    if (!frame.draws.empty())
     {
         cmd->set_program(prog);
         cmd->set_opaque_state();
@@ -82,23 +94,40 @@ ImageHandle render(Device &device, const enginedraw::GpuFrame &frame, const Opti
         cmd->set_depth_test(true, true);
         cmd->set_depth_compare(VK_COMPARE_OP_GREATER);
         cmd->set_primitive_topology(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
-        cmd->set_vertex_binding(0, *vbo, 0, 8 * sizeof(float));
         cmd->set_vertex_attrib(0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0);
         cmd->set_vertex_attrib(1, 0, VK_FORMAT_R32G32B32_SFLOAT, 12);
         cmd->set_vertex_attrib(2, 0, VK_FORMAT_R32G32_SFLOAT, 24);
-        cmd->set_index_buffer(*ibo, 0, VK_INDEX_TYPE_UINT32);
         // Hor+ widescreen: keep the 4:3 vertical extent, widen x with the target aspect
         const float aspect = float(opt.width) / float(opt.height);
         struct { float m[16], row[4], scale[4]; } pc{};
         pc.scale[0] = (4.0f / 3.0f) / (aspect * opt.gsHalfX);
         pc.scale[1] = 1.0f / opt.gsHalfY;
         pc.scale[2] = opt.near;
+        // Window pixel = s + 2048 - XYOFFSET; the scissor rect is the image (scanout scales it)
+        float bx = 0.0f, by = 0.0f;
+        if (opt.fromRegs && frame.scissor[1] > frame.scissor[0] && frame.scissor[3] > frame.scissor[2])
+        {
+            const float hw = (frame.scissor[1] - frame.scissor[0] + 1) / 2.0f;
+            const float hh = (frame.scissor[3] - frame.scissor[2] + 1) / 2.0f;
+            pc.scale[0] = (4.0f / 3.0f) / (aspect * hw);
+            pc.scale[1] = 1.0f / hh;
+            bx = 2048.0f - frame.ofx - (frame.scissor[0] + hw);
+            by = 2048.0f - frame.ofy - (frame.scissor[2] + hh);
+        }
+        pc.row[3] = 0.0f;
+        const float offX = bx * pc.scale[0], offY = by * pc.scale[1];
         for (const auto &d : frame.draws)
         {
+            auto e = cache.entries.find(d.mesh);
+            if (e == cache.entries.end() || e->second.gen != d.gen) continue; // not handed over yet
+            cmd->set_vertex_binding(0, *e->second.vbo, 0, 8 * sizeof(float));
+            cmd->set_index_buffer(*e->second.ibo, 0, VK_INDEX_TYPE_UINT32);
             std::memcpy(pc.m, d.m, sizeof(pc.m));
-            std::memcpy(pc.row, d.row, sizeof(pc.row));
+            std::memcpy(pc.row, d.row, 3 * sizeof(float));
+            pc.row[3] = offX;
+            pc.scale[3] = offY;
             cmd->push_constants(&pc, 0, sizeof(pc));
-            cmd->draw_indexed(d.indexCount, 1, d.firstIndex, int32_t(d.vertexOffset), 0);
+            cmd->draw_indexed(e->second.count);
         }
     }
     cmd->end_render_pass();

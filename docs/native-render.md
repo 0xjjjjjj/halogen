@@ -308,10 +308,7 @@ Det charcreate with replace unset (9a7e5e6): 4800-4850 byte-identical to /tmp/fr
 
 ## 4. Next
 
-- GPU backend (section 5): run it in the Windows host. Blocked for agents: winbridge only passes
-  HALOGEN_HOSTCLOCK/NATIVE_VU/FPLOG/GS_NORASTER/WINHOST_GSLOCK, so HALOGEN_GPU_DRAW (and
-  HALOGEN_ENGINE_DRAW, HALOGEN_GPU_DRAW_SIZE) need adding to its HOST_ENV list (owner). The host
-  code is built and deployed default-off; offline it was proved with `halogen-ed-gpu` on Linux.
+- GPU backend: section 5, "Next".
 
 - Characters: modelDraw (0x16ae78; Bozos hook 0x16b21c after the pose is built). The 0x210/0x220
   layouts are known byte-exact in vu_world.cpp; record the pose palette and the model's packet,
@@ -342,25 +339,37 @@ core Vulkan, so the same file builds on Linux (`halogen-ed-gpu`). macOS would go
   (`gpu_draw_spv.h`, `make gpudraw-shaders`); the standalone Granite build has no reflection, so
   the resource layouts are given by hand.
 - Windows host, offscreen: for presents in --png-frames it writes `frame_N_G.png` (size from
-  HALOGEN_GPU_DRAW_SIZE, default 1920x1080; HALOGEN_GPU_DRAW_SX/_SY/_NEAR override kx, ky, near)
-  next to the scanout `frame_N_H.png`. Not run yet (winbridge env list, section 4).
+  HALOGEN_GPU_DRAW_SIZE, default 1920x1080) next to the scanout `frame_N_H.png`. Presents outpace
+  engine frames, so the host keeps the newest handed-over frame (taken from 60 presents early).
 - The winhost and reference host did not link before this change (vu_world.cpp calls
   `enginedraw::emit`, engine_draw.cpp was not in them); the core now installs enginedraw, which
   does nothing without the variables.
+- Mesh cache on the GPU (round 2): `GpuFrame::meshes` carries a mesh only when its build number
+  (`Mesh::gen`) was not handed over yet; draws refer to it by (key, gen). `gpudraw::MeshCache`
+  uploads each into its own vertex/index buffer once; a rebuild replaces the entry. Not evicted.
 
-Offline proof (Linux, Dozen on the 4090 and llvmpipe): `halogen-render` with
-`HALOGEN_HOSTCLOCK=1 HALOGEN_ENGINE_DRAW=record HALOGEN_ENGINE_DRAW_FRAMES=1-4000`, s10:0, then
-`halogen-ed-gpu meshes.bin frame_001469.edf out.ppm 1920x1080`: 36 polyset draws, 6750 triangles,
-platform, rails, stairs, walkways and trunks depth-correct at 1920x1080 and 640x448.
+Offline (Linux, Dozen on the 4090 and llvmpipe): `halogen-ed-gpu meshes.bin frame.edf out.ppm
+WxH` renders record-mode files (`HALOGEN_ENGINE_DRAW=record`) with the same renderer.
 
-Open: scale against the game's display. The 640x448 display frame (present 2400, camera static
-over engine frames 1300-2000) shows the platform larger than the GPU image with kx/ky above;
-x looks right at the top of the stairs, y does not. Derive kx, ky and the centre from the
-frame's XYOFFSET_1, SCISSOR_1, FRAME_1 and DISPLAY2 instead of section 3's dump layout.
+### Projection from the GS registers (round 2)
 
-Next: (1) calibrate the mapping from the GS registers and view both PNGs side by side in the
-Windows host; (2) keep meshes resident on the GPU (upload on cache build, not per frame), add
-world objects and models (0x210 palette rows as a per-draw storage buffer); (3) textures from
+Logged at capture (GS frontend context 1, Kelethin s10:0): XYOFFSET_1 = (1408, 1824), SCISSOR_1 =
+0-1279 x 0-447, FRAME_1 FBP 0 FBW 20 (1280 wide); DISPFB2 = FBP 280, FBW 10 (640), DBX = DBY = 0;
+DISPLAY2 DW 2560 MAGH 4 (640 pixels), DH 447; SMODE2 = 1 (interlaced, frame mode). So the world
+is drawn into a 1280x448 target and the game itself halves it into the 640-wide display buffer:
+window = s + 2048 - XYOFFSET = (s.x + 640, s.y + 224), and the scissor rect is the image. The
+renderer now takes centre and half extents from SCISSOR_1 and XYOFFSET_1 (fromRegs; setting
+HALOGEN_GPU_DRAW_SX falls back to fixed 640/224). For this frame that equals section 3's values.
+
+Side by side (present 3000, 640x448, `/tmp/gpudraw_out`): stairs, rails, posts and the walkway
+line up with the scanout; an edge-correlation search finds no vertical error (scale 1.00, shift
+0-3 px) and leaves a horizontal fit within about 13 px / 6% that the plank textures make
+ambiguous. The Linux halogen-render dump of round 1 does not show the same view as the Windows
+scanout at a matching frame, which is why round 1 looked off; compare against the H scanout.
+
+Next: (1) settle the horizontal residual with a vertex-exact check (project the VU's XYZF2 list
+of one kick both ways, as ed_vtxcheck does) and evict unused GPU meshes; (2) world objects and
+models (0x210 palette rows as a per-draw storage buffer); (3) textures from
 `_texture*` (PARKING item 2), then present the GPU image in the window behind an
 original/enhanced switch, with the engine's chunk cull widened for widescreen.
 

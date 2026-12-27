@@ -93,6 +93,7 @@ namespace
     struct Mesh
     {
         uint32_t key = 0, qwc = 0, check = 0, offsetMode = 0, batches = 0, skipped = 0;
+        uint32_t gen = 0;  // build number (GPU copy identity)
         uint32_t prog = 0; // 0x230 (world chunk) or 0x210 (model: bone-switch header per batch)
         std::vector<int16_t> pos;  // xyz per stored vertex, as unpacked (V3-16)
         std::vector<int8_t> nrm;   // xyz per stored vertex (V3-8)
@@ -307,7 +308,7 @@ namespace
         m.head.assign(p, p + k);
         m.tail.assign(p + n - k, p + n);
         decodeMesh(m, addr, qwc);
-        ++g_built;
+        m.gen = static_cast<uint32_t>(++g_built);
         return m;
     }
 
@@ -427,17 +428,27 @@ namespace
 
     // HALOGEN_GPU_DRAW: the host asks (g_gpuWant), endFrame fills g_gpuOut, the host takes it.
     bool g_gpu = false;
+    PS2Runtime *g_rt = nullptr;
     std::atomic<bool> g_gpuWant{false};
     std::mutex g_gpuMutex;
     GpuFrame g_gpuOut;
+    std::unordered_map<uint64_t, uint32_t> g_gpuSent; // mesh key -> build number already handed over
     bool g_gpuReady = false;
 
     void captureGpu(uint64_t frame)
     {
         GpuFrame f;
         f.frame = frame;
-        struct Placed { uint32_t vertexOffset, firstIndex, indexCount; };
-        std::unordered_map<uint64_t, Placed> placed;
+        if (g_rt)
+        {
+            const GSContext &c = g_rt->gs().getDebugSnapshot().ctx[0]; // world draws use context 1
+            f.ofx = c.xyoffset.ofx / 16.0f;
+            f.ofy = c.xyoffset.ofy / 16.0f;
+            const uint16_t sc[4] = {c.scissor.x0, c.scissor.x1, c.scissor.y0, c.scissor.y1};
+            std::memcpy(f.scissor, sc, sizeof(sc));
+            f.fbp = c.frame.fbp;
+            f.fbw = c.frame.fbw;
+        }
         for (const Item &it : g_items)
         {
             if (it.kind != 1u || it.nrows < 4u || !it.qwc) continue;
@@ -445,27 +456,28 @@ namespace
             auto mi = g_meshes.find(key);
             if (mi == g_meshes.end() || mi->second.tris.empty()) continue;
             const Mesh &m = mi->second;
-            auto pi = placed.find(key);
-            if (pi == placed.end())
+            uint32_t &sent = g_gpuSent[key];
+            if (sent != m.gen)
             {
-                Placed pl{static_cast<uint32_t>(f.vtx.size() / 8u), static_cast<uint32_t>(f.idx.size()),
-                          static_cast<uint32_t>(m.tris.size())};
+                sent = m.gen;
+                GpuFrame::MeshData md;
+                md.key = key;
+                md.gen = m.gen;
                 for (const Vertex &v : m.verts)
                 {
-                    for (int c = 0; c < 3; ++c) f.vtx.push_back(static_cast<float>(m.pos[v.pos * 3u + c]));
-                    for (int c = 0; c < 3; ++c) f.vtx.push_back(static_cast<float>(m.nrm[v.pos * 3u + c]));
-                    f.vtx.push_back(v.u / 16.0f);
-                    f.vtx.push_back(v.v / 16.0f);
+                    for (int c = 0; c < 3; ++c) md.vtx.push_back(static_cast<float>(m.pos[v.pos * 3u + c]));
+                    for (int c = 0; c < 3; ++c) md.vtx.push_back(static_cast<float>(m.nrm[v.pos * 3u + c]));
+                    md.vtx.push_back(v.u / 16.0f);
+                    md.vtx.push_back(v.v / 16.0f);
                 }
-                f.idx.insert(f.idx.end(), m.tris.begin(), m.tris.end());
-                pi = placed.emplace(key, pl).first;
+                md.idx = m.tris;
+                f.meshes.push_back(std::move(md));
             }
             GpuFrame::Draw d{};
             std::memcpy(d.m, it.m, sizeof(d.m));
             for (int c = 0; c < 3; ++c) d.row[c] = m.offsetMode == 1u ? static_cast<float>(it.row[c]) : 0.0f;
-            d.firstIndex = pi->second.firstIndex;
-            d.indexCount = pi->second.indexCount;
-            d.vertexOffset = pi->second.vertexOffset;
+            d.mesh = key;
+            d.gen = m.gen;
             d.flags = it.flags;
             f.draws.push_back(d);
         }
@@ -581,6 +593,7 @@ void install(PS2Runtime &runtime)
 {
     const char *gpu = std::getenv("HALOGEN_GPU_DRAW");
     g_gpu = gpu && std::atoi(gpu) != 0;
+    g_rt = &runtime;
     const char *mode = std::getenv("HALOGEN_ENGINE_DRAW");
     if (!mode && g_gpu) mode = "record"; // the GPU backend needs the draw list
     if (!mode || (std::strcmp(mode, "record") != 0 && std::strcmp(mode, "replace") != 0)) return;

@@ -52,11 +52,11 @@ bool readMeshes(const char *path, std::unordered_map<uint64_t, Mesh> &out)
     return true;
 }
 
-// Same packing as enginedraw::captureGpu, from the record-mode files.
+// Same packing as enginedraw::captureGpu: each mesh once, draws refer to it by key.
 void build(const std::unordered_map<uint64_t, Mesh> &meshes, const std::vector<Item> &items,
            enginedraw::GpuFrame &f)
 {
-    std::unordered_map<uint64_t, enginedraw::GpuFrame::Draw> placed;
+    std::unordered_map<uint64_t, bool> sent;
     for (const Item &it : items)
     {
         if (it.kind != 1u || it.nrows < 4u || !it.qwc) continue;
@@ -64,27 +64,27 @@ void build(const std::unordered_map<uint64_t, Mesh> &meshes, const std::vector<I
         auto mi = meshes.find(key);
         if (mi == meshes.end() || mi->second.tris.empty()) continue;
         const Mesh &m = mi->second;
-        auto pi = placed.find(key);
-        if (pi == placed.end())
+        if (!sent[key])
         {
-            enginedraw::GpuFrame::Draw d{};
-            d.vertexOffset = uint32_t(f.vtx.size() / 8u);
-            d.firstIndex = uint32_t(f.idx.size());
-            d.indexCount = uint32_t(m.tris.size());
+            sent[key] = true;
+            enginedraw::GpuFrame::MeshData md;
+            md.key = key;
+            md.gen = 1;
             for (const Vertex &v : m.verts)
             {
-                for (int c = 0; c < 3; ++c) f.vtx.push_back(float(m.pos[v.pos * 3u + c]));
-                for (int c = 0; c < 3; ++c) f.vtx.push_back(float(m.nrm[v.pos * 3u + c]));
-                f.vtx.push_back(v.u / 16.0f);
-                f.vtx.push_back(v.v / 16.0f);
+                for (int c = 0; c < 3; ++c) md.vtx.push_back(float(m.pos[v.pos * 3u + c]));
+                for (int c = 0; c < 3; ++c) md.vtx.push_back(float(m.nrm[v.pos * 3u + c]));
+                md.vtx.push_back(v.u / 16.0f);
+                md.vtx.push_back(v.v / 16.0f);
             }
-            f.idx.insert(f.idx.end(), m.tris.begin(), m.tris.end());
-            pi = placed.emplace(key, d).first;
+            md.idx = m.tris;
+            f.meshes.push_back(std::move(md));
         }
-        enginedraw::GpuFrame::Draw d = pi->second;
+        enginedraw::GpuFrame::Draw d{};
         std::memcpy(d.m, it.m, sizeof(d.m));
         for (int c = 0; c < 3; ++c) d.row[c] = m.offsetMode == 1u ? float(it.row[c]) : 0.0f;
-        d.row[3] = 0.0f;
+        d.mesh = key;
+        d.gen = 1;
         d.flags = it.flags;
         f.draws.push_back(d);
     }
@@ -124,7 +124,9 @@ int main(int argc, char **argv)
     Vulkan::Device device;
     device.set_context(ctx);
     device.init_frame_contexts(2);
-    auto img = gpudraw::render(device, frame, opt);
+    gpudraw::MeshCache cache;
+    cache.upload(device, frame);
+    auto img = gpudraw::render(device, cache, frame, opt);
     std::vector<uint8_t> rgba;
     if (!img || !gpudraw::readback(device, *img, rgba)) return 1;
     FILE *o = std::fopen(argv[3], "wb");
@@ -132,7 +134,7 @@ int main(int argc, char **argv)
     std::fprintf(o, "P6\n%u %u\n255\n", opt.width, opt.height);
     for (size_t i = 0; i < rgba.size(); i += 4) std::fwrite(&rgba[i], 1, 3, o);
     std::fclose(o);
-    std::printf("ef=%u draws=%zu tris=%zu %ux%u -> %s\n", hdr[1], frame.draws.size(), frame.idx.size() / 3,
+    std::printf("ef=%u draws=%zu meshes=%zu %ux%u -> %s\n", hdr[1], frame.draws.size(), frame.meshes.size(),
                 opt.width, opt.height, argv[3]);
     device.wait_idle();
     return 0;
