@@ -29,12 +29,12 @@ namespace
         std::memcpy(&v, &b, 4);
         return v;
     }
-    __attribute__((always_inline)) inline bool normal(float v)
+    __attribute__((always_inline)) inline bool normal(float v) // normal and below FLT_MAX: a result at max may be a clamped overflow
     {
         uint32_t b;
         std::memcpy(&b, &v, 4);
         const uint32_t e = (b >> 23) & 0xFFu;
-        return e != 0u && e != 0xFFu;
+        return e != 0u && e != 0xFFu && (b & 0x7FFFFFFFu) != 0x7F7FFFFFu;
     }
     thread_local uint32_t g_sticky = 0, g_di = 0, g_diSticky = 0; // flag accumulators for a kick
     __attribute__((noinline)) float fin(float host, long double exact) // FMAC result rule of the interpreter
@@ -71,10 +71,28 @@ namespace
         const float r = a * b;
         return normal(r) ? mark(r) : fin(r, static_cast<long double>(a) * b);
     }
+    __attribute__((noinline)) void prodStickySlow(float a, float b) // product Z/S/U/O go to sticky
+    {
+        const long double e = static_cast<long double>(a) * b, m = std::fabs(e);
+        if (std::signbit(e)) g_sticky |= 2u;
+        if (m == 0.0L) g_sticky |= 1u;
+        else if (m < static_cast<long double>(std::numeric_limits<float>::min())) g_sticky |= 5u;
+        else if (m > static_cast<long double>(std::numeric_limits<float>::max())) g_sticky |= 8u;
+    }
+    __attribute__((always_inline)) inline void prodSticky(float p, float a, float b)
+    {
+        if (normal(p) && std::fabs(p) != std::numeric_limits<float>::max())
+        {
+            if (std::signbit(p)) g_sticky |= 2u;
+        }
+        else
+            prodStickySlow(a, b);
+    }
     __attribute__((always_inline)) inline float madd(float acc, float a, float b)
     {
         acc = norm(acc); a = norm(a); b = norm(b);
         const float p = a * b, r = acc + p;
+        prodSticky(p, a, b);
         // a product at FLT_MAX may be a clamped overflow: then the exact sum decides (clamp to max)
         if (normal(r) && normal(p) && std::fabs(p) != std::numeric_limits<float>::max()) return mark(r);
         return fin(r, static_cast<long double>(acc) + static_cast<long double>(a) * b);
@@ -434,7 +452,8 @@ namespace
             float c16[4];
             std::memcpy(c16, m.q(1020u), 16);
             w = madd(w, c16[3], 1.0f);
-            (void)madd(w, -8388608.0f, 1.0f);
+            (void)sub(w, 8388608.0f); // MSUB.w: ACC.w - vf13.w * 1; the product is positive
+            g_sticky |= 0u;
         }
         if (lit && std::getenv("HALOGEN_NATIVE_VU_NOLIT"))
             return kLit;
