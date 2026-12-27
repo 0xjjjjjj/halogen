@@ -97,8 +97,9 @@ namespace
         std::vector<Vertex> verts;
         std::vector<uint32_t> tris;
         bool written = false;
+        std::vector<uint8_t> head, tail; // first and last 64 bytes, for the in-place change log
         struct Rec { int32_t pos; uint16_t u, v, w; }; // output record: position, UV, slot value (ADC bit 15)
-        struct MBatch { uint8_t tag[16]; uint32_t rec0, nloop, pos0, npos; std::vector<uint8_t> direct, hdr; };
+        struct MBatch { uint8_t tag[32]; uint32_t rec0, nloop, pos0, npos, prog; std::vector<uint8_t> direct, hdr; };
         std::vector<Rec> recs;
         std::vector<MBatch> mb;
         std::vector<uint8_t> direct; // DIRECT data seen since the last batch, sent before the next
@@ -112,7 +113,8 @@ namespace
         return fnv(p + n - k, k, fnv(p, k, qwc));
     }
 
-    struct Batch { const VifOp *u[6]; const VifOp *hdr; }; // hdr: 0x210 V4-8 bone switches
+    struct Batch { const VifOp *u[6]; const VifOp *hdr; uint32_t prog; }; // hdr: 0x210/0x220 bone switches
+    bool g_env = true; // HALOGEN_ENGINE_DRAW_ENV=0 keeps packets with 0x220 batches on the exact path
     std::unordered_map<uint32_t, uint32_t> g_skipMscal; // MSCAL imm of batches not decoded
     std::unordered_map<uint32_t, uint32_t> g_callers;   // drawAddToList calls per return address
 
@@ -149,7 +151,7 @@ namespace
             std::memcpy(row, p + idxU.data + k * 6u, 6);
             const int32_t copied = get(row[1]);
             const int32_t own = k >= 2u ? static_cast<int32_t>(base + k - 2u) : -1;
-            if (b.hdr) { put(row[2], copied); put(row[0], own); } // 0x210 stores the copy first
+            if (b.prog == 0x210u) { put(row[2], copied); put(row[0], own); } // 0x210 stores the copy first
             else { put(row[0], own); put(row[2], copied); }
         }
         uint16_t cnt;
@@ -164,7 +166,8 @@ namespace
             put(row[3], vs);
         }
         Mesh::MBatch mbatch{};
-        std::memcpy(mbatch.tag, p + gifU.data, 16);
+        std::memcpy(mbatch.tag, p + gifU.data, gifU.bytes >= 32u ? 32u : 16u); // 0x220: pass-2 tag, pass-1 tag
+        mbatch.prog = b.prog;
         mbatch.rec0 = static_cast<uint32_t>(m.recs.size());
         mbatch.nloop = nloop;
         mbatch.direct.swap(m.direct);
@@ -226,6 +229,17 @@ namespace
         walkVif(p, qwc * 16u, ops);
         static int listed = 0;
         if (g_list && listed++ < 1) listOps("mesh", addr, p, ops);
+        static int listed220 = 0;
+        if (g_list && listed220 < 2)
+            for (const VifOp &o : ops)
+                if ((o.cmd == 0x14u || o.cmd == 0x17u) && o.imm * 8u == 0x220u)
+                { // the ops around the first 0x220 batch
+                    const size_t at = static_cast<size_t>(&o - ops.data()), from = at > 8u ? at - 8u : 0u;
+                    std::vector<VifOp> near(ops.begin() + from, ops.begin() + std::min(ops.size(), at + 5u));
+                    listOps("mesh 0x220", addr, p, near);
+                    ++listed220;
+                    break;
+                }
         static const uint8_t k230[5] = {0x69, 0x6A, 0x69, 0x6D, 0x6C}, k210[6] = {0x69, 0x6A, 0x69, 0x6E, 0x6D, 0x6C};
         std::vector<const VifOp *> pending;
         uint32_t called = 0; // program whose MSCAL followed matching unpacks
@@ -236,9 +250,10 @@ namespace
                 if (!called) { pending.push_back(&o); continue; }
                 if ((o.cmd & 0x6Fu) != 0x65u) ++m.skipped;
                 else if (called == 0x230u)
-                    addBatch(m, p, Batch{{pending[0], pending[1], pending[2], pending[3], pending[4], &o}, nullptr});
+                    addBatch(m, p, Batch{{pending[0], pending[1], pending[2], pending[3], pending[4], &o}, nullptr, called});
                 else
-                    addBatch(m, p, Batch{{pending[0], pending[1], pending[2], pending[4], pending[5], &o}, pending[3]});
+                    addBatch(m, p, Batch{{pending[0], pending[1], pending[2], pending[4], pending[5], &o}, pending[3],
+                                         called});
                 pending.clear();
                 called = 0;
                 continue;
@@ -247,26 +262,48 @@ namespace
             if (o.cmd == 0x50u) m.direct.insert(m.direct.end(), p + o.data, p + o.data + o.bytes);
             if (o.cmd != 0x14u && o.cmd != 0x15u && o.cmd != 0x17u) continue;
             const uint32_t pc = o.imm * 8u;
-            const uint8_t *fmt = pc == 0x230u ? k230 : pc == 0x210u ? k210 : nullptr;
+            const uint8_t *fmt = pc == 0x230u ? k230 : (pc == 0x210u || pc == 0x220u) ? k210 : nullptr;
             const size_t want = pc == 0x230u ? 5u : 6u;
-            bool ok = fmt && pending.size() == want && (!m.prog || m.prog == pc);
+            const uint32_t family = pc == 0x230u ? 0x230u : 0x210u; // 0x220 batches mix with 0x210 ones
+            bool ok = fmt && pending.size() == want && (!m.prog || m.prog == family);
+            if (ok && pc == 0x220u) ok = pending[5]->num == 2u && g_env;
             for (size_t i = 0; ok && i < want; ++i) ok = (pending[i]->cmd & 0x6Fu) == fmt[i];
-            if (ok) { called = pc; m.prog = pc; }
+            if (ok) { called = pc; m.prog = family; }
             else { ++m.skipped; ++g_skipMscal[o.imm]; pending.clear(); }
         }
     }
 
-    std::unordered_map<uint32_t, Mesh> g_meshes;
+    std::unordered_map<uint64_t, Mesh> g_meshes;
+    uint64_t g_newKey = 0, g_changed = 0; // builds: first sight of (addr, qwc), or bytes changed
     uint64_t g_built = 0, g_hits = 0;
 
     Mesh &mesh(uint32_t addr, uint32_t qwc)
     {
         const uint32_t check = quickCheck(addr, qwc);
-        auto it = g_meshes.find(addr);
-        if (it != g_meshes.end() && it->second.qwc == qwc && it->second.check == check) { ++g_hits; return it->second; }
-        Mesh &m = g_meshes[addr];
+        const uint64_t key = (static_cast<uint64_t>(qwc) << 32) | addr; // one packet can be sent at several lengths
+        auto it = g_meshes.find(key);
+        if (it != g_meshes.end() && it->second.check == check) { ++g_hits; return it->second; }
+        ++(it == g_meshes.end() ? g_newKey : g_changed);
+        const uint8_t *p = g_ram + (addr & kRamMask);
+        const uint32_t n = qwc * 16u, k = std::min(n, 64u);
+        static int logged = 0;
+        if (it != g_meshes.end() && g_list && logged < 12)
+        { // which bytes moved: offsets of the first differences in head and tail
+            ++logged;
+            std::string d;
+            char buf[48];
+            for (uint32_t i = 0; i < k && d.size() < 120; ++i)
+                if (it->second.head[i] != p[i]) { std::snprintf(buf, sizeof(buf), " h%u:%02x>%02x", i, it->second.head[i], p[i]); d += buf; }
+            for (uint32_t i = 0; i < k && d.size() < 240; ++i)
+                if (it->second.tail[i] != p[n - k + i])
+                { std::snprintf(buf, sizeof(buf), " t%u:%02x>%02x", n - k + i, it->second.tail[i], p[n - k + i]); d += buf; }
+            std::fprintf(stderr, "[enginedraw] changed 0x%x qwc=%u:%s\n", addr, qwc, d.c_str());
+        }
+        Mesh &m = g_meshes[key];
         m = Mesh{};
         m.key = addr; m.qwc = qwc; m.check = check;
+        m.head.assign(p, p + k);
+        m.tail.assign(p + n - k, p + n);
         decodeMesh(m, addr, qwc);
         ++g_built;
         return m;
@@ -297,7 +334,7 @@ namespace
     {
         if (m.skipped || m.mb.empty()) return false;
         for (const Mesh::MBatch &b : m.mb)
-            if ((b.tag[7] >> 4) != 3u) return false; // records of UV, RGBAQ, XYZF2
+            if ((b.tag[7] >> 4) != (b.prog == 0x220u ? 4u : 3u)) return false; // UV, [env UV,] RGBAQ, XYZF2
         return true;
     }
 
@@ -430,13 +467,15 @@ namespace
             uint64_t tris = 0, skipped = 0;
             for (auto &kv : g_meshes) { tris += kv.second.tris.size() / 3u; skipped += kv.second.skipped; }
             std::fprintf(stderr, "[enginedraw] ef=%d present=%d draws=%zu meshes=%zu built=%llu hits=%llu tris=%llu "
-                         "skipped=%llu replaced=%llu obj=%llu emitted=%llu lit=%llu culled=%llu variant=%llu\n",
+                         "skipped=%llu replaced=%llu obj=%llu emitted=%llu lit=%llu culled=%llu variant=%llu "
+                         "newkey=%llu changed=%llu\n",
                          frame, g_vifLogFrame, g_items.size(), g_meshes.size(), static_cast<unsigned long long>(g_built),
                          static_cast<unsigned long long>(g_hits), static_cast<unsigned long long>(tris),
                          static_cast<unsigned long long>(skipped), static_cast<unsigned long long>(g_replaced),
                          static_cast<unsigned long long>(g_replacedObj),
                          static_cast<unsigned long long>(g_emitted), static_cast<unsigned long long>(g_lit),
-                         static_cast<unsigned long long>(g_culled), static_cast<unsigned long long>(g_variant));
+                         static_cast<unsigned long long>(g_culled), static_cast<unsigned long long>(g_variant),
+                         static_cast<unsigned long long>(g_newKey), static_cast<unsigned long long>(g_changed));
             std::fprintf(stderr, "[enginedraw] refs per chain (n:polyset/object/model/attach):");
             for (int k = 0; k < 8; ++k)
                 if (g_refs[k][1] || g_refs[k][2] || g_refs[k][3] || g_refs[k][4])
@@ -490,6 +529,7 @@ void install(PS2Runtime &runtime)
     const char *mode = std::getenv("HALOGEN_ENGINE_DRAW");
     if (!mode || (std::strcmp(mode, "record") != 0 && std::strcmp(mode, "replace") != 0)) return;
     g_replace = std::strcmp(mode, "replace") == 0;
+    if (const char *e = std::getenv("HALOGEN_ENGINE_DRAW_ENV")) g_env = std::atoi(e) != 0;
     if (const char *k = std::getenv("HALOGEN_ENGINE_DRAW_KINDS")) g_kinds = static_cast<uint32_t>(std::atoi(k));
     if (const char *d = std::getenv("HALOGEN_ENGINE_DRAW_DIR")) g_dir = d;
     if (const char *r = std::getenv("HALOGEN_ENGINE_DRAW_FRAMES")) std::sscanf(r, "%d-%d", &g_f0, &g_f1);
@@ -507,11 +547,13 @@ namespace
 {
     // 0x210 (run210 loop 0x1740): bone palette from the header, lights vf5-vf12, cap qword 1023.w
     void bones(const Mesh &m, const VU1State &st, const uint8_t *data, std::vector<float> &scr,
-               std::vector<float> &rgba)
+               std::vector<float> &rgba, std::vector<float> &env)
     {
         auto row = [&](uint32_t a, float *v) { std::memcpy(v, data + (a & 0x3FFu) * 16u, 16); };
-        float k1023[4];
+        float k1023[4], k1022[4];
         row(1023u, k1023);
+        row(1022u, k1022);
+        const float ex = k1022[0] * 64.0f, ey = k1022[1] * 64.0f; // 0x220 env UV scale
         const float scale = k1023[1], cap = k1023[3];
         const float bxy = 526336.0f, bz = std::ldexp(1.0f, 65);
         for (const Mesh::MBatch &b : m.mb)
@@ -578,6 +620,11 @@ namespace
                     acc = acc + M[1][c] * n[1];
                     nr[c] = acc + M[2][c] * n[2];
                 }
+                if (b.prog == 0x220u)
+                { // env UV: rotated normal xy times the scale, 10.4 through the 524480.0 bias
+                    env[i * 2] = nr[0] * ex + 524480.0f;
+                    env[i * 2 + 1] = nr[1] * ey + 524480.0f;
+                }
                 for (int l = 0; l < 4; ++l)
                 {
                     float acc = st.vf[6][l] * nr[0];
@@ -629,7 +676,8 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
     std::vector<float> scr(npos * 3u), rgba(lit ? npos * 4u : 0u);
     float base[4];
     std::memcpy(base, colour, 16);
-    if (model) bones(m, st, data, scr, rgba);
+    std::vector<float> env(model ? npos * 2u : 0u, 524480.0f);
+    if (model) bones(m, st, data, scr, rgba, env);
     for (size_t i = 0; i < npos && !model; ++i)
     {
         float p[3];
@@ -674,23 +722,32 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
     }
     for (const Mesh::MBatch &b : m.mb)
     {
+        const bool two = b.prog == 0x220u; // records: UV, env UV, RGBAQ, XYZF2; kicked twice
+        const uint32_t rq = two ? 4u : 3u;
         gif.insert(gif.end(), b.direct.begin(), b.direct.end());
-        gif.insert(gif.end(), b.tag, b.tag + 16);
+        gif.insert(gif.end(), b.tag + (two ? 16 : 0), b.tag + (two ? 32 : 16));
         const size_t at = gif.size();
-        gif.resize(at + b.nloop * 48u);
+        gif.resize(at + b.nloop * rq * 16u);
         uint8_t *o = gif.data() + at;
         uint32_t prevFlags = 0, prev2Flags = 0;
         const uint32_t cnt = b.nloop & 0x1FFu;
-        for (uint32_t r = 0; r < b.nloop; ++r, o += 48)
+        for (uint32_t r = 0; r < b.nloop; ++r, o += rq * 16u)
         {
             const Mesh::Rec &rc = m.recs[b.rec0 + r];
             const uint32_t uv[4] = {rc.u, rc.v, 0u, 0u};
             std::memcpy(o, uv, 16);
-            if (lit && rc.pos >= 0) std::memcpy(o + 16, &rgba[static_cast<size_t>(rc.pos) * 4u], 16);
-            else std::memcpy(o + 16, colour, 16);
+            uint8_t *c16 = o + (two ? 32 : 16), *x16 = o + (two ? 48 : 32);
+            if (two)
+            {
+                float e[4] = {524480.0f, 524480.0f, 0.0f, 0.0f};
+                if (rc.pos >= 0) std::memcpy(e, &env[static_cast<size_t>(rc.pos) * 2u], 8);
+                std::memcpy(o + 16, e, 16);
+            }
+            if (lit && rc.pos >= 0) std::memcpy(c16, &rgba[static_cast<size_t>(rc.pos) * 4u], 16);
+            else std::memcpy(c16, colour, 16);
             float xyz[3] = {bxy, bxy, bz};
             if (rc.pos >= 0) std::memcpy(xyz, &scr[static_cast<size_t>(rc.pos) * 3u], 12);
-            std::memcpy(o + 32, xyz, 12);
+            std::memcpy(x16, xyz, 12);
             const uint16_t w16 = static_cast<uint16_t>((rc.w + out) & 0xFFFFu);
             int32_t lane3 = static_cast<int16_t>(w16);
             if (cull && r < cnt)
@@ -707,8 +764,23 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
                 prevFlags = f;
                 lane3 = static_cast<uint16_t>((hit ? 0x8000 : 0x7FFF) | static_cast<int16_t>(w16));
             }
-            std::memcpy(o + 44, &lane3, 4);
+            std::memcpy(x16 + 12, &lane3, 4);
         }
+        if (!two) continue;
+        const std::vector<uint8_t> records(gif.begin() + static_cast<std::ptrdiff_t>(at), gif.end());
+        for (uint32_t a = 0x3F6u, guard = 0; a < 0x400u && guard < 8u; ++guard)
+        { // the state packet the setup left at qword 0x3f6, as the program's middle XGKICK sends it
+            uint64_t tag;
+            std::memcpy(&tag, data + a * 16u, 8);
+            const uint32_t nloop = tag & 0x7FFFu, flg = (tag >> 58) & 3u, nreg = (tag >> 60) ? (tag >> 60) : 16u;
+            const uint32_t q = flg == 0u ? nloop * nreg : flg == 1u ? (nloop * nreg + 1u) / 2u : nloop;
+            const uint32_t end = std::min<uint32_t>(a + 1u + q, 0x400u);
+            gif.insert(gif.end(), data + a * 16u, data + end * 16u);
+            a = end;
+            if ((tag >> 15) & 1u) break;
+        }
+        gif.insert(gif.end(), b.tag, b.tag + 16);
+        gif.insert(gif.end(), records.begin(), records.end());
     }
     return true;
 }
