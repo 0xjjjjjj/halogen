@@ -90,9 +90,50 @@ void itemDescriptionCompareToItem(uint8_t *rdram, R5900Context *ctx, PS2Runtime 
     g.ret(same ? 1u : 0u);                     // addiu 1 delay slot, or daddu fall-through
 }
 
+// void inventoryReset(): zeroes two words (+0x18, +0x24) per player entry with stride
+// 0x74 from 0x427288; the player count is nmPlayers at gp-0x34b8 (0x484538).
+void inventoryReset(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    int32_t count;
+    uint32_t addr;
+    if (ctx->pc == 0x1b1808u)
+    {
+        g.charge(15);
+        count = static_cast<int32_t>(g.ld32(0x484538)); // lw $v1,-0x34b8($gp): nmPlayers
+        if (count <= 0)                                 // blez $v1: nothing to reset
+        {
+            g.ret();
+            return;
+        }
+        addr = 0x427288; // lui 0x42 + addiu 0x7288
+    }
+    else                 // checkpoint resume at the loop head: state is already in ctx
+    {
+        count = GPR_S32(ctx, 3);
+        addr = GPR_U32(ctx, 2);
+    }
+    for (;;)
+    {
+        count -= 1;            // addiu $v1,$v1,-1
+        g.st32(addr + 0x18, 0); // sw $zero,0x18($v0)
+        g.st32(addr + 0x24, 0); // sw $zero,0x24($v0)
+        const bool taken = count != 0; // bnez $v1
+        addr += 0x74;          // bnez delay slot: addiu $v0,$v0,0x74 (generated: runs always)
+        SET_GPR_S32(ctx, 3, count);
+        SET_GPR_U32(ctx, 2, addr);
+        if (!taken)
+            break;
+        if (g.backedge(0x1b1820, 11))
+            return;            // checkpoint may yield at the loop head
+    }
+    g.ret();
+}
+
 } // namespace
 
 HALOGEN_GAME_FUNC(0x108230, itemGetDamageMultiplier, Float);
 HALOGEN_GAME_FUNC(0x108408, itemUnpack, Int);
 HALOGEN_GAME_FUNC(0x108498, itemGetProxyMeshId, Int);
 HALOGEN_GAME_FUNC(0x1084e0, itemDescriptionCompareToItem, Int);
+HALOGEN_GAME_FUNC(0x1b1808, inventoryReset, Void);

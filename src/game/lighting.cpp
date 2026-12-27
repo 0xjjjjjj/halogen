@@ -426,7 +426,50 @@ void P_LightningIsLive(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g.ret(0);
 }
 
-} // namespace
+// void initTrails(): zeroes two global effect arrays walking down from high addresses:
+// 64 halfwords with stride -0x410 starting at 0x790EF0, then 20 bytes with stride -0x734
+// starting at 0x6FFE58; finally stores 1 into gp-0x36E0 (trails-enabled flag).
+void initTrails(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    if (ctx->pc != 0x184260u && ctx->pc != 0x184290u) // fresh call (switch default)
+    {
+        g.charge(28);
+        SET_GPR_S32(ctx, 2, 0x790ef0); // lui/addiu/addu $v0: halfword-array head
+        SET_GPR_S32(ctx, 3, 63);       // addiu $v1,$zero,0x3F: 64 entries
+    }
+    if (ctx->pc != 0x184290u)          // first loop (fresh or resume at its head)
+    {
+        for (;;)
+        {
+            SET_GPR_S32(ctx, 3, GPR_S32(ctx, 3) - 1);        // 0x184260: addiu $v1,$v1,-1
+            g.st16(GPR_U32(ctx, 2), 0);                      // 0x184264: sh $zero,0($v0)
+            const bool again = GPR_S32(ctx, 3) >= 0;         // bgez $v1
+            SET_GPR_S32(ctx, 2, GPR_S32(ctx, 2) - 0x410);    // 0x184278 delay: addiu $v0 (always)
+            if (!again)
+                break;
+            if (g.backedge(0x184260, 12))
+                return;                                      // checkpoint may yield at the loop head
+        }
+        SET_GPR_S32(ctx, 2, 0x6ffe58); // lui/addiu/addu $v0: byte-array head
+        SET_GPR_S32(ctx, 3, 19);       // addiu $v1,$zero,0x13: 20 entries
+    }
+    for (;;)
+    {
+        SET_GPR_S32(ctx, 3, GPR_S32(ctx, 3) - 1);        // 0x184290: addiu $v1,$v1,-1
+        g.st8(GPR_U32(ctx, 2), 0);                       // 0x184294: sb $zero,0($v0)
+        const bool again = GPR_S32(ctx, 3) >= 0;         // bgez $v1
+        SET_GPR_S32(ctx, 2, GPR_S32(ctx, 2) - 0x734);    // 0x1842a8 delay: addiu $v0 (always)
+        if (!again)
+            break;
+        if (g.backedge(0x184290, 11))
+            return;                                      // checkpoint may yield at the loop head
+    }
+    SET_GPR_S32(ctx, 2, 1);                             // addiu $v0,$zero,1
+    g.st32(ADD32(GPR_U32(ctx, 28), 0xffffc920u), 1);   // jr delay: sw $v0,-0x36E0($gp)
+    g.ret();                                           // jr $ra
+}
+
 
 HALOGEN_GAME_FUNC(0x13eac0, lightGlobalCharLightScale, Void);
 HALOGEN_GAME_FUNC(0x13e808, lightDisableLocalLights, Void);
@@ -441,3 +484,58 @@ HALOGEN_GAME_FUNC(0x13eb60, lightUpdatePosition, Void);
 HALOGEN_GAME_FUNC(0x13d2f8, lightActivate, Void);
 HALOGEN_GAME_FUNC(0x183dd0, P_ExtendTrail, Void);
 HALOGEN_GAME_FUNC(0x184be0, P_MoveLightning, Void);
+// void lightSetupAmbientOnly(Packet *pkt): fills the packet's ambient-light header from the
+// ambient globals at gp-0x11A0 (four int16s at +0,+2,+4,+6), then runs four iterations zeroing
+// four halfwords at $a0 (stride 8) and three words at $t0 (offsets 0/0x10/0x20, stride 4).
+void lightSetupAmbientOnly(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    if (ctx->pc != 0x13deb8u) // fresh call (the generated switch treats any other pc as default)
+    {
+        g.charge(41);
+        const uint32_t amb = ADD32(GPR_U32(ctx, 28), 0xffffee60u); // addiu $t1,$gp,-0x11A0
+        uint32_t v1 = g.ld32(g.arg(0));            // lw $v1,0($a0): packet data pointer
+        g.st32(v1, 0x6c03c000);                    // sw $v0,0($v1): lui/ori header word
+        v1 += 4;                                   // addiu $v1,$v1,4
+        g.st16(v1 + 0x58, g.lds16(amb));           // lh $a2,0($t1); sh $a2,0x58($v1)
+        const uint32_t w1 = 0x6d058000;            // lui/ori $a2
+        const uint32_t cursor2 = v1 + 0x64;        // addiu $v0,$v1,0x64
+        g.st32(g.arg(0), cursor2);                 // sw $v0,0($a0): advance the packet pointer
+        g.st16(v1 + 0x5a, g.lds16(amb + 2));       // lh $t0,0x2($t1); sh $t0,0x5A($v1)
+        const uint32_t t0 = v1;                    // daddu $t0,$v1,$zero: zero-walk cursor
+        g.st32(v1 + 0x34, w1);                     // sw $a2,0x34($v1)
+        g.st32(v1 + 0x60, 0x14000024u);            // sw $a3,0x60($v1): lui/ori
+        g.st16(v1 + 0x5c, g.lds16(amb + 4));       // lh $v0,0x4($t1); sh $v0,0x5C($v1)
+        SET_GPR_S32(ctx, 4, static_cast<int32_t>(t0 + 0x38)); // addiu $a0,$t0,0x38: halfword cursor
+        g.st32(v1 + 0x30, 0x14000010u);            // sw $a1,0x30($v1): lui/ori
+        SET_GPR_S32(ctx, 5, 3);                    // addiu $a1,$zero,3: iteration countdown
+        g.st16(v1 + 0x5e, g.lds16(amb + 6));       // lh $v0,0x6($t1); sh $v0,0x5E($v1)
+        SET_GPR_U64(ctx, 8, t0);                   // daddu $t0 (loop cursor in ctx)
+    }
+    for (;;)
+    {
+        SET_GPR_S32(ctx, 5, GPR_S32(ctx, 5) - 1); // 0x13deb8: addiu $a1,$a1,-1
+        const uint32_t a0v = GPR_U32(ctx, 4);
+        g.st16(a0v, 0);                            // sh $zero,0($a0)
+        g.st16(a0v + 2, 0);                        // sh $zero,2($a0)
+        g.st16(a0v + 4, 0);                        // sh $zero,4($a0)
+        g.st16(a0v + 6, 0);                        // sh $zero,6($a0)
+        SET_GPR_S32(ctx, 4, static_cast<int32_t>(a0v + 8)); // addiu $a0,$a0,8
+        const uint32_t t0v = GPR_U32(ctx, 8);
+        g.st32(t0v, 0);                            // sw $zero,0($t0)
+        g.st32(t0v + 0x10, 0);                     // sw $zero,0x10($t0)
+        g.st32(t0v + 0x20, 0);                     // sw $zero,0x20($t0)
+        const bool again = GPR_S32(ctx, 5) >= 0;   // bgez $a1
+        SET_GPR_S32(ctx, 8, GPR_S32(ctx, 8) + 4);  // 0x13dee0 delay: addiu $t0 (always)
+        if (!again)
+            break;
+        if (g.backedge(0x13deb8, 38))
+            return;                                // checkpoint may yield at the loop head
+    }
+    g.ret();                                      // jr $ra
+}
+
+} // namespace
+
+HALOGEN_GAME_FUNC(0x184248, initTrails, Void);
+HALOGEN_GAME_FUNC(0x13de48, lightSetupAmbientOnly, Void);

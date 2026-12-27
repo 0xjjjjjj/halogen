@@ -166,6 +166,54 @@ void texLockCacheBufferImmediate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *
     generatedFunction(0x171138)(rdram, ctx, runtime);
 }
 
+
+// void textureFreeTexture(_texture *tex): detaches tex from its 4 KB cache bucket list and
+// clears tex->slot: bucket = 0x6E5E80 + ((tex->slot - uncompCache) >> 12) * 8, then every
+// node reached through +4 gets its +0 word zeroed.
+void textureFreeTexture(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    constexpr uint32_t kTexSlot = 0x14;          // lw $v1,0x14($a0): cache slot pointer
+    constexpr uint32_t kUncompCache = 0x486974; // lw $v0,-0x107C($gp): uncompCache base
+    constexpr uint32_t kBucketTable = 0x6E5E80; // lui $at,0x6E; addiu $at,0x5E80
+    if (ctx->pc == 0x1729c8u)
+    {
+        g.charge(23);
+        const uint32_t slot = g.ld32(g.arg(0) + kTexSlot); // lw $v1,0x14($a0)
+        if (slot == 0) // beqz $v1: nothing attached
+        {
+            g.ret();
+            return;
+        }
+        const int32_t page = (static_cast<int32_t>(slot - g.ld32(kUncompCache)) >> 12) << 3;
+        uint32_t node = kBucketTable + static_cast<uint32_t>(page); // addu $v0,$at,$v0
+        if (node == 0) // beqz $v0: bucket outside RAM
+        {
+            g.st32(g.arg(0) + kTexSlot, 0); // delay slot: sw $zero,0x14($a0) (always)
+            g.ret();
+            return;
+        }
+        g.st32(g.arg(0) + kTexSlot, 0);    // delay slot: sw $zero,0x14($a0) (always)
+        g.st32(node, 0);                   // sw $zero,0($v0)
+        SET_GPR_S32(ctx, 2, static_cast<int32_t>(node));
+    }
+    else               // checkpoint resume at the loop head: $v0 already in ctx
+    {
+        // live state is in ctx
+    }
+    for (;;)
+    {
+        const uint32_t next = g.ld32(GPR_U32(ctx, 2) + 4); // lw $v0,4($v0)
+        SET_GPR_S32(ctx, 2, static_cast<int32_t>(next));
+        if (next == 0) // bnezl $v0 not taken: end of the list
+            break;
+        g.st32(next, 0); // bnezl delay slot: sw $zero,0($v0) (taken only)
+        if (g.backedge(0x172a00, 18))
+            return;      // checkpoint may yield at the loop head
+    }
+    g.ret();
+}
+
 } // namespace
 
 HALOGEN_GAME_FUNC(0x172650, textureLock, Void);
@@ -180,3 +228,4 @@ HALOGEN_GAME_FUNC(0x172a28, texPrepareToLockCacheBuffer, Void);
 HALOGEN_GAME_FUNC(0x172a58, texReleaseCacheBuffer, Void);
 HALOGEN_GAME_FUNC(0x172a38, texLockCacheBufferImmediate, Void);
 HALOGEN_GAME_FUNC(0x172948, texAddAlwaysLoadedPage, Void);
+HALOGEN_GAME_FUNC(0x1729c8, textureFreeTexture, Void);

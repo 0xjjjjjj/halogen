@@ -4858,206 +4858,206 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x11ce760	sub_011CE760	sub_011CE760	12001	0	0	0	skipped	not called in the det charcreate run
 0x12441ac	sub_012441AC	sub_012441AC	25126	0	0	0	skipped	not called in the det charcreate run
 0x12842ac	sub_012842AC	sub_012842AC	145238	0	0	0	skipped	not called in the det charcreate run
-0x2cb438	strcpy__FPUsPCc	strcpy(unsigned short*, const char*)	76	0	1	0	todo	
-0x168228	padInitPadIndexMap__Fv	padInitPadIndexMap()	84	0	1	0	todo	
-0x26b2f0	backtrace__FPPcT0	backtrace(char**, char**)	92	0	1	0	todo	
-0x113738	msg_moveCollision__8CreaturePP10GameObject	Creature::msg_moveCollision(GameObject**)	95	0	1	0	todo	
-0x1663b8	lumpCheck__Fv	lumpCheck()	95	0	1	0	todo	
-0x191738	enginePrintTasks__Fv	enginePrintTasks()	95	0	1	0	todo	
-0x180228	initParticleSystems__Fv	initParticleSystems()	99	0	1	0	todo	
-0x135238	netClearContact__Fv	netClearContact()	101	0	1	0	todo	
-0x159ff8	ilog2__FUi	ilog2(unsigned int)	101	0	1	0	todo	
-0x166548	lumpInitNames__FPv	lumpInitNames(void*)	101	0	1	0	todo	
-0x191830	ustrcpy__FPUsT0	ustrcpy(unsigned short*, unsigned short*)	101	0	1	0	todo	
-0x191868	ustrcpy__FPUsPc	ustrcpy(unsigned short*, char*)	101	0	1	0	todo	
-0x1918a0	ustrcpy__FPcPUs	ustrcpy(char*, unsigned short*)	101	0	1	0	todo	
-0x1b1808	inventoryReset__Fv	inventoryReset()	101	0	1	0	todo	
-0x25b528	MC_ByteCopy__FPvT0i	MC_ByteCopy(void*, void*, int)	101	0	1	0	todo	
-0x247250	bIsCircular__8SkeletonP8SkeletonT1	Skeleton::bIsCircular(Skeleton*, Skeleton*)	106	0	1	0	todo	
-0x144730	dumpMem__FPvi	dumpMem(void*, int)	107	0	1	0	todo	
-0x172a68	skipHuffman__FPUi	skipHuffman(unsigned int*)	107	0	1	0	todo	
-0x191998	ustrlen__FPUs	ustrlen(unsigned short*)	107	0	1	0	todo	
-0x266e10	displayExits__C12MegatileInst	MegatileInst::displayExits() const	107	0	1	0	todo	
-0x13bbe8	amxCheckPlayerGold__FP5__amxPi	amxCheckPlayerGold(__amx*, int*)	113	0	1	0	todo	
-0x144b68	memBiggestFreeBlock__Fv	memBiggestFreeBlock()	113	0	1	0	todo	
-0x144bf8	memTotalAllocations__Fv	memTotalAllocations()	113	0	1	0	todo	
-0x24f448	soundPrintStream__Fi	soundPrintStream(int)	119	0	1	0	todo	
-0x15a030	lilog2__Fl	lilog2(long)	120	0	1	0	todo	
-0x1ff6b8	alreadyChained__14HateProjectileP10GameObject	HateProjectile::alreadyChained(GameObject*)	120	0	1	0	todo	
-0x28da08	alreadyChained__15ShockProjectileP10GameObject	ShockProjectile::alreadyChained(GameObject*)	120	0	1	0	todo	
-0x13bb40	amxGivePlayerGold__FP5__amxPi	amxGivePlayerGold(__amx*, int*)	122	0	1	0	todo	
-0x24f540	soundLock__Fi	soundLock(int)	124	0	1	0	todo	
-0x13bf38	amxClearRecall__FP5__amxPi	amxClearRecall(__amx*, int*)	125	0	1	0	todo	
-0x1b1d20	inventoryItemCheckSlot__FiPQ24item11description	inventoryItemCheckSlot(int, item::description*)	125	0	1	0	todo	
-0x2660a8	megatileBankInit__FP16MegatileInstBankPv	megatileBankInit(MegatileInstBank*, void*)	125	0	1	0	todo	
-0x15fa40	drawListClear__Fv	drawListClear()	126	0	1	0	todo	
-0x194420	listInit__Fv	listInit()	126	0	1	0	todo	
-0x2c5778	__static_initialization_and_destruction_0	__static_initialization_and_destruction_0	126	0	1	0	todo	
-0x277d18	isPassenger__7Vehiclei	Vehicle::isPassenger(int)	127	0	1	0	todo	
-0x1674e8	one_at_a_time__FPci	one_at_a_time(char*, int)	128	0	1	0	todo	
-0x164130	animFindComponentWithFlags__FP14AnimationStatei	animFindComponentWithFlags(AnimationState*, int)	130	0	1	0	todo	
-0x23c010	bSpawnMummy__9MummyKing	MummyKing::bSpawnMummy()	130	0	1	0	todo	
-0x15e010	writeMap__3mapPUc	map::writeMap(unsigned char*)	132	0	1	0	todo	
-0x13c478	amxPlayersLoaded__FP5__amxPi	amxPlayersLoaded(__amx*, int*)	133	0	1	0	todo	
-0x1447d8	blockFree__FPv	blockFree(void*)	134	0	1	0	todo	
-0x1729c8	textureFreeTexture__FP8_texture	textureFreeTexture(_texture*)	135	0	1	0	todo	
-0x25c688	MCA_ClearInfo__Fv	MCA_ClearInfo()	135	0	1	0	todo	
-0x1352e8	netGetNmConnectedPartners__Fv	netGetNmConnectedPartners()	136	0	1	0	todo	
-0x1d0fa8	gameCheckPlayerAlive__Fv	gameCheckPlayerAlive()	136	0	1	0	todo	
-0x13bb88	amxTakePlayerGold__FP5__amxPi	amxTakePlayerGold(__amx*, int*)	137	0	1	0	todo	
-0x24f910	findChannel__Fv	findChannel()	137	0	1	0	todo	
-0x1ab878	playerClearSpellEffect__Fv	playerClearSpellEffect()	140	0	1	0	todo	
-0x187268	checkCanAllocDescriptor__Fv	checkCanAllocDescriptor()	144	0	1	0	todo	
-0x2cd0b0	clearPacketBuffer__Fv	clearPacketBuffer()	144	0	1	0	todo	
-0x1c8008	hudKick__Fv	hudKick()	146	0	1	0	todo	
-0x1448e8	memInit__FPvi	memInit(void*, int)	149	0	1	0	todo	
-0x16c970	modelGetActiveChunks__FP12_modelHeaderi	modelGetActiveChunks(_modelHeader*, int)	149	0	1	0	todo	
-0x1ac490	playerLogInventory__Fi	playerLogInventory(int)	149	0	1	0	todo	
-0x24f880	clearEffectMemory__Fii	clearEffectMemory(int, int)	149	0	1	0	todo	
-0x25c790	MCA_Cmd__Fiiii	MCA_Cmd(int, int, int, int)	149	0	1	0	todo	
-0x1ac260	playerGetSkillRank__Fii	playerGetSkillRank(int, int)	151	0	1	0	todo	
-0x163740	__static_initialization_and_destruction_0	__static_initialization_and_destruction_0	153	0	1	0	todo	
-0x16c550	modelInitModel__FPv	modelInitModel(void*)	154	0	1	0	todo	
-0x144778	blockGetNmFree__Fv	blockGetNmFree()	155	0	1	0	todo	
-0x1354a8	netGetLocalPlayerNmSafe__Fi	netGetLocalPlayerNmSafe(int)	156	0	1	0	todo	
-0x1640d0	animResetFramestates__FP14AnimationState	animResetFramestates(AnimationState*)	156	0	1	0	todo	
-0x184248	initTrails__Fv	initTrails()	156	0	1	0	todo	
-0x1abaf0	playerAmmoRemaining__Fi	playerAmmoRemaining(int)	156	0	1	0	todo	
-0x2cd028	advancePacketshift__Fv	advancePacketshift()	159	0	1	0	todo	
-0x1940e0	menuSetPos__FP4Menui	menuSetPos(Menu*, int)	160	0	1	0	todo	
-0x24f288	soundAllFlags__Fi	soundAllFlags(int)	160	0	1	0	todo	
-0x1918d8	ustrcat__FPUsT0	ustrcat(unsigned short*, unsigned short*)	162	0	1	0	todo	
-0x191938	ustrcat__FPUsPc	ustrcat(unsigned short*, char*)	162	0	1	0	todo	
-0x155ab8	strticmp__FPCcT0	strticmp(const char*, const char*)	163	0	1	0	todo	
-0x24d6a0	soundPrintChannelInfo__Fv	soundPrintChannelInfo()	165	0	1	0	todo	
-0x24f218	soundContinueStream__Fi	soundContinueStream(int)	168	0	1	0	todo	
-0x1d1158	gameSomeoneInShop__Fv	gameSomeoneInShop()	170	0	1	0	todo	
-0x24f300	soundReallyAllFlags__Fi	soundReallyAllFlags(int)	170	0	1	0	todo	
-0x13de48	lightSetupAmbientOnly__FP6Packet	lightSetupAmbientOnly(Packet*)	174	0	1	0	todo	
-0x13def0	lightSetupNonDirectionalDirectional__FP6Packet	lightSetupNonDirectionalDirectional(Packet*)	174	0	1	0	todo	
-0x16c7a8	modelGetNmTri__FP12_modelHeaderl	modelGetNmTri(_modelHeader*, long)	174	0	1	0	todo	
-0x1637b0	animInitAnimation__FP15AnimationHeader	animInitAnimation(AnimationHeader*)	176	0	1	0	todo	
-0x1355b0	getChecksum__FPci	getChecksum(char*, int)	177	0	1	0	todo	
-0x1abbe0	playerSetFeatRank__Fixi	playerSetFeatRank(int, long long, int)	177	0	1	0	todo	
-0x266e50	displaySolidity__C12MegatileInst	MegatileInst::displaySolidity() const	183	0	1	0	todo	
-0x2cc0b0	DequeueKeyEvent__10VIKeyboardP12VIConsoleKey	VIKeyboard::DequeueKeyEvent(VIConsoleKey*)	183	0	1	0	todo	
-0x15e078	revealEntireMap__3mapv	map::revealEntireMap()	184	0	1	0	todo	
-0x135278	netInContact__Fv	netInContact()	185	0	1	0	todo	
-0x16ce88	cacheClear__Fv	cacheClear()	188	0	1	0	todo	
-0x172760	checkDecompCache__Fv	checkDecompCache()	188	0	1	0	todo	
-0x1c1b50	removeAllQuestsFromLog__Fv	removeAllQuestsFromLog()	193	0	1	0	todo	
-0x138478	amx_GetUserData	amx_GetUserData	196	0	1	0	todo	
-0x13ad08	amxGetPlayerVPosition__FP5__amxPi	amxGetPlayerVPosition(__amx*, int*)	197	0	1	0	todo	
-0x1780d8	worldClipCubeToFrustumOnce__FPA1_f	worldClipCubeToFrustumOnce(float[]*)	197	0	1	0	todo	
-0x159cd8	matTranspose__FP8Matrix33T0	matTranspose(Matrix33*, Matrix33*)	198	0	1	0	todo	
-0x195560	playerCheckArmorCacheRaces__Fv	playerCheckArmorCacheRaces()	198	0	1	0	todo	
-0x108058	getnthPipeString__4itemPCUsiPUs	item::getnthPipeString(const unsigned short*, int, unsigned short*)	201	0	1	0	todo	
-0x208b68	subTurnAnimation__8AntQueen	AntQueen::subTurnAnimation()	201	0	1	0	todo	
-0x24cec8	soundStopAllSounds__Fv	soundStopAllSounds()	201	0	1	0	todo	
-0x164050	_$_14AnimationState	AnimationState::~AnimationState()	202	0	1	0	todo	
-0x23bfa0	bSpawnSnake__9MummyKing	MummyKing::bSpawnSnake()	204	0	1	0	todo	
-0x13e160	lightSetupAmbientWorld__FP6Packeti	lightSetupAmbientWorld(Packet*, int)	207	0	1	0	todo	
-0x135438	netGetLocalPlayerNm__Fi	netGetLocalPlayerNm(int)	209	0	1	0	todo	
+0x2cb438	strcpy__FPUsPCc	strcpy(unsigned short*, const char*)	76	0	1	0	done	replay PASS
+0x168228	padInitPadIndexMap__Fv	padInitPadIndexMap()	84	0	1	0	done	replay PASS
+0x26b2f0	backtrace__FPPcT0	backtrace(char**, char**)	92	0	1	0	done	untraced in charcreate; det PASS batch28a
+0x113738	msg_moveCollision__8CreaturePP10GameObject	Creature::msg_moveCollision(GameObject**)	95	0	1	0	done	untraced in charcreate; det PASS batch28a
+0x1663b8	lumpCheck__Fv	lumpCheck()	95	0	1	0	done	replay PASS
+0x191738	enginePrintTasks__Fv	enginePrintTasks()	95	0	1	0	done	replay PASS
+0x180228	initParticleSystems__Fv	initParticleSystems()	99	0	1	0	done	replay PASS
+0x135238	netClearContact__Fv	netClearContact()	101	0	1	0	done	untraced in charcreate; det PASS batch28a
+0x159ff8	ilog2__FUi	ilog2(unsigned int)	101	0	1	0	done	untraced in charcreate; det PASS batch28a
+0x166548	lumpInitNames__FPv	lumpInitNames(void*)	101	0	1	0	done	untraced in charcreate; det PASS batch28a
+0x191830	ustrcpy__FPUsT0	ustrcpy(unsigned short*, unsigned short*)	101	0	1	0	done	replay PASS
+0x191868	ustrcpy__FPUsPc	ustrcpy(unsigned short*, char*)	101	0	1	0	skipped	not called in the det charcreate run
+0x1918a0	ustrcpy__FPcPUs	ustrcpy(char*, unsigned short*)	101	0	1	0	skipped	not called in the det charcreate run
+0x1b1808	inventoryReset__Fv	inventoryReset()	101	0	1	0	done	replay PASS
+0x25b528	MC_ByteCopy__FPvT0i	MC_ByteCopy(void*, void*, int)	101	0	1	0	skipped	not called in the det charcreate run
+0x247250	bIsCircular__8SkeletonP8SkeletonT1	Skeleton::bIsCircular(Skeleton*, Skeleton*)	106	0	1	0	skipped	not called in the det charcreate run
+0x144730	dumpMem__FPvi	dumpMem(void*, int)	107	0	1	0	skipped	not called in the det charcreate run
+0x172a68	skipHuffman__FPUi	skipHuffman(unsigned int*)	107	0	1	0	skipped	not called in the det charcreate run
+0x191998	ustrlen__FPUs	ustrlen(unsigned short*)	107	0	1	0	skipped	not called in the det charcreate run
+0x266e10	displayExits__C12MegatileInst	MegatileInst::displayExits() const	107	0	1	0	skipped	not called in the det charcreate run
+0x13bbe8	amxCheckPlayerGold__FP5__amxPi	amxCheckPlayerGold(__amx*, int*)	113	0	1	0	skipped	not called in the det charcreate run
+0x144b68	memBiggestFreeBlock__Fv	memBiggestFreeBlock()	113	0	1	0	skipped	not called in the det charcreate run
+0x144bf8	memTotalAllocations__Fv	memTotalAllocations()	113	0	1	0	skipped	not called in the det charcreate run
+0x24f448	soundPrintStream__Fi	soundPrintStream(int)	119	0	1	0	done	replay PASS
+0x15a030	lilog2__Fl	lilog2(long)	120	0	1	0	skipped	not called in the det charcreate run
+0x1ff6b8	alreadyChained__14HateProjectileP10GameObject	HateProjectile::alreadyChained(GameObject*)	120	0	1	0	skipped	not called in the det charcreate run
+0x28da08	alreadyChained__15ShockProjectileP10GameObject	ShockProjectile::alreadyChained(GameObject*)	120	0	1	0	skipped	not called in the det charcreate run
+0x13bb40	amxGivePlayerGold__FP5__amxPi	amxGivePlayerGold(__amx*, int*)	122	0	1	0	skipped	not called in the det charcreate run
+0x24f540	soundLock__Fi	soundLock(int)	124	0	1	0	done	replay PASS
+0x13bf38	amxClearRecall__FP5__amxPi	amxClearRecall(__amx*, int*)	125	0	1	0	skipped	not called in the det charcreate run
+0x1b1d20	inventoryItemCheckSlot__FiPQ24item11description	inventoryItemCheckSlot(int, item::description*)	125	0	1	0	skipped	not called in the det charcreate run
+0x2660a8	megatileBankInit__FP16MegatileInstBankPv	megatileBankInit(MegatileInstBank*, void*)	125	0	1	0	skipped	not called in the det charcreate run
+0x15fa40	drawListClear__Fv	drawListClear()	126	0	1	0	done	replay PASS
+0x194420	listInit__Fv	listInit()	126	0	1	0	done	replay PASS
+0x2c5778	__static_initialization_and_destruction_0	__static_initialization_and_destruction_0	126	0	1	0	done	replay PASS
+0x277d18	isPassenger__7Vehiclei	Vehicle::isPassenger(int)	127	0	1	0	skipped	not called in the det charcreate run
+0x1674e8	one_at_a_time__FPci	one_at_a_time(char*, int)	128	0	1	0	skipped	not called in the det charcreate run
+0x164130	animFindComponentWithFlags__FP14AnimationStatei	animFindComponentWithFlags(AnimationState*, int)	130	0	1	0	done	replay PASS
+0x23c010	bSpawnMummy__9MummyKing	MummyKing::bSpawnMummy()	130	0	1	0	skipped	not called in the det charcreate run
+0x15e010	writeMap__3mapPUc	map::writeMap(unsigned char*)	132	0	1	0	skipped	not called in the det charcreate run
+0x13c478	amxPlayersLoaded__FP5__amxPi	amxPlayersLoaded(__amx*, int*)	133	0	1	0	skipped	not called in the det charcreate run
+0x1447d8	blockFree__FPv	blockFree(void*)	134	0	1	0	skipped	not called in the det charcreate run
+0x1729c8	textureFreeTexture__FP8_texture	textureFreeTexture(_texture*)	135	0	1	0	done	replay PASS
+0x25c688	MCA_ClearInfo__Fv	MCA_ClearInfo()	135	0	1	0	done	replay PASS 2026-12-27
+0x1352e8	netGetNmConnectedPartners__Fv	netGetNmConnectedPartners()	136	0	1	0	skipped	not called in the det charcreate run
+0x1d0fa8	gameCheckPlayerAlive__Fv	gameCheckPlayerAlive()	136	0	1	0	skipped	not called in the det charcreate run
+0x13bb88	amxTakePlayerGold__FP5__amxPi	amxTakePlayerGold(__amx*, int*)	137	0	1	0	skipped	not called in the det charcreate run
+0x24f910	findChannel__Fv	findChannel()	137	0	1	0	done	replay PASS 2026-12-27 (precedence + movz fix)
+0x1ab878	playerClearSpellEffect__Fv	playerClearSpellEffect()	140	0	1	0	done	replay PASS 2026-12-27
+0x187268	checkCanAllocDescriptor__Fv	checkCanAllocDescriptor()	144	0	1	0	done	replay PASS 2026-12-27
+0x2cd0b0	clearPacketBuffer__Fv	clearPacketBuffer()	144	0	1	0	skipped	not called in the det charcreate run
+0x1c8008	hudKick__Fv	hudKick()	146	0	1	0	skipped	not called in the det charcreate run
+0x1448e8	memInit__FPvi	memInit(void*, int)	149	0	1	0	done	det PASS batch28d (build-render/runs/grind/20261227-135020_grind-13b-batch28d): fillHeap yield propagates; all 124 frames identical with 380 overrides
+0x16c970	modelGetActiveChunks__FP12_modelHeaderi	modelGetActiveChunks(_modelHeader*, int)	149	0	1	0	done	replay PASS 2026-12-27 ($v1 writeback fix)
+0x1ac490	playerLogInventory__Fi	playerLogInventory(int)	149	0	1	0	skipped	not called in the det charcreate run
+0x24f880	clearEffectMemory__Fii	clearEffectMemory(int, int)	149	0	1	0	skipped	not called in the det charcreate run
+0x25c790	MCA_Cmd__Fiiii	MCA_Cmd(int, int, int, int)	149	0	1	0	done	replay PASS 2026-12-27
+0x1ac260	playerGetSkillRank__Fii	playerGetSkillRank(int, int)	151	0	1	0	done	replay PASS 2026-12-27
+0x163740	__static_initialization_and_destruction_0	__static_initialization_and_destruction_0	153	0	1	0	done	replay PASS 2026-12-27 (inverted fresh-entry condition fixed)
+0x16c550	modelInitModel__FPv	modelInitModel(void*)	154	0	1	0	done	replay PASS 2026-12-27
+0x144778	blockGetNmFree__Fv	blockGetNmFree()	155	0	1	0	done	replay PASS 2026-12-27 (13 calls checked, 3 flagged boot yields)
+0x1354a8	netGetLocalPlayerNmSafe__Fi	netGetLocalPlayerNmSafe(int)	156	0	1	0	skipped	not called in the det charcreate run
+0x1640d0	animResetFramestates__FP14AnimationState	animResetFramestates(AnimationState*)	156	0	1	0	done	replay PASS 2026-12-27 (18 calls checked)
+0x184248	initTrails__Fv	initTrails()	156	0	1	0	done	replay PASS 2026-12-27 (16 calls checked)
+0x1abaf0	playerAmmoRemaining__Fi	playerAmmoRemaining(int)	156	0	1	0	skipped	not called in the det charcreate run
+0x2cd028	advancePacketshift__Fv	advancePacketshift()	159	0	1	0	skipped	not called in the det charcreate run
+0x1940e0	menuSetPos__FP4Menui	menuSetPos(Menu*, int)	160	0	1	0	done	replay PASS 2026-12-27 (5 calls checked)
+0x24f288	soundAllFlags__Fi	soundAllFlags(int)	160	0	1	0	done	replay PASS 2026-12-27 (3 calls checked)
+0x1918d8	ustrcat__FPUsT0	ustrcat(unsigned short*, unsigned short*)	162	0	1	0	skipped	not called in the det charcreate run
+0x191938	ustrcat__FPUsPc	ustrcat(unsigned short*, char*)	162	0	1	0	skipped	not called in the det charcreate run
+0x155ab8	strticmp__FPCcT0	strticmp(const char*, const char*)	163	0	1	0	done	replay PASS 2026-12-27 (32 calls checked)
+0x24d6a0	soundPrintChannelInfo__Fv	soundPrintChannelInfo()	165	0	1	0	skipped	not called in the det charcreate run
+0x24f218	soundContinueStream__Fi	soundContinueStream(int)	168	0	1	0	done	replay PASS 2026-12-27 (2 calls checked)
+0x1d1158	gameSomeoneInShop__Fv	gameSomeoneInShop()	170	0	1	0	skipped	not called in the det charcreate run
+0x24f300	soundReallyAllFlags__Fi	soundReallyAllFlags(int)	170	0	1	0	skipped	not called in the det charcreate run
+0x13de48	lightSetupAmbientOnly__FP6Packet	lightSetupAmbientOnly(Packet*)	174	0	1	0	done	replay PASS 2026-12-27 (32 calls checked)
+0x13def0	lightSetupNonDirectionalDirectional__FP6Packet	lightSetupNonDirectionalDirectional(Packet*)	174	0	1	0	skipped	not called in the det charcreate run
+0x16c7a8	modelGetNmTri__FP12_modelHeaderl	modelGetNmTri(_modelHeader*, long)	174	0	1	0	skipped	not called in the det charcreate run
+0x1637b0	animInitAnimation__FP15AnimationHeader	animInitAnimation(AnimationHeader*)	176	0	1	0	done	replay PASS 2026-12-27 (23 calls checked)
+0x1355b0	getChecksum__FPci	getChecksum(char*, int)	177	0	1	0	skipped	not called in the det charcreate run
+0x1abbe0	playerSetFeatRank__Fixi	playerSetFeatRank(int, long long, int)	177	0	1	0	skipped	not called in the det charcreate run
+0x266e50	displaySolidity__C12MegatileInst	MegatileInst::displaySolidity() const	183	0	1	0	skipped	not called in the det charcreate run
+0x2cc0b0	DequeueKeyEvent__10VIKeyboardP12VIConsoleKey	VIKeyboard::DequeueKeyEvent(VIConsoleKey*)	183	0	1	0	done	replay PASS 2026-12-27 (32 calls checked)
+0x15e078	revealEntireMap__3mapv	map::revealEntireMap()	184	0	1	0	skipped	not called in the det charcreate run
+0x135278	netInContact__Fv	netInContact()	185	0	1	0	skipped	not called in the det charcreate run
+0x16ce88	cacheClear__Fv	cacheClear()	188	0	1	0	done	replay PASS 2026-12-27 (31 checked, 1 flagged)
+0x172760	checkDecompCache__Fv	checkDecompCache()	188	0	1	0	skipped	not called in the det charcreate run
+0x1c1b50	removeAllQuestsFromLog__Fv	removeAllQuestsFromLog()	193	0	1	0	done	replay PASS 2026-12-27 (4 calls checked, 0 mismatches)
+0x138478	amx_GetUserData	amx_GetUserData	196	0	1	0	skipped	not called in the det charcreate run
+0x13ad08	amxGetPlayerVPosition__FP5__amxPi	amxGetPlayerVPosition(__amx*, int*)	197	0	1	0	skipped	not called in the det charcreate run
+0x1780d8	worldClipCubeToFrustumOnce__FPA1_f	worldClipCubeToFrustumOnce(float[]*)	197	0	1	0	skipped	not called in the det charcreate run
+0x159cd8	matTranspose__FP8Matrix33T0	matTranspose(Matrix33*, Matrix33*)	198	0	1	0	skipped	not called in the det charcreate run
+0x195560	playerCheckArmorCacheRaces__Fv	playerCheckArmorCacheRaces()	198	0	1	0	skipped	not called in the det charcreate run
+0x108058	getnthPipeString__4itemPCUsiPUs	item::getnthPipeString(const unsigned short*, int, unsigned short*)	201	0	1	0	skipped	not called in the det charcreate run
+0x208b68	subTurnAnimation__8AntQueen	AntQueen::subTurnAnimation()	201	0	1	0	skipped	not called in the det charcreate run
+0x24cec8	soundStopAllSounds__Fv	soundStopAllSounds()	201	0	1	0	skipped	not called in the det charcreate run
+0x164050	_$_14AnimationState	AnimationState::~AnimationState()	202	0	1	0	done	replay PASS 2026-12-27 (16 calls checked, 0 mismatches)
+0x23bfa0	bSpawnSnake__9MummyKing	MummyKing::bSpawnSnake()	204	0	1	0	skipped	not called in the det charcreate run
+0x13e160	lightSetupAmbientWorld__FP6Packeti	lightSetupAmbientWorld(Packet*, int)	207	0	1	0	skipped	not called in the det charcreate run
+0x135438	netGetLocalPlayerNm__Fi	netGetLocalPlayerNm(int)	209	0	1	0	done	replay PASS 2026-12-27 (1 call checked, 0 mismatches)
 0x1080d8	getWeight__4itemPQ24item11description	item::getWeight(item::description*)	210	0	1	0	todo	
-0x163d58	animGetAnimComponent__FP14AnimationStateP15AnimationHeader	animGetAnimComponent(AnimationState*, AnimationHeader*)	214	0	1	0	todo	
+0x163d58	animGetAnimComponent__FP14AnimationStateP15AnimationHeader	animGetAnimComponent(AnimationState*, AnimationHeader*)	214	0	1	0	skipped	not called in the det charcreate run
 0x138900	amx_GetString	amx_GetString	215	0	1	0	todo	
-0x194750	next__16ListSafeIterator	ListSafeIterator::next()	215	0	1	0	todo	
+0x194750	next__16ListSafeIterator	ListSafeIterator::next()	215	0	1	0	done	replay PASS 2026-12-27 (32 calls checked, 0 mismatches)
 0x1ac2c0	playerSetSkillRank__Fiii	playerSetSkillRank(int, int, int)	215	0	1	0	todo	
-0x135658	netCheckActivation__FG6Point3f	netCheckActivation__FG6Point3f	218	0	1	0	todo	
-0x17d450	worldSetDoorFlash__FP12_worldHeaderii	worldSetDoorFlash(_worldHeader*, int, int)	218	0	1	0	todo	
-0x1c7b30	hudGetRemappedButtonIcon__Fii	hudGetRemappedButtonIcon(int, int)	218	0	1	0	todo	
+0x135658	netCheckActivation__FG6Point3f	netCheckActivation__FG6Point3f	218	0	1	0	skipped	not called in the det charcreate run
+0x17d450	worldSetDoorFlash__FP12_worldHeaderii	worldSetDoorFlash(_worldHeader*, int, int)	218	0	1	0	skipped	not called in the det charcreate run
+0x1c7b30	hudGetRemappedButtonIcon__Fii	hudGetRemappedButtonIcon(int, int)	218	0	1	0	skipped	not called in the det charcreate run
 0x1abb48	playerGetFeatRank__Fix	playerGetFeatRank(int, long long)	224	0	1	0	todo	
-0x159150	matMul__FP8Matrix33N20	matMul(Matrix33*, Matrix33*, Matrix33*)	225	0	1	0	todo	
+0x159150	matMul__FP8Matrix33N20	matMul(Matrix33*, Matrix33*, Matrix33*)	225	0	1	0	skipped	not called in the det charcreate run
 0x194300	listDestroy__FP8ListHead	listDestroy(ListHead*)	225	0	1	0	todo	
-0x2685a0	kdtreeLeaf__FPsi	kdtreeLeaf(short*, int)	225	0	1	0	todo	
-0x16c680	modelDrawCharacter__FP6PacketP12_modelHeaderli	modelDrawCharacter(Packet*, _modelHeader*, long, int)	228	0	1	0	todo	
-0x1d1048	gameFindClosestPlayer__FG6Point3	gameFindClosestPlayer__FG6Point3	228	0	1	0	todo	
-0x265dc0	floodclear__FPA215_cii	floodclear(char[]*, int, int)	230	0	1	0	todo	
-0x163f88	animSetBlend__FP14AnimationStateP15AnimationHeaderf	animSetBlend(AnimationState*, AnimationHeader*, float)	232	0	1	0	todo	
+0x2685a0	kdtreeLeaf__FPsi	kdtreeLeaf(short*, int)	225	0	1	0	skipped	not called in the det charcreate run
+0x16c680	modelDrawCharacter__FP6PacketP12_modelHeaderli	modelDrawCharacter(Packet*, _modelHeader*, long, int)	228	0	1	0	done	replay PASS 32/32 after mirroring generated control flow: beqz-taken skips lw v1,4(a1) (label_16c724); src/game/model.cpp
+0x1d1048	gameFindClosestPlayer__FG6Point3	gameFindClosestPlayer__FG6Point3	228	0	1	0	skipped	not called in the det charcreate run
+0x265dc0	floodclear__FPA215_cii	floodclear(char[]*, int, int)	230	0	1	0	skipped	not called in the det charcreate run
+0x163f88	animSetBlend__FP14AnimationStateP15AnimationHeaderf	animSetBlend(AnimationState*, AnimationHeader*, float)	232	0	1	0	skipped	not called in the det charcreate run
 0x178008	worldClipCubeToClipFrustum__FPA1_fi	worldClipCubeToClipFrustum(float[]*, int)	234	0	1	0	todo	
-0x2cbfd8	TranslateEvent__10VIKeyboardP11_lgKbdEvent	VIKeyboard::TranslateEvent(_lgKbdEvent*)	235	0	1	0	todo	
+0x2cbfd8	TranslateEvent__10VIKeyboardP11_lgKbdEvent	VIKeyboard::TranslateEvent(_lgKbdEvent*)	235	0	1	0	skipped	not called in the det charcreate run
 0x1c4a50	runGold__Fv	runGold()	239	0	1	0	todo	
 0x28f518	updateSmokelets__10StaticFire	StaticFire::updateSmokelets()	244	0	1	0	todo	
 0x134ec8	netRegisterMessageHandler__FPFPUci_v	netRegisterMessageHandler__FPFPUci_v	247	0	1	0	todo	
 0x135068	netRegisterPacketHandler__FPFPUci_v	netRegisterPacketHandler__FPFPUci_v	247	0	1	0	todo	
-0x24aeb0	soundGetStreamPreloadDone__Fi	soundGetStreamPreloadDone(int)	256	0	1	0	todo	
-0x1c7738	hudGetFadeIconPos__Fii	hudGetFadeIconPos(int, int)	258	0	1	0	todo	
+0x24aeb0	soundGetStreamPreloadDone__Fi	soundGetStreamPreloadDone(int)	256	0	1	0	skipped	not called in the det charcreate run
+0x1c7738	hudGetFadeIconPos__Fii	hudGetFadeIconPos(int, int)	258	0	1	0	skipped	not called in the det charcreate run
 0x278b48	initPosition__FP17gameLinePathState	initPosition(gameLinePathState*)	259	0	1	0	todo	
-0x17ca40	getDynamicLightNumber__FP13PolysetHeader	getDynamicLightNumber(PolysetHeader*)	261	0	1	0	todo	
+0x17ca40	getDynamicLightNumber__FP13PolysetHeader	getDynamicLightNumber(PolysetHeader*)	261	0	1	0	skipped	not called in the det charcreate run
 0x194660	__16ListSafeIteratorP8ListHeadi	ListSafeIterator::ListSafeIterator(ListHead*, int)	261	0	1	0	todo	
-0x10eb18	getClosestLivingPlayer__FG6Point3f	getClosestLivingPlayer__FG6Point3f	265	0	1	0	todo	
+0x10eb18	getClosestLivingPlayer__FG6Point3f	getClosestLivingPlayer__FG6Point3f	265	0	1	0	skipped	not called in the det charcreate run
 0x1c44f8	hudFinishGold__Fv	hudFinishGold()	265	0	1	0	todo	
-0x265e90	clearEdgetemp__FPA215_c	clearEdgetemp(char[]*)	270	0	1	0	todo	
-0x1039f0	getAttackBonus__4itemPQ24item11description	item::getAttackBonus(item::description*)	274	0	1	0	todo	
+0x265e90	clearEdgetemp__FPA215_c	clearEdgetemp(char[]*)	270	0	1	0	skipped	not called in the det charcreate run
+0x1039f0	getAttackBonus__4itemPQ24item11description	item::getAttackBonus(item::description*)	274	0	1	0	skipped	not called in the det charcreate run
 0x2bfbd8	routeClear__Fv	routeClear()	274	0	1	0	todo	
-0x159220	matMul__FP8Matrix44N20	matMul(Matrix44*, Matrix44*, Matrix44*)	276	0	1	0	todo	
-0x103918	getArmorBonus__4itemPQ24item11description	item::getArmorBonus(item::description*)	280	0	1	0	todo	
+0x159220	matMul__FP8Matrix44N20	matMul(Matrix44*, Matrix44*, Matrix44*)	276	0	1	0	skipped	not called in the det charcreate run
+0x103918	getArmorBonus__4itemPQ24item11description	item::getArmorBonus(item::description*)	280	0	1	0	skipped	not called in the det charcreate run
 0x161450	getFreeFrameState__Fv	getFreeFrameState()	281	0	1	0	todo	
-0x1828d8	P_StartTrail__Fiifiiiii	P_StartTrail(int, int, float, int, int, int, int, int)	281	0	1	0	todo	
-0x12f710	netRestoreButtonConfigs__Fv	netRestoreButtonConfigs()	282	0	1	0	todo	
+0x1828d8	P_StartTrail__Fiifiiiii	P_StartTrail(int, int, float, int, int, int, int, int)	281	0	1	0	skipped	not called in the det charcreate run
+0x12f710	netRestoreButtonConfigs__Fv	netRestoreButtonConfigs()	282	0	1	0	skipped	not called in the det charcreate run
 0x25ab70	__static_initialization_and_destruction_0	__static_initialization_and_destruction_0	282	0	1	0	todo	
-0x26c4d0	Save__6CameraPc	Camera::Save(char*)	282	0	1	0	todo	
+0x26c4d0	Save__6CameraPc	Camera::Save(char*)	282	0	1	0	skipped	not called in the det charcreate run
 0x16d410	makeUnscrambleTable__Fv	makeUnscrambleTable()	288	0	1	0	todo	
-0x15fcb0	animRemoveNonpermanentAnimations__FP14AnimationState	animRemoveNonpermanentAnimations(AnimationState*)	290	0	1	0	todo	
-0x10b4a8	isEnemy__8CreatureP10GameObject	Creature::isEnemy(GameObject*)	291	0	1	0	todo	
-0x156230	matMul__FP8Matrix34P8Matrix33T0	matMul(Matrix34*, Matrix33*, Matrix34*)	297	0	1	0	todo	
+0x15fcb0	animRemoveNonpermanentAnimations__FP14AnimationState	animRemoveNonpermanentAnimations(AnimationState*)	290	0	1	0	skipped	not called in the det charcreate run
+0x10b4a8	isEnemy__8CreatureP10GameObject	Creature::isEnemy(GameObject*)	291	0	1	0	skipped	not called in the det charcreate run
+0x156230	matMul__FP8Matrix34P8Matrix33T0	matMul(Matrix34*, Matrix33*, Matrix34*)	297	0	1	0	skipped	not called in the det charcreate run
 0x27f1b0	initNamePad__Fv	initNamePad()	299	0	1	0	todo	
-0x1cd3e0	gameBuildCollisionPlanes__FP6Point3	gameBuildCollisionPlanes(Point3*)	300	0	1	0	todo	
-0x163dd0	animInc__FP14AnimationStateP15AnimationHeaderf	animInc(AnimationState*, AnimationHeader*, float)	302	0	1	0	todo	
-0x1b0440	itemEquipped__FiPQ24item11description	itemEquipped(int, item::description*)	303	0	1	0	todo	
-0x263b40	pickRandom__Q26MGInst5Exits	MGInst::Exits::pickRandom()	304	0	1	0	todo	
-0x163eb0	animDec__FP14AnimationStateP15AnimationHeaderf	animDec(AnimationState*, AnimationHeader*, float)	308	0	1	0	todo	
-0x1384f0	amx_SetUserData	amx_SetUserData	314	0	1	0	todo	
+0x1cd3e0	gameBuildCollisionPlanes__FP6Point3	gameBuildCollisionPlanes(Point3*)	300	0	1	0	skipped	not called in the det charcreate run
+0x163dd0	animInc__FP14AnimationStateP15AnimationHeaderf	animInc(AnimationState*, AnimationHeader*, float)	302	0	1	0	skipped	not called in the det charcreate run
+0x1b0440	itemEquipped__FiPQ24item11description	itemEquipped(int, item::description*)	303	0	1	0	skipped	not called in the det charcreate run
+0x263b40	pickRandom__Q26MGInst5Exits	MGInst::Exits::pickRandom()	304	0	1	0	skipped	not called in the det charcreate run
+0x163eb0	animDec__FP14AnimationStateP15AnimationHeaderf	animDec(AnimationState*, AnimationHeader*, float)	308	0	1	0	skipped	not called in the det charcreate run
+0x1384f0	amx_SetUserData	amx_SetUserData	314	0	1	0	skipped	not called in the det charcreate run
 0x177ed0	worldClipCubeToFrustum__FPA1_fi	worldClipCubeToFrustum(float[]*, int)	314	0	1	0	todo	
 0x280510	initLightInfo__Fv	initLightInfo()	314	0	1	0	todo	
-0x138f20	amxGetPlayerVDir__FP5__amxPi	amxGetPlayerVDir(__amx*, int*)	323	0	1	0	todo	
-0x1004a8	picKickOneOut__4itemv	item::picKickOneOut()	332	0	1	0	todo	
-0x17c6b0	worldRemoveFromPaths__FP12_worldHeaderG6Point3f	worldRemoveFromPaths__FP12_worldHeaderG6Point3f	342	0	1	0	todo	
+0x138f20	amxGetPlayerVDir__FP5__amxPi	amxGetPlayerVDir(__amx*, int*)	323	0	1	0	skipped	not called in the det charcreate run
+0x1004a8	picKickOneOut__4itemv	item::picKickOneOut()	332	0	1	0	skipped	not called in the det charcreate run
+0x17c6b0	worldRemoveFromPaths__FP12_worldHeaderG6Point3f	worldRemoveFromPaths__FP12_worldHeaderG6Point3f	342	0	1	0	skipped	not called in the det charcreate run
 0x1711d0	processHuffman__FPUi	processHuffman(unsigned int*)	343	0	1	0	todo	
-0x1564b8	matMul__FP8Matrix34N20	matMul(Matrix34*, Matrix34*, Matrix34*)	345	0	1	0	todo	
-0x17c7f0	worldAddToPaths__FP12_worldHeaderG6Point3f	worldAddToPaths__FP12_worldHeaderG6Point3f	345	0	1	0	todo	
+0x1564b8	matMul__FP8Matrix34N20	matMul(Matrix34*, Matrix34*, Matrix34*)	345	0	1	0	skipped	not called in the det charcreate run
+0x17c7f0	worldAddToPaths__FP12_worldHeaderG6Point3f	worldAddToPaths__FP12_worldHeaderG6Point3f	345	0	1	0	skipped	not called in the det charcreate run
 0x16c820	modelGetBoundingBox__FP12_modelHeaderlPiN52	modelGetBoundingBox(_modelHeader*, long, int*, int*, int*, int*, int*, int*)	346	0	1	0	todo	
-0x180468	P_DeleteParticleSystem__Fi	P_DeleteParticleSystem(int)	347	0	1	0	todo	
+0x180468	P_DeleteParticleSystem__Fi	P_DeleteParticleSystem(int)	347	0	1	0	skipped	not called in the det charcreate run
 0x16d160	textureInitTexture__FP8_texture	textureInitTexture(_texture*)	352	0	1	0	todo	
 0x156348	matMul__FP8Matrix44P8Matrix34T0	matMul(Matrix44*, Matrix34*, Matrix44*)	363	0	1	0	todo	
-0x181438	frameNumWrappedPS__FP14ParticleSystem	frameNumWrappedPS(ParticleSystem*)	364	0	1	0	todo	
+0x181438	frameNumWrappedPS__FP14ParticleSystem	frameNumWrappedPS(ParticleSystem*)	364	0	1	0	skipped	not called in the det charcreate run
 0x1cd898	gamePositionVisible__FP6Point3f	gamePositionVisible(Point3*, float)	365	0	1	0	todo	
 0x1872c0	allocDescriptor__FP11ParticleDef	allocDescriptor(ParticleDef*)	371	0	1	0	todo	
-0x265810	getMegatileCenter__FG6Point2	getMegatileCenter__FG6Point2	385	0	1	0	todo	
+0x265810	getMegatileCenter__FG6Point2	getMegatileCenter__FG6Point2	385	0	1	0	skipped	not called in the det charcreate run
 0x24cf80	soundStopSound__Fi	soundStopSound(int)	388	0	1	0	todo	
-0x172ab8	_fontStringSize__FP4FontPci	_fontStringSize(Font*, char*, int)	390	0	1	0	todo	
-0x265968	getMegatileOriginalCenter__FG6Point2	getMegatileOriginalCenter__FG6Point2	391	0	1	0	todo	
-0x15c038	readMap__3mapPUc	map::readMap(unsigned char*)	438	0	1	0	todo	
-0x2cc2f0	recievePacket__FiPUc	recievePacket(int, unsigned char*)	438	0	1	0	todo	
-0x266788	spanTo__10MGWorldmapii	MGWorldmap::spanTo(int, int)	441	0	1	0	todo	
+0x172ab8	_fontStringSize__FP4FontPci	_fontStringSize(Font*, char*, int)	390	0	1	0	skipped	not called in the det charcreate run
+0x265968	getMegatileOriginalCenter__FG6Point2	getMegatileOriginalCenter__FG6Point2	391	0	1	0	skipped	not called in the det charcreate run
+0x15c038	readMap__3mapPUc	map::readMap(unsigned char*)	438	0	1	0	skipped	not called in the det charcreate run
+0x2cc2f0	recievePacket__FiPUc	recievePacket(int, unsigned char*)	438	0	1	0	skipped	not called in the det charcreate run
+0x266788	spanTo__10MGWorldmapii	MGWorldmap::spanTo(int, int)	441	0	1	0	skipped	not called in the det charcreate run
 0x172bc8	fontStart__FP4FontiUii	fontStart(Font*, int, unsigned int, int)	446	0	1	0	todo	
-0x175440	worldFindClosestDoor__FP12_worldHeaderG6Point3	worldFindClosestDoor__FP12_worldHeaderG6Point3	447	0	1	0	todo	
+0x175440	worldFindClosestDoor__FP12_worldHeaderG6Point3	worldFindClosestDoor__FP12_worldHeaderG6Point3	447	0	1	0	skipped	not called in the det charcreate run
 0x16d278	textureInitTexture__FP12_worldHeaderP8_texturePUcPc	textureInitTexture(_worldHeader*, _texture*, unsigned char*, char*)	463	0	1	0	todo	
 0x1840c0	updateTrails__Fv	updateTrails()	499	0	1	0	todo	
-0x168ee0	modelSetupCharacterWorld__FP6PacketP8Matrix44P12_modelHeader	modelSetupCharacterWorld(Packet*, Matrix44*, _modelHeader*)	514	0	1	0	todo	
-0x1755f0	worldFindDoorBoundingBox__FP12_worldHeaderiP6Point3T2	worldFindDoorBoundingBox(_worldHeader*, int, Point3*, Point3*)	526	0	1	0	todo	
+0x168ee0	modelSetupCharacterWorld__FP6PacketP8Matrix44P12_modelHeader	modelSetupCharacterWorld(Packet*, Matrix44*, _modelHeader*)	514	0	1	0	skipped	not called in the det charcreate run
+0x1755f0	worldFindDoorBoundingBox__FP12_worldHeaderiP6Point3T2	worldFindDoorBoundingBox(_worldHeader*, int, Point3*, Point3*)	526	0	1	0	skipped	not called in the det charcreate run
 0x15eb80	drawAddToList__FPviP8_textureP11_drawRecordi	drawAddToList(void*, int, _texture*, _drawRecord*, int)	529	0	1	0	todo	
-0x268798	addpmlistptrscap__Fv	addpmlistptrscap()	533	0	1	0	todo	
-0x168130	padGetAnalogButton__FP3padi	padGetAnalogButton(pad*, int)	545	0	1	0	todo	
+0x268798	addpmlistptrscap__Fv	addpmlistptrscap()	533	0	1	0	skipped	not called in the det charcreate run
+0x168130	padGetAnalogButton__FP3padi	padGetAnalogButton(pad*, int)	545	0	1	0	skipped	not called in the det charcreate run
 0x13c528	findLightsAtPoint__FG6Point3PP5Lighti	findLightsAtPoint__FG6Point3PP5Lighti	549	0	1	0	todo	
-0x2082d8	addTurnAnimation__8AntQueen	AntQueen::addTurnAnimation()	557	0	1	0	todo	
+0x2082d8	addTurnAnimation__8AntQueen	AntQueen::addTurnAnimation()	557	0	1	0	skipped	not called in the det charcreate run
 0x173140	_fontStringSizeu__FP4FontPUsi	_fontStringSizeu(Font*, unsigned short*, int)	596	0	1	0	todo	
-0x17a610	worldFindWaterPatches__FP12_worldHeaderG6Point3T1PP13PolysetHeaderi	worldFindWaterPatches__FP12_worldHeaderG6Point3T1PP13PolysetHeaderi	605	0	1	0	todo	
+0x17a610	worldFindWaterPatches__FP12_worldHeaderG6Point3T1PP13PolysetHeaderi	worldFindWaterPatches__FP12_worldHeaderG6Point3T1PP13PolysetHeaderi	605	0	1	0	skipped	not called in the det charcreate run
 0x13c6f8	findLightsInBox_forWorld__FG3BoxPP5Lighti	findLightsInBox_forWorld__FG3BoxPP5Lighti	616	0	1	0	todo	
 0x13ef30	objectFindInBox__FG6Point3T0PP10GameObjecti	objectFindInBox__FG6Point3T0PP10GameObjecti	624	0	1	0	todo	
 0x16cf20	textureCacheIn__FP8_texture	textureCacheIn(_texture*)	650	0	1	0	todo	
-0x178840	smoothPatch__FP12_worldHeaderP16WaterPolysetData	smoothPatch(_worldHeader*, WaterPolysetData*)	658	0	1	0	todo	
+0x178840	smoothPatch__FP12_worldHeaderP16WaterPolysetData	smoothPatch(_worldHeader*, WaterPolysetData*)	658	0	1	0	skipped	not called in the det charcreate run
 0x17c448	worldReset__FP12_worldHeader	worldReset(_worldHeader*)	672	0	1	0	todo	
-0x157a90	matInvert__FP8Matrix44T0	matInvert(Matrix44*, Matrix44*)	768	0	1	0	todo	
-0x26ba60	doWatertile__FP16WaterPolysetDataT0i	doWatertile(WaterPolysetData*, WaterPolysetData*, int)	857	0	1	0	todo	
+0x157a90	matInvert__FP8Matrix44T0	matInvert(Matrix44*, Matrix44*)	768	0	1	0	skipped	not called in the det charcreate run
+0x26ba60	doWatertile__FP16WaterPolysetDataT0i	doWatertile(WaterPolysetData*, WaterPolysetData*, int)	857	0	1	0	skipped	not called in the det charcreate run
 0x279470	initializeMe__4Line	Line::initializeMe()	1009	0	1	0	todo	
 0x177a48	worldTransformFrustum__FP8Matrix34	worldTransformFrustum(Matrix34*)	1090	0	1	0	todo	
-0x158530	getBoundingSphere__FP6Point3iT0Pf	getBoundingSphere(Point3*, int, Point3*, float*)	1108	0	1	0	todo	
+0x158530	getBoundingSphere__FP6Point3iT0Pf	getBoundingSphere(Point3*, int, Point3*, float*)	1108	0	1	0	skipped	not called in the det charcreate run
 0x185c38	drawPS__FR6PacketP14ParticleSystem	drawPS(Packet&, ParticleSystem*)	1143	0	1	0	todo	
-0x168410	modelDrawHalo__FP6PacketP12_modelHeadercP7HaloDefi	modelDrawHalo(Packet*, _modelHeader*, char, HaloDef*, int)	1167	0	1	0	todo	
-0x133f60	analDecompress__11CDecompressP15BitBufferReaderPQ211CDecompress9analStatePUcii	CDecompress::analDecompress(BitBufferReader*, CDecompress::analState*, unsigned char*, int, int)	1186	0	1	0	todo	
-0x133a90	analCompress__9CCompressP15BitBufferWriterPQ29CCompress9analStatePUci	CCompress::analCompress(BitBufferWriter*, CCompress::analState*, unsigned char*, int)	1246	0	1	0	todo	
-0x1a9d28	playerFindRandomAttackAnim__6Playeri	Player::playerFindRandomAttackAnim(int)	1530	0	1	0	todo	
+0x168410	modelDrawHalo__FP6PacketP12_modelHeadercP7HaloDefi	modelDrawHalo(Packet*, _modelHeader*, char, HaloDef*, int)	1167	0	1	0	skipped	not called in the det charcreate run
+0x133f60	analDecompress__11CDecompressP15BitBufferReaderPQ211CDecompress9analStatePUcii	CDecompress::analDecompress(BitBufferReader*, CDecompress::analState*, unsigned char*, int, int)	1186	0	1	0	skipped	not called in the det charcreate run
+0x133a90	analCompress__9CCompressP15BitBufferWriterPQ29CCompress9analStatePUci	CCompress::analCompress(BitBufferWriter*, CCompress::analState*, unsigned char*, int)	1246	0	1	0	skipped	not called in the det charcreate run
+0x1a9d28	playerFindRandomAttackAnim__6Playeri	Player::playerFindRandomAttackAnim(int)	1530	0	1	0	skipped	not called in the det charcreate run
 0x1aa618	playerProcessEffectTimers__6Player	Player::playerProcessEffectTimers()	1607	0	1	0	todo	
 0x15b6f8	findContactForces__FiPfN21	findContactForces(int, float*, float*, float*)	1793	0	1	0	todo	
 0x1008248	__Q24Base14BlockAllocator	Base::BlockAllocator::BlockAllocator()	84	0	1	0	skipped	not called in the det charcreate run

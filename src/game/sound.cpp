@@ -46,6 +46,132 @@ void soundGetFreeRam(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g.ret(freeRam);
 }
 
+// void soundPrintStream(int idx) (0x24f448): busy-wait countdown on the per-stream
+// counter at 0x7dd450 + 452*idx (the "stream" table at 0x7dd290); writes nothing.
+void soundPrintStream(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    int32_t v0;
+    if (ctx->pc == 0x24f448u)
+    {
+        g.charge(21);
+        uint32_t t = g.arg(0) * 8u; // sll $v0,$a0,3
+        t -= g.arg(0);              // subu $v0,$v0,$a0
+        t <<= 4;                    // sll $v0,$v0,4
+        t += g.arg(0);              // addu $v0,$v0,$a0
+        t <<= 2;                    // sll $v0,$v0,2: idx * 452
+        v0 = static_cast<int32_t>(g.ld32(0x7dd450u + t)); // lw -0x2bb0 from lui 0x7e base
+        if (v0 <= 0)                // blez $v0: nothing to wait for
+        {
+            g.ret();
+            return;
+        }
+        v0 -= 1; // addiu $v0,$v0,-1: first step before the loop
+    }
+    else         // checkpoint resume at the loop head: state is already in ctx
+    {
+        v0 = GPR_S32(ctx, 2);
+    }
+    for (;;)
+    {
+        if (v0 == 0) // bnel $v0,$zero not taken: done
+            break;
+        v0 -= 1;     // bnel delay slot: addiu $v0,$v0,-1 (only when taken)
+        SET_GPR_S32(ctx, 2, v0);
+        if (g.backedge(0x24f478, 17))
+            return;  // checkpoint may yield at the loop head
+    }
+    g.ret();
+}
+
+// void soundLock(int value) (0x24f540): for each of the nmSounds entries in soundList
+// (16 bytes each), raises the signed byte at +0xc to value's low byte when it is lower.
+void soundLock(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    int32_t remaining;
+    uint32_t cursor;
+    if (ctx->pc == 0x24f540u)
+    {
+        g.charge(17);
+        const int32_t n = static_cast<int32_t>(g.ld32(0x48594c)); // lw $v1,-0x20a4($gp): nmSounds
+        if (n <= 0) // blez $v1: nothing to clamp (its delay-slot lui is dead on this path)
+        {
+            g.ret();
+            return;
+        }
+        remaining = n;     // daddu $a1,$v1,$zero
+        cursor = 0x7d9280; // addiu $v1,$v0,-0x6d80 after the delay-slot lui: soundList
+    }
+    else               // checkpoint resume at the loop head: state is already in ctx
+    {
+        remaining = GPR_S32(ctx, 5);
+        cursor = GPR_U32(ctx, 3);
+    }
+    for (;;)
+    {
+        const int64_t cur = g.lds8(cursor + 0xc); // lb $v0,0xc($v1)
+        if (cur < static_cast<int64_t>(GPR_S64(ctx, 4))) // slt $v0,$v0,$a0 + bnel taken
+            g.st8(cursor + 0xc, static_cast<uint8_t>(GPR_U32(ctx, 4))); // sb $a0 (delay slot)
+        remaining -= 1; // addiu $a1,$a1,-1
+        cursor += 16u;   // bnez delay slot: addiu $v1,$v1,0x10 (OUTSIDE: runs always)
+        SET_GPR_S32(ctx, 5, remaining);
+        SET_GPR_U32(ctx, 3, cursor);
+        if (remaining == 0) // bnez $a1 not taken: done
+            break;
+        if (g.backedge(0x24f558, 12))
+            return;       // checkpoint may yield at the loop head
+    }
+    g.ret();
+}
+
+
+// int findChannel(): index of the first sound channel whose record flags (halfword +4,
+// bits 0 and 2 clear) mark it free, advancing nextChannel (wrapping below 43); -1 after
+// 44 tries. Channel records are 20 bytes at 0x7D8F20.
+void findChannel(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    constexpr uint32_t kNextChannel = 0x485948; // lw/sw -0x20A8($gp): nextChannel
+    constexpr uint32_t kChannelBase = 0x7D8F20; // lui/addiu $a2: channel record array
+    if (ctx->pc == 0x24f910u)
+    {
+        g.charge(25);
+        SET_GPR_S32(ctx, 5, 0);                      // daddu $a1,$zero,$zero: tries
+        SET_GPR_S32(ctx, 6, static_cast<int32_t>(kChannelBase)); // addiu $a2
+        SET_GPR_S32(ctx, 3, 0);                      // daddu $v1,$a1,$zero: slti probe
+    }
+    else               // checkpoint resume at the loop head: state is already in ctx
+    {
+        // $a1/$v1/$a2 live in ctx
+    }
+    for (;;)
+    {
+        SET_GPR_S32(ctx, 5, GPR_S32(ctx, 5) + 1); // head: addiu $a1,$a1,1
+        const bool cont = GPR_S32(ctx, 3) < 44;   // slti $v1,$v1,0x2C + beqz
+        SET_GPR_S32(ctx, 2, -1);                  // beqz delay: addiu $v0,-1 (always)
+        if (!cont)
+            break;                                // gives up: returns -1
+        int32_t chan = g.ld32(kNextChannel) + 1; // lw $v1; addiu $v1,$v1,1
+        if (chan >= 43)
+            chan = 0;                            // slti $a0,$v1,43 + movz $v1,$zero,$a0: wrap at 43
+        SET_GPR_S32(ctx, 4, chan);               // daddu $a0,$v1,$zero
+        g.st32(kNextChannel, static_cast<uint32_t>(chan)); // sw $a0,nextChannel
+        const uint32_t rec = (((static_cast<uint32_t>(chan) << 2) + static_cast<uint32_t>(chan)) << 2)
+                             + GPR_U32(ctx, 6); // sll/addu/sll/addu: chan*20 + base
+        const uint32_t flags = g.ld16(rec + 4) & 5u; // lhu $v1,4($v0); andi $v1,5
+        SET_GPR_S32(ctx, 3, GPR_S32(ctx, 5));    // bnez delay: daddu $v1,$a1 (always)
+        if (flags == 0)                          // bnez not taken: channel found
+        {
+            SET_GPR_S32(ctx, 2, chan);           // daddu $v0,$a0,$zero
+            break;
+        }
+        if (g.backedge(0x24f920, 20))
+            return;          // checkpoint may yield at the loop head
+    }
+    g.ret();                 // $v0 already holds the index or -1
+}
+
 } // namespace
 
 // int soundFadeStream(int stream): clears one stream channel's fade record and bumps
@@ -193,8 +319,120 @@ void pan(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g.ret();                                         // jr $ra (delay restores $sp; no net change)
 }
 
+// int soundContinueStream(int chan): scans the channel's voice entries (stride 0x30 from
+// entry+0x6C, count at entry+0x1C0). An entry with flag bit 0x8 gets the bit cleared and ends the
+// scan; otherwise $a1 counts visited entries. Returns the masked flags when a bit-0x8 entry is
+// found, the entry address when there are no voices, and 0 (the slt result) when the scan exhausts.
+void soundContinueStream(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    if (ctx->pc != 0x24f250u) // fresh call (the generated switch treats any other pc as default)
+    {
+        g.charge(27);
+        const uint32_t chan = g.arg(0);
+        uint32_t v0 = SUB32(SLL32(chan, 3), chan);       // sll $v0,$a0,3; subu: 7*chan
+        v0 = SLL32(v0, 4);                               // sll $v0,$v0,4
+        v0 = ADD32(v0, chan);                            // addu: 0x71*chan
+        v0 = SLL32(v0, 2);                              // sll: 0x1C4*chan
+        const uint32_t entry = ADD32(v0, 0x7dd290);     // lui/addiu/addu: channel table entry
+        const int32_t count = static_cast<int32_t>(g.ld32(entry + 0x1c0)); // lw $v1,0x1C0($v0)
+        SET_GPR_S32(ctx, 3, count);
+        SET_GPR_U64(ctx, 5, 0);                         // 0x24f240 delay (plain blez: always): a1=0
+        if (count <= 0)                                 // blez $v1 taken: no voices
+        {
+            g.ret();                                   // jr $ra ($v0 = entry address, as generated)
+            return;
+        }
+        SET_GPR_U64(ctx, 6, GPR_U64(ctx, 3));          // daddu $a2,$v1,$zero: limit
+        SET_GPR_S32(ctx, 4, static_cast<int32_t>(entry + 0x6c)); // addiu $a0,$v0,0x6C
+        SET_GPR_S32(ctx, 7, -9);                       // addiu $a3,$zero,-9: clear-bit mask
+    }
+    for (;;)
+    {
+        const uint32_t flags = g.ld32(GPR_U32(ctx, 4)); // 0x24f250: lw $v1,0($a0)
+        SET_GPR_S32(ctx, 3, static_cast<int32_t>(flags));
+        if ((flags & 8u) == 0)                         // beql $v0,$zero taken: bit not set -> count it
+        {
+            SET_GPR_S32(ctx, 5, GPR_S32(ctx, 5) + 1); // taken delay: addiu $a1,$a1,1
+            const bool more = GPR_S64(ctx, 5) < GPR_S64(ctx, 6); // slt $v0,$a1,$a2 + bnez
+            SET_GPR_S32(ctx, 2, more ? 1 : 0);
+            SET_GPR_S32(ctx, 4, GPR_S32(ctx, 4) + 0x30); // 0x24f278 delay: addiu $a0 (always)
+            if (!more)
+                break;                                 // exhausted: $v0 = slt result (0)
+            if (g.backedge(0x24f250, 21))
+                return;                               // checkpoint may yield at the loop head
+            continue;
+        }
+        // Bit 0x8 set: clear it, write back, and return the new flags.
+        SET_GPR_U64(ctx, 2, GPR_U64(ctx, 3) & GPR_U64(ctx, 7)); // and $v0,$v1,$a3
+        g.st32(GPR_U32(ctx, 4), GPR_U32(ctx, 2));      // jr delay: sw $v0,0($a0)
+        g.ret();                                       // jr $ra
+        return;
+    }
+    g.ret();                                          // jr $ra
+}
+
+// int soundAllFlags(int chan): ORs the flag words of one channel's voices. The channel table is at
+// 0x7DD290 with stride 0x1C4; word 0x14 gates the read, 0x20 holds the initial flags, 0x1C0 counts
+// the voices whose 0x30-stride words (from +0x6C) are ORed in. The bnez delay slot ORs even on the
+// final iteration, so the last word always contributes.
+void soundAllFlags(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    if (ctx->pc != 0x24f2d8u) // fresh call (the generated switch treats any other pc as default)
+    {
+        g.charge(29);
+        const uint32_t chan = g.arg(0);
+        uint32_t v0 = SUB32(SLL32(chan, 3), chan);       // sll $v0,$a0,3; subu $v0,$v0,$a0 (=7*chan)
+        v0 = SLL32(v0, 4);                               // sll $v0,$v0,4
+        v0 = ADD32(v0, chan);                            // addu $v0,$v0,$a0 (=0x71*chan)
+        SET_GPR_S32(ctx, 4, static_cast<int32_t>(SLL32(v0, 2))); // sll $a0,$v0,2 (=0x1C4*chan)
+        SET_GPR_S32(ctx, 7, 0x7dd290);                  // lui/addiu $a3: table base
+        const uint32_t entry = ADD32(GPR_U32(ctx, 4), 0x7dd290); // addu $v1,$a0,$a3
+        SET_GPR_S32(ctx, 3, static_cast<int32_t>(entry));
+        const uint32_t gate = g.ld32(entry + 0x14);     // lw $v0,0x14($v1)
+        SET_GPR_S32(ctx, 2, static_cast<int32_t>(gate));
+        if (gate == 0)                                  // beqz $v0 taken: no voice flags
+            SET_GPR_U64(ctx, 6, 0);                    // delay: daddu $a2,$zero,$zero
+        else
+        {
+            SET_GPR_U64(ctx, 2, GPR_U64(ctx, 3));      // daddu $v0,$v1,$zero
+            SET_GPR_S32(ctx, 6, static_cast<int32_t>(g.ld32(entry + 0x20))); // lw $a2,0x20($v0)
+        }
+        const uint32_t count = g.ld32(entry + 0x1c0);  // 0x24f2bc: lw $a1,0x1C0($v0): voice count
+        SET_GPR_S32(ctx, 5, static_cast<int32_t>(count));
+        if (GPR_S32(ctx, 5) <= 0)                      // blez $a1 taken: return the flags so far
+        {
+            SET_GPR_U64(ctx, 2, GPR_U64(ctx, 6));      // jr delay: daddu $v0,$a2,$zero
+            g.ret();
+            return;
+        }
+        SET_GPR_U64(ctx, 4, GPR_U64(ctx, 5));          // daddu $a0,$a1,$zero: countdown
+        SET_GPR_S32(ctx, 3, static_cast<int32_t>(ADD32(GPR_U32(ctx, 2), 0x6c))); // addiu $v1,$v0,0x6C
+    }
+    for (;;)
+    {
+        const uint32_t word = g.ld32(GPR_U32(ctx, 3)); // 0x24f2d8: lw $v0,0($v1)
+        SET_GPR_S32(ctx, 2, static_cast<int32_t>(word));
+        SET_GPR_S32(ctx, 3, GPR_S32(ctx, 3) + 0x30);   // addiu $v1,$v1,0x30
+        SET_GPR_S32(ctx, 4, GPR_S32(ctx, 4) - 1);      // addiu $a0,$a0,-1
+        SET_GPR_U64(ctx, 6, GPR_U64(ctx, 6) | GPR_U64(ctx, 2)); // 0x24f2f0 delay: or (always runs)
+        if (GPR_U64(ctx, 4) == 0)                      // bnez $a0 not taken: done
+            break;
+        if (g.backedge(0x24f2d8, 24))
+            return;                                    // checkpoint may yield at the loop head
+    }
+    SET_GPR_U64(ctx, 2, GPR_U64(ctx, 6));             // 0x24f2f8 delay: daddu $v0,$a2,$zero
+    g.ret();                                          // jr $ra
+}
+
 HALOGEN_GAME_FUNC(0x24f4b8, soundDisable, Void);
 HALOGEN_GAME_FUNC(0x24f588, soundGetFreeRam, Int);
 HALOGEN_GAME_FUNC(0x24a5d0, soundFadeStream, Int);
 HALOGEN_GAME_FUNC(0x24cc10, soundChangeVolume, Void);
 HALOGEN_GAME_FUNC(0x24cd38, pan, Void);
+HALOGEN_GAME_FUNC(0x24f448, soundPrintStream, Void);
+HALOGEN_GAME_FUNC(0x24f540, soundLock, Void);
+HALOGEN_GAME_FUNC(0x24f910, findChannel, Int);
+HALOGEN_GAME_FUNC(0x24f288, soundAllFlags, Int);
+HALOGEN_GAME_FUNC(0x24f218, soundContinueStream, Int);

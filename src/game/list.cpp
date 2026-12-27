@@ -110,7 +110,45 @@ void listRemove(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g.ret();
 }
 
+// void listInit(): rebuilds the free-node chain: 6095 nodes of 20 bytes grow down from
+// 0x7CAC18, each node's link word pointing at the next one up; freeNodes is reset to the
+// base and the top node's link cleared.
+void listInit(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    constexpr uint32_t kNodeBase = 0x7CAC18; // addiu $v0: first (lowest) node address
+    if (ctx->pc == 0x194420u)
+    {
+        g.charge(23);
+        SET_GPR_S32(ctx, 4, 6094);        // addiu $a0,$zero,0x17CE: countdown
+        SET_GPR_S32(ctx, 2, kNodeBase);  // addu $v0,$at,$v0: cursor
+        SET_GPR_S32(ctx, 3, kNodeBase + 0x14); // addu $v1: value stored (next node up)
+    }
+    else               // checkpoint resume at the loop head: state is already in ctx
+    {
+        // $a0/$v0/$v1 live in ctx
+    }
+    for (;;)
+    {
+        int32_t count = GPR_S32(ctx, 4) - 1; // addiu $a0,$a0,-1
+        SET_GPR_S32(ctx, 4, count);
+        const uint32_t cursor = GPR_U32(ctx, 2);
+        g.st32(cursor, GPR_U32(ctx, 3));    // sw $v1,0($v0)
+        SET_GPR_S32(ctx, 2, static_cast<int32_t>(cursor - 0x14)); // addiu $v0 (before branch)
+        const bool taken = count >= 0;     // bgez $a0
+        SET_GPR_S32(ctx, 3, GPR_S32(ctx, 3) - 0x14); // delay slot: addiu $v1 (runs always)
+        if (!taken)
+            break;
+        if (g.backedge(0x194448, 16))
+            return;         // checkpoint may yield at the loop head
+    }
+    g.st32(kFreeNodes, 0x7AD000);          // addiu $v0,$a1,-0x3000; sw $v0,freeNodes
+    g.st32(0x7CAC2C, 0);                   // jr delay: sw $zero,-0x23D4($at): clear top link
+    g.ret();
+}
+
 } // namespace
 
 HALOGEN_GAME_FUNC(0x194390, listOnewayLink, Void);
 HALOGEN_GAME_FUNC(0x1944a0, listRemove, Void);
+HALOGEN_GAME_FUNC(0x194420, listInit, Void);

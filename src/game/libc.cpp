@@ -422,6 +422,7 @@ void libUnpackF(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         g.st32(out + 0x0, 2);                 // sw $v0, 0($a2) in the jr delay slot
         g.ret(2);                             // $v0 = 2: zero or denormal
+        return;                               // g.ret() only sets $pc: never fall into the normal path
     }
     const uint32_t payload = ((w & 0x007FFFFFu) << 7) | 0x40000000u; // and lui0x7F/oriFFFF, sll 7, or lui0x4000
     g.st32(out + 0x8, exp - 0x7F);            // sw $a1, 0x8($a2): unbiased exponent
@@ -874,3 +875,132 @@ void gameSetjmp(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 HALOGEN_GAME_FUNC(0x2ff6d0, libFpcmpPartsD, Int);
 HALOGEN_GAME_FUNC(0x31a2a8, rlCompare, Int);
 HALOGEN_GAME_FUNC(0x3038d8, gameSetjmp, Int);
+
+// unsigned short *strcpy(unsigned short *dst, const char *src) (0x2cb438): copies bytes
+// sign-extended to u16 until the NUL byte; $a0 advances by 2 even on the last iteration
+// (the bnez delay slot), so the final store is one past the NUL.
+void strcpyUShort(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(10);
+    uint32_t dst = g.arg(0);
+    uint32_t src = g.arg(1);
+    for (;;)
+    {
+        const int32_t c = g.lds8(src);         // lbu + sll 24/sra 24: sign-extended byte
+        src += 1;                              // addiu $a1,$a1,1
+        SET_GPR_U32(ctx, 3, static_cast<uint32_t>(c) & 0xFFFFu); // andi $v1 (what bnez tests)
+        g.st16(dst, static_cast<uint16_t>(c)); // sh $v0,0($a0)
+        dst += 2;                              // addiu $a0,$a0,2 (delay slot: runs even when exiting)
+        SET_GPR_U32(ctx, 4, dst);              // live regs back in ctx so a checkpoint resumes exactly
+        SET_GPR_U32(ctx, 5, src);
+        if (c == 0)
+            break;                             // bnez $v1 not taken: falls through to jr $ra
+        if (g.backedge(0x2cb438, 7))
+            return;                            // taken: loop head; eeCheckpointDue(7) may yield here
+    }
+    g.ret(0);                                  // $v0 = sign-extended NUL byte = 0 on every exit
+}
+
+HALOGEN_GAME_FUNC(0x2cb438, strcpyUShort, Int);
+
+// unsigned short *ustrcpy(unsigned short *dst, const ushort *src) (0x191830): copies
+// u16s until the NUL u16 and writes the terminator at dst; $v0 is 0 on every exit.
+void ustrcpyUShort(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    uint32_t dst = g.arg(0), src = g.arg(1);
+    uint16_t v0;
+    if (ctx->pc == 0x191830u)
+    {
+        g.charge(13);
+        v0 = g.ld16(src); // lhu $v0,0($a1): first source u16
+        if (v0 == 0)      // beqz $v0: empty source, terminator only
+        {
+            g.st16(dst, 0); // jr delay slot: sh $zero,0($a0)
+            g.ret(0);
+            return;
+        }
+    }
+    else                   // checkpoint resume at the loop head: state is already in ctx
+    {
+        dst = GPR_U32(ctx, 4);
+        src = GPR_U32(ctx, 5);
+        v0 = static_cast<uint16_t>(GPR_U32(ctx, 2));
+    }
+    for (;;)
+    {
+        g.st16(dst, v0);  // sh $v0,0($a0) (loop head)
+        src += 2;         // addiu $a1,$a1,2
+        v0 = g.ld16(src); // lhu $v0,0($a1)
+        dst += 2;         // bnez delay slot: addiu $a0,$a0,2 (generated: runs always)
+        if (v0 == 0)      // bnez $v0 not taken: done, terminator at the advanced dst
+            break;
+        SET_GPR_U32(ctx, 4, dst);
+        SET_GPR_U32(ctx, 5, src);
+        SET_GPR_ZE32(ctx, 2, v0);
+        if (g.backedge(0x191840, 9))
+            return;       // checkpoint may yield at the loop head
+    }
+    g.st16(dst, 0);       // jr delay slot: sh $zero,0($a0): the terminator
+    g.ret(0);
+}
+
+// int strticmp(const char *a, const char *b): compares two NUL-terminated strings char by char,
+// normalizing each through the flag table at 0x47E1F1: if table[char]&1 the char becomes char+0x20,
+// else the raw signed char. Returns 1 on the first mismatch, 0 when b ends first (a's end is not
+// checked separately -- b's NUL dominates).
+void strticmp(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    if (ctx->pc != 0x155ac8u) // fresh call (switch default): jump to the tail check at 0x155b18
+    {
+        g.charge(30);
+        SET_GPR_U64(ctx, 8, GPR_U64(ctx, 5)); // daddu $t0,$a1,$zero: b cursor
+        SET_GPR_U64(ctx, 9, GPR_U64(ctx, 4)); // b delay: daddu $t1,$a0,$zero: a cursor
+    }
+    bool atTail = ctx->pc != 0x155ac8u;       // resume at the body head skips the tail check
+    for (;;)
+    {
+        if (atTail)
+        {
+            const int32_t cb = g.lds8(GPR_U32(ctx, 8)); // 0x155b18: lb $v0,0($t0): signed char of b
+            SET_GPR_S32(ctx, 2, cb);
+            if (cb == 0)                                 // bnez $v0 not taken: b ended -> equal
+            {
+                SET_GPR_U64(ctx, 2, 0);                 // daddu $v0,$zero,$zero
+                g.ret();
+                return;
+            }
+            SET_GPR_ZE32(ctx, 3, g.ld8(GPR_U32(ctx, 8))); // taken delay: lbu $v1,0($t0): unsigned
+            if (g.backedge(0x155ac8, 24))
+                return;                                 // checkpoint may yield before the body
+        }
+        atTail = false;
+        const int32_t ca = g.lds8(GPR_U32(ctx, 9));    // 0x155ac8: lb $a2,0($t1): signed char of a
+        SET_GPR_S32(ctx, 6, ca);
+        SET_GPR_S32(ctx, 9, GPR_S32(ctx, 9) + 1);      // addiu $t1,$t1,1
+        SET_GPR_S32(ctx, 2, SRA32(SLL32(GPR_U32(ctx, 3), 24), 24)); // sll/sra: signed char of b
+        SET_GPR_S32(ctx, 8, GPR_S32(ctx, 8) + 1);      // addiu $t0,$t0,1
+        const uint32_t fa = g.ld8(ADD32(0x47e1f1u, static_cast<uint32_t>(ca))) & 1; // lui/addu/lbu/andi
+        const uint32_t fb = g.ld8(ADD32(0x47e1f1u, static_cast<uint32_t>(GPR_S32(ctx, 2)))) & 1;
+        SET_GPR_U64(ctx, 7, GPR_U64(ctx, 2));          // daddu $a3,$v0,$zero: normalized b = raw
+        SET_GPR_S32(ctx, 5, ADD32(static_cast<uint32_t>(ca), 0x20)); // addiu $a1,$a2,0x20: a+0x20
+        SET_GPR_S32(ctx, 2, ADD32(GPR_S32(ctx, 2), 0x20));           // addiu $v0,$v0,0x20: b+0x20
+        if (fb)                                        // movn $a3,$v0,$v1: flagged -> b+0x20
+            SET_GPR_U64(ctx, 7, GPR_U64(ctx, 2));
+        if (!fa)                                      // movz $a1,$a2,$a0: unflagged -> raw a
+            SET_GPR_U64(ctx, 5, GPR_U64(ctx, 6));
+        if (GPR_U64(ctx, 5) != GPR_U64(ctx, 7))      // bne $a1,$a3: mismatch
+        {
+            SET_GPR_S32(ctx, 2, 1);                  // taken delay: addiu $v0,$zero,1
+            g.ret();                                // jr $ra: not equal
+            return;
+        }
+        // Equal chars: fall through to the tail check for the next b char.
+        atTail = true;
+    }
+}
+
+HALOGEN_GAME_FUNC(0x191830, ustrcpyUShort, Int);
+HALOGEN_GAME_FUNC(0x155ab8, strticmp, Int);

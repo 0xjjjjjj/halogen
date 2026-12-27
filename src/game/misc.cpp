@@ -92,6 +92,109 @@ EMPTY_STATIC_INIT(staticInitEmpty4) // 0x191098
 EMPTY_STATIC_INIT(staticInitEmpty5) // 0x280480
 #undef EMPTY_STATIC_INIT
 
+// int __static_initialization_and_destruction_0(int init, int destroy): guard hook whose
+// initialization was compiled away; runs an empty 32-step countdown and returns -1.
+void staticInitCountdown(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    if (ctx->pc != 0x2c5778u) // checkpoint resume at the countdown head: $v0/$v1 already in ctx
+    {
+        for (;;)
+        {
+            const bool taken = GPR_S32(ctx, 2) != GPR_S32(ctx, 3); // bne $v0,$v1
+            SET_GPR_S32(ctx, 2, GPR_S32(ctx, 2) - 0x20);           // delay slot: addiu $v0 (always)
+            if (!taken)
+                break;
+            if (g.backedge(0x2c57a0, 14))
+                return;         // checkpoint may yield at the loop head
+        }
+        g.ret(0xFFFF);
+        return;
+    }
+    g.charge(20);
+    if (GPR_U64(ctx, 5) != 0xFFFFu) // bne $a1,$v0: not a destruction request
+    {
+        g.ret(0xFFFF);
+        return;
+    }
+    if (GPR_U64(ctx, 4) != 1u)    // bne $a0,$v0: not an initialization request
+    {
+        SET_GPR_S32(ctx, 2, static_cast<int32_t>(0xFFFF)); // delay slot: ori $v0 (always)
+        g.ret(0xFFFF);
+        return;
+    }
+    SET_GPR_S32(ctx, 2, 0x1FF - 0x20); // addiu $v0,$zero,0x1FF; addiu $v0,$v0,-0x20
+    SET_GPR_S32(ctx, 3, -1);           // addiu $v1,$zero,-1
+    for (;;)
+    {
+        const bool taken = GPR_S32(ctx, 2) != GPR_S32(ctx, 3); // bne $v0,$v1
+        SET_GPR_S32(ctx, 2, GPR_S32(ctx, 2) - 0x20);           // delay slot: addiu $v0 (always)
+        if (!taken)
+            break;
+        if (g.backedge(0x2c57a0, 14))
+            return;         // checkpoint may yield at the loop head
+    }
+    g.ret(0xFFFF);          // ori $v0,$zero,0xFFFF; jr $ra
+}
+
+// int __static_initialization_and_destruction_0(int init, int destroy): guard hook that, when
+// called as (1, 0xFFFF), runs two nested empty countdowns (outer 0x95 steps, inner 0x3F each)
+// and returns -1; any other arguments return immediately (0xFFFF or 1 in $v0).
+void staticInitNestedCountdown(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    bool headAddiu; // 0x163768 (addiu $v0,$v0,-1) runs before the inner check or not
+    if (ctx->pc == 0x16376cu) // checkpoint resume at the inner check (0x16376c): skip the addiu
+    {
+        headAddiu = false;
+    }
+    else
+    {
+        if (ctx->pc != 0x163768u) // fresh call (or any pc the generated switch treats as default)
+        {
+            g.charge(26); // eeCharge(26) then the guards
+            SET_GPR_U64(ctx, 2, GPR_U64(ctx, 0) | 0xFFFFu); // ori $v0,$zero,0xFFFF
+            if (GPR_U64(ctx, 5) != GPR_U64(ctx, 2))         // bne $a1,$v0: not a destruction call
+            {
+                g.ret();
+                return;
+            }
+            SET_GPR_S32(ctx, 2, 1);          // addiu $v0,$zero,1
+            if (GPR_U64(ctx, 4) != GPR_U64(ctx, 2)) // bne $a0,$v0: not an initialization call
+            {
+                g.ret();
+                return;
+            }
+            SET_GPR_S32(ctx, 4, 0x95);       // addiu $a0,$zero,0x95: outer countdown
+            SET_GPR_S32(ctx, 3, -1);         // addiu $v1,$zero,-1
+            SET_GPR_S32(ctx, 2, 0x3F);       // addiu $v0,$zero,0x3F: inner countdown
+        }
+        headAddiu = true; // fresh entry or resume at 0x163768: run its addiu first
+    }
+    for (;;)
+    {
+        if (headAddiu)
+        {
+            SET_GPR_S32(ctx, 2, GPR_S32(ctx, 2) - 1); // 0x163768: addiu $v0,$v0,-1
+            headAddiu = false;
+        }
+        while (GPR_U64(ctx, 2) != GPR_U64(ctx, 3))   // 0x163780: bnel $v0,$v1
+        {
+            SET_GPR_S32(ctx, 2, GPR_S32(ctx, 2) - 1); // 0x163784 delay: addiu $v0,$v0,-1
+            if (g.backedge(0x16376c, 15))
+                return;         // checkpoint may yield at the inner check
+        }
+        SET_GPR_S32(ctx, 4, GPR_S32(ctx, 4) - 1);    // 0x163788: addiu $a0,$a0,-1
+        if (GPR_U64(ctx, 4) == GPR_U64(ctx, 3))     // 0x163798: bnel $a0,$v1 not taken: done
+            break;
+        SET_GPR_S32(ctx, 2, 0x3F);                  // 0x16379c delay: addiu $v0,$zero,0x3F
+        if (g.backedge(0x163768, 5))
+            return;         // checkpoint may yield at the inner head
+        headAddiu = true;
+    }
+    g.ret();                 // jr $ra: $v0 holds -1 (last inner countdown value)
+}
+
 // int __static_initialization_and_destruction_0(): empty hook returning -1 (ori $v0, 0xFFFF).
 void staticInitNegOne(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
@@ -139,6 +242,59 @@ void viKeyboardCtor(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     Guest g{rdram, ctx, runtime};
     g.charge(3);
     g.st32(g.arg(0) + 4, 0xFFFFFFFF);
+    g.ret();
+}
+
+// int VIKeyboard::DequeueKeyEvent(VIConsoleKey *out): if the key queue (count at +12, a
+// 2-byte-per-entry buffer pointer at +8) is non-empty, copy the first entry to out, decrement
+// the count, then shift every remaining entry down one slot (2 bytes). Returns 1 when an entry
+// was dequeued, 0 when the queue was empty. Mirrors the generated control flow, including the
+// delay-slot stores that run on both branch paths.
+void dequeueKeyEvent(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    if (ctx->pc != 0x2cc0e8u) // checkpoint resume at the shift-loop head: state is already in ctx
+    {
+        g.charge(30);
+        const uint32_t kb = g.arg(0);
+        const uint32_t out = g.arg(1);
+        uint32_t v0 = g.ld32(kb + 12);            // lw $v0,0xC($a0): count
+        SET_GPR_U64(ctx, 6, 0);                   // 0x2cc0b8 delay: daddu $a2,$zero,$zero (always): index = 0
+        if (v0 == 0)                              // beqz $v0 taken: empty queue
+        {
+            SET_GPR_S32(ctx, 2, 0);               // jr delay: daddu $v0,$zero,$zero -> 0
+            g.ret();
+            return;
+        }
+        const uint32_t buf = g.ld32(kb + 8);      // lw $v1,0x8($a0): buffer pointer
+        g.st8(out, g.ld8(buf));                   // sb $v0,0($a1): out[0] = buf[0]
+        g.st8(out + 1, g.ld8(buf + 1));           // sb $a3,1($a1): out[1] = buf[1]
+        v0 = g.ld32(kb + 12) - 1;                 // lw + addiu $v0,$v0,-1: count-1
+        g.st32(kb + 12, v0);                      // 0x2cc0dc delay: sw $v0,0xC($a0) (always)
+        if (static_cast<int32_t>(v0) <= 0)        // blez $v0 taken (count was 1)
+        {
+            SET_GPR_S32(ctx, 2, 1);               // jr delay: addiu $v0,$zero,1 -> 1
+            g.ret();
+            return;
+        }
+        SET_GPR_U32(ctx, 2, buf);                 // 0x2cc0e0: lw $v0,0x8($a0): buf for the loop
+    }
+    for (;;) // label_2cc0e8: live in ctx, $a2 (reg 6) = slot index, $v0 (reg 2) = buf
+    {
+        const uint32_t a2 = GPR_U32(ctx, 6);
+        const uint32_t buf = GPR_U32(ctx, 2);
+        const uint32_t v1 = (a2 << 1) + buf;      // sll $v1,$a2,1 ; addu $v1,$v1,$v0
+        SET_GPR_S32(ctx, 6, static_cast<int32_t>(a2 + 1)); // addiu $a2,$a2,1
+        g.st8(v1, g.ld8(v1 + 2));                 // sb $v0,0($v1): shift entry down one slot
+        g.st8(v1 + 1, g.ld8(v1 + 3));             // sb $a1,1($v1)
+        const uint32_t count = g.ld32(GPR_U32(ctx, 4) + 12); // lw $v0,0xC($a0): remaining count
+        const bool taken = GPR_S64(ctx, 6) < static_cast<int64_t>(static_cast<int32_t>(count));
+        if (!taken)                               // bnel $v0,$zero not taken: a2 >= count
+            break;
+        if (g.backedge(0x2cc0e8, 22))
+            return;          // checkpoint may yield at the loop head
+    }
+    SET_GPR_S32(ctx, 2, 1);   // 0x2cc114: jr $ra, delay addiu $v0,$zero,1 -> 1
     g.ret();
 }
 
@@ -277,6 +433,64 @@ void netGetCameraCustomControl(uint8_t *rdram, R5900Context *ctx, PS2Runtime *ru
     }
     // label_135398
     g.ret(g.ld16(0x486810 + idx * 2) & 1); // lhu; andi delay slot
+}
+
+// int netGetLocalPlayerNm(int player): returns player unchanged while the global
+// net flag byte (gp - 0x41C7 = 0x483829) is zero. With the flag set it scans the
+// per-player table from 0x4e6754 with stride 0x44e0 for `limit` entries (the word
+// at gp - 0x4194 = 0x48385c, loaded in the bnez delay slot): each entry whose
+// first byte is nonzero decrements player, and once player hits -1 the current
+// index comes back; a zero byte only advances the index. Scan exhausted: -1.
+void netGetLocalPlayerNm(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(27);
+    SET_GPR_S32(ctx, 2, g.lds8(0x483829));                 // lb $v0,-0x41C7($gp)
+    const bool flagSet = GPR_U64(ctx, 2) != 0u;           // bnez $v0
+    SET_GPR_S32(ctx, 5, static_cast<int32_t>(g.ld32(0x48385c))); // bnez delay: lw $a1,-0x4194($gp)
+    if (!flagSet)
+    {
+        SET_GPR_U64(ctx, 2, GPR_U64(ctx, 4));             // jr delay: move $v0,$a0
+        g.ret();
+        return;
+    }
+    SET_GPR_U64(ctx, 3, GPR_U64(ctx, 0));                 // 0x13545c blez delay: move $v1,$zero
+    if (GPR_S64(ctx, 5) <= 0)                             // blez $a1: empty table
+    {
+        g.ret(0xFFFFFFFFu);                              // jr delay: addiu $v0,$zero,-1
+        return;
+    }
+    SET_GPR_U64(ctx, 6, GPR_U64(ctx, 5));                // 0x135464 move $a2,$a1: limit
+    SET_GPR_S32(ctx, 7, -1);                             // 0x13546c addiu $a3,$zero,-1
+    SET_GPR_S32(ctx, 5, 0x4E6754);                       // 0x135470 addiu $a1: table base
+    SET_GPR_S32(ctx, 2, g.lds8(0x4E6754));               // 0x135474 lb $v0,0($a1)
+    for (;;)                                             // loop head 0x135478
+    {
+        const bool zero = GPR_U64(ctx, 2) == 0u;        // beqz $v0: empty entry
+        SET_GPR_S32(ctx, 5, ADD32(GPR_U32(ctx, 5), 0x44E0)); // delay: addiu $a1,$a1,0x44e0
+        if (!zero)
+        {
+            SET_GPR_S32(ctx, 4, ADD32(GPR_U32(ctx, 4), 0xFFFFFFFFu)); // 0x135480 addiu $a0,-1
+            if (GPR_U64(ctx, 4) == GPR_U64(ctx, 7))     // beq $a0,$a3 -> 0x135450
+            {
+                ctx->pc = 0x135450u;
+                if (runtime->eeCheckpointDue(15u))
+                    return;                             // resume in the generated code at 0x135450
+                SET_GPR_U64(ctx, 2, GPR_U64(ctx, 3));  // 0x135454 delay: move $v0,$v1
+                g.ret();
+                return;
+            }
+        }
+        SET_GPR_S32(ctx, 3, ADD32(GPR_U32(ctx, 3), 1)); // 0x13548c addiu $v1,$v1,1
+        const bool again = GPR_S64(ctx, 3) < GPR_S64(ctx, 6); // slt $v0,$v1,$a2
+        SET_GPR_U64(ctx, 2, again ? 1u : 0u);
+        if (!again)
+            break;                                      // bnezl not taken -> 0x13549c
+        SET_GPR_S32(ctx, 2, g.lds8(GPR_U32(ctx, 5)));  // 0x135498 delay: lb $v0,0($a1)
+        if (g.backedge(0x135478u, 3u))
+            return;                                     // checkpoint may yield at the loop head
+    }
+    g.ret(0xFFFFFFFFu);                               // 0x13549c jr delay: addiu $v0,$zero,-1
 }
 
 // void wakeMonster(GameObject *go): clears bit 4 of the byte at go+0x23A for a monster
@@ -889,6 +1103,68 @@ void listSafeIteratorRemove(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runti
         g.ret();                                 // jr $ra
 }
 
+// ListSafeIterator::next(self): walks self->cur (word 0) past nodes whose +0xC
+// word is zero or whose +0xC-> +0xC word misses self->mask (word 0x14), then
+// splices the walker out and re-links it behind self->word4 (a move-to-tail on
+// the safe list). beql/bnel are branch-likely: their delay lw $a1 runs only on
+// the taken path. Both walk steps are back-edges to 0x194758 (5 / 4 cycles).
+void listSafeIteratorNext(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(31);
+    const uint32_t self = g.arg(0);
+    SET_GPR_S32(ctx, 5, static_cast<int32_t>(g.ld32(self)));       // lw $a1, 0($a0)
+    SET_GPR_U64(ctx, 6, GPR_U64(ctx, 5));                          // daddu $a2,$a1,$zero
+    for (;;)                                                        // label_194758
+    {
+        if (GPR_U64(ctx, 5) == 0u)                                 // beqz $a1 -> tail
+            break;
+        SET_GPR_S32(ctx, 2, static_cast<int32_t>(g.ld32(GPR_U32(ctx, 5) + 0xC))); // lw $v0,0xC($a1)
+        if (GPR_U64(ctx, 2) == 0u)                                 // beql taken: delay runs
+        {
+            SET_GPR_S32(ctx, 5, static_cast<int32_t>(g.ld32(GPR_U32(ctx, 5))));   // lw $a1,0($a1)
+            if (g.backedge(0x194758u, 5u))
+                return;                                            // resume in generated code
+            continue;
+        }
+        // beql not taken: the delay-slot lw $a1 is skipped (branch likely)
+        SET_GPR_S32(ctx, 2, static_cast<int32_t>(g.ld32(GPR_U32(ctx, 2) + 0xC))); // lw $v0,0xC($v0)
+        SET_GPR_S32(ctx, 3, static_cast<int32_t>(g.ld32(self + 0x14)));           // lw $v1,0x14($a0)
+        SET_GPR_U64(ctx, 2, GPR_U64(ctx, 2) & GPR_U64(ctx, 3));                   // and $v0,$v0,$v1
+        if (GPR_U64(ctx, 2) != 0u)                                 // bnel taken: delay runs
+        {
+            SET_GPR_S32(ctx, 5, static_cast<int32_t>(g.ld32(GPR_U32(ctx, 5))));   // lw $a1,0($a1)
+            if (g.backedge(0x194758u, 4u))
+                return;
+            continue;
+        }
+        break;                                                     // mask hit: fall into tail
+    }
+    SET_GPR_S32(ctx, 2, static_cast<int32_t>(g.ld32(self + 4)));  // 0x194780 delay: lw $v0,4($a0)
+    if (GPR_U64(ctx, 6) != 0u)                                    // beqz $a2 not taken
+    {
+        g.st32(GPR_U32(ctx, 6) + 4, GPR_U32(ctx, 2));             // sw $v0,4($a2)
+        SET_GPR_S32(ctx, 6, static_cast<int32_t>(g.ld32(self)));  // lw $a2,0($a0)
+        SET_GPR_S32(ctx, 2, static_cast<int32_t>(g.ld32(self + 4))); // lw $v0,4($a0)
+    }
+    g.st32(GPR_U32(ctx, 2), GPR_U32(ctx, 6));                     // 0x194794 delay: sw $a2,0($v0)
+    if (GPR_U64(ctx, 5) == 0u)                                    // beqz $a1 -> 0x1947c0
+    {
+        g.st32(self + 4, 0);                                      // sw $zero,4($a0)
+        g.st32(self, 0);                                          // jr delay: sw $zero,0($a0)
+        g.ret();
+        return;
+    }
+    SET_GPR_S32(ctx, 2, static_cast<int32_t>(g.ld32(GPR_U32(ctx, 5)))); // lw $v0,0($a1)
+    g.st32(self + 4, GPR_U32(ctx, 5));                           // sw $a1,4($a0)
+    g.st32(self, GPR_U32(ctx, 2));                               // 0x1947a8 delay: sw $v0,0($a0), both paths
+    if (GPR_U64(ctx, 2) != 0u)                                   // beqz $v0 not taken
+        g.st32(GPR_U32(ctx, 2) + 4, self);                       // sw $a0,4($v0)
+    SET_GPR_S32(ctx, 2, static_cast<int32_t>(g.ld32(self + 4))); // 0x1947b0 lw $v0,4($a0)
+    g.st32(GPR_U32(ctx, 2), self);                               // jr delay: sw $a0,0($v0)
+    g.ret();
+}
+
 // float gameTreasureRamp(): product of two global ramp floats; the mul.s runs
 // in the jr $ra delay slot.
 void gameTreasureRamp(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -1135,6 +1411,169 @@ void swapRouteBuffer8(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g.ret();
 }
 
+// char **backtrace(char **sp, char **end) (0x26b2f0): walks stack slots down from sp-4
+// until a null slot or below end; returns the last non-null slot plus 4.
+void gameBacktrace(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    uint32_t sp;
+    if (ctx->pc == 0x26b2f0u)
+    {
+        g.charge(10);
+        sp = g.arg(0) - 4u; // addiu $a0,$a0,-4
+        SET_GPR_U32(ctx, 4, sp);
+    }
+    else                    // checkpoint resume at the loop head: state is already in ctx
+    {
+        sp = GPR_U32(ctx, 4);
+    }
+    const uint32_t end = g.arg(1);
+    for (;;)
+    {
+        if (sp < end)       // sltu $v0,$a0,$a1 + bnez: walked past the range
+            break;
+        const uint32_t slot = g.ld32(sp); // lw $v0,0($a0)
+        if (slot == 0)      // bnel $v0,$zero not taken: done
+            break;
+        sp -= 4u;           // bnel delay slot: addiu $a0,$a0,-4 (only when taken)
+        SET_GPR_U32(ctx, 4, sp);
+        if (g.backedge(0x26b2f8, 6))
+            return;         // checkpoint may yield at the loop head
+    }
+    g.ret(sp + 4u);         // jr $ra delay slot: addiu $v0,$a0,4
+}
+
+// void menuSetPos(Menu *menu, int pos): scans the menu's 16-byte entry array from index 1 for the
+// first NULL slot (index i), clamps pos (negative -> 0, capped at i-1) and stores packed
+// pos|(pos<<8) into word 4 of the chosen entry. $a2 is set by the beqz delay slot on every entry.
+void menuSetPos(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    if (ctx->pc != 0x1940f8u) // fresh call (the generated switch treats any other pc as default)
+    {
+        g.charge(27);
+        SET_GPR_U64(ctx, 7, GPR_U64(ctx, 4));           // move $a3,$a0: menu base
+        SET_GPR_U64(ctx, 4, 0);                         // move $a0,$zero: index i
+        const uint32_t head = g.ld32(GPR_U32(ctx, 7)); // lw $v0,0($a3): entry 0
+        SET_GPR_S32(ctx, 2, static_cast<int32_t>(head));
+        SET_GPR_U64(ctx, 6, GPR_U64(ctx, 5));           // 0x1940f0 delay (plain beqz): move $a2,$a1
+        if (head == 0)                                  // beqz $v0 taken: entry 0 already empty
+        {
+            SET_GPR_U64(ctx, 5, 0);                    // 0x194120: move $a1,$zero
+            SET_GPR_U64(ctx, 2, GPR_S64(ctx, 6) < 0 ? 1 : 0); // slti $v0,$a2,0
+            goto clamp;
+        }
+        SET_GPR_S32(ctx, 4, 1);                        // addiu $a0,$a0,1
+    }
+    for (;;)
+    {
+        SET_GPR_S32(ctx, 5, static_cast<int32_t>(SLL32(GPR_U32(ctx, 4), 4))); // sll $a1,$a0,4
+        const uint32_t ent = ADD32(GPR_U32(ctx, 5), GPR_U32(ctx, 7));         // addu $v0,$a1,$a3
+        SET_GPR_S32(ctx, 2, static_cast<int32_t>(ent));
+        const uint32_t slot = g.ld32(ent);            // lw $v1,0($v0)
+        SET_GPR_S32(ctx, 3, static_cast<int32_t>(slot));
+        if (slot == 0)                                // bnezl $v1,$zero not taken: first empty slot
+            break;
+        SET_GPR_S32(ctx, 4, GPR_S32(ctx, 4) + 1);    // bnezl-taken delay: addiu $a0 (nullified else)
+        if (g.backedge(0x1940f8, 11))
+            return;                                  // checkpoint may yield at the loop head
+    }
+    SET_GPR_U64(ctx, 2, GPR_S64(ctx, 6) < 0 ? 1 : 0); // 0x194118 delay: slti $v0,$a2,0 (always runs)
+clamp:
+    SET_GPR_S32(ctx, 4, GPR_S32(ctx, 4) - 1);        // addiu $a0,$a0,-1: last scanned index
+    if (GPR_U64(ctx, 2) != 0)                        // movn $a2,$zero,$v0: negative pos -> 0
+        SET_GPR_U64(ctx, 6, 0);
+    SET_GPR_S32(ctx, 5, ADD32(GPR_U32(ctx, 5), GPR_U32(ctx, 7))); // addu $a1,$a1,$a3: entry address
+    const bool under = GPR_S64(ctx, 4) < GPR_S64(ctx, 6);          // slt $v1,$a0,$a2
+    SET_GPR_S32(ctx, 3, under ? 1 : 0);
+    if (under)                                       // movn $a2,$a0,$v1: cap at the slot index
+        SET_GPR_U64(ctx, 6, GPR_U64(ctx, 4));
+    const uint32_t packed = GPR_U32(ctx, 6) | SLL32(GPR_U32(ctx, 6), 8); // sll $v0,$a2,8 + or
+    SET_GPR_S32(ctx, 2, static_cast<int32_t>(packed));
+    g.st32(GPR_U32(ctx, 5) + 4, packed);            // jr delay: sw $v0,4($a1)
+    g.ret();                                        // jr $ra
+}
+
+// void removeAllQuestsFromLog(): for each of N sections (gp-0x34B8 = count; sections at
+// 0x408600 + k*0x5DB0), if the section's quest count at +0x5568 is positive, fill two 9-byte
+// entries per 0x40 block (at +0x4568 and +0x4588) from the blank template at 0x468D90, then
+// zero the section count. Returns when the section counter reaches 0. Two loops, each with its
+// own checkpoint resume point (0x1c1b68 outer, 0x1c1b80 inner).
+void removeAllQuestsFromLog(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    constexpr uint32_t kBase0 = 0x408600u;      // lui 0x41 + addiu -0x7A00: first section
+    constexpr uint32_t kStride = 0x5DB0u;       // bnez delay: addiu $a2: next section
+    constexpr uint32_t kCountOff = 0x5568u;     // lw/sw: quest count within a section
+    constexpr uint32_t kDst1 = 0x4568u;         // first entry offset in a 0x40 block
+    constexpr uint32_t kDst2 = 0x4588u;         // second entry offset (0x20 later)
+    constexpr uint32_t kTemplate = 0x468D90u;   // lui 0x47 + addiu -0x7270: blank quest entry
+    const uint32_t gp = GPR_U32(ctx, 28);
+    const uint32_t kNumSections = ADD32(gp, 0xFFFFCB48u); // gp - 0x34B8
+    auto copy9 = [&](uint32_t dst, uint32_t src)   // ldl/ldr + sdl/sdr + lb/sb = 9-byte copy
+    {
+        for (uint32_t i = 0; i < 9; ++i)
+            g.st8(dst + i, g.ld8(src + i));
+    };
+
+    if (ctx->pc == 0x1c1b68u)
+        goto outer_head; // checkpoint resume at the outer-loop head
+    if (ctx->pc == 0x1c1b80u)
+        goto inner_head; // checkpoint resume at the inner-loop head
+    {
+        g.charge(35);
+        const int32_t n = static_cast<int32_t>(g.ld32(kNumSections)); // lw $v1,-0x34B8($gp)
+        if (n <= 0)                        // blez $v1 taken: nothing to clear
+        {
+            g.ret();
+            return;
+        }
+        SET_GPR_S32(ctx, 7, n);           // $a3 = section counter
+        SET_GPR_S32(ctx, 6, static_cast<int32_t>(kBase0)); // $a2 = first section
+    }
+outer_head:
+    {
+        const uint32_t sec = GPR_U32(ctx, 6);
+        const uint32_t count = g.ld32(sec + kCountOff); // lw $v0,0x5568($a2)
+        SET_GPR_S32(ctx, 4, 0);           // blez delay: daddu $a0,$zero,$zero (always)
+        if (static_cast<int32_t>(count) > 0) // blez $v0 not taken: fill this section
+        {
+            SET_GPR_S32(ctx, 5, static_cast<int32_t>(kTemplate)); // $a1 = template
+            SET_GPR_S32(ctx, 3, GPR_S32(ctx, 6));                 // $v1 = $a2
+            goto inner_head;
+        }
+        goto outer_tail;                 // blez taken: section already empty
+    }
+inner_head:
+    for (;;) // 0x1c1b80: two template copies per 0x40 block
+    {
+        const uint32_t v1 = GPR_U32(ctx, 3);
+        copy9(v1 + kDst1, kTemplate);    // sdl/sdr + sb at +0x4568..+0x4570
+        copy9(v1 + kDst2, kTemplate);    // sdl/sdr + sb at +0x4588..+0x4590
+        SET_GPR_S32(ctx, 4, GPR_S32(ctx, 4) + 1); // addiu $a0,$a0,1
+        const uint32_t count = g.ld32(GPR_U32(ctx, 6) + kCountOff); // lw $v0,0x5568($a2)
+        SET_GPR_S32(ctx, 3, static_cast<int32_t>(v1 + 0x40)); // bnez delay: addiu $v1 (always)
+        if (GPR_S32(ctx, 4) < static_cast<int32_t>(count)) // slt + bnez taken: next block
+        {
+            if (g.backedge(0x1c1b80, 26))
+                return;      // checkpoint may yield at the inner head
+        }
+        else
+            break;           // bnez not taken: section filled
+    }
+outer_tail:
+    SET_GPR_S32(ctx, 7, GPR_S32(ctx, 7) - 1);       // addiu $a3,$a3,-1
+    g.st32(GPR_U32(ctx, 6) + kCountOff, 0);         // sw $zero,0x5568($a2)
+    SET_GPR_S32(ctx, 6, GPR_U32(ctx, 6) + kStride); // bnez delay: addiu $a2 (always)
+    if (GPR_S32(ctx, 7) != 0)                       // bnez $a3 taken: more sections
+    {
+        if (g.backedge(0x1c1b68, 3))
+            return;          // checkpoint may yield at the outer head
+        goto outer_head;
+    }
+    g.ret(); // jr $ra
+}
+
 } // namespace
 
 HALOGEN_GAME_FUNC(0x153fa8, GameObject_eRand, Int);
@@ -1179,6 +1618,7 @@ HALOGEN_GAME_FUNC(0x15a6b8, boxAdd, Void);
 HALOGEN_GAME_FUNC(0x166f30, resourceMapCtor, Void);
 HALOGEN_GAME_FUNC(0x180d78, particleDefCtor, Void);
 HALOGEN_GAME_FUNC(0x194700, listSafeIteratorRemove, Int);
+HALOGEN_GAME_FUNC(0x194750, listSafeIteratorNext, Int);
 HALOGEN_GAME_FUNC(0x1815c8, P_FaceSprite, Void);
 HALOGEN_GAME_FUNC(0x1d0ff8, gameTreasureRamp, Float);
 HALOGEN_GAME_FUNC(0x1d0e08, gameCloseToCamera, Int);
@@ -1186,9 +1626,16 @@ HALOGEN_GAME_FUNC(0x25b968, startProgress, Void);
 HALOGEN_GAME_FUNC(0x25bbf0, prepareBrowserUndo, Void);
 HALOGEN_GAME_FUNC(0x277d60, setMassAndIBody, Void);
 HALOGEN_GAME_FUNC(0x135378, netGetCameraCustomControl, Int);
+HALOGEN_GAME_FUNC(0x135438, netGetLocalPlayerNm, Int);
 HALOGEN_GAME_FUNC(0x2562d8, moreRecent, Int);
 HALOGEN_GAME_FUNC(0x316460, swapUShort, Void);
 HALOGEN_GAME_FUNC(0x316478, swapFloat, Void);
 HALOGEN_GAME_FUNC(0x31a3c8, swapRouteHeap8, Void);
 HALOGEN_GAME_FUNC(0x31a408, swapRouteBuffer8, Void);
 HALOGEN_GAME_FUNC(0x312e78, gameObjectMsgLoad, Void);
+HALOGEN_GAME_FUNC(0x26b2f0, gameBacktrace, Int);
+HALOGEN_GAME_FUNC(0x2c5778, staticInitCountdown, Int);
+HALOGEN_GAME_FUNC(0x163740, staticInitNestedCountdown, Int);
+HALOGEN_GAME_FUNC(0x1940e0, menuSetPos, Void);
+HALOGEN_GAME_FUNC(0x2cc0b0, dequeueKeyEvent, Int);
+HALOGEN_GAME_FUNC(0x1c1b50, removeAllQuestsFromLog, Void);

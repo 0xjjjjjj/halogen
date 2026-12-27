@@ -40,6 +40,40 @@ void processAnalogInput(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g.ret();
 }
 
+// void padInitPadIndexMap(): stores 3,2,1,0 into the four pad-index bytes at 0x48407b
+// (gp-0x3975); a nop-filled countdown whose only effect is those stores.
+void padInitPadIndexMap(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    int32_t v0, v1;
+    if (ctx->pc == 0x168228u)
+    {
+        g.charge(11);
+        v0 = 3;        // addiu $v0,$zero,3
+        v1 = 0x48407b; // addiu $v1,$gp,-0x3975
+    }
+    else               // checkpoint resume at the loop head: state is already in ctx
+    {
+        v0 = GPR_S32(ctx, 2);
+        v1 = GPR_S32(ctx, 3);
+    }
+    for (;;)
+    {
+        g.st8(static_cast<uint32_t>(v1), static_cast<uint8_t>(v0)); // sb $v0,0($v1)
+        v0 -= 1;            // addiu $v0,$v0,-1
+        const bool taken = v0 >= 0; // bgez $v0
+        v1 -= 1;            // bgez delay slot: addiu $v1,$v1,-1 (generated: runs always)
+        SET_GPR_S32(ctx, 2, v0);
+        SET_GPR_S32(ctx, 3, v1);
+        if (!taken)
+            break;
+        if (g.backedge(0x168230, 8))
+            return;         // checkpoint may yield at the loop head
+    }
+    g.ret();
+}
+
 } // namespace
 
 HALOGEN_GAME_FUNC(0x168378, processAnalogInput, Void);
+HALOGEN_GAME_FUNC(0x168228, padInitPadIndexMap, Void);

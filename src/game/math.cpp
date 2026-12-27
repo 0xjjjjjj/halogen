@@ -245,6 +245,43 @@ void rayHit(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g.retf(r);
 }
 
+// unsigned ilog2(unsigned n) (0x159ff8): floor(log2(n)); the loop's unconditional
+// delay-slot increment makes the exit-path count one more than a taken-only model.
+void gameIlog2(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    uint32_t a0, v0 = 0;
+    if (ctx->pc == 0x159ff8u)
+    {
+        g.charge(13);
+        a0 = GPR_U32(ctx, 4) >> 1; // srl $a0,$a0,1
+        SET_GPR_U32(ctx, 4, a0);
+        if (a0 == 0)               // beqz $a0 (its delay slot sets $v0 = 0): done
+        {
+            g.ret(0);
+            return;
+        }
+    }
+    else                           // checkpoint resume at the loop head: state is already in ctx
+    {
+        a0 = GPR_U32(ctx, 4);
+        v0 = GPR_U32(ctx, 2);
+    }
+    for (;;)
+    {
+        a0 >>= 1;                  // srl $a0,$a0,1 (loop head)
+        const bool taken = a0 != 0; // bnez $a0
+        v0 += 1;                   // bnez delay slot: addiu $v0,$v0,1 (generated: runs always)
+        SET_GPR_U32(ctx, 4, a0);
+        SET_GPR_U32(ctx, 2, v0);
+        if (!taken)
+            break;
+        if (g.backedge(0x15a008, 9))
+            return;                // checkpoint may yield at the loop head
+    }
+    g.ret(v0);
+}
+
 } // namespace
 
 HALOGEN_GAME_FUNC(0x155fc0, evalHermite3D, Void);
@@ -253,5 +290,6 @@ HALOGEN_GAME_FUNC(0x15a100, isin, Float);
 HALOGEN_GAME_FUNC(0x159330, evalHermite, Float);
 HALOGEN_GAME_FUNC(0x159f90, quatNormalize, Void);
 HALOGEN_GAME_FUNC(0x157308, rayHit, Float);
+HALOGEN_GAME_FUNC(0x159ff8, gameIlog2, Int);
 // [bisect2] HALOGEN_GAME_FUNC(0x15a610, lerpShortRot, Int);
 // [bisect2] HALOGEN_GAME_FUNC(0x15a540, ef1Noise, Float);

@@ -375,6 +375,168 @@ void getSegmentBlocks(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g.ret(SRA32(static_cast<uint32_t>(r), 17));   // sra $v0,$v0,17
 }
 
+// void enginePrintTasks(): busy-wait countdown on the global at gp-0x3578 (0x484478);
+// only burns EE cycles (9 per iteration) and writes nothing.
+void enginePrintTasks(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    int32_t v0;
+    if (ctx->pc == 0x191738u)
+    {
+        g.charge(13);
+        v0 = static_cast<int32_t>(g.ld32(0x484478)); // lw $v0,-0x3578($gp)
+        if (v0 <= 0)                                 // blez $v0: nothing to wait for
+        {
+            g.ret();
+            return;
+        }
+        v0 -= 1; // addiu $v0,$v0,-1: first step before the loop
+    }
+    else         // checkpoint resume at the loop head: state is already in ctx
+    {
+        v0 = GPR_S32(ctx, 2);
+    }
+    for (;;)
+    {
+        if (v0 == 0) // bnel $v0,$zero not taken: done
+            break;
+        v0 -= 1;     // bnel delay slot: addiu $v0,$v0,-1 (only when taken)
+        SET_GPR_S32(ctx, 2, v0);
+        if (g.backedge(0x191748, 9))
+            return;  // checkpoint may yield at the loop head
+    }
+    g.ret();
+}
+
+// void initParticleSystems(): zeroes 16 words with stride -0x138 starting at 0x6f6e48
+// and sets the global at gp-0x36e8 (0x484308, nm "psSequenceNm") to 1.
+void initParticleSystems(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    uint32_t addr;
+    int32_t count;
+    if (ctx->pc == 0x180228u)
+    {
+        g.charge(14);
+        addr = 0x6f6e48; // lui 0x6f + addiu 0x5ad0 + addiu 0x1378
+        count = 15;      // addiu $v1,$zero,0xf
+    }
+    else                 // checkpoint resume at the loop head: state is already in ctx
+    {
+        addr = GPR_U32(ctx, 2);
+        count = GPR_S32(ctx, 3);
+    }
+    for (;;)
+    {
+        count -= 1;         // addiu $v1,$v1,-1
+        g.st32(addr, 0);    // sw $zero,0($v0)
+        const bool taken = count >= 0; // bgez $v1
+        addr -= 0x138;      // bgez delay slot: addiu $v0,$v0,-0x138 (generated: runs always)
+        SET_GPR_U32(ctx, 2, addr);
+        SET_GPR_S32(ctx, 3, count);
+        if (!taken)
+            break;
+        if (g.backedge(0x180238, 10))
+            return;         // checkpoint may yield at the loop head
+    }
+    g.st32(0x484308, 1);    // jr delay slot: sw $v0,-0x36e8($gp) with $v0 = 1
+    g.ret(1);
+}
+
+// void drawListClear(): resets nmDrawUsed and rewrites the head pointer of every draw list
+// (n = writeBuffer): list i points into drawRecords at (i*2048)<<4, 8 slots per list, each
+// record's +0xc word cleared.
+void drawListClear(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    constexpr uint32_t kWriteBuffer = 0x483EF4; // lw $v0,-0x3AFC($gp): number of draw lists
+    constexpr uint32_t kNmDrawUsed = 0x4868E4;  // sw $zero/-0x110C($gp): used-list counter
+    constexpr uint32_t kDrawRecords = 0x604200; // lui/addiu $v1: draw record pool
+    constexpr uint32_t kDrawHead = 0x614200;    // lui/addiu $at: draw list head array
+    if (ctx->pc == 0x15fa40u)
+    {
+        g.charge(23);
+        const int32_t n = g.ld32(kWriteBuffer);
+        g.st32(kNmDrawUsed, 0); // sw $zero: nmDrawUsed = 0
+        SET_GPR_S32(ctx, 4, static_cast<int32_t>(kDrawHead + static_cast<uint32_t>(n << 5)));
+        SET_GPR_S32(ctx, 7, n << 11);          // addiu-equivalent: list stride base
+        SET_GPR_S32(ctx, 5, 0);                // a1: list index
+        SET_GPR_S32(ctx, 6, 7);                // a2: slots left in this list
+        SET_GPR_S32(ctx, 3, static_cast<int32_t>(kDrawRecords));
+    }
+    else               // checkpoint resume at the loop head: state is already in ctx
+    {
+        // $a0-$a3 and $v1 live in ctx
+    }
+    for (;;)
+    {
+        uint32_t rec = ((GPR_U32(ctx, 7) + GPR_U32(ctx, 5)) << 4) // addu $v0,$a3,$a1; sll $v0,$v0,4
+                       + GPR_U32(ctx, 3);                         // addu $v0,$v0,$v1
+        SET_GPR_S32(ctx, 5, GPR_S32(ctx, 5) + 1);               // addiu $a1
+        SET_GPR_S32(ctx, 6, GPR_S32(ctx, 6) - 1);               // addiu $a2
+        const uint32_t slot = GPR_U32(ctx, 4);
+        g.st32(slot, rec);                                      // sw $v0,0($a0)
+        SET_GPR_S32(ctx, 4, static_cast<int32_t>(slot + 4));   // addiu $a0
+        g.st32(rec + 0xc, 0);                                   // bgez delay: clear +0xc (always)
+        const bool taken = GPR_S32(ctx, 6) >= 0;               // bgez $a2
+        if (!taken)
+            break;
+        if (g.backedge(0x15fa70, 20))
+            return;         // checkpoint may yield at the loop head
+    }
+    g.st32(kNmDrawUsed, static_cast<uint32_t>(GPR_S32(ctx, 5))); // jr delay: sw $a1,nmDrawUsed
+    g.ret();
+}
+
+
+// int checkCanAllocDescriptor(): whether the 32-entry particle-descriptor table at
+// 0x780280 has a free (-1) entry; scans up to 31 entries (the last slot is never read,
+// and an empty first entry short-circuits) and returns count != 32.
+void checkCanAllocDescriptor(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    constexpr uint32_t kDescTable = 0x780280; // lui $v0,0x78; addiu $v1,0x280
+    bool scan = true;
+    if (ctx->pc == 0x187268u)
+    {
+        g.charge(22);
+        const uint32_t first = g.ld32(kDescTable); // lw $v0,0($v1)
+        if (first == 0xFFFFFFFFu) // beq $v0,$v1(-1): first entry already free
+        {
+            SET_GPR_S32(ctx, 4, 0); // delay slot: daddu $a0,$zero,$zero (always)
+            scan = false;
+        }
+        else
+        {
+            SET_GPR_S32(ctx, 3, static_cast<int32_t>(kDescTable)); // daddu $v1,$a1,$zero: cursor
+            SET_GPR_S32(ctx, 5, -1);                               // addiu $a1,-1: sentinel
+            SET_GPR_S32(ctx, 4, 1);                                // addiu $a0,$a0,1
+        }
+    }
+    else               // checkpoint resume at the loop head: state is already in ctx
+    {
+        // $a0/$v1/$a1 live in ctx
+    }
+    if (scan)
+    {
+        for (;;)
+        {
+            const bool cont = GPR_S32(ctx, 4) < 32; // slti $v0,$a0,0x20 + beqz
+            SET_GPR_S32(ctx, 3, GPR_S32(ctx, 3) + 4); // beqz delay: addiu $v1 (always)
+            if (!cont)
+                break;
+            const int32_t word = g.ld32(GPR_U32(ctx, 3)); // lw $v0,0($v1)
+            if (static_cast<uint32_t>(word) == GPR_U32(ctx, 5)) // bnel $v0,$a1 not taken: free
+                break;
+            SET_GPR_S32(ctx, 4, GPR_S32(ctx, 4) + 1); // bnel delay: addiu $a0 (taken only)
+            if (g.backedge(0x187290, 16))
+                return;      // checkpoint may yield at the loop head
+        }
+    }
+    const uint64_t x = GPR_U64(ctx, 4) ^ 0x20; // xori $v0,$a0,0x20
+    g.ret((0 < x) ? 1 : 0);                    // jr delay: sltu $v0,$zero,$v0
+}
+
 } // namespace
 
 HALOGEN_GAME_FUNC(0x191300, engineGetField, Int);
@@ -397,3 +559,7 @@ HALOGEN_GAME_FUNC(0x26bd00, polysetTranslate, Void);
 HALOGEN_GAME_FUNC(0x15e0f0, mapWorldToMap, Void);
 HALOGEN_GAME_FUNC(0x1913a0, engineSetVideoMode, Void);
 HALOGEN_GAME_FUNC(0x17d1e0, getSegmentBlocks, Int);
+HALOGEN_GAME_FUNC(0x191738, enginePrintTasks, Void);
+HALOGEN_GAME_FUNC(0x180228, initParticleSystems, Int);
+HALOGEN_GAME_FUNC(0x15fa40, drawListClear, Void);
+HALOGEN_GAME_FUNC(0x187268, checkCanAllocDescriptor, Int);

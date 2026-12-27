@@ -178,6 +178,78 @@ void creatureGetModel(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g.ret(g.ld32(model + 0xc));                    // delay slot: lw $v0,0xC($v1)
 }
 
+// int Creature::msgMoveCollision(GameObject **list) (0x113738): walks the null-terminated
+// object list; reads only, and $v0 is 0 on every exit path.
+void creatureMsgMoveCollision(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    uint32_t list;
+    if (ctx->pc == 0x113738u)
+    {
+        g.charge(13);
+        list = g.arg(1);
+        if (g.ld32(list) == 0) // lw $v0,0($a1) + beqz: empty list, done with $v0 = 0
+        {
+            g.ret(0);
+            return;
+        }
+        list += 4;             // addiu $a1,$a1,4
+    }
+    else                       // checkpoint resume at the loop head: state is already in ctx
+    {
+        list = GPR_U32(ctx, 5);
+    }
+    for (;;)
+    {
+        if (g.ld32(list) == 0) // lw $v0,0($a1) + bnel not taken: done, $v0 = 0
+            break;
+        list += 4;             // bnel delay slot: addiu $a1,$a1,4 (only when taken)
+        SET_GPR_U32(ctx, 5, list);
+        if (g.backedge(0x113748, 9))
+            return;            // checkpoint may yield at the loop head
+    }
+    g.ret(0);
+}
+
+// void netClearContact(): zeroes nmPartners-count (global at gp-0x4194, 0x48385c) words
+// with stride 0x44e0 from 0x4e6750 up; the count global itself is left untouched.
+void netClearContact(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    int32_t count;
+    uint32_t addr;
+    if (ctx->pc == 0x135238u)
+    {
+        g.charge(15);
+        count = static_cast<int32_t>(g.ld32(0x48385c)); // lw $v1,-0x4194($gp): nmPartners
+        if (count <= 0)                                 // blez $v1: nothing to clear
+        {
+            g.ret();
+            return;
+        }
+        addr = 0x4e6750; // lui 0x4e + addiu 0x2280 + addiu 0x44d0
+    }
+    else                 // checkpoint resume at the loop head: state is already in ctx
+    {
+        count = GPR_S32(ctx, 3);
+        addr = GPR_U32(ctx, 2);
+    }
+    for (;;)
+    {
+        count -= 1;          // addiu $v1,$v1,-1
+        g.st32(addr, 0);     // sw $zero,0($v0)
+        const bool taken = count != 0; // bnez $v1
+        addr += 0x44e0;      // bnez delay slot: addiu $v0,$v0,0x44e0 (generated: runs always)
+        SET_GPR_S32(ctx, 3, count);
+        SET_GPR_U32(ctx, 2, addr);
+        if (!taken)
+            break;
+        if (g.backedge(0x135250, 11))
+            return;          // checkpoint may yield at the loop head
+    }
+    g.ret();
+}
+
 } // namespace
 
 HALOGEN_GAME_FUNC(0x112e08, creatureBExitStatePersueIdle, Int);
@@ -188,3 +260,5 @@ HALOGEN_GAME_FUNC(0x113488, creatureMsgRoute, Int);
 HALOGEN_GAME_FUNC(0x113200, creatureGetCurrentRoutePoint, Void);
 HALOGEN_GAME_FUNC(0x112da8, creatureBFarFromHome, Int);
 HALOGEN_GAME_FUNC(0x30d570, creatureGetModel, Int);
+HALOGEN_GAME_FUNC(0x113738, creatureMsgMoveCollision, Int);
+HALOGEN_GAME_FUNC(0x135238, netClearContact, Void);

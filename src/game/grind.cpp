@@ -292,6 +292,9 @@ void installRecorder()
         t.address = addr;
         t.fn = fn;
         t.out = f;
+        // Snapshot the pre-wrapper entry: overrides that tail-call generatedFunction(addr)
+        // must keep reaching the generated code, not the trace wrapper (pc would not match).
+        generatedSnapshot()[addr] = fn;
         g_ps2RecompiledFunctionTable[slot] = traceWrapper;
         std::cerr << "[grind] tracing 0x" << std::hex << addr << std::dec << " -> " << name << "\n";
     }
