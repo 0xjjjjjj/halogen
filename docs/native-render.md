@@ -428,3 +428,5 @@ widescreen; (3) program 0x240 chunks and the frame lag check (objects vs polyset
   outside the scissor in that frame, so nothing visible yet. Not gated: no UV-only depth (GS Z vs our
   near/w is not mapped), and the program's 3-stage pipeline may send last kick's quads first.
 - Not started: shadows (modelDrawShadow 0x16ab70), water (0x179010), trails (0x185424), modelDrawEffect.
+- Det charcreate with all of this off (build c6e4081's code, two parallel runs): 102 frames 4800-4850
+  identical to each other; f4825 is the wizard.
