@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -124,6 +125,24 @@ int main(int argc, char **argv)
         if (!okItems) return 1;
         frame.frame = hdr[1];
         build(meshes, items, frame);
+        // HUD primitives of the same engine frame (engine_2d dump next to the .edf), if present
+        std::string hudPath = argv[2];
+        if (size_t at = hudPath.rfind("frame_"); at != std::string::npos)
+        {
+            hudPath.replace(at, 6, "hud_");
+            hudPath.replace(hudPath.size() - 4, 4, ".bin");
+            if (FILE *hf = std::fopen(hudPath.c_str(), "rb"))
+            {
+                uint32_t hh[4];
+                if (std::fread(hh, sizeof(hh), 1, hf) == 1 && hh[3] == sizeof(engine2d::Prim))
+                {
+                    std::vector<engine2d::Prim> all(hh[2]);
+                    if (std::fread(all.data(), sizeof(engine2d::Prim), all.size(), hf) == all.size())
+                        engine2d::classify(all, frame.hud);
+                }
+                std::fclose(hf);
+            }
+        }
     }
 
     gpudraw::Options opt = gpudraw::optionsFromEnv();
@@ -147,8 +166,8 @@ int main(int argc, char **argv)
     std::fprintf(o, "P6\n%u %u\n255\n", opt.width, opt.height);
     for (size_t i = 0; i < rgba.size(); i += 4) std::fwrite(&rgba[i], 1, 3, o);
     std::fclose(o);
-    std::printf("ef=%u draws=%zu meshes=%zu textures=%zu %ux%u -> %s\n", hdr[1], frame.draws.size(),
-                frame.meshes.size(), frame.textures.size(), opt.width, opt.height, outPath);
+    std::printf("ef=%u draws=%zu meshes=%zu textures=%zu hud=%zu %ux%u -> %s\n", hdr[1], frame.draws.size(),
+                frame.meshes.size(), frame.textures.size(), frame.hud.prims.size(), opt.width, opt.height, outPath);
     device.wait_idle();
     return 0;
 }

@@ -1,5 +1,6 @@
 // Engine-level draw recording, observe-only: world polysets decoded once (docs/native-render.md).
 #include "engine_draw.h"
+#include "engine_2d.h"
 #include "gpu_frame_io.h"
 
 #include "ps2_runtime.h"
@@ -610,6 +611,7 @@ namespace
             f.palette.insert(f.palette.end(), k.rows.begin(), k.rows.end());
             f.draws.push_back(d);
         }
+        engine2d::take(f.hud);
         enginetex::takeNew(f.textures);
         std::lock_guard<std::mutex> lk(g_gpuMutex);
         g_gpuOut = std::move(f);
@@ -692,6 +694,7 @@ namespace
             for (auto &kv : g_skipMscal) { std::snprintf(buf, sizeof(buf), " %u@%x", kv.second, kv.first); line += buf; }
             std::fprintf(stderr, "[enginedraw] skipped batches(count@mscal):%s\n", line.c_str());
         }
+        engine2d::frameEnd(static_cast<uint64_t>(frame), frame >= g_f0 && frame <= g_f1 ? g_dir : std::string());
         static int dumped = -1;
         if (g_gpu && !g_gpuDump.empty() && g_vifLogFrame >= g_gd0 && g_vifLogFrame <= g_gd1 && g_vifLogFrame != dumped)
         { // HALOGEN_GPU_DRAW_DUMP: whole frames (every mesh) to DIR/gpu_PRESENT.gpf for ed_gpu
@@ -706,6 +709,8 @@ namespace
             }
             for (const GpuFrame::Draw &d : out.draws) // whole-frame dump: every texture its draws use
                 if (d.tex.texId) enginetex::find(d.tex.texId, out.textures);
+            for (const engine2d::Prim &p : out.hud.prims)
+                if (p.texId) enginetex::find(p.texId, out.textures);
             char name[64];
             std::snprintf(name, sizeof(name), "/gpu_%06d.gpf", g_vifLogFrame);
             gpf::write((g_gpuDump + name).c_str(), out);
@@ -749,6 +754,7 @@ void install(PS2Runtime &runtime)
     const char *gpu = std::getenv("HALOGEN_GPU_DRAW");
     g_gpu = gpu && std::atoi(gpu) != 0;
     g_rt = &runtime;
+    engine2d::install(runtime); // HUD capture, HALOGEN_GPU_DRAW only
     const char *mode = std::getenv("HALOGEN_ENGINE_DRAW");
     if (!mode && g_gpu) mode = "record"; // the GPU backend needs the draw list
     if (!mode || (std::strcmp(mode, "record") != 0 && std::strcmp(mode, "replace") != 0)) return;

@@ -389,6 +389,12 @@ void takeNew(std::vector<TexImage> &out)
     g_tap->fresh.clear();
 }
 
+uint64_t decodeTex0(uint64_t tex0, uint32_t &w, uint32_t &h)
+{
+    if (!enabled()) return 0;
+    return decode(*g_tap, tex0, w, h);
+}
+
 bool find(uint64_t id, std::vector<TexImage> &out)
 {
     if (!enabled()) return false;

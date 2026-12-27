@@ -28,6 +28,8 @@ namespace enginetex
     DrawState drawState(const uint8_t *direct, size_t n, const uint8_t *tag);
     // Textures decoded since the last call (each id handed over once)
     void takeNew(std::vector<TexImage> &out);
+    // Decode TEX0 with the tap's current CLUT/TEXA (HUD sprites); 0 when not decodable
+    uint64_t decodeTex0(uint64_t tex0, uint32_t &w, uint32_t &h);
     // Appends texture `id` to `out` unless it is already there (whole-frame dumps)
     bool find(uint64_t id, std::vector<TexImage> &out);
 }

@@ -1,5 +1,7 @@
 // Engine-level draw recording (queue item 25): meshes decoded once, a per-frame draw list.
 #pragma once
+#include "engine_2d.h"
+
 #include <cstdint>
 #include <vector>
 
@@ -52,6 +54,7 @@ namespace enginedraw
         struct FxBatch { uint32_t first, count, kind, prim; uint64_t alpha, test; }; // kind: FxKind
         std::vector<FxVertex> fx;         // triangle list
         std::vector<FxBatch> fxBatches;
+        engine2d::Frame hud;        // the 2D layer (HUD primitives) of the same engine frame
     };
     bool gpuEnabled();
     // Ask the EE thread to capture the next engine frame; true once a captured frame is handed over

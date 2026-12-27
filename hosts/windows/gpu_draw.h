@@ -44,6 +44,9 @@ namespace gpudraw
     // Effects pass inside render()'s render pass (gpu_draw_fx.cpp)
     void drawFx(Vulkan::Device &device, Vulkan::CommandBuffer &cmd, const enginedraw::GpuFrame &frame, float sx,
                 float sy, float near, float offX, float offY);
+    // The frame's HUD primitives over the 3D, inside render()'s pass (gpu_draw_2d.cpp)
+    void drawHud(Vulkan::Device &device, Vulkan::CommandBuffer &cmd, const MeshCache &cache,
+                 const engine2d::Frame &hud, const Options &opt);
     // RGBA8 copy of a TRANSFER_SRC image (waits for the GPU)
     bool readback(Vulkan::Device &device, const Vulkan::Image &img, std::vector<uint8_t> &rgba);
 }

@@ -28,7 +28,8 @@ namespace gpf
         FILE *f = std::fopen(path, "wb");
         if (!f) return false;
         const uint32_t hdr[4] = {0x31465047u, static_cast<uint32_t>(sizeof(GpuFrame::Draw)),
-                                 static_cast<uint32_t>(sizeof(GpuFrame::FxVertex)), 0u};
+                                 static_cast<uint32_t>(sizeof(GpuFrame::FxVertex)),
+                                 static_cast<uint32_t>(sizeof(engine2d::Prim))}; // [3]: HUD prims follow
         std::fwrite(hdr, sizeof(hdr), 1, f);
         std::fwrite(&g.frame, 8, 1, f);
         std::fwrite(&g.ofx, 4, 1, f);
@@ -59,6 +60,9 @@ namespace gpf
             std::fwrite(&t.h, 4, 1, f);
             putVec(f, t.rgba);
         }
+        const uint32_t hud[3] = {g.hud.fbp, g.hud.width, g.hud.height};
+        std::fwrite(hud, sizeof(hud), 1, f);
+        putVec(f, g.hud.prims);
         std::fclose(f);
         return true;
     }
@@ -89,6 +93,13 @@ namespace gpf
             ok = std::fread(&t.id, 8, 1, f) == 1 && std::fread(&t.w, 4, 1, f) == 1 &&
                  std::fread(&t.h, 4, 1, f) == 1 && getVec(f, t.rgba);
             g.textures.push_back(std::move(t));
+        }
+        uint32_t hud[3] = {};
+        if (ok && hdr[3] == sizeof(engine2d::Prim) && std::fread(hud, sizeof(hud), 1, f) == 1 && getVec(f, g.hud.prims))
+        { // files without the HUD (hdr[3] = 0) end after the textures
+            g.hud.fbp = hud[0];
+            g.hud.width = hud[1];
+            g.hud.height = hud[2];
         }
         std::fclose(f);
         return ok;
