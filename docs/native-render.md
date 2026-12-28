@@ -654,3 +654,111 @@ widescreen; (3) program 0x240 chunks and the frame lag check (objects vs polyset
   (`/tmp/vk_out/perf_fix_4runs_p2900_G_H.png`); 29.2-29.7 efps, pps 30, busy 19.3-19.5 ms (run 1:
   22.5 efps while the det run shared the CPU). Det charcreate, features off: 102 frames 4800-4850
   byte-identical to /tmp/vkwin_det_a.
+
+## Cave test (item 28, 2026-12-28, agent/cave)
+
+Profile of a cave with fires, Kelethin and a bigger fight, measured in our port with the new
+`HALOGEN_CAVELOG=1` counters (`src/native/cave_prof.cpp`, one `[cave]` line per 5 s; on winbridge,
+which passes only whitelisted env keys, `HALOGEN_FPLOG=cave[,EF,ZONE]`), plus the three PCSX2 GS
+dumps. Scripts used: `/tmp/cave_scripts/` (run_lin.sh, run_win.sh, summ.py, gsrb.py).
+
+### Scenes
+
+- **Cave: `s04:1`** loads straight into `orccave1` (the slot's first string is the level; every other
+  card loads into a town or a hub). Two fire braziers on screen, HUD up by engine frame ~1400.
+  Pictures: `/tmp/vk_out/cave_orccave1_linux.png` (CPU raster), `/tmp/vk_out/cave_orccave1_win.png`.
+- **Town baseline: `s10:0`** Kelethin (the bench scene).
+- **battle1: `s04:1` + warp to `battle1`** (Linux `--warp 3000:battle1`; Windows
+  `HALOGEN_FPLOG=cave,1500,battle1`, the new engine-frame warp). No card loads into a battle, and
+  the dumped frame shows a dark fort with three braziers and no crowd, so this is not a proven big
+  battle; a crowd scene still needs a save or a walk. Picture: `/tmp/vk_out/cave_battle1_linux.png`.
+- **PCSX2**: it is running on the Windows side (pine-status: v2.7.136, Champions of Norrath), but the
+  bridge exposes only status and slot load, no fps or memory reads, so no live PCSX2 numbers. The
+  PCSX2 side comes from its GS dumps (`output/goblin-cave.gs`, `cave.gs`, `town.gs`).
+
+### Numbers (fast config: HOSTCLOCK=1, ENGINE_DRAW=replace; t >= 90 s, battle t >= 200/260 s)
+
+| scene | host | efps | busy ms/ef | 30 fps mode | kicks/f | uploads/f (Mpx) | L->L copies/f | L->H/f | FINISH/f | GPU |
+|---|---|---|---|---|---|---|---|---|---|---|
+| orccave1 | Linux CPU raster | 3.57 | 270 | 100% | 175.8K | 602 (1.23) | 19.4 | 0 | 7.0 | - |
+| orccave1 | Linux NORASTER | 8.25 | 118.6 | 25% (11 switches each way) | 176.6K | 605 (1.23) | 19.8 | 0 | 7.0 | - |
+| orccave1 | Windows play.bat | 6.73 | 134.9 | 100% | 176.6K | 605 (1.23) | 19.3 | 0 | 7.0 | 25%, 2.3 GB |
+| Kelethin | Linux NORASTER | 59.98 | 11.5 | 0% | 65.0K | 317 (0.94) | 0 | 0 | 8.0 | - |
+| Kelethin | Windows play.bat | 28.58 | 20.5 | 100% | 65.2K | 317 (0.94) | 0 | 0 | 8.0 | 25%, 2.9 GB |
+| battle1 | Linux CPU raster | 7.23 | 133 | 63% (5-6 switches each way) | 100.2K | 393 (0.83) | 21.6 | 0 | 7.0 | - |
+| battle1 | Linux NORASTER | 30.00 | 18.0 | 100% | 100.2K | 393 (0.83) | 22.8 | 0 | 7.0 | - |
+| battle1 | Windows play.bat | 0.38 | stall | - | 95.4K | 389 (0.76) | 26-28 | 0 | 7.0 | 10% |
+| goblin-cave.gs | PCSX2 dump | - | - | - | 92.3K | 621 (4.3 MB) | 12 | 0 | 7 | - |
+| cave.gs / town.gs | PCSX2 dump | - | - | - | 50.5K / 62.0K | 242 / 300 | 6 / 6-8 | 0 | 7 | - |
+
+GPU = nvidia-smi.exe during the run (the bridge unloads the local LLM first, so the GPU was not
+shared). Windows battle1: the host loop stalls once battle1 is loaded (host gif 95-97%, EE gs_wait
+98-99%, 0.13 presents/s), with HALOGEN_GPU_DRAW=1 and =0 alike; not analysed here.
+
+Per frame in the cave (all hosts): `drawWaterPatch` 40 calls, `drawWorldDynamicLight` 2, `lightAdd`
+2, `drawDistortionParticles` 1, polysets 94, drawAddToList 132. `VIPointLight::Raster` and
+`VIColorBuffer::Lock` 0: the old "N lights = N colour-buffer passes" theory
+(`docs/history/README-2026-12-11.md`) is about the `.srs` VI library, which is dead code in this
+game (`docs/render-calls-charcreate.md`). There are no per-light passes; the cave has 2 dynamic lights.
+
+### Cause 1 (our port): the water program 0x1c0 runs in the VU1 interpreter
+
+`HALOGEN_VUSTAT=600`, cave, NORASTER: VU1 program 0x1c0 runs 1276 times per engine frame,
+845K VU cycles per frame, **16.3 s of host time in 10 s of wall time** (~100 ms per engine frame,
+84% of the EE thread); Kelethin never runs it (VU1 interpreter 4% there). 0x1c0 is a jump-table
+slot (`B 0xa88`); the code at 0xa88 is the VU symbol `drawWater` (`nm`: `drawWater` 0xa88,
+`waterLoop`, `waterClip`, `backFromWaterClip`), a 17-vertex strip loop with a clip pass. The EE side:
+`waterInit__Fv` (0x178188) builds the patch packets with MSCAL 0x38 (`0x14000038`, 0x178260), and
+`drawWaterPatch__FP12_worldHeaderP13PolysetHeaderi` (0x178ac0, polyset flag 0x80) sends them, 40 per
+frame here. Other interpreted programs in the cave are small (0x240 ~3.3 ms, 0x170 ~0.2 ms per frame).
+Fix: a native `drawWater` in `vu_world.cpp` (as 0x180/0x1d0 were done) checked with
+HALOGEN_NATIVE_VU_CHECK, then the patches in the engine draw list for HALOGEN_GPU_DRAW. Expected: the
+cave's EE busy drops by ~100 ms to the Kelethin range (12-20 ms).
+
+### Cause 2 (engine): the 30 fps mode latches once a frame is over budget
+
+The decision is in `engineFrameEnd__Fb` (0x190a48), every engine frame:
+
+- `fullFrameMode` (0x4843e4) = 1 is the 30 fps mode (`trippleBufferMode` 0x4843e0 = its inverse);
+  only `engineSetVideoMode__Fb` (0x1913a0) changes it, and it does nothing while `engineDisable30fps`
+  (0x48441c) is set or `compositeAlpha` (0x484428) < 0x80.
+- To 30: when the frame's flip was missed (inferred from the state block at 0x790ff0 read at
+  0x190b7c-0x190bc8), the
+  static `switchTo30Counter` (0x484470) counts up; at 31 the engine calls engineSetVideoMode(1)
+  (0x190c74). A frame that makes its flip waits on the vblank semaphore (WaitSema 0x190c48) and resets it.
+- Back to 60: only in 30 mode, from T0 (0x10000000, reset each frame at 0x190ca0): a frame shorter than
+  0x2627 ticks (one field) adds its slack (0x2626 - T0) to `switchToHalfCounter` (0x48446c); a longer
+  one zeroes it; at 0x7273 (~3 fields of slack) engineSetVideoMode(0) (0x190b14).
+- `lastFrameVBlankCount` (0x486a38) = (T0 + 0x1314) / 0x2626, the fields a frame took, sets the AI
+  steps per frame in 30 mode (`engineGetAIStepCount__Fv` 0x1913d8, clamped 1-2).
+
+So a frame over 16.7 ms for 31 frames running puts the game at 30 fps, and it comes back only after
+frames well under one field. Measured: Windows Kelethin, busy 20.5 ms, is in 30 fps mode 100% of the
+time (lastFrameVBlankCount 2 on 148 of 149 frames); Linux Kelethin at 11.5 ms never leaves 60;
+Linux battle1 at 18.0 ms is 100% at 30. Under HOSTCLOCK the T0 read is not wall time (Linux NORASTER
+cave: lastFrameVBlankCount 1 on ~80% of frames that each took >= 3 vblanks), so the cave there
+flips between modes (11 switches each way in 60 s). Fix for item 30: keep EE busy under ~14 ms
+on Windows (Kelethin is 20.5 ms; GPU_DRAW capture and feed, VU1 0x240 interpretation and 300-600
+texture uploads per frame are the next items after cause 1), and/or set `engineDisable30fps` so a
+slow frame costs one frame, not a latched half rate.
+
+### Cause 3 (PCSX2, and item 29): fire distortion copies out of the render target
+
+There are **no local-to-host transfers**: TRXDIR=1 is 0 in every scene in our port and there is no
+ReadFIFO2 packet in any of the three PCSX2 dumps. What the fires do is copy small rectangles of the
+live render target inside GS memory: 19-20 TRXDIR=2 per frame in orccave1 (sizes 28x14, 32x16,
+20x10, 24x12, 44x22, 48x24; 0 in Kelethin), 12 in goblin-cave.gs (source FBP 0, the 1280-wide
+PSMCT16 world target, into a small buffer at block 14255), then a 128x128 scratch target (FRAME page
+475) is drawn into and sampled as a texture ~10 times per frame (28 FRAME switches per frame there).
+The packets are built by `drawDistortionParticles__Fv` (0x181758; BITBLTBUF/TRXPOS/TRXREG/TRXDIR A+D
+at 0x181c68-0x181de0) and queued with drawAddToList (0x15eb80, call at 0x1820b4); `doSuperSample`
+(0x18fe00, from engineFrameEnd 0x190cb8) holds the only other TRXDIR=2 builder in the frame path
+(640x224); Kelethin shows 0 copies, so it is off there. The GS FINISH writes (7-8 per frame) are
+list ends; the EE waits on them in drawWaitFinished (0x15faa0) for 0.1-0.2 ms per frame on Windows,
+and sceGsSyncPath (3 per frame) costs ~0. In our CPU GS the copies are memory moves
+(drawDistortionParticles 0.02 ms on the EE). On a hardware renderer each copy from a render target
+that lives on the GPU forces a sync and a download of that target, which is the PCSX2 slowdown near
+fires and torches. Item 29: in the Vulkan renderer do the copy as a GPU image copy of the world
+target region into the scratch target's texture (and draw the distortion sprites there), so no copy
+ever goes through host memory; the gate should count TRXDIR=2 copies resolved on the GPU, since
+TRXDIR=1 is already 0.
