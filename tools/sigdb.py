@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Signature database for halogen's hard-coded engine hooks (queue item 31a).
+"""Signature database for halogen's hard-coded engine hooks and functions (items 31a, 31b).
 
 A signature is the first N instruction words of a function with relocated fields
 masked out, so it can be searched for in another ELF from the same engine.
@@ -10,22 +10,30 @@ Masked fields (those that encode absolute addresses and change between games):
 Kept fields: $gp-relative load/store offsets and branch offsets are relative to
 the instruction or $gp, so they survive a re-layout of the code segment.
 
-Usage:
-  sigdb.py selftest [ELF]              check every hook below matches exactly once
-  sigdb.py sigs ELF [ADDR ...]         emit signatures for addresses (or all hooks)
-  sigdb.py find ELF SIGFILE            scan ELF, report matches per signature line
+Commands
+  selftest [ELF]                 check every hook below matches exactly once
+  sigs ELF [ADDR ...]            emit signatures for addresses (or all hooks)
+  find ELF SIGFILE               scan ELF, report matches per signature line
+  funcs ELF [--subsys JSON]      count the ELF's STT_FUNC symbols by section
+  gensigs ELF --out F.tsv        write a signature table for every function
+                                 (--words N, --subsys JSON, --vu-blobs)
+  scan ELF TABLE.tsv [--self]    report, per subsystem, how many signatures of
+                                 the table match this ELF; --self also checks
+                                 that every unique row still matches its own
+                                 address (item 31b's third gate).
 
-SIGFILE lines: ADDR<TAB>NAME<TAB>WORD WORD ...  (words already masked).
+SIGFILE lines: ADDR<TAB>NAME<TAB>WORD WORD ...  (words already masked);
+`find`/`scan` also read the wider TSV written by `gensigs`.
+
+Subsystem labels come from tools/classify_functions.py (run it over
+`readelf -sW ELF` with --json and pass that file to --subsys); without it the
+table has an empty subsystem column.
 """
+from array import array
+import json
 import struct
 import sys
 
-# Hooked functions: guest address -> name (from `nm bin/disc/SLUS_205.65`).
-# Sources: src/load_save.cpp (kRunFrontEnd, kRunBrowser, kLoadGameBrowser),
-# src/native/engine_draw.cpp (kDrawAddToList, kDrawWaitFinished),
-# src/native/native_iop.cpp (kBindRpc, kCallRpc).
-# The kRet* constants in engine_draw.cpp are return addresses compared against
-# $ra at runtime, not function entries; they have no signature of their own.
 HOOKS = {
     0x15EB80: "drawAddToList__FPviP8_textureP11_drawRecordi",
     0x15FAA0: "drawWaitFinished__Fv",
@@ -87,6 +95,340 @@ def find(segs, sig):
     return hits
 
 
+# ---------- symbols and VU program blobs (item 31b) ----------
+
+STAT_LENGTHS = (6, 8, 12)   # uniqueness is reported at each of these
+MIN_WORDS_GATE = 16         # "functions over 16 instructions" in the gate
+
+
+def read_sections(blob):
+    """All section headers as dicts, with names resolved."""
+    e_shoff = struct.unpack_from("<I", blob, 32)[0]
+    e_shentsize, e_shnum, e_shstrndx = struct.unpack_from("<HHH", blob, 46)
+    hdrs = [struct.unpack_from("<IIIIIIIIII", blob, e_shoff + i * e_shentsize)
+            for i in range(e_shnum)]
+    sh = hdrs[e_shstrndx]
+
+    def name(off):
+        end = blob.index(b"\0", sh[4] + off)
+        return blob[sh[4] + off:end].decode("latin1")
+
+    secs = [dict(name=name(h[0]), type=h[1], addr=h[3], off=h[4], size=h[5],
+                 link=h[6], entsize=h[9]) for h in hdrs]
+    return secs
+
+
+def read_func_symbols(blob, lo=None, hi=None):
+    """[(addr, size, name)] for every STT_FUNC symbol with a non-zero size.
+
+    lo/hi (optional) restrict to an address range, e.g. one executable segment.
+    Duplicate addresses are kept: the game has aliases such as loadVU0Program
+    and .dma.1 on the same address.
+    """
+    secs = read_sections(blob)
+    sym = next(s for s in secs if s["type"] == 2)          # SHT_SYMTAB
+    strtab = secs[sym["link"]]
+    out = []
+    for i in range(sym["size"] // 16):
+        name_off, value, size, info, _other, shndx = \
+            struct.unpack_from("<IIIBBH", blob, sym["off"] + i * 16)
+        if info & 0xF != 2 or not size:                     # STT_FUNC, sized
+            continue
+        if lo is not None and not (lo <= value < hi):
+            continue
+        end = blob.index(b"\0", strtab["off"] + name_off)
+        out.append((value, size, blob[strtab["off"] + name_off:end].decode("latin1")))
+    out.sort()
+    return out
+
+
+def read_vu_blobs(blob):
+    """The VU program images the game uploads: `.DVP.ovlytab` rows.
+
+    Each row is three 32-bit words {source address in the ELF, VU memory offset,
+    size}. Verified against SLUS_205.65: the source addresses run through the
+    VU-side code (`.vutext`, then `.srs`) with monotonically growing offsets, and
+    the table stops where `.DVP.ovlystrtab` (the overlay name strings) begins.
+    Returns [(src_addr, vu_off, size_words)].
+    """
+    secs = read_sections(blob)
+    tab = next((s for s in secs if s["name"] == ".DVP.ovlytab"), None)
+    if tab is None:
+        return []
+    words = struct.unpack_from("<%dI" % (tab["size"] // 4), blob, tab["off"])
+    rows = []
+    for i in range(1, len(words) - 2, 3):        # word 0 is a header count
+        src, off, size = words[i:i + 3]
+        if src < 0x1000 or size == 0 or size > 0x10000 or off > 0x40000:
+            break                                # strings / garbage: stop
+        rows.append((src, off, size))
+    return rows
+
+
+# ---------- bulk signature search ----------
+
+class Searcher:
+    """All masked first words of the executable segments, indexed by address.
+
+    Bulk lookups (thousands of signatures against one ELF) would otherwise cost
+    O(signatures x code size); one index makes each lookup a short verify loop.
+    The code is kept as arrays of already-masked words so verification is a
+    bounds-checked index instead of a struct unpack per candidate.
+    """
+
+    def __init__(self, segs):
+        self.segs = []          # [(base addr, array of masked words)]
+        self.by_first = {}
+        for vaddr, data in segs:
+            n = len(data) // 4
+            if not n:
+                continue
+            words = array("I", (mask_word(w) for w in struct.unpack_from("<%dI" % n, data, 0)))
+            self.segs.append((vaddr, words))
+            add, base = self.by_first, vaddr
+            for i, w in enumerate(words):
+                add.setdefault(w, []).append(base + 4 * i)
+
+    def word(self, addr):
+        """Masked word at addr, or None when the address is outside the code."""
+        for base, words in self.segs:
+            off = (addr - base) // 4
+            if 0 <= off < len(words):
+                return words[off]
+        return None
+
+    def matches(self, sig):
+        """Addresses whose first len(sig) masked words equal sig."""
+        hits = []
+        rest = [mask_word(w) for w in sig[1:]]
+        for addr in self.by_first.get(mask_word(sig[0]), ()):
+            for base, words in self.segs:
+                off = (addr - base) // 4
+                if 0 <= off and off + len(rest) < len(words):
+                    if all(words[off + 1 + i] == w for i, w in enumerate(rest)):
+                        hits.append(addr)
+                    break
+        return hits
+
+
+# ---------- table I/O and the item 31b commands ----------
+
+import re
+
+_HEXWORDS = re.compile(r"^[0-9a-f]{8}( [0-9a-f]{8})*$")
+
+
+def parse_opts(argv):
+    """Split a command's arguments into positionals and --flags."""
+    pos, opt, i = [], {}, 0
+    while i < len(argv):
+        a = argv[i]
+        if a.startswith("--"):
+            key, _, val = a[2:].partition("=")
+            if _:
+                opt[key] = val
+            elif i + 1 < len(argv) and not argv[i + 1].startswith("--"):
+                opt[key] = argv[i + 1]
+                i += 1
+            else:
+                opt[key] = True
+        else:
+            pos.append(a)
+        i += 1
+    return pos, opt
+
+
+def read_table(path):
+    """Rows from a `find` sigfile or a `gensigs` TSV.
+
+    Accepts ADDR<TAB>NAME<TAB>WORDS and the wider gensigs layout; the signature
+    is whichever field looks like masked instruction words, and the gensigs
+    `unique-in-this-ELF` column (when present) becomes row["claim"].
+    """
+    rows = []
+    with open(path) as fh:
+        for line in fh:
+            line = line.rstrip("\n")
+            if not line or line.startswith("#"):
+                continue
+            fields = line.split("\t")
+            words = [f for f in fields if _HEXWORDS.match(f)]
+            if not words:
+                continue
+            claim = None
+            for f in fields:
+                if f in ("yes", "no"):
+                    claim = f == "yes"
+            rows.append(dict(
+                addr=int(fields[0], 0),
+                name=fields[1] if len(fields) > 2 and fields[1] else "?",
+                size=int(fields[2]) if len(fields) > 3 and fields[2].isdigit() else 0,
+                subsystem=fields[3] if len(fields) > 4 else "",
+                sig=[int(w, 16) for w in words[-1].split()],
+                claim=claim))
+    return rows
+
+
+def load_subsystems(path):
+    """{addr: subsystem} from tools/classify_functions.py --json output."""
+    if not path or path is True:
+        return {}
+    with open(path) as fh:
+        data = json.load(fh)
+    return {int(r["addr"], 0): r["subsystem"] for r in data}
+
+
+def cmd_funcs(args):
+    pos, opt = parse_opts(args)
+    elf = pos[0] if pos else "bin/disc/SLUS_205.65"
+    with open(elf, "rb") as fh:
+        blob = fh.read()
+    secs = read_sections(blob)
+    syms = read_func_symbols(blob)
+    by_sec = {}
+    for addr, size, _name in syms:
+        sec = next((s["name"] for s in secs
+                    if s["addr"] and s["addr"] <= addr < s["addr"] + s["size"]
+                    and s["type"] != 8), "?")
+        by_sec[sec] = by_sec.get(sec, 0) + 1
+    print("%s: %d sized STT_FUNC symbols" % (elf, len(syms)))
+    for sec, n in sorted(by_sec.items(), key=lambda kv: -kv[1]):
+        print("  %-20s %6d" % (sec, n))
+    big = sum(1 for _a, size, _n in syms if size >= MIN_WORDS_GATE * 4)
+    print("  over %d instructions: %d" % (MIN_WORDS_GATE, big))
+    return 0
+
+
+def cmd_gensigs(args):
+    pos, opt = parse_opts(args)
+    elf = pos[0] if pos else "bin/disc/SLUS_205.65"
+    out = opt.get("out")
+    if not out or out is True:
+        raise SystemExit("gensigs needs --out FILE.tsv")
+    words = int(opt.get("words", DEFAULT_WORDS))
+    subsys = load_subsystems(opt.get("subsys"))
+    with open(elf, "rb") as fh:
+        blob = fh.read()
+    segs = parse_elf(elf)
+    searcher = Searcher(segs)
+    syms = read_func_symbols(blob)
+
+    # Uniqueness at each report length, over functions over 16 instructions.
+    stats = {}
+    for n in STAT_LENGTHS:
+        tot = uniq = 0
+        for addr, size, _name in syms:
+            if size < max(MIN_WORDS_GATE, n) * 4:
+                continue
+            tot += 1
+            uniq += searcher.matches(signature(segs, addr, n)) == [addr]
+        stats[n] = (tot, uniq)
+
+    rows, per_sub = [], {}
+    for addr, size, name in syms:
+        sig = signature(segs, addr, min(words, max(1, size // 4)))
+        hits = searcher.matches(sig)
+        unique = hits == [addr]
+        sub = subsys.get(addr, "")
+        cell = per_sub.setdefault(sub or "(unclassified)", [0, 0])
+        cell[0] += 1
+        cell[1] += unique
+        rows.append("0x%08x\t%s\t%d\t%s\t%d\t%s\t%s\t%d" % (
+            addr, name, size, sub, len(sig),
+            " ".join("%08x" % w for w in sig), "yes" if unique else "no", len(hits)))
+
+    vu_rows = []
+    if opt.get("vu-blobs"):
+        # Row 3 of .DVP.ovlytab is a word count whose unit is not confirmed (the
+        # values grow by 34-40 per row, so they may be cumulative); the size
+        # column below is that value x2 bytes, flagged unconfirmed in the docs.
+        labels = read_func_symbols(blob)          # sized EE symbols, for context only
+        for i, (src, off, size) in enumerate(read_vu_blobs(blob)):
+            inner = [n for a, _s, n in labels if src <= a < src + 2 * size]
+            label = inner[0] if inner else "unnamed"
+            row = "0x%08x\tvu_blob%d_vuoff%x_%s\t%d\tVU microprogram\t" % (
+                src, i, off, label, 2 * size)
+            if not _in_segment(segs, src):
+                vu_rows.append(row + "0\t\tno\t0")
+                continue
+            sig = signature(segs, src, min(words, max(1, size // 4)))
+            hits = searcher.matches(sig)
+            vu_rows.append(row + "%d\t%s\t%s\t%d" % (
+                len(sig), " ".join("%08x" % w for w in sig),
+                "yes" if hits == [src] else "no", len(hits)))
+
+    with open(out, "w") as fh:
+        fh.write("# halogen engine signature table (tools/sigdb.py gensigs %s)\n" % elf)
+        fh.write("# addr<TAB>name<TAB>size bytes<TAB>subsystem<TAB>words<TAB>"
+                 "masked words<TAB>unique-in-this-ELF<TAB>hits\n")
+        fh.write("\n".join(rows + vu_rows) + "\n")
+
+    print("%s: %d functions + %d VU blobs -> %s" % (elf, len(rows), len(vu_rows), out))
+    for n in STAT_LENGTHS:
+        tot, uniq = stats[n]
+        print("  unique at %2d words: %6d/%6d (%.1f%%) of functions over %d instructions"
+              % (n, uniq, tot, 100.0 * uniq / max(1, tot), MIN_WORDS_GATE))
+    tot = sum(c[0] for c in per_sub.values())
+    uniq = sum(c[1] for c in per_sub.values())
+    print("  chosen length %d words: %d/%d unique overall (%.1f%%)"
+          % (words, uniq, tot, 100.0 * uniq / max(1, tot)))
+    print("  per subsystem at %d words (unique/total):" % words)
+    for sub, (n_tot, n_uniq) in sorted(per_sub.items(), key=lambda kv: -kv[1][0])[:20]:
+        print("    %-32s %5d/%-5d %5.1f%%" % (sub, n_uniq, n_tot, 100.0 * n_uniq / n_tot))
+    return 0
+
+
+def _in_segment(segs, addr):
+    return any(vaddr <= addr < vaddr + len(data) for vaddr, data in segs)
+
+
+def cmd_scan(args):
+    """How many of a table's signatures match this ELF, per subsystem.
+
+    `--self` checks the table against the ELF it came from: every row claimed
+    unique must match only its own address, and no other row may claim unique
+    where the search disagrees (a stale or hand-edited table shows up here).
+    """
+    pos, opt = parse_opts(args)
+    if len(pos) < 2:
+        raise SystemExit("scan needs ELF and TABLE.tsv")
+    elf, table = pos[0], pos[1]
+    searcher = Searcher(parse_elf(elf))
+    rows = read_table(table)
+    self_check = bool(opt.get("self"))
+    per_sub, bad, stale = {}, [], []
+    for row in rows:
+        hits = searcher.matches(row["sig"])
+        at_own = hits == [row["addr"]]
+        sub = row["subsystem"] or "(unclassified)"
+        cell = per_sub.setdefault(sub, [0, 0, 0])
+        cell[0] += 1
+        cell[1] += 1 if hits else 0
+        cell[2] += 1 if at_own else 0
+        if row["claim"] is True and not at_own:
+            bad.append((row, hits))
+        elif self_check and row["claim"] is False and at_own:
+            stale.append(row)
+    print("%s vs %s: %d signatures" % (elf, table, len(rows)))
+    print("  %-32s %6s %8s %8s" % ("subsystem", "rows", "matched", "at own addr"))
+    for sub, (n, m, o) in sorted(per_sub.items(), key=lambda kv: -kv[1][0])[:25]:
+        print("  %-32s %6d %8d %8d" % (sub, n, m, o))
+    if self_check:
+        claimed = [r for r in rows if r["claim"] is True]
+        print("  self-check: %d/%d rows claimed unique and match only their own address"
+              " (%d false claims, %d rows the table marks non-unique but that match only themselves)"
+              % (len(claimed) - len(bad), len(claimed), len(bad), len(stale)))
+        for row, hits in bad[:20]:
+            print("    FALSE CLAIM 0x%08x %-45s %d hit(s): %s" % (
+                row["addr"], row["name"][:45], len(hits),
+                ", ".join("0x%x" % h for h in hits[:6])))
+        for row in stale[:10]:
+            print("    STALE      0x%08x %-45s claimed non-unique, matches only itself"
+                  % (row["addr"], row["name"][:45]))
+        return 1 if bad else 0
+    return 0
+
+
 def cmd_sigs(args):
     elf = args[0]
     addrs = [int(a, 0) for a in args[1:]] or sorted(HOOKS)
@@ -99,24 +441,19 @@ def cmd_sigs(args):
 
 
 def cmd_find(args):
-    elf, sigfile = args[0], args[1]
-    segs = parse_elf(elf)
+    """Report, per signature line of a sigfile or gensigs table, where it matches."""
+    pos, _opt = parse_opts(args)
+    if len(pos) < 2:
+        raise SystemExit("find needs ELF and TABLE.tsv")
+    searcher = Searcher(parse_elf(pos[0]))
     bad = 0
-    with open(sigfile) as f:
-        for line in f:
-            line = line.strip()
-            if not line or line.startswith("#"):
-                continue
-            addr, name, words = line.split("\t")
-            sig = [int(w, 16) for w in words.split()]
-            hits = find(segs, sig)
-            want = int(addr, 0)
-            tag = "OK" if hits == [want] else "MISMATCH"
-            if tag != "OK":
-                bad += 1
-            print("%s 0x%08x %-55s %d hit(s): %s" %
-                  (tag, want, name, len(hits),
-                   ", ".join("0x%x" % h for h in hits[:8])))
+    for row in read_table(pos[1]):
+        hits = searcher.matches(row["sig"])
+        ok = hits == [row["addr"]]
+        bad += not ok
+        print("%s 0x%08x %-55s %d hit(s): %s" %
+              ("OK" if ok else "MISMATCH", row["addr"], row["name"][:55], len(hits),
+               ", ".join("0x%x" % h for h in hits[:8])))
     return 1 if bad else 0
 
 
@@ -138,13 +475,15 @@ def cmd_selftest(args):
 
 
 def main():
-    if len(sys.argv) < 2 or sys.argv[1] not in ("sigs", "find", "selftest"):
+    names = {"sigs", "find", "selftest", "funcs", "gensigs", "scan"}
+    if len(sys.argv) < 2 or sys.argv[1] not in names:
         print(__doc__)
         return 2
     cmd = sys.argv[1]
-    fn = {"sigs": cmd_sigs, "find": cmd_find, "selftest": cmd_selftest}[cmd]
+    fn = {"sigs": cmd_sigs, "find": cmd_find, "selftest": cmd_selftest,
+          "funcs": cmd_funcs, "gensigs": cmd_gensigs, "scan": cmd_scan}[cmd]
     sys.exit(fn(sys.argv[2:]) or 0)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

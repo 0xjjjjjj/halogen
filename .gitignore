@@ -37,3 +37,4 @@ thoughts/
 docs/reference/
 tools/native-raster/*.png
 /oracle/
+docs/engine-signatures.tsv
