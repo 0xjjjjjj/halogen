@@ -120,15 +120,19 @@ References:
 Round 5 (items 13a-27) is archived in `docs/QUEUE-done.md`. Item 13b (the grind) is STOPPED: its output was
 assembly-shaped and does not serve the endgame; its rewrites stay installed and replay-tested.
 
-- [ ] **28. The cave test.** OWNER AGENTS. Find a save that loads into a cave with torches or fires (search the
+- [x] **28. The cave test.** OWNER AGENTS. Find a save that loads into a cave with torches or fires (search the
   cards in `oracle/saves/`; zone names in `docs/game-knowledge.md`) and one with a big battle. In each, measure our
   port (Linux and Windows, fast config, `tools/bench.sh`) and PCSX2 on the same save (Windows, via winbridge PINE):
   engine fps, the share of frames the engine runs in its 30 fps mode, GS readbacks (local-to-host transfers) per
   frame and what issues them, per-light passes. **Gate:** a profile in `docs/native-render.md` naming the top
   causes with numbers, and the code path (function addresses) of the readbacks.
-  - Codex 2026-12-28: stop reason recorded here - no open item remains for Codex; its item 31a is ticked
-    (sigdb.py selftest re-verified 7/7 hooks at known addresses this session). Per the queue's lane note,
-    items 28-33 are OWNER AGENTS work; item 32 also WAITS ON OWNER. Codex did not take item 28.
+  - Done 2026-12-28 (agent/cave): `docs/native-render.md` "Cave test (item 28)", rows r6.28 in results.tsv.
+    s04:1 = orccave1; warp to battle1 (fires, no crowd seen: not a proven big battle). Top causes: (1) VU1 water
+    program 0x1c0 (`drawWater`) interpreted, ~100 ms/engine frame, cave 6.7 efps on Windows; (2) the 30 fps mode
+    latches when busy > 16.7 ms (Windows Kelethin 20.5 ms: 100% at 30); (3) no local-to-host readbacks at all:
+    the fire distortion does 19-20 TRXDIR=2 copies out of the render target per frame (drawDistortionParticles
+    0x181758), the PCSX2 cost. Not done: live PCSX2 numbers (the bridge has only status and slot load); Windows
+    battle1 stalls (docs/PARKING.md).
 - [ ] **29. Lighting without readbacks.** OWNER AGENTS. Do the engine's light / colour-buffer passes that read the
   render target natively (in the engine draw list and the Vulkan renderer) so no readback is needed. **Gate:** in
   item 28's cave, readbacks per frame go to 0 in enhanced mode, the picture matches original mode (halogen-score

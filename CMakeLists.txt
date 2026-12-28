@@ -192,6 +192,7 @@ add_executable(halogen-render
     src/native/vu_world.cpp  # native VU1 world programs (item 24)
     src/native/engine_draw.cpp  # engine-level draw list (item 25)
     src/native/engine_tex.cpp  # HALOGEN_GPU_DRAW texture tap
+    src/native/cave_prof.cpp  # HALOGEN_CAVELOG (item 28)
     src/native/engine_fx.cpp  # GPU-frame effects (particles)
     src/native/engine_2d.cpp  # HUD capture for HALOGEN_GPU_DRAW
     src/native/engine_2d_classify.cpp
@@ -269,6 +270,7 @@ add_executable(halogen-reference-host
     src/native/vu_world.cpp  # strong HalogenNativeVu1: HALOGEN_NATIVE_VU works in this host
     src/native/engine_draw.cpp  # draw list (item 25); the core installs it
     src/native/engine_tex.cpp  # HALOGEN_GPU_DRAW texture tap
+    src/native/cave_prof.cpp  # HALOGEN_CAVELOG (item 28)
     src/native/engine_fx.cpp
     src/native/engine_2d.cpp  # HUD capture for HALOGEN_GPU_DRAW
     src/native/engine_2d_classify.cpp
@@ -312,6 +314,7 @@ if(HALOGEN_HAVE_PARALLEL_GS)
         src/native/vu_world.cpp  # strong HalogenNativeVu1: HALOGEN_NATIVE_VU works in this host
     src/native/engine_draw.cpp  # draw list (item 25); the core installs it
     src/native/engine_tex.cpp  # HALOGEN_GPU_DRAW texture tap
+    src/native/cave_prof.cpp  # HALOGEN_CAVELOG (item 28)
     src/native/engine_fx.cpp
     src/native/engine_2d.cpp  # HUD capture for HALOGEN_GPU_DRAW
     src/native/engine_2d_classify.cpp

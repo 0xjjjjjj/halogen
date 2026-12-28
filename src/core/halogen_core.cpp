@@ -10,6 +10,7 @@
 
 #include "halogen_display.h"
 #include "../load_save.h"
+#include "../native/cave_prof.h"
 #include "../native/engine_draw.h"
 #include "ps2_runtime.h"
 #include "runtime/ee_scheduler.h"
@@ -231,6 +232,7 @@ extern "C" halogen_core *halogen_core_create(const halogen_core_config *config,
     if (g_drawWaitFinished)
         runtime.registerFunction(0x15faa0u, countDrawWaitFinished);
     enginedraw::install(runtime); // HALOGEN_ENGINE_DRAW / HALOGEN_GPU_DRAW; nothing without them
+    caveprof::install(runtime); // HALOGEN_CAVELOG; last, it chains over the hooks above
     runtime.gs().setHostPresentationMode(config->present_no_pixels == 0, false);
     GSCpuBackend::SetHostRasterOff(config->present_no_pixels != 0); // the host draws the picture
     runtime.setMissingFunctionPolicy(PS2Runtime::MissingFunctionPolicy::Stop);
