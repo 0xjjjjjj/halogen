@@ -199,6 +199,7 @@ add_executable(halogen-render
     src/native/engine_2d.cpp  # HUD capture for HALOGEN_GPU_DRAW
     src/native/engine_2d_classify.cpp
     src/native/native_iop.cpp  # HALOGEN_NATIVE_IOP / HALOGEN_IOPSTAT (item 26)
+    src/native/profile.cpp  # HALOGEN_PROFILE hook comparison (item 31d)
     # Game-specific memory layout override for SLUS_205.65 (game_overrides):
     # compiled into the executable directly so its static AutoRegister runs;
     # a static-library member would be dropped at link time (no exported

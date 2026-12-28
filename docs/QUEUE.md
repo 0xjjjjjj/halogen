@@ -151,6 +151,7 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   (draw hooks, load-save, VU1 program slots, IOP services) with a per-game profile resolved by signature at start-up.
   **Gate:** CoN runs with every hook resolved by signature; det charcreate byte-identical.
   - Session note 2026-12-28 17:28 (Codex, supervised): Codex lane done, nothing open here. 31a/31b/31c ticked; re-verified at 17:28 local: `tools/sigdb.py selftest` 7/7 hooks exactly once, `git -C vendor/PS2Recomp diff --stat` = only the intended `[tmp] r6.31c` VU dump (`ps2_vu1_core.cpp`, +28, env-gated off by default), `docs/engine-signatures.md` present (77 lines). Remaining open items 29, 30, this parent, 34, 35, 33 are OWNER AGENTS lane and 32 WAITS ON OWNER, so no queue item is available to this worker.
+  - Session note 2026-12-28 18:06 (Codex, supervised): re-verified; Codex lane still done. `sigdb.py selftest` 7/7 at 18:05 local, `[tmp] r6.31c` vendor dump now committed (`0cbbb6f`, merged via `agent/laptop`), 31d code committed at `ea0e412` (uncommitted tree edits are other lanes', left untouched). No REOPENED items; open items 29, 30, this parent, 34, 35, 33 are OWNER AGENTS and 32 WAITS ON OWNER.
   - [x] **31a. Signature database (Codex).** TICKED 2026-12-28. Write `tools/sigdb.py`: for each address in a list, a signature of
     the function (instruction words with relocated fields masked), and a finder that scans an ELF and reports
     each match. Self-test on `bin/disc/SLUS_205.65`: every hooked function (list them from `src/native/` and
@@ -195,12 +196,15 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   WAITS ON LAPTOP: run tools/laptop_run.sh NAME EXE FPLOG (exe staged as C:\halogen-winhost\halogen-windows-host.laptop.exe,
     baseline .laptop0.exe) twice each; FPLOG=1,samp gives the laptop's own busy breakdown.
   NEXT LEAD: enginetex feed + paraLLEl queue copy on one worker (fence at drawState); VU0 bone micro 10%.
-  - [ ] **31d. Hook profile from signatures (Codex).** Make `tools/sigdb.py profile ELF` write
+  - [x] **31d. Hook profile from signatures (Codex).** TICKED 2026-12-28. Make `tools/sigdb.py profile ELF` write
     `profiles/<ELF name>.json` (hook name -> address, resolved by the 31b signatures; game data rule: names and
     addresses only). Add a C++ loader (`src/native/profile.cpp`, off unless `HALOGEN_PROFILE=path`) that reads it at
     start-up and compares every entry with the hard-coded constant it would replace (draw hooks, load-save, IOP
     services, fps_mode, draw_distance, water), logging `profile ok N/N` or each mismatch; no behaviour change yet.
     **Gate:** `profile ok` for all hooks on CoN; det charcreate identical with it set and unset.
+  - A1 2026-12-28: sigdb.py `profile` (9 EE hooks by 12-word signature + water slot 0x1c0 constant, page-0 blob checked) + src/native/profile.cpp loader -> `profile ok 10/10` on CoN; bad JSON logs mismatch+missing; unset logs nothing [offline]
+  - A2 2026-12-28: two det charcreate runs (4800-4850), HALOGEN_PROFILE set (`[profile] ok 10/10`) vs unset -> all 102 frames byte-identical, and the profiled run also matches the pre-change baseline /tmp/vkperf_det4.
+  - Checkpoint: `sigdb.py profile ELF` -> `profiles/<ELF>.json` (names+addresses only): 9 EE hooks (31a's 7 + engineFrameEnd 0x190a48 + worldTransformFrustum 0x177a48) by unique 12-word signature; unresolved reported and omitted. Water slot 0x1c0 is a constant (13 slots share page-0 blob vu_blob1_vuoff0: no one-to-one signature), blob presence checked. `src/native/profile.cpp` (`HALOGEN_PROFILE=path`, log-only, called after grind::install) compares all 10 with the hard-coded constants; PROFILE_HOOKS and its kEntries must stay in sync. Evidence: ok 10/10, det 102/102 set=unset=baseline /tmp/vkperf_det4; results.tsv r6.31d.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
 - [ ] **33. Sound.** OWNER AGENTS. Native sound from the game's sound driver calls (HELLO ring, SDRDRV/libsd) into

@@ -1,0 +1,14 @@
+{
+  "elf": "SLUS_205.65",
+  "generated_by": "tools/sigdb.py profile (names and addresses only)",
+  "drawAddToList": 1436544,
+  "drawWaitFinished": 1440416,
+  "runFrontEnd": 1867928,
+  "runBrowser": 2441024,
+  "MC_LoadGameBrowser": 2469176,
+  "sceSifBindRpc": 2982048,
+  "sceSifCallRpc": 2982512,
+  "engineFrameEnd": 1641032,
+  "worldTransformFrustum": 1538632,
+  "vuWaterProgram": 448
+}

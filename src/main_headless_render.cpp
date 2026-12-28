@@ -29,6 +29,7 @@
 #include <atomic>
 #include <condition_variable>
 #include "native/cave_prof.h"
+#include "native/profile.h"
 #include "native/fps_mode.h"
 #include "native/draw_distance.h"
 #include <algorithm>
@@ -699,6 +700,7 @@ int main(int argc, char* argv[])
 
     std::cout << "[render] ELF loaded. Entry: 0x" << std::hex << runtime.cpu().pc << std::dec << std::endl;
     halogen::grind::install(runtime);
+    profile::loadAndReport(); // item 31d: compare hook addresses, log only
     if (loadSaveSlot >= 0) {
         halogen::load_save::install(runtime, loadSaveSlot);
         mcRootArg = halogen::load_save::copyCard(loadSaveCard);

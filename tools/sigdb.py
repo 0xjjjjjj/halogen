@@ -21,6 +21,9 @@ Commands
                                  the table match this ELF; --self also checks
                                  that every unique row still matches its own
                                  address (item 31b's third gate).
+  profile ELF [--out DIR]        write profiles/<ELF name>.json: hook name ->
+                                 address resolved by signature (item 31d).
+                                 Names and addresses only (game-data rule).
 
 SIGFILE lines: ADDR<TAB>NAME<TAB>WORD WORD ...  (words already masked);
 `find`/`scan` also read the wider TSV written by `gensigs`.
@@ -45,6 +48,30 @@ HOOKS = {
 }
 
 DEFAULT_WORDS = 6
+
+# Item 31d: the named EE hooks whose addresses halogen hard-codes. Each is
+# resolved in a target ELF by scanning for its signature (12 words) and taking
+# a unique match; ambiguous or absent hooks are reported and left out of the
+# JSON (the C++ loader reports them as missing). The comment on each line names
+# the hard-coded constant src/ that the profile would eventually replace.
+PROFILE_HOOKS = (
+    ("drawAddToList",        0x15EB80),  # src/native/engine_draw.cpp kDrawAddToList
+    ("drawWaitFinished",     0x15FAA0),  # src/native/engine_draw.cpp kDrawWaitFinished
+    ("runFrontEnd",          0x1C8098),  # src/load_save.cpp kRunFrontEnd
+    ("runBrowser",           0x253F40),  # src/load_save.cpp kRunBrowser
+    ("MC_LoadGameBrowser",   0x25AD38),  # src/load_save.cpp kLoadGameBrowser
+    ("sceSifBindRpc",        0x2D80A0),  # src/native/native_iop.cpp kBindRpc
+    ("sceSifCallRpc",        0x2D8270),  # src/native/native_iop.cpp kCallRpc
+    ("engineFrameEnd",       0x190A48),  # src/native/fps_mode.cpp kFrameEnd
+    ("worldTransformFrustum", 0x177A48), # src/native/draw_distance.cpp kTransform
+)
+
+# Water: the VU1 program slot 0x1c0 (vendor ps2_vu1_core.cpp native-list
+# default). Not an EE address: 31c showed 13 native slots share ovlytab page-0
+# blob vu_blob1_vuoff0, so the slot has no one-to-one signature. Carried as a
+# constant; the page-0 blob's presence in the ELF is checked and reported.
+WATER_SLOT = 0x1C0
+WATER_BLOB_ADDR = 0x31B7A0  # vu_blob1_vuoff0 source (.vutext), docs/engine-signatures.md
 
 
 def mask_word(word):
@@ -474,14 +501,65 @@ def cmd_selftest(args):
     return 1 if bad else 0
 
 
+def cmd_profile(args):
+    """Write profiles/<ELF name>.json: hook name -> address (item 31d).
+
+    Each EE hook is resolved by scanning the ELF for its CoN signature and
+    taking a unique match; unresolved hooks are reported on stdout and left out
+    of the JSON. The water VU slot is a constant (see WATER_SLOT); the page-0
+    blob that 13 slots share is looked up to say whether that family is present.
+    Game-data rule: the JSON holds names and addresses only, never code words.
+    """
+    pos, opt = parse_opts(args)
+    elf = pos[0] if pos else "bin/disc/SLUS_205.65"
+    outdir = opt.get("out") if isinstance(opt.get("out"), str) else "profiles"
+    with open(elf, "rb") as fh:
+        blob = fh.read()
+    segs = parse_elf(elf)
+    searcher = Searcher(segs)
+    entries, unresolved = {}, []
+    for name, addr in PROFILE_HOOKS:
+        if not _in_segment(segs, addr):
+            unresolved.append((name, "address 0x%x not in this ELF" % addr))
+            continue
+        hits = searcher.matches(signature(segs, addr, 12))
+        if len(hits) == 1:
+            entries[name] = hits[0]
+        else:
+            unresolved.append((name, "%d signature hit(s)%s"
+                               % (len(hits), ": " + ", ".join("0x%x" % h for h in hits[:6])
+                                  if hits else "")))
+    # Water family check: the page-0 blob (vu_blob1_vuoff0) signature.
+    water_hits = searcher.matches(signature(segs, WATER_BLOB_ADDR, 12)) \
+        if _in_segment(segs, WATER_BLOB_ADDR) else []
+    entries["vuWaterProgram"] = WATER_SLOT
+    import os
+    os.makedirs(outdir, exist_ok=True)
+    out = os.path.join(outdir, os.path.basename(elf) + ".json")
+    kv = ['  "%s": %d,' % (k, v) for k, v in entries.items()]
+    doc = "{\n" + "\n".join(['  "elf": "%s",' % os.path.basename(elf),
+                              '  "generated_by": "tools/sigdb.py profile'
+                              ' (names and addresses only)",'] + kv).rstrip(",") + "\n}\n"
+    with open(out, "w") as fh:
+        fh.write(doc)
+    print("%s -> %s: %d/%d hooks resolved" % (elf, out, len(entries) - 1, len(PROFILE_HOOKS)))
+    for name, why in unresolved:
+        print("  UNRESOLVED %-22s %s" % (name, why))
+    print("  vuWaterProgram = 0x%x (constant); page-0 blob vu_blob1_vuoff0: %d hit(s)%s"
+          % (WATER_SLOT, len(water_hits),
+             "" if water_hits else "  <-- family not found in this ELF"))
+    return 1 if unresolved else 0
+
+
 def main():
-    names = {"sigs", "find", "selftest", "funcs", "gensigs", "scan"}
+    names = {"sigs", "find", "selftest", "funcs", "gensigs", "scan", "profile"}
     if len(sys.argv) < 2 or sys.argv[1] not in names:
         print(__doc__)
         return 2
     cmd = sys.argv[1]
     fn = {"sigs": cmd_sigs, "find": cmd_find, "selftest": cmd_selftest,
-          "funcs": cmd_funcs, "gensigs": cmd_gensigs, "scan": cmd_scan}[cmd]
+          "funcs": cmd_funcs, "gensigs": cmd_gensigs, "scan": cmd_scan,
+          "profile": cmd_profile}[cmd]
     sys.exit(fn(sys.argv[2:]) or 0)
 
 
