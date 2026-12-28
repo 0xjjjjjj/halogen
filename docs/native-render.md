@@ -588,5 +588,7 @@ widescreen; (3) program 0x240 chunks and the frame lag check (objects vs polyset
   added correct objects in the wrong colours). Pictures: `/tmp/vk_out/win_before_p2600_G_H.png`,
   `win_pushfix_p2600_G_H.png`, `win_post_p2600_G_H.png`, `win_outfit_p2600_G_H.png`,
   `win_final_p2900_G_H.png` (G left, H right).
+- Det charcreate with all of this off (6901930's code, two parallel runs): 102 frames 4800-4850
+  identical to each other and to the agent/vkhud det runs (/tmp/vkhud_det2 frames_a, frames_b).
 - Next: the 0x220 env pass (env UV stream, context-2 state, drawn before the base pass); the orb glow
   and other effects; the [gpudraw] host line (clear, FGE count) is not in winbridge's log tail.
