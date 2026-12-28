@@ -68,7 +68,7 @@ Non-goals: a readable decompilation of the whole game (item 13b is stopped), onl
 other projects. Why the games slow down (research 2026-12-28): on PS2 the engine drops to a 30/25 fps mode when a
 frame does not fit (big battles, particles); under PCSX2 it is far worse in caves, near fires and chasms because
 the game reads the render target back to the CPU (PCSX2 Q2 2016 report) and thrashes textures.
-Lanes: the owner's agents do items 28-33; Codex does items 31a-31d.
+Lanes: the owner's agents do items 28-33; Codex does items 31a-31e.
 - **Oracles:** PCSX2 pictures (`docs/reference/`), save states and GS dumps in the gitignored `oracle/` and
   `output/`; our emulated path for vertex-exact checks.
 
@@ -205,6 +205,13 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   - A1 2026-12-28: sigdb.py `profile` (9 EE hooks by 12-word signature + water slot 0x1c0 constant, page-0 blob checked) + src/native/profile.cpp loader -> `profile ok 10/10` on CoN; bad JSON logs mismatch+missing; unset logs nothing [offline]
   - A2 2026-12-28: two det charcreate runs (4800-4850), HALOGEN_PROFILE set (`[profile] ok 10/10`) vs unset -> all 102 frames byte-identical, and the profiled run also matches the pre-change baseline /tmp/vkperf_det4.
   - Checkpoint: `sigdb.py profile ELF` -> `profiles/<ELF>.json` (names+addresses only): 9 EE hooks (31a's 7 + engineFrameEnd 0x190a48 + worldTransformFrustum 0x177a48) by unique 12-word signature; unresolved reported and omitted. Water slot 0x1c0 is a constant (13 slots share page-0 blob vu_blob1_vuoff0: no one-to-one signature), blob presence checked. `src/native/profile.cpp` (`HALOGEN_PROFILE=path`, log-only, called after grind::install) compares all 10 with the hard-coded constants; PROFILE_HOOKS and its kEntries must stay in sync. Evidence: ok 10/10, det 102/102 set=unset=baseline /tmp/vkperf_det4; results.tsv r6.31d.
+  - [ ] **31e. Hooks use the profile (Codex).** When `HALOGEN_PROFILE` is set, every hook in 31d's list takes its
+    address from the profile instead of its hard-coded constant (one lookup helper in `src/native/profile.cpp`
+    used by engine_draw, load_save, the IOP services, fps_mode, draw_distance and the water slot); unset keeps
+    today's constants. Then make the Windows host and halogen-render load `profiles/<ELF name>.json` by default
+    when it exists next to the binary or in `profiles/`. **Gate:** CoN boots, loads a save (`--load-save
+    oracle/saves/s10:0`) and det charcreate is identical with the profile in use; a profile with one address
+    deliberately wrong makes that hook log "not found" and stay off instead of crashing.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
 - [ ] **33. Sound.** OWNER AGENTS. Native sound from the game's sound driver calls (HELLO ring, SDRDRV/libsd) into
