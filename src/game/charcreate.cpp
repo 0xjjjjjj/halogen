@@ -199,9 +199,117 @@ void changeBeard(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g.ret(0); // label_2808c0: daddu $v0,$zero,$zero
 }
 
+// initNamePad(): builds the name-pad string pool at 0x8D5AB8. The prologue copies
+// 29 template bytes from 0x476848 into the stack frame -- the ldl/ldr + sdl/sdr
+// pairs and the lwl/lwr + swl/swr pair are an alignment-independent byte-exact
+// copy, so it collapses to one byte loop -- then fills 'a'..'z' (26 bytes) and
+// '0'..'9' (10 bytes) after the pool base and appends the NUL-terminated template
+// string from the frame. Mirrors initNamePad__Fv_0x27f1b0 instruction by
+// instruction, including every delay slot. Resume points are the three loop heads
+// 0x27f218/0x27f248/0x27f288 (the generated switch); live state is in ctx.
+constexpr uint32_t kNamePadSrc = 0x476848;  // lui $v1,0x47 + addiu 0x6848: template bytes
+constexpr uint32_t kNamePadBase = 0x8D5AB8; // lui $v0,0x8D + addiu 0x5AB8: pool base
+void initNamePad(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    const uint32_t pc = ctx->pc;
+    // Resume at a loop head: everything before that label already ran (the stores
+    // to [gp-0xCD8] included), so skip it and take the live registers from ctx.
+    const bool skipLetters = (pc == 0x27f248u) || (pc == 0x27f288u);
+    const bool skipDigits = (pc == 0x27f288u);
+    if (pc == 0x27f1b0u)
+    {
+        g.charge(67);
+        SET_GPR_S32(ctx, 29, GPR_S32(ctx, 29) - 0x20); // addiu $sp,$sp,-0x20
+        for (uint32_t i = 0; i < 29; ++i)              // ldl/ldr/lwl/lwr + sdl/sdr/swl/swr copy
+            g.st8(GPR_U32(ctx, 29) + i, g.ld8(kNamePadSrc + i));
+        SET_GPR_S32(ctx, 2, static_cast<int32_t>(0x8Du << 16)); // lui $v0,0x8D
+        g.st32(ADD32(GPR_U32(ctx, 28), 0xFFFFF328u), 0);        // sw $zero,-0xCD8($gp)
+        SET_GPR_S32(ctx, 7, static_cast<int32_t>(kNamePadBase)); // addiu $a3,$v0,0x5AB8
+        SET_GPR_U64(ctx, 6, 0);                                      // daddu $a2,$zero,$zero
+        SET_GPR_U64(ctx, 3, 0);                                      // daddu $v1,$zero,$zero
+    }
+    bool gotoEpi = false;
+    if (!skipLetters)
+    {
+        for (;;) // letter loop, head 0x27f218
+        {
+            SET_GPR_S32(ctx, 2, ADD32(GPR_U32(ctx, 6), 0x61));             // addiu $v0,$a2,0x61
+            SET_GPR_S32(ctx, 6, GPR_S32(ctx, 6) + 1);                      // addiu $a2,$a2,1
+            SET_GPR_S32(ctx, 5, ADD32(GPR_U32(ctx, 3), 1));                // addiu $a1,$v1,1
+            SET_GPR_S32(ctx, 3, ADD32(GPR_U32(ctx, 3), GPR_U32(ctx, 7)));  // addu $v1,$v1,$a3
+            const bool taken = ((int64_t)GPR_S64(ctx, 6) < (int64_t)(int32_t)0x1A); // slti $a0,$a2,0x1A
+            SET_GPR_U64(ctx, 4, taken ? 1u : 0u);
+            g.st8(GPR_U32(ctx, 3), (uint8_t)GPR_U32(ctx, 2));              // sb $v0,0($v1)
+            SET_GPR_U64(ctx, 3, GPR_U64(ctx, 5));                          // delay: daddu $v1,$a1,$zero (always)
+            if (!taken)
+                break;
+            if (g.backedge(0x27f218, 33))
+                return;
+        }
+        SET_GPR_S32(ctx, 2, static_cast<int32_t>(0x8Du << 16));            // lui $v0,0x8D
+        g.st32(ADD32(GPR_U32(ctx, 28), 0xFFFFF328u), GPR_U32(ctx, 5));     // sw $a1,-0xCD8($gp)
+        SET_GPR_S32(ctx, 7, static_cast<int32_t>(kNamePadBase));           // addiu $a3,$v0,0x5AB8
+        SET_GPR_U64(ctx, 5, 0);                                            // daddu $a1,$zero,$zero
+    }
+    if (!skipDigits)
+    {
+        for (;;) // digit loop, head 0x27f248
+        {
+            SET_GPR_S32(ctx, 2, ADD32(GPR_U32(ctx, 5), 0x30));             // addiu $v0,$a1,0x30
+            SET_GPR_S32(ctx, 5, GPR_S32(ctx, 5) + 1);                      // addiu $a1,$a1,1
+            SET_GPR_S32(ctx, 6, ADD32(GPR_U32(ctx, 3), 1));                // addiu $a2,$v1,1
+            SET_GPR_S32(ctx, 3, ADD32(GPR_U32(ctx, 3), GPR_U32(ctx, 7)));  // addu $v1,$v1,$a3
+            const bool taken = ((int64_t)GPR_S64(ctx, 5) < (int64_t)(int32_t)0xA); // slti $a0,$a1,0xA
+            SET_GPR_U64(ctx, 4, taken ? 1u : 0u);
+            g.st8(GPR_U32(ctx, 3), (uint8_t)GPR_U32(ctx, 2));              // sb $v0,0($v1)
+            SET_GPR_U64(ctx, 3, GPR_U64(ctx, 6));                          // delay: daddu $v1,$a2,$zero (always)
+            if (!taken)
+                break;
+            if (g.backedge(0x27f248, 11))
+                return;
+        }
+        SET_GPR_ZE32(ctx, 2, g.ld8(GPR_U32(ctx, 29)));                     // lbu $v0,0($sp)
+        SET_GPR_U64(ctx, 7, 0);                                            // daddu $a3,$zero,$zero
+        gotoEpi = (GPR_U64(ctx, 2) == 0);                                  // beqz $v0 -> label_27f2ac
+        g.st32(ADD32(GPR_U32(ctx, 28), 0xFFFFF328u), GPR_U32(ctx, 6));    // delay: sw $a2 (always)
+        if (!gotoEpi)
+        {
+            SET_GPR_S32(ctx, 2, static_cast<int32_t>(0x8Du << 16));        // lui $v0,0x8D
+            SET_GPR_U64(ctx, 5, GPR_U64(ctx, 6));                          // daddu $a1,$a2,$zero
+            SET_GPR_S32(ctx, 6, static_cast<int32_t>(kNamePadBase));       // addiu $a2,$v0,0x5AB8
+            SET_GPR_U64(ctx, 2, GPR_U64(ctx, 29));                         // daddu $v0,$sp,$zero
+        }
+    }
+    if (!gotoEpi)
+    {
+        for (;;) // string loop, head 0x27f288
+        {
+            SET_GPR_ZE32(ctx, 4, g.ld8(GPR_U32(ctx, 2)));                  // lbu $a0,0($v0)
+            SET_GPR_S32(ctx, 3, ADD32(GPR_U32(ctx, 5), GPR_U32(ctx, 6)));  // addu $v1,$a1,$a2
+            SET_GPR_S32(ctx, 7, GPR_S32(ctx, 7) + 1);                      // addiu $a3,$a3,1
+            g.st8(GPR_U32(ctx, 3), (uint8_t)GPR_U32(ctx, 4));              // sb $a0,0($v1)
+            SET_GPR_S32(ctx, 2, ADD32(GPR_U32(ctx, 29), GPR_U32(ctx, 7))); // addu $v0,$sp,$a3
+            SET_GPR_ZE32(ctx, 3, g.ld8(GPR_U32(ctx, 2)));                  // lbu $v1,0($v0)
+            const bool taken = (GPR_U64(ctx, 3) != 0);                     // bnez $v1
+            SET_GPR_S32(ctx, 5, GPR_S32(ctx, 5) + 1);                      // delay: addiu $a1,$a1,1 (always)
+            if (!taken)
+                break;
+            if (g.backedge(0x27f288, 14))
+                return;
+        }
+        g.st32(ADD32(GPR_U32(ctx, 28), 0xFFFFF328u), GPR_U32(ctx, 5));     // sw $a1,-0xCD8($gp)
+    }
+    SET_GPR_S32(ctx, 2, 10);                                               // label_27f2ac: addiu $v0,$zero,0xA
+    g.st32(ADD32(GPR_U32(ctx, 28), 0xFFFFF324u), GPR_U32(ctx, 2));         // sw $v0,-0xCDC($gp)
+    SET_GPR_S32(ctx, 29, GPR_S32(ctx, 29) + 0x20);                         // jr delay: addiu $sp,$sp,0x20 (always)
+    g.ret();
+}
+
 } // namespace
 
 HALOGEN_GAME_FUNC(0x27df00, initPosition, Void);
 HALOGEN_GAME_FUNC(0x27ec78, changeHairStyle, Int);
 HALOGEN_GAME_FUNC(0x280760, changeHairColor, Int);
 HALOGEN_GAME_FUNC(0x280810, changeBeard, Int);
+HALOGEN_GAME_FUNC(0x27f1b0, initNamePad, Void);

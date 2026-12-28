@@ -300,6 +300,127 @@ void modelDrawCharacter(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g.ret();
 }
 
+// modelGetBoundingBox(_modelHeader *hdr, long count, int *outMinX, int *outMinY,
+// int *outMinZ, int *outMaxX, int *outMaxY, ...): walks `count` 10-byte vertices
+// at hdr + stride (stride = hdr[0x26] * ((hdr[0x12] << 2) + 4)), keeping running
+// byte min/max in $s4/$s3/$s2 and $s1/$t9/$s0. Mirrors
+// modelGetBoundingBox__FP12_modelHeaderlPiN52_0x16c820 instruction by instruction.
+void modelGetBoundingBox(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    const uint32_t pc = ctx->pc;
+    const bool atEntry = pc == 0x16c820u;
+    auto st64 = [&](uint32_t a, uint64_t v) { g.st32(a, (uint32_t)v); g.st32(a + 4, (uint32_t)(v >> 32)); };
+    auto ld64 = [&](uint32_t a) { return (uint64_t)g.ld32(a) | ((uint64_t)g.ld32(a + 4) << 32); };
+    bool skipLoop = pc == 0x16c8b0u;        // resumed at the vertex-loop head
+    bool firstStoreDone = false;           // beql delay slot already stored $s4
+    if (atEntry)
+    {
+        g.charge(84);
+        SET_GPR_S32(ctx, 29, GPR_S32(ctx, 29) - 0x60);            // addiu $sp,-0x60
+        const uint32_t sp = GPR_U32(ctx, 29);
+        SET_GPR_U64(ctx, 15, GPR_U64(ctx, 5));                    // daddu $t7,$a1,$zero
+        for (int i = 0; i < 8; ++i)                               // sd $s0..$s7
+            st64(sp + 0x10 + 8u * i, GPR_U64(ctx, 16 + i));
+        st64(sp + 0x50, GPR_U64(ctx, 30));                        // sd $fp
+        SET_GPR_S32(ctx, 17, static_cast<int32_t>(0xFFFE7960));   // lui/ori $s1 (max seed)
+        SET_GPR_U64(ctx, 25, GPR_U64(ctx, 17));                   // daddu $t9,$s1,$zero
+        SET_GPR_S32(ctx, 20, static_cast<int32_t>(0x100086A0));   // lui/ori $s4 (min seed)
+        SET_GPR_U64(ctx, 21, GPR_U64(ctx, 6));                    // daddu $s5,$a2,$zero
+        SET_GPR_U64(ctx, 22, GPR_U64(ctx, 7));                    // daddu $s6,$a3,$zero
+        SET_GPR_U64(ctx, 23, GPR_U64(ctx, 8));                    // daddu $s7,$t0,$zero
+        SET_GPR_U64(ctx, 30, GPR_U64(ctx, 9));                    // daddu $fp,$t1,$zero
+        SET_GPR_U64(ctx, 16, GPR_U64(ctx, 25));                   // daddu $s0,$t9,$zero
+        SET_GPR_S32(ctx, 3, (int8_t)g.ld8(GPR_U32(ctx, 4) + 0x12));   // lb $v1,0x12($a0)
+        SET_GPR_U64(ctx, 19, GPR_U64(ctx, 20));                   // daddu $s3,$s4,$zero
+        SET_GPR_S32(ctx, 12, (int8_t)g.ld8(GPR_U32(ctx, 4) + 0x26));   // lb $t4,0x26($a0)
+        SET_GPR_U64(ctx, 18, GPR_U64(ctx, 19));                   // daddu $s2,$s3,$zero
+        SET_GPR_S32(ctx, 2, (int32_t)SLL32(GPR_U32(ctx, 3), 2));  // sll $v0,$v1,2
+        SET_GPR_S32(ctx, 24, GPR_S32(ctx, 3) - 1);                // addiu $t8,$v1,-1
+        SET_GPR_S32(ctx, 2, GPR_S32(ctx, 2) + 4);                 // addiu $v0,$v0,4
+        g.st32(sp, GPR_U32(ctx, 10));                             // sw $t2,0($sp)
+        {   // mult $v1,$t4,$v0
+            const int64_t r = (int64_t)GPR_S32(ctx, 12) * (int64_t)GPR_S32(ctx, 2);
+            ctx->lo = (uint64_t)(int64_t)(int32_t)r;
+            ctx->hi = (uint64_t)(int64_t)(int32_t)(r >> 32);
+            SET_GPR_S32(ctx, 3, (int32_t)r);
+        }
+        g.st32(sp + 4, GPR_U32(ctx, 11));                         // sw $t3,4($sp)
+        SET_GPR_S32(ctx, 12, GPR_U32(ctx, 3) + GPR_U32(ctx, 4));  // addu $t4,$v1,$a0
+        SET_GPR_S32(ctx, 14, GPR_S32(ctx, 12) + 0x28);            // bltz delay: addiu $t6,$t4,0x28, always
+        if (GPR_S32(ctx, 24) < 0)                                 // bltz $t8: no vertices -> stores
+            skipLoop = true;
+        else if (GPR_U64(ctx, 15) == 0)                          // beql $t7,$zero (likely)
+        {
+            g.st32(GPR_U32(ctx, 21), GPR_U32(ctx, 20));          // delay: sw $s4,0($s5), taken only
+            firstStoreDone = true;
+            skipLoop = true;
+        }
+    }
+    if (!skipLoop)
+    {
+        for (;;)                  // vertex loop, head 0x16c8b0
+        {
+            SET_GPR_U64(ctx, 2, GPR_U64(ctx, 15) << 32);         // dsll32 $v0,$t7,0
+            SET_GPR_S64(ctx, 2, GPR_S64(ctx, 2) >> 32);           // dsra32 $v0,$v0,0
+            SET_GPR_U64(ctx, 2, GPR_U64(ctx, 2) ^ 1u);            // xori $v0,$v0,1
+            SET_GPR_U64(ctx, 2, GPR_U64(ctx, 2) & 1u);            // andi $v0,$v0,1
+            const bool skipBytes = GPR_U64(ctx, 2) != 0;          // bnez $v0
+            SET_GPR_S64(ctx, 15, GPR_S64(ctx, 15) >> 1);          // delay: dsra $t7,$t7,1, always
+            if (!skipBytes)
+            {
+                const uint32_t t6 = GPR_U32(ctx, 14);
+                SET_GPR_S32(ctx, 8, (int8_t)g.ld8(t6));           // lb $t0,0($t6)
+                SET_GPR_S32(ctx, 10, (int8_t)g.ld8(t6 + 1));      // lb $t2,1($t6)
+                SET_GPR_S32(ctx, 11, (int8_t)g.ld8(t6 + 2));      // lb $t3,2($t6)
+                SET_GPR_U64(ctx, 12, GPR_S64(ctx, 8) < GPR_S64(ctx, 20) ? 1 : 0);  // slt $t4,$t0,$s4
+                SET_GPR_S32(ctx, 9, (int8_t)g.ld8(t6 + 3));       // lb $t1,3($t6)
+                SET_GPR_U64(ctx, 13, GPR_S64(ctx, 10) < GPR_S64(ctx, 19) ? 1 : 0); // slt $t5,$t2,$s3
+                SET_GPR_S32(ctx, 6, (int8_t)g.ld8(t6 + 4));       // lb $a2,4($t6)
+                SET_GPR_U64(ctx, 7, GPR_S64(ctx, 11) < GPR_S64(ctx, 18) ? 1 : 0);  // slt $a3,$t3,$s2
+                SET_GPR_S32(ctx, 3, (int8_t)g.ld8(t6 + 5));       // lb $v1,5($t6)
+                SET_GPR_U64(ctx, 4, GPR_S64(ctx, 17) < GPR_S64(ctx, 9) ? 1 : 0);   // slt $a0,$s1,$t1
+                SET_GPR_U64(ctx, 5, GPR_S64(ctx, 25) < GPR_S64(ctx, 6) ? 1 : 0);   // slt $a1,$t9,$a2
+                if (GPR_U64(ctx, 12) != 0) SET_GPR_U64(ctx, 20, GPR_U64(ctx, 8));  // movn $s4,$t0,$t4
+                SET_GPR_U64(ctx, 2, GPR_S64(ctx, 16) < GPR_S64(ctx, 3) ? 1 : 0);   // slt $v0,$s0,$v1
+                if (GPR_U64(ctx, 13) != 0) SET_GPR_U64(ctx, 19, GPR_U64(ctx, 10)); // movn $s3,$t2,$t5
+                if (GPR_U64(ctx, 7) != 0) SET_GPR_U64(ctx, 18, GPR_U64(ctx, 11));  // movn $s2,$t3,$a3
+                if (GPR_U64(ctx, 4) != 0) SET_GPR_U64(ctx, 17, GPR_U64(ctx, 9));   // movn $s1,$t1,$a0
+                if (GPR_U64(ctx, 5) != 0) SET_GPR_U64(ctx, 25, GPR_U64(ctx, 6));   // movn $t9,$a2,$a1
+                if (GPR_U64(ctx, 2) != 0) SET_GPR_U64(ctx, 16, GPR_U64(ctx, 3));   // movn $s0,$v1,$v0
+            }
+            SET_GPR_S32(ctx, 24, GPR_S32(ctx, 24) - 1);           // addiu $t8,$t8,-1
+            const bool done = GPR_S32(ctx, 24) < 0;               // bltz $t8
+            SET_GPR_S32(ctx, 14, GPR_S32(ctx, 14) + 10);          // delay: addiu $t6,$t6,0xA, always
+            if (done || GPR_U64(ctx, 15) == 0)                    // bltz taken, or bnez $t7 not taken
+                break;
+            if (g.backedge(0x16c8b0, 60))
+                return;
+        }
+    }
+    if (!firstStoreDone)
+        g.st32(GPR_U32(ctx, 21), GPR_U32(ctx, 20));               // sw $s4,0($s5) at 0x16c924
+    g.st32(GPR_U32(ctx, 22), GPR_U32(ctx, 19));                   // sw $s3,0($s6)
+    g.st32(GPR_U32(ctx, 23), GPR_U32(ctx, 18));                   // sw $s2,0($s7)
+    g.st32(GPR_U32(ctx, 30), GPR_U32(ctx, 17));                   // sw $s1,0($fp)
+    const uint32_t sp = GPR_U32(ctx, 29);
+    SET_GPR_U64(ctx, 18, ld64(sp + 0x20));                        // ld $s2
+    SET_GPR_S32(ctx, 2, (int32_t)g.ld32(sp));                     // lw $v0,0($sp)
+    SET_GPR_U64(ctx, 17, ld64(sp + 0x18));                        // ld $s1
+    g.st32(GPR_U32(ctx, 2), GPR_U32(ctx, 25));                    // sw $t9,0($v0)
+    SET_GPR_U64(ctx, 19, ld64(sp + 0x28));                        // ld $s3
+    SET_GPR_S32(ctx, 3, (int32_t)g.ld32(sp + 4));                 // lw $v1,4($sp)
+    SET_GPR_U64(ctx, 20, ld64(sp + 0x30));                        // ld $s4
+    g.st32(GPR_U32(ctx, 3), GPR_U32(ctx, 16));                    // sw $s0,0($v1)
+    SET_GPR_U64(ctx, 21, ld64(sp + 0x38));                        // ld $s5
+    SET_GPR_U64(ctx, 16, ld64(sp + 0x10));                        // ld $s0
+    SET_GPR_U64(ctx, 22, ld64(sp + 0x40));                        // ld $s6
+    SET_GPR_U64(ctx, 23, ld64(sp + 0x48));                        // ld $s7
+    SET_GPR_U64(ctx, 30, ld64(sp + 0x50));                        // ld $fp
+    SET_GPR_S32(ctx, 29, GPR_S32(ctx, 29) + 0x60);                // jr delay: addiu $sp,$sp,0x60
+    g.ret();                                                      // jr $ra
+}
+
 } // namespace
 
 HALOGEN_GAME_FUNC(0x16cc68, modelSetNoZWrite, Void);
@@ -312,3 +433,4 @@ HALOGEN_GAME_FUNC(0x16cbe8, modelSetHalo, Void);
 HALOGEN_GAME_FUNC(0x16cc58, modelSetAttachmentFlip, Void);
 HALOGEN_GAME_FUNC(0x16c970, modelGetActiveChunks, Int64);
 HALOGEN_GAME_FUNC(0x16c680, modelDrawCharacter, Void);
+HALOGEN_GAME_FUNC(0x16c820, modelGetBoundingBox, Void);

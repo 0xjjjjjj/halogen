@@ -2134,6 +2134,193 @@ void skillEvaluateCreatureRampAtRank(uint8_t *rdram, R5900Context *ctx, PS2Runti
     g.ret(static_cast<uint32_t>(FPU_CVT_W_S(z)));
 }
 
+// int playerSetSkillRank(int player, int skill, int rank): finds this player's {skill,rank}
+// halfword pair in the static table at 0x408600 + player*0x5DB0 (+0x5CA0). On a match it updates
+// the rank in place and returns the pair address; otherwise it appends a new pair before the -1
+// terminator and returns its address.
+void playerSetSkillRank(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(37);
+    SET_GPR_S32(ctx, 2, 0x5db0);                                    // addiu $v0,$zero,0x5DB0: stride
+    SET_GPR_S32(ctx, 3, -1);                                       // addiu $v1,$zero,-1: terminator
+    const int64_t product = static_cast<int64_t>(GPR_S32(ctx, 4)) * static_cast<int64_t>(GPR_S32(ctx, 2));
+    ctx->lo = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(product))); // mult $a0
+    ctx->hi = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(product >> 32)));
+    SET_GPR_S32(ctx, 4, static_cast<int32_t>(product));            // mflo: a0 = player * stride
+    SET_GPR_S32(ctx, 1, 0x00410000);                               // lui $at,0x41
+    SET_GPR_S32(ctx, 1, GPR_U32(ctx, 1) - 0x7a00);                 // addiu $at -> 0x408600: table base
+    SET_GPR_S32(ctx, 4, GPR_U32(ctx, 1) + GPR_U32(ctx, 4));        // addu $a0,$at,$a0
+    SET_GPR_S32(ctx, 2, g.lds16(GPR_U32(ctx, 4) + 0x5ca0));        // lh $v0,0x5CA0($a0): first slot
+    if (GPR_U32(ctx, 2) == GPR_U32(ctx, 3))                        // beq $v0,$v1: empty -> append at offset 0
+    {
+        SET_GPR_S32(ctx, 10, -1);                                  // delay: addiu $t2,-1 (always runs)
+        SET_GPR_U64(ctx, 8, 0);                                    // label_1ac338: daddu $t0,$zero,$zero
+        SET_GPR_S32(ctx, 2, 0x5ca0);                               // addiu $v0,$t0,0x5CA0 -> append
+    }
+    else
+    {
+        SET_GPR_U64(ctx, 9, 0);                                    // daddu $t1,$zero,$zero: byte counter
+        SET_GPR_S32(ctx, 7, GPR_U32(ctx, 4) + 0x5ca0);             // addiu $a3,$a0,0x5CA0: cursor
+        SET_GPR_S32(ctx, 3, 0x5ca0);                               // addiu $v1,$zero,0x5CA0: pair offset
+        SET_GPR_S32(ctx, 2, g.lds16(GPR_U32(ctx, 7)));             // lh $v0,0($a3): first skill
+        for (;;) // Search loop at label_1ac2f8.
+        {
+            SET_GPR_S32(ctx, 7, GPR_S32(ctx, 7) + 4);              // addiu $a3,$a3,4
+            const bool match = GPR_U32(ctx, 2) == GPR_U32(ctx, 5); // beq $v0,$a1
+            SET_GPR_U64(ctx, 8, GPR_U64(ctx, 3));                  // delay: daddu $t0,$v1,$zero (always)
+            if (match)                                             // label_1ac328: update the rank in place
+            {
+                SET_GPR_S32(ctx, 2, GPR_U32(ctx, 4) + GPR_U32(ctx, 3)); // addu $v0,$a0,$v1
+                g.st16(GPR_U32(ctx, 2) + 2, GPR_U32(ctx, 6));          // jr delay: sh $a2,2($v0)
+                g.ret();
+                return;                                            // jr $ra: C++ must stop here too
+            }
+            SET_GPR_S32(ctx, 2, g.lds16(GPR_U32(ctx, 7)));          // lh $v0,0($a3): next skill
+            SET_GPR_S32(ctx, 9, GPR_S32(ctx, 9) + 4);               // addiu $t1,$t1,4
+            SET_GPR_S32(ctx, 3, GPR_S32(ctx, 8) + 4);               // addiu $v1,$t0,4
+            const bool notTerm = GPR_U32(ctx, 2) != GPR_U32(ctx, 10); // bne $v0,$t2 (-1)
+            SET_GPR_U64(ctx, 8, GPR_U64(ctx, 9));                   // delay: daddu $t0,$t1,$zero (always)
+            if (!notTerm)
+                break;                                              // terminator reached -> append
+            if (g.backedge(0x1ac2f8u, 20))
+                return;                                             // checkpoint may yield at the loop head
+        }
+        SET_GPR_S32(ctx, 2, GPR_U32(ctx, 8) + 0x5ca0);              // b delay: addiu $v0,$t0,0x5CA0
+    }
+    // label_1ac340: append the {skill,rank} pair at offset $v0 and return its address.
+    SET_GPR_S32(ctx, 3, GPR_U32(ctx, 4) + GPR_U32(ctx, 2));         // addu $v1,$a0,$v0
+    SET_GPR_U64(ctx, 2, GPR_U64(ctx, 3));                           // daddu $v0,$v1,$zero
+    g.st16(GPR_U32(ctx, 2), GPR_U32(ctx, 5));                       // sh $a1,0($v0): skill
+    g.st16(GPR_U32(ctx, 3) + 2, GPR_U32(ctx, 6));                   // jr delay: sh $a2,2($v1): rank
+    g.ret();                                                        // jr $ra
+}
+
+// int playerGetFeatRank(int player, uint64_t featKey): scans up to 64 entries of 56 bytes in the
+// player's feat table at 0x422BB8 + [playerBase+0x50]*3592, comparing 64-bit keys. On a match it
+// returns the signed rank byte at playerBase+0xF3+i (0 if negative); 0 when not found or player >= 5.
+void playerGetFeatRank(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(37);
+    const bool inRange = GPR_U32(ctx, 4) < 5u;      // sltiu $v0,$a0,5 (unsigned)
+    SET_GPR_S32(ctx, 3, 0x5db0);                    // bnez delay: addiu $v1,$zero,0x5DB0 (always)
+    if (!inRange)
+    {
+        g.ret(0);                                   // jr $ra; delay daddu $v0,$zero,$zero
+        return;                                     // player >= 5: C++ must stop here too
+    }
+    SET_GPR_U64(ctx, 6, 0);                        // label_1abb60: daddu $a2,$zero,$zero (counter)
+    const int64_t product = static_cast<int64_t>(GPR_S32(ctx, 4)) * static_cast<int64_t>(GPR_S32(ctx, 3));
+    ctx->lo = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(product))); // mult $v1,$a0,$v1
+    ctx->hi = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(product >> 32)));
+    SET_GPR_S32(ctx, 3, static_cast<int32_t>(product)); // mflo: v1 = player * 0x5DB0
+    SET_GPR_S32(ctx, 1, 0x00410000);               // lui $at,0x41
+    SET_GPR_S32(ctx, 1, GPR_U32(ctx, 1) - 0x7a00); // addiu $at -> 0x408600: table base
+    SET_GPR_S32(ctx, 3, GPR_U32(ctx, 1) + GPR_U32(ctx, 3)); // addu $v1,$at,$v1: player base
+    SET_GPR_S32(ctx, 4, static_cast<int32_t>(g.ld32(GPR_U32(ctx, 3) + 0x50))); // lw $a0,0x50($v1): slot index
+    SET_GPR_S32(ctx, 3, GPR_S32(ctx, 3) + 0xf3);   // addiu $v1,$v1,0xF3: rank bytes
+    // sll/subu/sll/addu/sll: offset = (((idx*8 - idx) * 64) + idx) * 8 = idx * 3592 (mod 2^32)
+    const uint32_t idx = GPR_U32(ctx, 4);
+    SET_GPR_S32(ctx, 2, static_cast<int32_t>(((((idx << 3) - idx) << 6) + idx) << 3));
+    SET_GPR_S32(ctx, 4, 0x00422bb8);               // lui+addiu $a0 -> 0x422BB8: feat table
+    SET_GPR_S32(ctx, 4, GPR_U32(ctx, 4) + GPR_U32(ctx, 2)); // addu $a0,$a0,$v0: this slot's table
+    for (;;) // Scan loop at label_1abba0.
+    {
+        SET_GPR_U64(ctx, 2, READ64(GPR_U32(ctx, 4))); // ld $v0,0($a0): 64-bit feat key
+        const bool match = GPR_U64(ctx, 2) == GPR_U64(ctx, 5); // bne $v0,$a1: taken = keep scanning
+        SET_GPR_S32(ctx, 4, GPR_S32(ctx, 4) + 0x38);  // bne delay: addiu $a0,$a0,0x38 (always)
+        if (match)                                    // bne not taken = found: rank byte sits at $v1
+        {
+            SET_GPR_S32(ctx, 3, g.lds8(GPR_U32(ctx, 3))); // lb $v1,0($v1): signed rank
+            if (GPR_S32(ctx, 3) < 0)                   // bltz: a negative rank reads as 0
+            {
+                SET_GPR_U64(ctx, 2, 0);                // delay: daddu $v0,$zero,$zero (always)
+                g.ret();                              // -> label_1abbd4 jr $ra (no delay slot there)
+                return;
+            }
+            SET_GPR_U64(ctx, 2, GPR_U64(ctx, 3));     // jr delay: daddu $v0,$v1,$zero
+            g.ret();                                  // return the rank
+            return;
+        }
+        SET_GPR_S32(ctx, 6, GPR_S32(ctx, 6) + 1);    // label_1abbc0: addiu $a2,$a2,1
+        const bool more = GPR_S32(ctx, 6) < 64;      // slti $v0,$a2,0x40
+        SET_GPR_S32(ctx, 3, GPR_S32(ctx, 3) + 1);    // bnez delay: addiu $v1,$v1,1 (always)
+        if (!more)
+            break;                                   // exhausted: 0x1bbd0 sets v0=0, then jr
+        if (g.backedge(0x1abba0u, 28))
+            return;                                  // checkpoint may yield at the loop head
+    }
+    SET_GPR_U64(ctx, 2, 0);                         // 0x1bbd0: daddu $v0,$zero,$zero (plain instruction)
+    g.ret();                                       // label_1abbd4: jr $ra (no delay slot on this path)
+}
+
+// Skill::initRamps(this): 0x313a08-0x313a54. Mechanical conversion of the generated code
+// (replay-verified); game-level semantics not independently verified. Entry charge 19; one
+// loop pass, head 0x313a28, backedge charge 16 (from 0x313a44 bnez $v0; slti $v0,$a2,5 ->
+// 5 iterations). Each pass: sh 0 at +0xe, swc1 $f0 (=0x40000000, 2.0f) at +0x24, sh 1 at
+// +0x18, stepping the two pointers by 2 and 4. Returns via jr $ra at 0x313A4C (no delay slot).
+void Skill_initRamps(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+
+
+    switch (ctx->pc) {
+        case 0x313a28u: goto label_313a28;
+        default: break;
+    }
+
+    g.charge(19);
+
+    // 0x313a08: 0x3c014000  lui         $at, 0x4000
+    SET_GPR_S32(ctx, 1, (int32_t)((uint32_t)16384 << 16));
+    // 0x313a0c: 0x44810000  mtc1        $at, $f0
+    { uint32_t bits = GPR_U32(ctx, 1); std::memcpy(&ctx->f[0], &bits, sizeof(bits)); }
+    // 0x313a10: 0x2485000e  addiu       $a1, $a0, 0xE
+    SET_GPR_S32(ctx, 5, (int32_t)ADD32(GPR_U32(ctx, 4), 14));
+    // 0x313a14: 0x24830024  addiu       $v1, $a0, 0x24
+    SET_GPR_S32(ctx, 3, (int32_t)ADD32(GPR_U32(ctx, 4), 36));
+    // 0x313a18: 0x24840018  addiu       $a0, $a0, 0x18
+    SET_GPR_S32(ctx, 4, (int32_t)ADD32(GPR_U32(ctx, 4), 24));
+    // 0x313a1c: 0x302d  daddu       $a2, $zero, $zero
+    SET_GPR_U64(ctx, 6, (uint64_t)GPR_U64(ctx, 0) + (uint64_t)GPR_U64(ctx, 0));
+    // 0x313a20: 0x24070001  addiu       $a3, $zero, 0x1
+    SET_GPR_S32(ctx, 7, (int32_t)ADD32(GPR_U32(ctx, 0), 1));
+    // 0x313a24: 0x0  nop
+    // NOP
+label_313a28:
+    // 0x313a28: 0x24c60001  addiu       $a2, $a2, 0x1
+    SET_GPR_S32(ctx, 6, (int32_t)ADD32(GPR_U32(ctx, 6), 1));
+    // 0x313a2c: 0xa4a00000  sh          $zero, 0x0($a1)
+    WRITE16(ADD32(GPR_U32(ctx, 5), 0), (uint16_t)GPR_U32(ctx, 0));
+    // 0x313a30: 0x28c20005  slti        $v0, $a2, 0x5
+    SET_GPR_U64(ctx, 2, ((int64_t)GPR_S64(ctx, 6) < (int64_t)(int32_t)5) ? 1 : 0);
+    // 0x313a34: 0xe4600000  swc1        $f0, 0x0($v1)
+    g.stf(ADD32(GPR_U32(ctx, 3), 0), ctx->f[0]);
+    // 0x313a38: 0xa4870000  sh          $a3, 0x0($a0)
+    WRITE16(ADD32(GPR_U32(ctx, 4), 0), (uint16_t)GPR_U32(ctx, 7));
+    // 0x313a3c: 0x24840002  addiu       $a0, $a0, 0x2
+    SET_GPR_S32(ctx, 4, (int32_t)ADD32(GPR_U32(ctx, 4), 2));
+    // 0x313a40: 0x24630004  addiu       $v1, $v1, 0x4
+    SET_GPR_S32(ctx, 3, (int32_t)ADD32(GPR_U32(ctx, 3), 4));
+    // 0x313a44: 0x1440fff8  bnez        $v0, . + 4 + (-0x8 << 2)
+    {
+        const bool branch_taken_0x313a44 = (GPR_U64(ctx, 2) != GPR_U64(ctx, 0));
+        // 0x313a48: 0x24a50002  addiu       $a1, $a1, 0x2 (Delay Slot)
+        SET_GPR_S32(ctx, 5, (int32_t)ADD32(GPR_U32(ctx, 5), 2));
+        if (branch_taken_0x313a44) {
+            if (g.backedge(0x313A28u, 16u))
+                return;
+            goto label_313a28;
+        }
+    }
+    // 0x313a4c: 0x3e00008  jr          $ra
+    {
+        g.ret();     // 0x313a4c: jr $ra
+        return;
+    }
+}
+
 } // namespace
 
 HALOGEN_GAME_FUNC(0x28d810, SkillShock_SkillShock, Void);
@@ -2246,3 +2433,6 @@ HALOGEN_GAME_FUNC(0x15ea90, SkillBallOfHate_initRamps, Void);
 HALOGEN_GAME_FUNC(0x15eae0, SkillDiseaseEffect_initRamps, Void);
 HALOGEN_GAME_FUNC(0x15eb40, SkillHateEffect_initRamps, Void);
 HALOGEN_GAME_FUNC(0x3135e8, skillEvaluateCreatureRampAtRank, Int);
+HALOGEN_GAME_FUNC(0x1ac2c0, playerSetSkillRank, Int);
+HALOGEN_GAME_FUNC(0x1abb48, playerGetFeatRank, Int);
+HALOGEN_GAME_FUNC(0x313a08, Skill_initRamps, Void);

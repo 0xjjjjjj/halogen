@@ -17,7 +17,8 @@ How it fits together:
   the EE cycles charged.
 - **Det check.** `tools/grind_det_check.sh` runs the deterministic character-creation run twice in
   parallel from the same binary (overrides on, `HALOGEN_GENERATED_ONLY=1`) and compares the hashes of
-  every dumped frame (vblanks 1500-1510 and 4800-4850).
+  every dumped frame. Default windows: 1500-1510, 1600-1700 (the f1673 blind spot), sparse
+  probes every 300 vblanks up to 4550, and 4800-4850; override with `GRIND_DET_RANGES`.
 - **Work list.** `docs/grind/worklist.tsv`, built by `tools/grind_worklist.py`.
 
 ## Rules for a rewrite

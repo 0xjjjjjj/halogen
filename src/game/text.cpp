@@ -260,6 +260,334 @@ void drawTexture(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g.ret();
 }
 
+// void fontStart(Font *, int, unsigned, int): carves the next font region. Copies the glistp base
+// as two qwords (the glistp base plus two words of stack garbage -- an ldl/ldr over-read) into
+// the heap cursor at 0x6E93D0, advances it by 12, zero-fills from there up to the next (addr & 15) == 12 byte, then
+// writes the entry's qwords around the fill pointer and rewrites the cursor globals. The fill loop
+// is the only yield point (backedge 0x172c78, 49 cycles); $t8/$v1 live in ctx for the resume.
+void fontStart(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    constexpr uint32_t kGlistp = 0x4844C8;         // data glistp: region base
+    constexpr uint32_t kFontCharAlpha = 0x484118;  // receives arg3 here
+    constexpr uint32_t kLastFontColor = 0x486988;  // receives arg2 here
+    constexpr uint32_t kCurFont = 0x48698C;        // bss curFont: the font argument
+    constexpr uint32_t kRegionEnd = 0x486990;      // bss vifDirectQWordCount: final $t8 here
+    constexpr uint32_t kHeapHead = 0x486994;       // bss reglistLoopCount: $t8+0x84 here
+    constexpr uint32_t kNmChars = 0x486998;        // bss nmChars: zeroed here
+    constexpr uint32_t kNmDirectQWords = 0x48699C; // bss nmDirectQWords: 9 here
+    constexpr uint32_t kRestrictChars = 0x4869A0;  // bss restrictChars: 0x186A0 here
+    constexpr uint32_t kScissored = 0x4869A4;      // bss scissored: zeroed here
+    constexpr uint32_t kDrawBucket = 0x4869A8;     // bss drawBucket: arg1 here
+    constexpr uint32_t kHeapCursor = 0x6E93D0;     // bss p: region cursor (fontColor's kHeapCursor)
+    constexpr uint32_t kHeapCursorPrev = 0x6E93D8; // bss: previous chunk (fontColor's name)
+
+    bool fillSkipped = false;
+    if (ctx->pc != 0x172c78u) // fresh entry (generated switch default); 0x172c78 resumes the fill loop
+    {
+        g.charge(126);
+        ctx->pc = 0x172bc8u;
+        const uint32_t base0 = g.ld32(kGlistp);        // lw $v1,-0x3528($gp)
+        SET_GPR_S32(ctx, 29, GPR_S32(ctx, 29) - 0x60); // addiu $sp,$sp,-0x60
+        const uint32_t sp = GPR_U32(ctx, 29);
+        WRITE64(sp + 0x50, GPR_U64(ctx, 30));          // sd $fp,0x50($sp)
+        SET_GPR_S32(ctx, 30, 0x6F0000);                // lui $fp,0x6F: $t0 = fp-0x6C30 = kHeapCursor
+        for (int i = 0; i < 8; ++i)                    // sd $s0..$s7,0x10($sp)..0x48($sp)
+            WRITE64(sp + 0x10 + 8u * static_cast<uint32_t>(i), GPR_U64(ctx, 16 + i));
+        g.st32(sp, base0);                             // sw $v1,0($sp)
+        const uint64_t q = READ64(sp);                // ldl 0x7/ldr 0x0($sp): 8 bytes at sp+0
+        WRITE64(kHeapCursor, q);                      // sdl 0x7/sdr 0x0($t0)
+        const uint64_t q2 = READ64(sp + 8);           // ldl 0xF/ldr 0x8($sp): next 8 bytes
+        WRITE64(kHeapCursor + 8, q2);                 // sdl 0xF/sdr 0x8($t0)
+        g.st32(kDrawBucket, g.arg(1));                // sw $a1,-0x1048($gp)
+        const uint32_t base = g.ld32(kHeapCursor);    // lw $v1,0($t0): q's low half
+        g.st32(kCurFont, g.arg(0));                   // sw $a0,-0x1064($gp)
+        const uint32_t cur = base + 12;               // addiu $a0,$v1,0xC / daddu $t8,$a0,$zero
+        g.st32(kRestrictChars, 0x186A0);              // sw $v0,-0x1050($gp): lui 1 | ori 0x86A0
+        g.st32(kFontCharAlpha, g.arg(3));             // sw $a3,-0x38D8($gp)
+        g.st32(kHeapCursor, cur);                     // sw $a0,0($t0): cursor advances 12
+        g.st32(kNmChars, 0);                          // sw $zero,-0x1058($gp)
+        g.st32(kLastFontColor, g.arg(2));             // sw $t9,-0x1068($gp): $t9 = arg2 (daddu)
+        g.st32(base + 8, 0x11000000);                 // sw $a2,0x8($v1): lui 0x1100
+        SET_GPR_S32(ctx, 24, static_cast<int32_t>(cur)); // $t8 in ctx: the fill loop may yield
+        if ((cur & 15u) == 12u)                       // beq $v0,$t1 ($v0 = andi'd $t8): no fill
+        {
+            g.st32(kHeapCursor + 4, base);            // delay sw $v1,4($t0)
+            fillSkipped = true;
+        }
+        else
+        {
+            SET_GPR_S32(ctx, 3, 12);                  // addiu $v1,$zero,0xC: fill limit (offset 12)
+            g.st8(cur, 0);                            // sb $zero,0($t8)
+        }
+    }
+    if (!fillSkipped)
+    {
+        for (;;)                                      // loop head 0x172c78
+        {
+            const uint32_t t8 = static_cast<uint32_t>(GPR_S32(ctx, 24) + 1); // addiu $t8,$t8,1
+            SET_GPR_S32(ctx, 24, static_cast<int32_t>(t8));
+            if ((t8 & 15u) != GPR_U32(ctx, 3))       // bnel $v0,$v1: keep filling
+            {
+                g.st8(t8, 0);                        // sb $zero,0($t8): delay slot, taken only
+                if (g.backedge(0x172c78u, 49))
+                    return;                          // yield: resumes at 0x172c78
+            }
+            else
+                break;                               // bnel not taken -> label_172c94
+        }
+    }
+    {
+        // label_172c94: initialise the carved entry around $t8 (the final fill pointer).
+        const uint32_t t8 = GPR_U32(ctx, 24);
+        g.st32(kRegionEnd, t8);                      // sw $t8,-0x1060($gp)
+        WRITE64(t8 + 0x04, 1ull << 60);              // sd $v0: 0x8000 dsll32 13
+        WRITE64(t8 + 0x0C, 14);                      // sd $a1,8($a0): $a1 = 0xE, $a0 = $t8+4
+        WRITE64(t8 + 0x14, 0);                       // sd $zero,0($t1): $t1 = $t8+0x14
+        WRITE64(t8 + 0x1C, 63);                      // sd $a2,8($t1): $a2 = 0x3F
+        WRITE64(t8 + 0x24, 0);                       // sd $zero,0($t3): $t3 = $t8+0x24
+        WRITE64(t8 + 0x2C, 6);                       // sd $t2,8($t3): $t2 = 6
+        WRITE64(t8 + 0x34, 1);                       // sd $t7,0($t6): $t7 = 1, $t6 = $t8+0x34
+        WRITE64(t8 + 0x3C, 20);                      // sd $t5,8($t6): $t5 = 0x14
+        WRITE64(t8 + 0x4C, 1);                       // sd $t7,8($t0): $t0 = $t8+0x44
+        WRITE64(t8 + 0x54, 68);                      // sd $s6,0($s0): $s6 = 0x44, $s0 = $t8+0x54
+        WRITE64(t8 + 0x5C, 66);                      // sd $s2,8($s0): $s2 = 0x42
+        WRITE64(t8 + 0x64, 342);                     // sd $s4,0($s1): $s4 = 0x156, $s1 = $t8+0x64
+        WRITE64(t8 + 0x6C, 0);                       // sd $zero,8($s1)
+        WRITE64(t8 + 0x74, 0x3001D);                 // sd $s7,0($s3): lui 3|ori 0x1D, $s3 = $t8+0x74
+        WRITE64(t8 + 0x7C, 71);                      // sd $s5,8($s3): $s5 = 0x47
+        const uint64_t v0 = READ64(t8 + 0x04) | 7ull; // ld $v0,0($a0); or $v1 (net 7: ((0x80>>3)-2)>>1)
+        WRITE64(t8 + 0x04, v0);                      // sd $v0,0($a0): net (1<<60)|7
+        g.st32(t8, 0x50000000);                      // sw $a2,0($t8): lui 0x5000
+        g.st32(kHeapCursor, t8 + 148);               // sw $t4,0($t1): $t4 = $t8+0x94, $t1 = kHeapCursor
+        g.st32(t8 + 0x44, g.arg(2));                 // sw $t9,0($t0): the stored arg2 into the entry
+        g.st32(t8 + 0x48, 0);                        // sw $zero,4($t0)
+        g.st32(kHeapCursorPrev, t8 + 4);            // sw $a0,8($t1): $t1 = kHeapCursor, $a0 = $t8+4
+        g.st32(kHeapHead, t8 + 132);                 // sw $a3,-0x105C($gp): $a3 = $t8+0x84
+        WRITE64(t8 + 0x84, 0x2400000000008000ull);  // sd $t2,0($a3): 0x2400 << 32 | 0x8000
+        WRITE64(t8 + 0x8C, 83);                      // sd $t3,8($a3): $t3 = 0x53
+        g.st32(kNmDirectQWords, 9);                  // sw $a1,-0x1054($gp): $a1 = ((0x94-4)>>4) = 9
+        g.st32(kScissored, 0);                       // sw $zero,-0x104C($gp)
+        SET_GPR_U64(ctx, 2, v0);                     // leave the or'ed $v0 (Void: not compared)
+        const uint32_t sp = GPR_U32(ctx, 29);        // frame sp unchanged since the prologue
+        for (int i = 0; i < 8; ++i)                  // ld $s0..$s7,0x10($sp)..0x48($sp)
+            SET_GPR_U64(ctx, 16 + i, READ64(sp + 0x10 + 8u * static_cast<uint32_t>(i)));
+        SET_GPR_U64(ctx, 30, READ64(sp + 0x50));     // ld $fp,0x50($sp)
+        SET_GPR_S32(ctx, 29, GPR_S32(ctx, 29) + 0x60); // jr delay: addiu $sp,$sp,0x60
+        g.ret();                                     // 0x172db8: jr $ra
+    }
+}
+
+// unsigned _fontStringSizeu(Font *, unsigned short *, int): summed glyph advance width of
+// `int` u16 chars at `str`, returned >>4. Per char: newline (0xA) and unmatched/2047 glyphs
+// contribute nothing but still consume the char; chars < 0x100 use font+0x14+2c (negative
+// entries fall back to font+0x6E), chars >= 0x100 walk the font+8 index table for a matching
+// u16 glyph id, then either take the entry's negative lh<<1 width or scan the 6-byte-per-glyph
+// subtable at font+0xC (terminator = the glyph id itself; $a3 from lbu $gp-0x3544 <<24 >>24
+// selects the lh+4 extended path). The matched index becomes the new terminator ($t5) for the
+// next char. Mirrors _fontStringSizeu__FP4FontPUsi_0x173140 instruction by instruction; the
+// resume pcs 0x173170/0x1731a8/0x1731b0/0x1731c8/0x173218/0x173268/0x173288 skip the entry
+// charge like the switch. Plain-branch delay slots run on both paths; beql/bnel delays only
+// when taken.
+void _fontStringSizeu(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    switch (ctx->pc)
+    {
+    case 0x173170u:
+        goto label_173170;
+    case 0x1731a8u:
+        goto label_1731a8;
+    case 0x1731b0u:
+        goto label_1731b0;
+    case 0x1731c8u:
+        goto label_1731c8;
+    case 0x173218u:
+        goto label_173218;
+    case 0x173268u:
+        goto label_173268;
+    case 0x173288u:
+        goto label_173288;
+    default:
+        break;
+    }
+    g.charge(101);
+    SET_GPR_U64(ctx, 9, GPR_U64(ctx, 4));                           // daddu $t1,$a0,$zero: font base
+    SET_GPR_S32(ctx, 13, (int32_t)ADD32(0u, 0xFFFFFFFFu));          // addiu $t5,$zero,-1: terminator sentinel
+    SET_GPR_U64(ctx, 10, GPR_U64(ctx, 0));                          // daddu $t2,$zero,$zero: width accumulator
+    SET_GPR_U64(ctx, 2, GPR_U64(ctx, 0));                           // beqz delay: daddu $v0,$zero,$zero (always)
+    if (GPR_U64(ctx, 6) == GPR_U64(ctx, 0))                         // beqz $a2: empty string -> 0
+    {
+        g.ret();
+        return;
+    }
+    SET_GPR_ZE32(ctx, 2, g.ld16(GPR_U32(ctx, 5)));                  // lhu $v0,0($a1)
+    if (GPR_U64(ctx, 2) == GPR_U64(ctx, 0))                         // beqz $v0: empty char -> 0
+    {
+        SET_GPR_S32(ctx, 2, (int32_t)SRA32(GPR_U32(ctx, 10), 4));   // delay: sra $v0,$t2,4 (always)
+        g.ret();
+        return;
+    }
+    SET_GPR_S32(ctx, 2, (int32_t)SRA32(GPR_U32(ctx, 10), 4));       // delay: sra $v0,$t2,4 (always)
+    SET_GPR_ZE32(ctx, 2, g.ld8(0x4844AC));                          // lbu $v0,-0x3544($gp): subtable selector byte
+    SET_GPR_S32(ctx, 14, (int32_t)SLL32(GPR_U32(ctx, 2), 24));      // sll $t6,$v0,24
+    SET_GPR_ZE32(ctx, 4, g.ld16(GPR_U32(ctx, 5)));                  // lhu $a0,0($a1): first char
+
+label_173170:                                                       // per-char loop head
+    SET_GPR_S32(ctx, 2, (int32_t)ADD32(0u, 10));                    // addiu $v0,$zero,0xA
+    SET_GPR_S32(ctx, 8, (int32_t)ADD32(0u, 2047));                  // beq delay: addiu $t0,$zero,0x7FF (always)
+    if (GPR_U64(ctx, 4) == GPR_U64(ctx, 2))                         // beq $a0,$v0 taken: newline -> t0=2047 path
+        goto label_1731f8;
+    SET_GPR_U64(ctx, 2, (GPR_U64(ctx, 4) < 256ULL) ? 1 : 0);        // sltiu $v0,$a0,0x100
+    if (GPR_U64(ctx, 2) == GPR_U64(ctx, 0))                         // beql $v0,$zero taken: char >= 0x100
+    {
+        SET_GPR_S32(ctx, 2, g.lds16(GPR_U32(ctx, 9)));              // delay: lh $v0,0($t1): font+0 entry
+        goto label_1731b0;
+    }
+    SET_GPR_S32(ctx, 2, (int32_t)SLL32(GPR_U32(ctx, 4), 1));        // sll $v0,$a0,1
+    SET_GPR_S32(ctx, 2, (int32_t)ADD32(GPR_U32(ctx, 2), GPR_U32(ctx, 9))); // addu $v0,$v0,$t1
+    SET_GPR_S32(ctx, 2, (int32_t)ADD32(GPR_U32(ctx, 2), 20));       // addiu $v0,$v0,0x14: font+0x14+2c
+    SET_GPR_S32(ctx, 3, g.lds16(GPR_U32(ctx, 2)));                  // lh $v1,0($v0)
+    if (GPR_S64(ctx, 3) >= 0)                                       // bgezl $v1 taken: known glyph
+    {
+        SET_GPR_ZE32(ctx, 8, g.ld16(GPR_U32(ctx, 2)));              // delay: lhu $t0,0($v0): glyph id
+        goto label_1731f8;
+    }
+    SET_GPR_ZE32(ctx, 8, g.ld16(GPR_U32(ctx, 9) + 110));            // b delay: lhu $t0,0x6E($t1): fallback id
+    goto label_1731f8;
+
+label_1731a8:                                                       // next char of the index-table walk
+    SET_GPR_U64(ctx, 8, GPR_U64(ctx, 7) & 0xFFFFULL);               // b delay: andi $t0,$a3,0xFFFF
+    goto label_1731f8;
+
+label_1731b0:                                                       // char >= 0x100: walk font+8 index table
+    SET_GPR_U64(ctx, 7, GPR_U64(ctx, 0));                           // blez delay: daddu $a3,$zero,$zero (always)
+    if (GPR_S64(ctx, 2) <= 0)                                       // blez $v0 taken: no table -> t0=0
+        goto label_1731f4;
+    SET_GPR_S32(ctx, 3, g.ld32(GPR_U32(ctx, 9) + 8));               // lw $v1,8($t1): index table
+    SET_GPR_U64(ctx, 8, GPR_U64(ctx, 2));                           // daddu $t0,$v0,$zero: entry count (full copy)
+    SET_GPR_ZE32(ctx, 2, g.ld16(GPR_U32(ctx, 3)));                  // lhu $v0,0($v1)
+
+label_1731c8:
+    SET_GPR_S32(ctx, 3, (int32_t)ADD32(GPR_U32(ctx, 3), 16));       // beq delay: addiu $v1,$v1,0x10 (always)
+    if (GPR_U64(ctx, 2) == GPR_U64(ctx, 4))                         // beq $v0,$a0 taken: id found -> andi path
+    {
+        if (g.backedge(0x1731a8, 29))
+            return;
+        goto label_1731a8;
+    }
+    SET_GPR_S32(ctx, 7, (int32_t)ADD32(GPR_U32(ctx, 7), 1));        // addiu $a3,$a3,1
+    SET_GPR_U64(ctx, 2, ((int64_t)GPR_S64(ctx, 7) < (int64_t)GPR_S64(ctx, 8)) ? 1 : 0); // slt $v0,$a3,$t0
+    if (GPR_U64(ctx, 2) != GPR_U64(ctx, 0))                         // bnel $v0,$zero taken: more entries
+    {
+        SET_GPR_ZE32(ctx, 2, g.ld16(GPR_U32(ctx, 3)));              // delay: lhu $v0,0($v1)
+        if (g.backedge(0x1731c8, 6))
+            return;
+        goto label_1731c8;
+    }
+
+label_1731f4:
+    SET_GPR_U64(ctx, 8, GPR_U64(ctx, 0));                           // daddu $t0,$zero,$zero: no match
+
+label_1731f8:                                                       // width dispatch on glyph id $t0
+    SET_GPR_S32(ctx, 2, (int32_t)ADD32(0u, 2047));                  // addiu $v0,$zero,0x7FF
+    if (GPR_U64(ctx, 8) == GPR_U64(ctx, 2))                         // beql $t0,$v0 taken: 2047 -> no width
+    {
+        SET_GPR_S32(ctx, 6, (int32_t)ADD32(GPR_U32(ctx, 6), 0xFFFFFFFFu)); // delay: addiu $a2,$a2,-1
+        goto label_1732b4;
+    }
+    if (GPR_S64(ctx, 8) > 0)                                        // bgtzl $t0 taken: real glyph -> subtable walk
+    {
+        SET_GPR_S32(ctx, 12, g.ld32(GPR_U32(ctx, 9) + 8));          // delay: lw $t4,8($t1): index table
+        goto label_173228;
+    }
+    SET_GPR_S32(ctx, 3, g.ld32(GPR_U32(ctx, 9) + 8));               // b delay: lw $v1,8($t1)
+    goto label_1732a0;
+
+label_173228:                                                       // find the glyph's subtable entry
+    SET_GPR_S32(ctx, 11, (int32_t)SLL32(GPR_U32(ctx, 8), 4));       // sll $t3,$t0,4: id * 16
+    SET_GPR_S32(ctx, 2, (int32_t)ADD32(GPR_U32(ctx, 11), GPR_U32(ctx, 12))); // addu $v0,$t3,$t4
+    SET_GPR_S32(ctx, 3, g.lds16(GPR_U32(ctx, 2) + 14));             // lh $v1,0xE($v0): entry width hint
+    SET_GPR_S32(ctx, 2, (int32_t)SLL32(GPR_U32(ctx, 3), 1));        // bltz delay: sll $v0,$v1,1 (always)
+    if (GPR_S64(ctx, 3) < 0)                                        // bltz $v1 taken: negative -> direct width
+        goto label_17329c;
+    SET_GPR_S32(ctx, 4, g.ld32(GPR_U32(ctx, 9) + 12));              // lw $a0,0xC($t1): subtable base
+    SET_GPR_S32(ctx, 2, (int32_t)ADD32(GPR_U32(ctx, 2), GPR_U32(ctx, 3))); // addu $v0,$v0,$v1
+    SET_GPR_S32(ctx, 2, (int32_t)SLL32(GPR_U32(ctx, 2), 1));        // sll $v0,$v0,1
+    SET_GPR_S32(ctx, 2, (int32_t)ADD32(GPR_U32(ctx, 2), GPR_U32(ctx, 4))); // addu $v0,$v0,$a0
+    SET_GPR_ZE32(ctx, 3, g.ld16(GPR_U32(ctx, 2) + 2));              // lhu $v1,0x2($v0): stored glyph id
+    if (GPR_U64(ctx, 3) != GPR_U64(ctx, 8))                         // bne $v1,$t0 taken: mismatch -> resync
+    {
+        SET_GPR_S32(ctx, 3, (int32_t)ADD32(GPR_U32(ctx, 11), GPR_U32(ctx, 12))); // delay: addu $v1,$t3,$t4
+        goto label_1732a0;
+    }
+    SET_GPR_U64(ctx, 4, GPR_U64(ctx, 2));                           // daddu $a0,$v0,$zero: entry pointer
+    SET_GPR_S32(ctx, 7, SRA32(GPR_U32(ctx, 14), 24));               // sra $a3,$t6,24: extended-entry flag
+    SET_GPR_S32(ctx, 3, (int32_t)ADD32(GPR_U32(ctx, 2), 2));        // addiu $v1,$v0,2
+
+label_173268:                                                       // scan 6-byte glyph records at $a0
+    SET_GPR_ZE32(ctx, 2, g.ld16(GPR_U32(ctx, 4)));                  // lhu $v0,0($a0)
+    if (GPR_U64(ctx, 2) != GPR_U64(ctx, 13))                        // bne $v0,$t5 taken: not terminator
+    {
+        SET_GPR_S32(ctx, 3, (int32_t)ADD32(GPR_U32(ctx, 3), 6));    // delay: addiu $v1,$v1,6
+        goto label_173288;
+    }
+    if (GPR_U64(ctx, 7) != GPR_U64(ctx, 0))                         // bnez $a3 taken: extended record
+    {
+        SET_GPR_S32(ctx, 2, g.lds16(GPR_U32(ctx, 4) + 4));          // delay: lh $v0,4($a0)
+        if (g.backedge(0x173218, 26))
+            return;
+        goto label_173218;
+    }
+    SET_GPR_S32(ctx, 2, (int32_t)SLL32(GPR_U32(ctx, 2), 3));        // sll $v0,$v0,3
+    SET_GPR_S32(ctx, 10, (int32_t)ADD32(GPR_U32(ctx, 10), GPR_U32(ctx, 2))); // b delay: addu $t2,$t2,$v0
+    goto label_17329c;
+
+label_173218:
+    SET_GPR_S32(ctx, 2, (int32_t)SLL32(GPR_U32(ctx, 2), 4));        // sll $v0,$v0,4
+    SET_GPR_S32(ctx, 10, (int32_t)ADD32(GPR_U32(ctx, 10), GPR_U32(ctx, 2))); // b delay: addu $t2,$t2,$v0
+    goto label_17329c;
+
+label_173288:
+    SET_GPR_ZE32(ctx, 2, g.ld16(GPR_U32(ctx, 3)));                  // lhu $v0,0($v1)
+    if (GPR_U64(ctx, 2) == GPR_U64(ctx, 8))                         // beq $v0,$t0 taken: id match -> next record
+    {
+        SET_GPR_S32(ctx, 4, (int32_t)ADD32(GPR_U32(ctx, 4), 6));    // delay: addiu $a0,$a0,6
+        if (g.backedge(0x173268, 6))
+            return;
+        goto label_173268;
+    }
+
+label_17329c:
+    SET_GPR_S32(ctx, 3, (int32_t)ADD32(GPR_U32(ctx, 11), GPR_U32(ctx, 12))); // addu $v1,$t3,$t4
+
+label_1732a0:                                                       // accumulate this char's width
+    SET_GPR_S32(ctx, 2, g.lds16(GPR_U32(ctx, 3) + 12));             // lh $v0,0xC($v1): entry width
+    SET_GPR_S32(ctx, 2, (int32_t)SLL32(GPR_U32(ctx, 2), 4));        // sll $v0,$v0,4
+    SET_GPR_S32(ctx, 10, (int32_t)ADD32(GPR_U32(ctx, 10), GPR_U32(ctx, 2))); // addu $t2,$t2,$v0
+    SET_GPR_U64(ctx, 13, GPR_U64(ctx, 8));                          // daddu $t5,$t0,$zero: terminator = glyph id
+    SET_GPR_S32(ctx, 6, (int32_t)ADD32(GPR_U32(ctx, 6), 0xFFFFFFFFu)); // addiu $a2,$a2,-1
+
+label_1732b4:
+    SET_GPR_S32(ctx, 5, (int32_t)ADD32(GPR_U32(ctx, 5), 2));        // beqz delay: addiu $a1,$a1,2 (always)
+    if (GPR_U64(ctx, 6) == GPR_U64(ctx, 0))                         // beqz $a2 taken: string done
+        goto label_1732c8;
+    SET_GPR_ZE32(ctx, 2, g.ld16(GPR_U32(ctx, 5)));                  // lhu $v0,0($a1)
+    if (GPR_U64(ctx, 2) != GPR_U64(ctx, 0))                         // bnel $v0,$zero taken: next char
+    {
+        SET_GPR_ZE32(ctx, 4, g.ld16(GPR_U32(ctx, 5)));              // delay: lhu $a0,0($a1)
+        if (g.backedge(0x173170, 9))
+            return;
+        goto label_173170;
+    }
+
+label_1732c8:
+    SET_GPR_S32(ctx, 2, SRA32(GPR_U32(ctx, 10), 4));                // sra $v0,$t2,4: total width / 16
+
+label_1732cc:
+    g.ret();                                                        // jr $ra
+}
+
 } // namespace
 
 HALOGEN_GAME_FUNC(0x24fb08, ascii2Sjis, Int);
@@ -267,4 +595,6 @@ HALOGEN_GAME_FUNC(0x1744a0, fontStringSizeu, Int);
 HALOGEN_GAME_FUNC(0x174390, fontStringSize, Int);
 HALOGEN_GAME_FUNC(0x172dc0, fontColor, Int);
 HALOGEN_GAME_FUNC(0x172e88, fontScissor, Void);
+HALOGEN_GAME_FUNC(0x172bc8, fontStart, Void);
 HALOGEN_GAME_FUNC(0x1732d8, drawTexture, Void);
+HALOGEN_GAME_FUNC(0x173140, _fontStringSizeu, Int);

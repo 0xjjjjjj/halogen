@@ -174,6 +174,135 @@ void findChannel(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 
 } // namespace
 
+// void soundStopSound(int id): stops one sound. id == -1 does nothing. Without
+// bit 15, id is a slot index: its bit is moved between the two control words of
+// its channelVoiceInfo record pair and the table entry's flag halfword is zeroed.
+// With bit 15, the low byte is a channel and bits 8-14 a group: the group entry's
+// flag byte is cleared when it matches, then the 43-entry table at 0x7D8F20 is
+// scanned and every entry with flag 4, channel and group matching recursively
+// calls soundStopSound(entry index) (a guest jal to this same function, $ra =
+// 0x24d028). Mirrors soundStopSound__Fi_0x24cf80 instruction by instruction;
+// resume heads are the loop head 0x24cff8, the post-call 0x24d028 and the
+// plain-slot path 0x24d040 (generated switch), with live state in ctx.
+void soundStopSound(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    auto epilogue = [&]()
+    {
+        // label_24d0ac/24d0b0: restore the callee-saved registers and $ra from the
+        // frame, then jr $ra with addiu $sp,$sp,0x30 in the delay slot.
+        const uint32_t sp = GPR_U32(ctx, 29);
+        SET_GPR_U64(ctx, 16, READ64(sp + 0x00));                // ld $s0,0($sp)
+        SET_GPR_U64(ctx, 17, READ64(sp + 0x08));                // ld $s1,8($sp)
+        SET_GPR_U64(ctx, 18, READ64(sp + 0x10));                // ld $s2,0x10($sp)
+        SET_GPR_U64(ctx, 19, READ64(sp + 0x18));                // ld $s3,0x18($sp)
+        SET_GPR_U64(ctx, 31, READ64(sp + 0x20));                // ld $ra,0x20($sp)
+        SET_GPR_S32(ctx, 29, GPR_S32(ctx, 29) + 0x30);          // jr delay: addiu $sp,$sp,0x30
+        g.ret();                                                // 0x24d0c0: jr $ra
+    };
+    auto clearSlot = [&]()
+    {
+        // label_24d040: $a3 (id) is a slot index. Straight-line, no yield; every
+        // temporary here is caller-saved, so plain locals stand in for them.
+        const uint32_t id = GPR_U32(ctx, 7);
+        const uint32_t rec = ADD32(kChannelVoiceInfo, SLL32(id, 1)); // 2-byte record
+        const int32_t bank = g.lds8(rec);                       // lb $v1,0($a0)
+        const int32_t bit = g.lds8(rec + 1);                    // lb $a0,1($v0)
+        const uint32_t wordA = ADD32(GPR_U32(ctx, 28) - 0xe30, SLL32(bank, 2)); // addiu $t0,$gp,-0xE30 + 4*bank
+        const uint32_t wordB = ADD32(GPR_U32(ctx, 28) - 0xe28, SLL32(bank, 2)); // addiu $at,$gp,-0xE28 + 4*bank
+        const uint32_t mask = 1u << (static_cast<uint32_t>(bit) & 0x1f);        // sllv $a2,$a2,$a0
+        const uint32_t wA = g.ld32(wordA);                       // lw $a0,0($t0)
+        const uint32_t wB = g.ld32(wordB);                       // lw $v0,0($v1)
+        uint32_t x = SLL32(id, 2);                               // sll $a1,$a3,2
+        x = ADD32(x, id);                                        // addu $a1,$a1,$a3: *5
+        x = SLL32(x, 2);                                         // sll $a1: *20
+        g.st16(ADD32(0x7e0000u + x, 0xffff8f24u), 0);           // sh $zero,-0x70DC($at): 0x7D8F24 + 20*id
+        g.st32(wordB, wB | mask);                               // or $v0,$v0,$a2 + sw $v0,0($v1)
+        g.st32(wordA, wA & ~mask);                              // and $a0,$a0,$a3 + sw $a0,0($t0)
+    };
+
+    if (ctx->pc == 0x24cf80u) // fresh entry only: charge, frame, dispatch on id
+    {
+        g.charge(82);                                            // eeCharge(82) at entry
+        ctx->pc = 0x24cf80u;
+        SET_GPR_S32(ctx, 29, GPR_S32(ctx, 29) - 0x30);          // addiu $sp,$sp,-0x30
+        SET_GPR_U64(ctx, 7, GPR_U64(ctx, 4));                   // daddu $a3,$a0,$zero: id
+        SET_GPR_S32(ctx, 2, (int32_t)ADD32(GPR_U32(ctx, 0), 0xffffffffu)); // addiu $v0,$zero,-1
+        const uint32_t sp = GPR_U32(ctx, 29);
+        WRITE64(sp + 0x00, GPR_U64(ctx, 16));                   // sd $s0,0($sp)
+        WRITE64(sp + 0x08, GPR_U64(ctx, 17));                   // sd $s1,8($sp)
+        WRITE64(sp + 0x10, GPR_U64(ctx, 18));                   // sd $s2,0x10($sp)
+        WRITE64(sp + 0x18, GPR_U64(ctx, 19));                   // sd $s3,0x18($sp)
+        const bool idMinus1 = (GPR_U64(ctx, 7) == GPR_U64(ctx, 2)); // beq $a3,$v0
+        WRITE64(sp + 0x20, GPR_U64(ctx, 31));                   // beq delay (both paths): sd $ra,0x20($sp)
+        if (idMinus1)
+        {
+            epilogue();                                         // label_24d0ac: id == -1 does nothing
+            return;
+        }
+        SET_GPR_U64(ctx, 2, GPR_U64(ctx, 7) & 0x8000);          // andi $v0,$a3,0x8000
+        SET_GPR_U64(ctx, 18, GPR_U64(ctx, 7) & 0xff);           // beqz delay (both paths): andi $s2,$a3,0xFF
+        if ((GPR_U64(ctx, 2) & 0x8000) == 0)                    // beqz taken: plain slot stop
+        {
+            clearSlot();                                        // label_24d040
+            epilogue();
+            return;
+        }
+        // Bit-15 id: low byte = channel, bits 8-14 = group. Look up the group entry.
+        const uint32_t s2 = GPR_U32(ctx, 18);
+        const uint32_t s3 = static_cast<uint32_t>(SRA32(GPR_S32(ctx, 7), 8)) & 0x7f; // sra+andi $s3
+        SET_GPR_U64(ctx, 19, s3);
+        uint32_t x = SLL32(s2, 2);                              // sll $v0,$s2,2
+        x = ADD32(x, s2);                                       // addu $v0,$v0,$s2: *5
+        x = SLL32(x, 2);                                        // sll $v0: *20
+        x = SUB32(x, s2);                                       // subu $v0,$v0,$s2: *19
+        const uint32_t ent = ADD32(0x7d8110, SLL32(x, 2));      // addu $v1,$a0,$a1: *76 + (lui 0x7E - 0x7EF0)
+        if (g.ld16(ent + 0x38) == s3)                           // lhu $v0,0x38($v1) + bne $v0,$s3
+            g.st8(ent + 4, 0);                                  // sb $zero,4($v0): clear the group flag byte
+        SET_GPR_U64(ctx, 17, 0);                                // label_24cff0: daddu $s1,$zero,$zero
+        SET_GPR_S32(ctx, 16, 0x7d8f20);                         // addiu $s0,$v0,-0x70E0 ($v0 always 0x7E0000)
+    }
+    else if (ctx->pc == 0x24d040u) // resume insurance: plain-slot path head
+    {
+        clearSlot();
+        epilogue();
+        return;
+    }
+    bool skipBody = (ctx->pc == 0x24d028u); // resume insurance: post-call head does s1++ only
+    for (;;) // loop head 0x24cff8 (generated switch resumes here with live ctx)
+    {
+        if (!skipBody)
+        {
+            const uint32_t s0 = GPR_U32(ctx, 16);
+            bool matched = false;
+            if ((g.ld16(s0 + 4) & 4) != 0)                      // lhu+andi: beql skips entries without flag 4
+            {
+                if (static_cast<int32_t>(static_cast<int16_t>(g.ld16(s0 + 6))) == GPR_S32(ctx, 18))
+                    if (static_cast<int32_t>(static_cast<int16_t>(g.ld16(s0 + 8))) == GPR_S32(ctx, 19))
+                        matched = true;
+            }
+            if (matched)
+            {
+                // jal func_24CF80 (itself): stops slot $s1 through the plain-slot
+                // path. $ra = 0x24d028; that path has no loop, so it cannot yield.
+                SET_GPR_U32(ctx, 31, 0x24d028u);
+                SET_GPR_U64(ctx, 4, GPR_U64(ctx, 17));          // daddu $a0,$s1,$zero
+                ctx->pc = 0x24cf80u;
+                soundStopSound(rdram, ctx, runtime);
+            }
+        }
+        skipBody = false;
+        SET_GPR_S32(ctx, 17, GPR_S32(ctx, 17) + 1);             // branch delay / label_24d028: addiu $s1,$s1,1
+        const bool more = ((int64_t)GPR_S64(ctx, 17) < (int64_t)(int32_t)43); // slti $v0,$s1,0x2B
+        SET_GPR_S32(ctx, 16, GPR_S32(ctx, 16) + 20);            // bnez delay (both paths): addiu $s0,$s0,0x14
+        if (!more)
+            break;                                              // b at 0x24d038 -> epilogue
+        if (g.backedge(0x24cff8u, 38))
+            return;                                             // checkpoint may yield at the loop head
+    }
+    epilogue();
+}
+
 // int soundFadeStream(int stream): clears one stream channel's fade record and bumps
 // its fade counter; does nothing once the counter reaches 8.
 void soundFadeStream(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -436,3 +565,4 @@ HALOGEN_GAME_FUNC(0x24f540, soundLock, Void);
 HALOGEN_GAME_FUNC(0x24f910, findChannel, Int);
 HALOGEN_GAME_FUNC(0x24f288, soundAllFlags, Int);
 HALOGEN_GAME_FUNC(0x24f218, soundContinueStream, Int);
+HALOGEN_GAME_FUNC(0x24cf80, soundStopSound, Void);

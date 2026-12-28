@@ -147,8 +147,210 @@ void listInit(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g.ret();
 }
 
+// void listDestroy(ListHead *head): unlinks every node of the head's chain, starting at
+// [head], and pushes the collected nodes onto the global free list at gp-0xF84.
+void listDestroy(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    constexpr uint32_t kFreeListHead = 0x486a6c; // lw/sw at gp - 0xF84 (global free-list head)
+    Guest g{rdram, ctx, runtime};
+    g.charge(36);                                            // eeCharge(36) at entry
+    SET_GPR_S32(ctx, 4, static_cast<int32_t>(g.ld32(GPR_U32(ctx, 4)))); // 0x194300 lw $a0,0($a0)
+    SET_GPR_S32(ctx, 6, static_cast<int32_t>(g.ld32(kFreeListHead)));   // 0x194308 delay: lw $a2 (always)
+    if (GPR_U32(ctx, 4) == 0) // 0x194304 beqz $a0: empty -> straight to the return
+    {
+        g.ret(); // 0x194388 jr $ra (no delay slot)
+        return;
+    }
+    SET_GPR_S32(ctx, 7, static_cast<int32_t>(g.ld32(GPR_U32(ctx, 4)))); // 0x19430c lw $a3,0($a0)
+    for (;;) // label_194310: unlink loop.
+    {
+        SET_GPR_S32(ctx, 2, static_cast<int32_t>(g.ld32(GPR_U32(ctx, 4) + 4))); // 0x194310 lw $v0,4($a0)
+        const bool noNext = (GPR_U32(ctx, 2) == 0);      // 0x194314 beqz $v0
+        SET_GPR_U64(ctx, 3, GPR_U64(ctx, 7));            // beqz delay: daddu $v1,$a3,$zero (always)
+        if (!noNext)
+        {
+            g.st32(GPR_U32(ctx, 2), GPR_U32(ctx, 7));    // 0x19431c sw $a3,0($v0)
+            SET_GPR_S32(ctx, 3, static_cast<int32_t>(g.ld32(GPR_U32(ctx, 4)))); // 0x194320 lw $v1,0($a0)
+        }
+        if (GPR_U32(ctx, 3) == 0) // 0x194324 beql $v1,$zero taken
+            SET_GPR_S32(ctx, 3, static_cast<int32_t>(g.ld32(GPR_U32(ctx, 4) + 8))); // delay: lw $v1,8($a0)
+        else
+        {
+            SET_GPR_S32(ctx, 2, static_cast<int32_t>(g.ld32(GPR_U32(ctx, 4) + 4))); // 0x19432c lw $v0,4($a0)
+            g.st32(GPR_U32(ctx, 3) + 4, GPR_U32(ctx, 2)); // 0x194330 sw $v0,4($v1)
+            SET_GPR_S32(ctx, 3, static_cast<int32_t>(g.ld32(GPR_U32(ctx, 4) + 8))); // 0x194334 lw $v1,8($a0)
+        }
+        if (GPR_U32(ctx, 3) == 0) // 0x194338 beql $v1,$zero taken
+        {
+            g.st32(GPR_U32(ctx, 4), GPR_U32(ctx, 6));    // delay: sw $a2,0($a0): node's slot = free head
+            SET_GPR_U64(ctx, 6, GPR_U64(ctx, 4));        // 0x194374 daddu $a2,$a0,$zero
+        }
+        else
+        {
+            SET_GPR_S32(ctx, 5, static_cast<int32_t>(g.ld32(GPR_U32(ctx, 3) + 4))); // lw $a1,4($v1)
+            if (GPR_U32(ctx, 5) == 0) // beql $a1,$zero at label_194344
+            {
+                SET_GPR_S32(ctx, 5, static_cast<int32_t>(g.ld32(GPR_U32(ctx, 3)))); // delay: lw $a1,0($v1)
+                if (GPR_U32(ctx, 5) == 0) // beql $a1,$zero at label_194358
+                {
+                    g.st32(GPR_U32(ctx, 3), GPR_U32(ctx, 6)); // delay: sw $a2,0($v1)
+                    SET_GPR_U64(ctx, 6, GPR_U64(ctx, 3));     // label_19436c: daddu $a2,$v1,$zero
+                }
+                else
+                {
+                    SET_GPR_S32(ctx, 2, static_cast<int32_t>(g.ld32(GPR_U32(ctx, 3) + 4))); // 0x194360 lw $v0,4($v1)
+                    g.st32(GPR_U32(ctx, 5) + 4, GPR_U32(ctx, 2)); // 0x194364 sw $v0,4($a1)
+                    g.st32(GPR_U32(ctx, 3), GPR_U32(ctx, 6));     // 0x194368 sw $a2,0($v1)
+                    SET_GPR_U64(ctx, 6, GPR_U64(ctx, 3));         // label_19436c: daddu $a2,$v1,$zero
+                }
+            }
+            else
+            {
+                SET_GPR_S32(ctx, 2, static_cast<int32_t>(g.ld32(GPR_U32(ctx, 3)))); // 0x19434c lw $v0,0($v1)
+                g.st32(GPR_U32(ctx, 5), GPR_U32(ctx, 2));  // 0x194350 sw $v0,0($a1)
+                SET_GPR_S32(ctx, 5, static_cast<int32_t>(g.ld32(GPR_U32(ctx, 3)))); // 0x194354 lw $a1,0($v1)
+                if (GPR_U32(ctx, 5) == 0) // beql $a1,$zero at label_194358
+                {
+                    g.st32(GPR_U32(ctx, 3), GPR_U32(ctx, 6)); // delay: sw $a2,0($v1)
+                    SET_GPR_U64(ctx, 6, GPR_U64(ctx, 3));     // label_19436c: daddu $a2,$v1,$zero
+                }
+                else
+                {
+                    SET_GPR_S32(ctx, 2, static_cast<int32_t>(g.ld32(GPR_U32(ctx, 3) + 4))); // 0x194360 lw $v0,4($v1)
+                    g.st32(GPR_U32(ctx, 5) + 4, GPR_U32(ctx, 2)); // 0x194364 sw $v0,4($a1)
+                    g.st32(GPR_U32(ctx, 3), GPR_U32(ctx, 6));     // 0x194368 sw $a2,0($v1)
+                    SET_GPR_U64(ctx, 6, GPR_U64(ctx, 3));         // label_19436c: daddu $a2,$v1,$zero
+                }
+            }
+            g.st32(GPR_U32(ctx, 4), GPR_U64(ctx, 6)); // 0x194370 sw $a2,0($a0)
+            SET_GPR_U64(ctx, 6, GPR_U64(ctx, 4));     // 0x194374 daddu $a2,$a0,$zero
+        }
+        SET_GPR_U64(ctx, 4, GPR_U64(ctx, 7));             // 0x194378 daddu $a0,$a3,$zero: node = cursor
+        const bool more = GPR_U32(ctx, 4) != 0;           // bnel $a0,$zero at label_19437c
+        if (!more)
+            break;                                        // chain done
+        SET_GPR_S32(ctx, 7, static_cast<int32_t>(g.ld32(GPR_U32(ctx, 4)))); // bnel taken delay: lw $a3,0($a0)
+        if (g.backedge(0x194310u, 26))
+            return;                                      // checkpoint may yield at the loop head
+    }
+    g.st32(kFreeListHead, GPR_U32(ctx, 6)); // 0x194384: sw $a2,-0xF84($gp): push collected nodes
+    g.ret();                                // label_194388 jr $ra (no delay slot)
+}
+
+// 0x1946e0: link the safe iterator in front of `node` ($v0 = node->link already
+// loaded by the caller's 0x1946d0 delay slot). this+4 = node; this+0 = node->link
+// (plain-beqz delay slot, both paths); node->link != 0 -> node->link->back = this;
+// then node->link = this; the shared exit zeroes this+0xC. Mirrors every generated
+// memory write and register write ($v0).
+void listSafeIteratorLink(Guest &g, uint32_t it, uint32_t node)
+{
+    R5900Context *ctx = g.ctx;
+    g.st32(it + 4, node);                        // sw $a1,0x4($a0)
+    const uint32_t next = g.ld32(node);          // $v0 = lw[a1] (0x1946cc delay slot)
+    SET_GPR_S32(ctx, 2, static_cast<int32_t>(next));
+    // 0x1946e4 is a PLAIN beqz: its delay slot sw $v0,0($a0) runs on BOTH paths, so
+    // this+0 = node->link always (next() walks from this+0 -- leaving it stale sent
+    // iteration off the list; this was the real f1673 break, not the mask store).
+    g.st32(it, next);                            // 0x1946e8 delay: sw $v0,0($a0)
+    if (next != 0)                               // beqz not taken
+        g.st32(next + 4, it);                    // 0x1946ec: sw $a0,0x4($v0)
+    const uint32_t reload = g.ld32(it + 4);      // 0x1946f0: lw $v0,0x4($a0)
+    SET_GPR_S32(ctx, 2, static_cast<int32_t>(reload));
+    g.st32(reload, it);                          // 0x1946f4: sw $a0,0($v0)
+    g.st32(it + 0xC, 0);                         // 0x1946f8 jr delay: sw $zero,0xC($a0)
+    g.ret();
+}
+
+// void ListSafeIterator::ListSafeIterator(ListHead *head, int mask): scans the node
+// chain for the first node the filter rejects and links the iterator in front of it.
+// Every generated register write is mirrored (entry $a1 writeback, precheck/loop $v0,
+// loop $v1, advance $a1) so the exit state matches instruction for instruction.
+// A checkpoint yield at a loop back-edge returns with the cursor in $a1; the resume
+// re-enters the GENERATED code at 0x194690 (replaceFunction only covers the entry
+// slot), so no resume branch is needed here.
+void listSafeIteratorCtor(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    const uint32_t it = g.arg(0);               // $a0: this
+    g.charge(40);
+    uint32_t node = g.ld32(g.arg(1));           // 0x194660: lw $a1,0($a1): first node
+    SET_GPR_S32(ctx, 5, static_cast<int32_t>(node)); // the lw's own $a1 writeback
+    // 0x194668 beqz delay slot: a plain beqz runs its delay on BOTH paths, so the
+    // mask is stored even when the list is non-empty (the scan loop reads it back).
+    g.st32(it + 0x14, g.arg(2));                // sw $a2,0x14($a0): keep the mask
+    if (node == 0)                              // beqz $a1: empty list
+    {
+        g.st32(it, 0);                          // 0x1946d4: sw $zero,0($a0)
+        g.st32(it + 4, 0);                      // 0x1946d8 delay: sw $zero,4($a0)
+        g.st32(it + 0xC, 0);                    // 0x1946f8 jr delay: sw $zero,0xC($a0)
+        g.ret();
+        return;
+    }
+    uint32_t sub = g.ld32(node + kLnData);      // 0x19466c: lw $v0,0xC($a1)
+    SET_GPR_S32(ctx, 2, static_cast<int32_t>(sub));
+    if (sub == 0)                               // 0x194670 beql taken: no data -> skip
+    {
+        node = g.ld32(node);                    // 0x194674 delay: lw $a1,0($a1)
+        SET_GPR_S32(ctx, 5, static_cast<int32_t>(node));
+    }
+    else
+    {
+        sub = g.ld32(sub + kLnData);            // 0x194678: lw $v0,0xC($v0)
+        SET_GPR_S32(ctx, 2, static_cast<int32_t>(sub));
+        const uint64_t masked = GPR_U64(ctx, 2) & GPR_U64(ctx, 6); // 0x19467c: and $v0,$v0,$a2
+        SET_GPR_U64(ctx, 2, masked);
+        if (masked == 0)                        // beqz taken: no bits -> link here
+        {
+            listSafeIteratorLink(g, it, node);  // 0x194680 -> 0x1946cc
+            return;
+        }
+        node = g.ld32(node);                    // 0x194688: bits set -> skip ahead
+        SET_GPR_S32(ctx, 5, static_cast<int32_t>(node));
+    }
+
+    for (;;)                                    // loop head 0x194690
+    {
+        if (node == 0)                          // beql taken: chain exhausted
+        {
+            g.st32(it, 0);                      // 0x194694 delay: sw $zero,0($a0)
+            g.st32(it + 4, 0);                  // 0x1946d8 delay: sw $zero,4($a0)
+            g.st32(it + 0xC, 0);                // 0x1946f8 jr delay: sw $zero,0xC($a0)
+            g.ret();
+            return;
+        }
+        uint32_t sub = g.ld32(node + kLnData);  // 0x194698: lw $v0,0xC($a1)
+        SET_GPR_S32(ctx, 2, static_cast<int32_t>(sub));
+        if (sub == 0)                           // 0x1946ac beql taken: data == 0
+        {
+            node = g.ld32(node);                // 0x1946b0 delay: lw $a1,0($a1)
+            SET_GPR_S32(ctx, 5, static_cast<int32_t>(node));
+            if (g.backedge(0x194690u, 16u))
+                return;                         // yield: generated code resumes at 0x194690
+            continue;
+        }
+        sub = g.ld32(sub + kLnData);            // 0x1946b4: lw $v0,0xC($v0)
+        SET_GPR_S32(ctx, 2, static_cast<int32_t>(sub));
+        const uint32_t mask = g.ld32(it + 0x14); // 0x1946b8: lw $v1,0x14($a0)
+        SET_GPR_S32(ctx, 3, static_cast<int32_t>(mask));
+        const uint64_t both = GPR_U64(ctx, 2) & GPR_U64(ctx, 3); // 0x1946bc: and $v0,$v0,$v1
+        SET_GPR_U64(ctx, 2, both);
+        if (both != 0)                          // 0x1946c4 bnel taken: bits set
+        {
+            node = g.ld32(node);                // 0x1946c8 delay: lw $a1,0($a1)
+            SET_GPR_S32(ctx, 5, static_cast<int32_t>(node));
+            if (g.backedge(0x194690u, 5u))
+                return;                         // yield: generated code resumes at 0x194690
+            continue;
+        }
+        listSafeIteratorLink(g, it, node);      // fall through -> 0x1946cc: link here
+        return;
+    }
+}
+
 } // namespace
 
 HALOGEN_GAME_FUNC(0x194390, listOnewayLink, Void);
 HALOGEN_GAME_FUNC(0x1944a0, listRemove, Void);
 HALOGEN_GAME_FUNC(0x194420, listInit, Void);
+HALOGEN_GAME_FUNC(0x194300, listDestroy, Void);
+HALOGEN_GAME_FUNC(0x194660, listSafeIteratorCtor, Void);

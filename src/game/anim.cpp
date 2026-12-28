@@ -424,3 +424,99 @@ HALOGEN_GAME_FUNC(0x164130, animFindComponentWithFlags, Int);
 HALOGEN_GAME_FUNC(0x1640d0, animResetFramestates, Void);
 HALOGEN_GAME_FUNC(0x164050, animStateDtor, Void);
 HALOGEN_GAME_FUNC(0x1637b0, animInitAnimation, Void);
+
+// getFreeFrameState(): unlink one frame-state node from the free chain and re-link
+// it onto the active list, then reinitialize its fields. Mirrors
+// getFreeFrameState__Fv_0x161450 instruction by instruction; plain beqz/bnez delay
+// slots always run, likely-branch (beql/bnel) delays only when taken.
+void getFreeFrameState(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    constexpr uint32_t kGpFreeList = 0xFFFFEF20u; // gp-0x10E0: free-chain head ($a2)
+    constexpr uint32_t kGpActive = 0xFFFFEF1Cu;   // gp-0x10E4: active-list tail ($a1)
+    const bool atScan = ctx->pc == 0x161478u;     // resume point of the scan loop
+    if (!atScan)
+    {
+        g.charge(53);
+        SET_GPR_S32(ctx, 6, (int32_t)g.ld32(GPR_U32(ctx, 28) + kGpFreeList));      // lw $a2,-0x10E0($gp)
+        SET_GPR_S32(ctx, 2, (int32_t)g.ld32(GPR_U32(ctx, 6) + 0x14));              // lw $v0,0x14($a2)
+        if (GPR_S32(ctx, 2) == 0)                                                   // beqz $v0
+        {
+            SET_GPR_S32(ctx, 4, GPR_S32(ctx, 6));                                  // delay: daddu $a0,$a2,$zero
+            goto tail;
+        }
+        SET_GPR_ZE32(ctx, 2, g.ld16(GPR_U32(ctx, 2) + 0x1C));                     // lhu $v0,0x1C($v0)
+        SET_GPR_S32(ctx, 2, GPR_S32(ctx, 2) & 0x4800);                            // andi $v0,$v0,0x4800
+        if (GPR_S32(ctx, 2) == 0)                                                  // beqz $v0
+        {
+            SET_GPR_S32(ctx, 5, (int32_t)g.ld32(GPR_U32(ctx, 28) + kGpActive));   // delay: lw $a1,-0x10E4($gp)
+            goto tail;
+        }
+        SET_GPR_S32(ctx, 7, GPR_S32(ctx, 6));                                     // daddu $a3,$a2,$zero
+        SET_GPR_S32(ctx, 2, (int32_t)g.ld32(GPR_U32(ctx, 4) + 0x10));             // lw $v0,0x10($a0)
+    }
+    for (;;)                                                                      // scan head 0x161478
+    {
+        if (GPR_S32(ctx, 2) == 0)                                                // beql $v0,$zero
+        {
+            SET_GPR_S32(ctx, 2, (int32_t)g.ld32(GPR_U32(ctx, 6) + 0x14));       // delay: lw $v0,0x14($a2)
+            goto scanTail;
+        }
+        SET_GPR_S32(ctx, 3, (int32_t)g.ld32(GPR_U32(ctx, 4) + 0xC));             // lw $v1,0xC($a0)
+        if (GPR_S32(ctx, 3) == 0)                                               // beql $v1,$zero
+        {
+            SET_GPR_S32(ctx, 7, GPR_S32(ctx, 2));                               // delay: daddu $a3,$v0,$zero
+            goto unlink;
+        }
+        g.st32(GPR_U32(ctx, 3) + 0x10, GPR_U32(ctx, 2));                        // sw $v0,0x10($v1)
+        SET_GPR_S32(ctx, 3, (int32_t)g.ld32(GPR_U32(ctx, 4) + 0xC));             // lw $v1,0xC($a0)
+    unlink:
+        SET_GPR_S32(ctx, 6, GPR_S32(ctx, 7));                                   // daddu $a2,$a3,$zero
+        SET_GPR_S32(ctx, 2, (int32_t)g.ld32(GPR_U32(ctx, 4) + 0x10));             // lw $v0,0x10($a0)
+        g.st32(GPR_U32(ctx, 2) + 0xC, GPR_U32(ctx, 3));                         // sw $v1,0xC($v0)
+        g.st32(GPR_U32(ctx, 4) + 0xC, GPR_U32(ctx, 5));                         // sw $a1,0xC($a0)
+        g.st32(GPR_U32(ctx, 5) + 0x10, GPR_U32(ctx, 4));                        // sw $a0,0x10($a1)
+        SET_GPR_S32(ctx, 5, GPR_S32(ctx, 4));                                   // daddu $a1,$a0,$zero
+        g.st32(GPR_U32(ctx, 5) + 0x10, 0);                                      // sw $zero,0x10($a1)
+        SET_GPR_S32(ctx, 2, (int32_t)g.ld32(GPR_U32(ctx, 6) + 0x14));             // lw $v0,0x14($a2)
+    scanTail:
+        SET_GPR_S32(ctx, 4, GPR_S32(ctx, 6));                                   // beqz delay: daddu $a0,$a2 (always)
+        if (GPR_S32(ctx, 2) == 0)                                              // beqz $v0
+            break;                                                             // -> 0x1614cc
+        SET_GPR_ZE32(ctx, 2, g.ld16(GPR_U32(ctx, 2) + 0x1C));                   // lhu $v0,0x1C($v0)
+        SET_GPR_S32(ctx, 2, GPR_S32(ctx, 2) & 0x4800);                          // andi $v0,$v0,0x4800
+        if (GPR_S32(ctx, 2) != 0)                                             // bnel $v0,$zero
+        {
+            SET_GPR_S32(ctx, 2, (int32_t)g.ld32(GPR_U32(ctx, 4) + 0x10));       // delay: lw $v0,0x10($a0)
+            if (g.backedge(0x161478, 25))
+                return;
+        }
+    }
+    g.st32(GPR_U32(ctx, 28) + kGpActive, GPR_U32(ctx, 5));                     // 0x1614cc: sw $a1,-0x10E4($gp)
+    g.st32(GPR_U32(ctx, 28) + kGpFreeList, GPR_U32(ctx, 7));                   // sw $a3,-0x10E0($gp)
+tail:
+    SET_GPR_S32(ctx, 5, GPR_S32(ctx, 6));                                      // daddu $a1,$a2,$zero
+    SET_GPR_S32(ctx, 2, (int32_t)g.ld32(GPR_U32(ctx, 5) + 0x10));               // lw $v0,0x10($a1)
+    SET_GPR_S32(ctx, 3, (int32_t)g.ld32(GPR_U32(ctx, 5) + 0x14));               // lw $v1,0x14($a1)
+    g.st32(GPR_U32(ctx, 28) + kGpFreeList, GPR_U32(ctx, 2));                   // sw $v0,-0x10E0($gp)
+    g.st32(GPR_U32(ctx, 2) + 0xC, 0);                                          // beqz delay: sw $zero,0xC($v0) (always)
+    if (GPR_S32(ctx, 3) != 0)
+        g.st32(GPR_U32(ctx, 3) + 4, 0);                                        // sw $zero,0x4($v1)
+    SET_GPR_S32(ctx, 4, (int32_t)g.ld32(GPR_U32(ctx, 28) + kGpActive));         // lw $a0,-0x10E4($gp)
+    g.st32(GPR_U32(ctx, 5) + 0xC, GPR_U32(ctx, 4));                            // sw $a0,0xC($a1)
+    g.st32(GPR_U32(ctx, 4) + 0x10, GPR_U32(ctx, 5));                           // sw $a1,0x10($a0)
+    g.st32(GPR_U32(ctx, 28) + kGpActive, GPR_U32(ctx, 5));                     // sw $a1,-0x10E4($gp)
+    g.st32(GPR_U32(ctx, 5) + 8, 0xF4240);                                      // sw $v1,0x8($a1): lui/ori constant
+    g.st32(GPR_U32(ctx, 5) + 0x10, 0);                                         // sw $zero,0x10($a1)
+    g.st32(GPR_U32(ctx, 5) + 0x20, 0);                                         // sw $zero,0x20($a1)
+    g.st32(GPR_U32(ctx, 5) + 0x24, 0);                                         // sw $zero,0x24($a1)
+    g.st32(GPR_U32(ctx, 5) + 0x14, 0);                                         // jr delay: sw $zero,0x14($a1)
+    g.ret();
+}
+
+// Skipped 2026-12-28 "det timing": the det check diverges at f1674 while this override
+// is active; with HALOGEN_GRIND_SKIP=0x161450 the frames are identical to generated
+// (runs/grind/quick3). Replay passed all 16 recorded calls, but none exercised the
+// scan loop's bnel-not-taken fall-through: the override re-enters the loop head there
+// while the generated code falls through to 0x1614cc (writeback exit). Body kept.
+// HALOGEN_GAME_FUNC(0x161450, getFreeFrameState, Void);

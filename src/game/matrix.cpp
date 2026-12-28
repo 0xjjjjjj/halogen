@@ -589,6 +589,127 @@ void matToQuaternion(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g.ret();
 }
 
+// void matMul(Matrix44 *out, Matrix34 *a, Matrix44 *b) (0x156348): affine product
+// out = a * b. Rows 0-2 get a_rot(i).b_col(j) at scratch stride 16 -- the fourth
+// float of each row is never initialized and reaches `out` as stack garbage,
+// exactly like the generated code; row 3 gets a_trans.b_col(j) + b[3][j]. The
+// final ldl/ldr/sdl/sdr block copies all 64 scratch bytes to out. Loop state
+// lives in ctx across the checkpoint yields at the three loop heads (0x156358
+// rows, 0x156378 columns, 0x1563f0 translation); after a yield the generated
+// function takes over at that pc, so $sp and every register it reads must hold
+// what the generated code would have put there.
+void matMul(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    if (ctx->pc == 0x156348u) // fresh call (switch default)
+    {
+        g.charge(92);
+        SET_GPR_U64(ctx, 9, GPR_U64(ctx, 4));          // daddu $t1,$a0,$zero: out
+        SET_GPR_U64(ctx, 4, GPR_U64(ctx, 5));          // daddu $a0,$a1,$zero: a row cursor
+        SET_GPR_S32(ctx, 29, GPR_S32(ctx, 29) - 0x40); // addiu $sp,$sp,-0x40: scratch
+        SET_GPR_S32(ctx, 8, 0);                        // daddu $t0,$zero,$zero: row i
+    }
+    const uint32_t sp = GPR_U32(ctx, 29); // scratch base (decremented at entry; resume keeps it)
+    bool skipSetup = ctx->pc == 0x156378u; // resumed mid-row: state already in ctx
+    const bool atTrans = ctx->pc == 0x1563f0u; // resumed in the translation loop
+    if (!atTrans)
+    {
+        for (;;) // row loop, head 0x156358
+        {
+            if (!skipSetup)
+            {
+                SET_GPR_S32(ctx, 2, SLL32(GPR_U32(ctx, 8), 4));  // sll $v0,$t0,4
+                ctx->f[5] = g.ldf(GPR_U32(ctx, 4) + 0x0);        // lwc1 $f5,0($a0)
+                ctx->f[4] = g.ldf(GPR_U32(ctx, 4) + 0x4);        // lwc1 $f4,4($a0)
+                SET_GPR_S32(ctx, 2, ADD32(GPR_U32(ctx, 2), sp)); // addu $v0,$v0,$sp
+                ctx->f[3] = g.ldf(GPR_U32(ctx, 4) + 0x8);        // lwc1 $f3,8($a0)
+                SET_GPR_U64(ctx, 3, GPR_U64(ctx, 6));            // daddu $v1,$a2,$zero
+                SET_GPR_S32(ctx, 7, 3);                          // addiu $a3,$zero,3
+            }
+            skipSetup = false;
+            for (;;) // column loop, head 0x156378
+            {
+                float f0 = g.ldf(GPR_U32(ctx, 3) + 0x0);         // lwc1 $f0,0($v1)
+                SET_GPR_S32(ctx, 7, GPR_S32(ctx, 7) - 1);        // addiu $a3,$a3,-1
+                float f2 = g.ldf(GPR_U32(ctx, 3) + 0x10);        // lwc1 $f2,0x10($v1)
+                f0 = FPU_MUL_S(ctx->f[5], f0);                   // mul.s $f0,$f5,$f0
+                float f1 = g.ldf(GPR_U32(ctx, 3) + 0x20);        // lwc1 $f1,0x20($v1)
+                f2 = FPU_MUL_S(ctx->f[4], f2);                   // mul.s $f2,$f4,$f2
+                SET_GPR_S32(ctx, 3, GPR_S32(ctx, 3) + 4);        // addiu $v1,$v1,4
+                f1 = FPU_MUL_S(ctx->f[3], f1);                   // mul.s $f1,$f3,$f1
+                f0 = FPU_ADD_S(f0, f2);                          // add.s $f0,$f0,$f2
+                f0 = FPU_ADD_S(f0, f1);                          // add.s $f0,$f0,$f1
+                g.stf(GPR_U32(ctx, 2), f0);                      // swc1 $f0,0($v0)
+                const bool taken = GPR_S32(ctx, 7) >= 0;         // bgez $a3
+                SET_GPR_S32(ctx, 2, GPR_S32(ctx, 2) + 4);        // delay: addiu $v0,$v0,4
+                if (!taken)
+                    break;
+                if (g.backedge(0x156378u, 24))
+                    return;                                      // checkpoint may yield
+            }
+            SET_GPR_S32(ctx, 8, GPR_S32(ctx, 8) + 1);            // addiu $t0,$t0,1
+            const bool taken = GPR_S32(ctx, 8) < 3;              // slti $v0,$t0,3 + bnez $v0
+            SET_GPR_S32(ctx, 4, GPR_S32(ctx, 4) + 0xC);          // delay: addiu $a0,$a0,0xC
+            if (!taken)
+                break;
+            if (g.backedge(0x156358u, 3))
+                return;
+        }
+        // Epilogue (0x1563bc-0x1563e8) with $t0 == 3 folded in: the translation-row
+        // write pointer is $sp + 3<<4 and a's translation row sits at $a1+0x24.
+        SET_GPR_S32(ctx, 8, ADD32(sp, 0x30));                    // addu $t0,$v1,$sp
+        ctx->f[6] = g.ldf(GPR_U32(ctx, 5) + 0x24);               // lwc1 $f6,0($v1)
+        ctx->f[5] = g.ldf(GPR_U32(ctx, 5) + 0x28);               // lwc1 $f5,4($v0)
+        ctx->f[4] = g.ldf(GPR_U32(ctx, 5) + 0x2C);               // lwc1 $f4,8($a0)
+        SET_GPR_S32(ctx, 7, 3);                                  // addiu $a3,$zero,3
+    }
+    for (;;) // translation loop, head 0x1563f0
+    {
+        float f0 = g.ldf(GPR_U32(ctx, 6) + 0x0);                 // lwc1 $f0,0($a2)
+        SET_GPR_S32(ctx, 7, GPR_S32(ctx, 7) - 1);                // addiu $a3,$a3,-1
+        float f2 = g.ldf(GPR_U32(ctx, 6) + 0x10);                // lwc1 $f2,0x10($a2)
+        f0 = FPU_MUL_S(ctx->f[6], f0);                           // mul.s $f0,$f6,$f0
+        float f1 = g.ldf(GPR_U32(ctx, 6) + 0x20);                // lwc1 $f1,0x20($a2)
+        f2 = FPU_MUL_S(ctx->f[5], f2);                           // mul.s $f2,$f5,$f2
+        float f3 = g.ldf(GPR_U32(ctx, 6) + 0x30);                // lwc1 $f3,0x30($a2)
+        f1 = FPU_MUL_S(ctx->f[4], f1);                           // mul.s $f1,$f4,$f1
+        SET_GPR_S32(ctx, 6, GPR_S32(ctx, 6) + 4);                // addiu $a2,$a2,4
+        f0 = FPU_ADD_S(f0, f2);                                  // add.s $f0,$f0,$f2
+        f0 = FPU_ADD_S(f0, f1);                                  // add.s $f0,$f0,$f1
+        f0 = FPU_ADD_S(f0, f3);                                  // add.s $f0,$f0,$f3
+        g.stf(GPR_U32(ctx, 8), f0);                              // swc1 $f0,0($t0)
+        const bool taken = GPR_S32(ctx, 7) >= 0;                 // bgez $a3
+        SET_GPR_S32(ctx, 8, GPR_S32(ctx, 8) + 4);                // delay: addiu $t0,$t0,4
+        if (!taken)
+            break;
+        if (g.backedge(0x1563f0u, 27))
+            return;
+    }
+    // Copy block (0x15642c-0x1564a8), generated order: four ldl/ldr pairs into
+    // $v0/$v1/$a0/$a1, four sdl/sdr pairs out, then the same for the second half.
+    // A pair at X+7/X composes to one contiguous 8-byte move at X for any
+    // alignment, and those register values are never observed afterwards, so
+    // plain locals stand in for them.
+    const uint32_t t1 = GPR_U32(ctx, 9);
+    uint64_t q0 = READ64(sp + 0x00), q1 = READ64(sp + 0x08);
+    uint64_t q2 = READ64(sp + 0x10), q3 = READ64(sp + 0x18);
+    WRITE64(t1 + 0x00, q0); // sdl/sdr $v0,0x7/0x0($t1)
+    WRITE64(t1 + 0x08, q1); // sdl/sdr $v1,0xF/0x8($t1)
+    WRITE64(t1 + 0x10, q2); // sdl/sdr $a0,0x17/0x10($t1)
+    WRITE64(t1 + 0x18, q3); // sdl/sdr $a1,0x1F/0x18($t1)
+    q0 = READ64(sp + 0x20);
+    q1 = READ64(sp + 0x28);
+    q2 = READ64(sp + 0x30);
+    q3 = READ64(sp + 0x38);
+    WRITE64(t1 + 0x20, q0); // sdl/sdr $v0,0x27/0x20($t1)
+    WRITE64(t1 + 0x28, q1); // sdl/sdr $v1,0x2F/0x28($t1)
+    WRITE64(t1 + 0x30, q2); // sdl/sdr $a0,0x37/0x30($t1)
+    WRITE64(t1 + 0x38, q3); // sdl/sdr $a1,0x3F/0x38($t1)
+    SET_GPR_U64(ctx, 2, GPR_U64(ctx, 9));       // daddu $v0,$t1,$zero: return out
+    SET_GPR_S32(ctx, 29, ADD32(sp, 0x40));      // jr delay: addiu $sp,$sp,0x40
+    g.ret();                                    // jr $ra
+}
+
 } // namespace
 
 // [det-skip batch15] 2026-12-26: det charcreate frames 4800-4850 diverge from generated-only
@@ -631,3 +752,4 @@ HALOGEN_GAME_FUNC(0x1597e0, matUntransform, Void);
 HALOGEN_GAME_FUNC(0x15a2b0, quatToMatM33, Void);
 HALOGEN_GAME_FUNC(0x15a380, quatToMatM34, Void);
 HALOGEN_GAME_FUNC(0x157e20, matToQuaternion, Void);
+HALOGEN_GAME_FUNC(0x156348, matMul, Int);
