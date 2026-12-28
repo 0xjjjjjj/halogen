@@ -715,6 +715,40 @@ Fix: a native `drawWater` in `vu_world.cpp` (as 0x180/0x1d0 were done) checked w
 HALOGEN_NATIVE_VU_CHECK, then the patches in the engine draw list for HALOGEN_GPU_DRAW. Expected: the
 cave's EE busy drops by ~100 ms to the Kelethin range (12-20 ms).
 
+Done 2026-12-28 (agent/water): `run1c0` in `src/native/vu_world.cpp`, code fingerprint 0xa88-0xcb8,
+0x1c0 in the default exact list (vendor `ps2_vu1_core.cpp`).
+
+- The program: prologue (vf15 = 526336/526336/2^65/526337, vf31.y = -vf14.w), then 33 steps of a
+  2-stage software pipeline (one LQI.x height from ITOP+1.., one 4-qword vertex pair out at ITOP+0x80..:
+  last step's FTOI4 UV and projected XYZ, this step's two qwords from the previous row at vi4+0x80..).
+  vi9 > 0 (the first two rows of a patch): no XGKICK. Else SQ tag vf14 at ITOP+0x87, and with vi13 != 0
+  the cull pass 0xbb0 (the 0x230 cull core: 62 two-qword vertices, ADC from CLIP of the last 3 vs
+  1000), XGKICK ITOP+0x87 (62 vertices, tri strip PRIM 0x15c, UV + XYZF2). Every path ends with vi9 -= 1
+  and vf31.z += vf14.w (next row). VU timing checked on an interpreter PC/cycle trace: 18 cycles a step,
+  the DIV's Q is ready 13 cycles before its MULq and the cull FCAND reads CLIP 4 cycles after it, so
+  plain sequential order is exact.
+- Exactness: offline (`tools/dl_verify.cpp` built with link stubs, records of `HALOGEN_DL_REC`
+  `HALOGEN_DL_PCS=0x1c0`): 2500/2500 cave kicks, all 4 paths (main 2162, cull 180, no-kick 158), GIF,
+  memory and every register (VF, VI, ACC, Q, I, MAC, status, clip, PC) equal. In game
+  `HALOGEN_NATIVE_VU=0x1c0 HALOGEN_NATIVE_VU_CHECK=f HALOGEN_NATIVE_VU_CHECK_SKIP=0x3ff8`, cave 170 s:
+  786,432+ kicks compared, 0 mismatches, 0 fallbacks (the default list with the check: 1.31M kicks, 0).
+  Host time per kick 6 us native vs 115 us interpreted. Det charcreate (default list, 102 frames
+  4800-4850): byte-identical to the 2026-12-27 vkperf det run (charcreate never runs 0x1c0).
+- Cave, fast config (+NORASTER on Linux, GPU_DRAW=1 on Windows), t >= 90 of 150 s:
+
+| host | before efps / busy ms | after efps / busy ms |
+|---|---|---|
+| Linux (2 runs each) | 8.33 / 117.8, 8.08 / 121.3 | 29.78 / 26.9, 29.74 / 26.8 |
+| Windows (1 run each) | 6.52 / 139.2 | 17.74 / 44.6 |
+
+  Kelethin s10:0 Linux: 59.97 / 12.0 (old list) and 59.99 / 11.9 (new). The cave now sits in the 30 fps
+  mode all the time (busy > 16.7 ms); Windows busy is still ~2x Linux (Kelethin is too: 20.5 ms).
+- Not done: the water in the GPU draw list. Feeding the handled kick into `enginedraw::gpuFx` (as the
+  particles do) gives the geometry vertex-exact by construction, but the fx pass is untextured and the
+  water has TME with UV and takes RGBAQ from the EE's earlier A+D (not in the GS snapshot), so it would
+  draw as flat quads. Needs: TEX0_1 (+CLUT) at the kick through `enginetex::decodeTex0` per fx batch,
+  RGBAQ in the GS debug snapshot (vendor), and a textured fx shader.
+
 ### Cause 2 (engine): the 30 fps mode latches once a frame is over budget
 
 The decision is in `engineFrameEnd__Fb` (0x190a48), every engine frame:
