@@ -537,76 +537,6 @@ void checkCanAllocDescriptor(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runt
     g.ret((0 < x) ? 1 : 0);                    // jr delay: sltu $v0,$zero,$v0
 }
 
-// int worldClipCubeToClipFrustum(float *vertices, int clipCode): for each of the 6 frustum
-// planes whose bit is clear in clipCode, decode the axis sign bytes into vertex offsets, dot
-// them with the plane and set the bit when the result is >= 0.0. Returns the updated code.
-void worldClipCubeToClipFrustum(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
-{
-    constexpr uint32_t kPlanes = 0x6eb9f8; // lui 0x6F + addiu -0x4608: plane array, 16 bytes per plane
-    constexpr uint32_t kSigns = 0x6ec7a8;  // lui 0x6F + addiu -0x3858: sign table, 3 bytes per axis
-    Guest g{rdram, ctx, runtime};
-    g.charge(52);
-    ctx->f[6] = 0.0f;                                     // mtc1 $zero,$f6: comparison constant
-    SET_GPR_S32(ctx, 6, static_cast<int32_t>(kPlanes));  // addiu $a2: plane cursor
-    SET_GPR_S32(ctx, 8, static_cast<int32_t>(kSigns));   // addiu $t0: sign-table cursor
-    SET_GPR_U64(ctx, 7, 0);                             // daddu $a3,$zero,$zero: axis counter
-    SET_GPR_S32(ctx, 9, 1);                            // addiu $t1,$zero,1: bit mask
-    for (;;) // Axis loop at label_178028.
-    {
-        const uint32_t bit = static_cast<uint32_t>(static_cast<int32_t>(GPR_U32(ctx, 5))
-                                                   >> (GPR_U32(ctx, 7) & 0x1f)) & 1u; // srav + andi 1
-        if (bit != 0) // bnel $v0,$zero: bit already set -> skip this axis
-        {
-            SET_GPR_S32(ctx, 7, GPR_S32(ctx, 7) + 1); // bnel taken delay: addiu $a3 (likely: taken only)
-        }
-        else
-        {
-            const uint32_t signs = GPR_U32(ctx, 8);
-            // Sign byte ^ 1, << 24, arithmetic >> 22 -> vertex offset (0 or 64).
-            const int32_t sx = static_cast<int32_t>((g.ld8(signs) ^ 1u) << 24) >> 22;
-            const int32_t sy = static_cast<int32_t>((g.ld8(signs + 1) ^ 1u) << 24) >> 22;
-            ctx->f[4] = g.ldf(GPR_U32(ctx, 6));                       // lwc1 $f4,0($a2)
-            const uint32_t ax = GPR_U32(ctx, 4) + static_cast<uint32_t>(sx); // addu $v0,$v0,$a0
-            ctx->f[0] = g.ldf(ax);                                    // lwc1 $f0,0($v0)
-            const uint32_t ay = GPR_U32(ctx, 4) + static_cast<uint32_t>(sy); // addu $v1,$v1,$a0
-            ctx->f[4] = FPU_MUL_S(ctx->f[4], ctx->f[0]);              // mul.s $f4,$f4,$f0
-            ctx->f[5] = g.ldf(ay + 8);                                // lwc1 $f5,8($v1)
-            ctx->f[1] = g.ldf(GPR_U32(ctx, 6) + 12);                 // lwc1 $f1,0xC($a2)
-            ctx->f[3] = g.ldf(GPR_U32(ctx, 6) + 4);                  // lwc1 $f3,4($a2)
-            const int32_t sz = static_cast<int32_t>((g.ld8(signs + 2) ^ 1u) << 24) >> 22;
-            ctx->f[2] = g.ldf(GPR_U32(ctx, 6) + 8);                  // lwc1 $f2,8($a2)
-            ctx->f[3] = FPU_MUL_S(ctx->f[3], ctx->f[5]);              // mul.s $f3,$f3,$f5
-            const uint32_t az = GPR_U32(ctx, 4) + static_cast<uint32_t>(sz); // addu $v0,$v0,$a0
-            ctx->f[1] = FPU_ADD_S(ctx->f[1], ctx->f[4]);              // add.s $f1,$f1,$f4
-            ctx->f[0] = g.ldf(az + 16);                               // lwc1 $f0,0x10($v0)
-            ctx->f[2] = FPU_MUL_S(ctx->f[2], ctx->f[0]);              // mul.s $f2,$f2,$f0
-            ctx->f[1] = FPU_ADD_S(ctx->f[1], ctx->f[3]);              // add.s $f1,$f1,$f3
-            ctx->f[1] = FPU_ADD_S(ctx->f[1], ctx->f[2]);              // add.s $f1,$f1,$f2
-            ctx->fcr31 = FPU_C_OLE_S(ctx->f[6], ctx->f[1]) ? (ctx->fcr31 | 0x800000)
-                                                           : (ctx->fcr31 & ~0x800000); // c.le.s $f6,$f1
-            if (!(ctx->fcr31 & 0x800000)) // bc1fl: outside the plane -> do not set the bit
-            {
-                SET_GPR_S32(ctx, 7, GPR_S32(ctx, 7) + 1); // bnel taken delay: addiu $a3 (likely: taken only)
-            }
-            else
-            {
-                SET_GPR_S32(ctx, 2, 1u << (GPR_U32(ctx, 7) & 0x1f)); // sllv $v0,$t1,$a3
-                SET_GPR_U64(ctx, 5, GPR_U64(ctx, 5) | GPR_U64(ctx, 2)); // or $a1,$a1,$v0
-                SET_GPR_S32(ctx, 7, GPR_S32(ctx, 7) + 1); // addiu $a3 (plain instruction at 0x1780bc)
-            }
-        }
-        SET_GPR_S32(ctx, 6, GPR_S32(ctx, 6) + 16);    // label_1780c0: addiu $a2,$a2,0x10
-        const bool more = GPR_S32(ctx, 7) < 6;        // slti $v0,$a3,6
-        SET_GPR_S32(ctx, 8, GPR_S32(ctx, 8) + 3);     // bnez delay: addiu $t0,$t0,3 (plain: both paths)
-        if (!more)
-            break;                                    // jr $ra; delay daddu $v0,$a1,$zero
-        if (g.backedge(0x178028u, 47))
-            return;                                   // checkpoint may yield at the loop head
-    }
-    SET_GPR_U64(ctx, 2, GPR_U64(ctx, 5));            // jr delay: daddu $v0,$a1,$zero
-    g.ret();                                         // return the updated clip code
-}
-
 } // namespace
 
 HALOGEN_GAME_FUNC(0x191300, engineGetField, Int);
@@ -633,4 +563,3 @@ HALOGEN_GAME_FUNC(0x191738, enginePrintTasks, Void);
 HALOGEN_GAME_FUNC(0x180228, initParticleSystems, Int);
 HALOGEN_GAME_FUNC(0x15fa40, drawListClear, Void);
 HALOGEN_GAME_FUNC(0x187268, checkCanAllocDescriptor, Int);
-HALOGEN_GAME_FUNC(0x178008, worldClipCubeToClipFrustum, Int);

@@ -4958,31 +4958,31 @@ address	symbol	demangled	lines	callees	loop	hardware	state	reason
 0x23bfa0	bSpawnSnake__9MummyKing	MummyKing::bSpawnSnake()	204	0	1	0	skipped	not called in the det charcreate run
 0x13e160	lightSetupAmbientWorld__FP6Packeti	lightSetupAmbientWorld(Packet*, int)	207	0	1	0	skipped	not called in the det charcreate run
 0x135438	netGetLocalPlayerNm__Fi	netGetLocalPlayerNm(int)	209	0	1	0	done	replay PASS 2026-12-27 (1 call checked, 0 mismatches)
-0x1080d8	getWeight__4itemPQ24item11description	item::getWeight(item::description*)	210	0	1	0	done	replay PASS 17/17; src/game/item.cpp itemGetWeight; jr-delay add.s + bc1f polarity found via trace call #1
+0x1080d8	getWeight__4itemPQ24item11description	item::getWeight(item::description*)	210	0	1	0	todo	
 0x163d58	animGetAnimComponent__FP14AnimationStateP15AnimationHeader	animGetAnimComponent(AnimationState*, AnimationHeader*)	214	0	1	0	skipped	not called in the det charcreate run
-0x138900	amx_GetString	amx_GetString	215	0	1	0	done	amxGetString override: replay PASS 19/19
+0x138900	amx_GetString	amx_GetString	215	0	1	0	todo	
 0x194750	next__16ListSafeIterator	ListSafeIterator::next()	215	0	1	0	done	replay PASS 2026-12-27 (32 calls checked, 0 mismatches)
-0x1ac2c0	playerSetSkillRank__Fiii	playerSetSkillRank(int, int, int)	215	0	1	0	done	playerSetSkillRank override: replay PASS 4/4
+0x1ac2c0	playerSetSkillRank__Fiii	playerSetSkillRank(int, int, int)	215	0	1	0	todo	
 0x135658	netCheckActivation__FG6Point3f	netCheckActivation__FG6Point3f	218	0	1	0	skipped	not called in the det charcreate run
 0x17d450	worldSetDoorFlash__FP12_worldHeaderii	worldSetDoorFlash(_worldHeader*, int, int)	218	0	1	0	skipped	not called in the det charcreate run
 0x1c7b30	hudGetRemappedButtonIcon__Fii	hudGetRemappedButtonIcon(int, int)	218	0	1	0	skipped	not called in the det charcreate run
-0x1abb48	playerGetFeatRank__Fix	playerGetFeatRank(int, long long)	224	0	1	0	done	playerGetFeatRank override: replay PASS 9/9 (bne polarity inverted at first)
+0x1abb48	playerGetFeatRank__Fix	playerGetFeatRank(int, long long)	224	0	1	0	todo	
 0x159150	matMul__FP8Matrix33N20	matMul(Matrix33*, Matrix33*, Matrix33*)	225	0	1	0	skipped	not called in the det charcreate run
-0x194300	listDestroy__FP8ListHead	listDestroy(ListHead*)	225	0	1	0	done	listDestroy override: replay PASS 27/27 (all-empty-list calls; delay lw moved out of branch)
+0x194300	listDestroy__FP8ListHead	listDestroy(ListHead*)	225	0	1	0	todo	
 0x2685a0	kdtreeLeaf__FPsi	kdtreeLeaf(short*, int)	225	0	1	0	skipped	not called in the det charcreate run
 0x16c680	modelDrawCharacter__FP6PacketP12_modelHeaderli	modelDrawCharacter(Packet*, _modelHeader*, long, int)	228	0	1	0	done	replay PASS 32/32 after mirroring generated control flow: beqz-taken skips lw v1,4(a1) (label_16c724); src/game/model.cpp
 0x1d1048	gameFindClosestPlayer__FG6Point3	gameFindClosestPlayer__FG6Point3	228	0	1	0	skipped	not called in the det charcreate run
 0x265dc0	floodclear__FPA215_cii	floodclear(char[]*, int, int)	230	0	1	0	skipped	not called in the det charcreate run
 0x163f88	animSetBlend__FP14AnimationStateP15AnimationHeaderf	animSetBlend(AnimationState*, AnimationHeader*, float)	232	0	1	0	skipped	not called in the det charcreate run
-0x178008	worldClipCubeToClipFrustum__FPA1_fi	worldClipCubeToClipFrustum(float[]*, int)	234	0	1	0	done	worldClipCubeToClipFrustum override: replay PASS 32/32
+0x178008	worldClipCubeToClipFrustum__FPA1_fi	worldClipCubeToClipFrustum(float[]*, int)	234	0	1	0	todo	
 0x2cbfd8	TranslateEvent__10VIKeyboardP11_lgKbdEvent	VIKeyboard::TranslateEvent(_lgKbdEvent*)	235	0	1	0	skipped	not called in the det charcreate run
-0x1c4a50	runGold__Fv	runGold()	239	0	1	0	done	runGold override: replay PASS 19/19
-0x28f518	updateSmokelets__10StaticFire	StaticFire::updateSmokelets()	244	0	1	0	done	updateSmokelets override: replay PASS 32/32
-0x134ec8	netRegisterMessageHandler__FPFPUci_v	netRegisterMessageHandler__FPFPUci_v	247	0	1	0	done	replay PASS 2026-12-27 (8 calls checked, 0 mismatches)
-0x135068	netRegisterPacketHandler__FPFPUci_v	netRegisterPacketHandler__FPFPUci_v	247	0	1	0	done	replay PASS 2026-12-27 (1 call checked, 0 mismatches)
+0x1c4a50	runGold__Fv	runGold()	239	0	1	0	todo	
+0x28f518	updateSmokelets__10StaticFire	StaticFire::updateSmokelets()	244	0	1	0	todo	
+0x134ec8	netRegisterMessageHandler__FPFPUci_v	netRegisterMessageHandler__FPFPUci_v	247	0	1	0	todo	
+0x135068	netRegisterPacketHandler__FPFPUci_v	netRegisterPacketHandler__FPFPUci_v	247	0	1	0	todo	
 0x24aeb0	soundGetStreamPreloadDone__Fi	soundGetStreamPreloadDone(int)	256	0	1	0	skipped	not called in the det charcreate run
 0x1c7738	hudGetFadeIconPos__Fii	hudGetFadeIconPos(int, int)	258	0	1	0	skipped	not called in the det charcreate run
-0x278b48	initPosition__FP17gameLinePathState	initPosition(gameLinePathState*)	259	0	1	done	todo	replay PASS 2026-12-27 (15 calls, 0 mismatches; bc1f polarity + beqz delay-slot t0 init fixed after first FAIL)
+0x278b48	initPosition__FP17gameLinePathState	initPosition(gameLinePathState*)	259	0	1	0	todo	
 0x17ca40	getDynamicLightNumber__FP13PolysetHeader	getDynamicLightNumber(PolysetHeader*)	261	0	1	0	skipped	not called in the det charcreate run
 0x194660	__16ListSafeIteratorP8ListHeadi	ListSafeIterator::ListSafeIterator(ListHead*, int)	261	0	1	0	todo	
 0x10eb18	getClosestLivingPlayer__FG6Point3f	getClosestLivingPlayer__FG6Point3f	265	0	1	0	skipped	not called in the det charcreate run
