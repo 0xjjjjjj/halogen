@@ -638,8 +638,19 @@ widescreen; (3) program 0x240 chunks and the frame lag check (objects vs polyset
   had meshes=0 uploads=0 on the host (no mesh or texture ever handed over). A fresh build of the same
   commit (build-win, prebuilt recompiled lib) draws correctly in two Windows runs at present 2900
   (meshes 68 / 64 uploaded, G matches H: `/tmp/vk_out/perf_merge_win_p2900_G_H.png`), 29.4-29.8 efps,
-  pps 30, busy 18.8 ms; so the bad exe was a build problem, not a vkperf/vkwin interaction.
+  pps 30, busy 18.8 ms. Not a build problem after all: the same exe failed in other runs.
+- Cause (all builds since the mesh handover): gpuTake set g_gpuWant after releasing the lock, so
+  endFrame could capture between the host's not-ready check and that store, then capture again and
+  overwrite the untaken first frame, which carried every mesh and texture once ([tmpcap] log: ef
+  3287 meshes=62 tex=1379, ef 3288 overwrite=1, the host then got only empty frames). It shows when
+  engine frames reach ~1 per present (30 efps, this round). Fix: want is set under the lock and
+  endFrame captures only after the last frame was taken (gpuWanted).
 - On Linux the merged tree breaks the game: det charcreate dies at f 1673 (JALR to 0 after
   preLevelStart) and every load-save run stalls at vblank ~900. Without 33df433's src/game changes
   (same tree otherwise, /tmp/vkperf_iso) det gives 102 frames 4800-4850 byte-identical to
   /tmp/vkwin_det_a; 33df433's grind overrides are the cause.
+- Proof (0125192, deployed md5 a153e129): 4 consecutive Windows runs with the --frames 2900-2901
+  command that failed 3 of 3 before: meshes 63/64/63/62 uploaded, G matches H in all four
+  (`/tmp/vk_out/perf_fix_4runs_p2900_G_H.png`); 29.2-29.7 efps, pps 30, busy 19.3-19.5 ms (run 1:
+  22.5 efps while the det run shared the CPU). Det charcreate, features off: 102 frames 4800-4850
+  byte-identical to /tmp/vkwin_det_a.
