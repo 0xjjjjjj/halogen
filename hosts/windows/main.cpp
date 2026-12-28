@@ -282,10 +282,56 @@ void rescanControllers(WinHost &host)
                   << SDL_GameControllerName(host.controllers.front()) << std::endl;
 }
 
+// Keyboard pad: WASD/IJKL sticks, arrows D-pad, Space X, F O, R square, T triangle, Enter start.
+void pollKeyboard(halogen_pad_state &pad, int &lx, int &ly, int &rx, int &ry)
+{
+    const Uint8 *k = SDL_GetKeyboardState(nullptr);
+    const auto key = [&](SDL_Scancode s, uint32_t bit) { if (k[s]) pad.buttons |= bit; };
+    key(SDL_SCANCODE_RETURN, HALOGEN_PAD_START);
+    key(SDL_SCANCODE_BACKSPACE, HALOGEN_PAD_SELECT);
+    key(SDL_SCANCODE_UP, HALOGEN_PAD_DUP);
+    key(SDL_SCANCODE_RIGHT, HALOGEN_PAD_DRIGHT);
+    key(SDL_SCANCODE_DOWN, HALOGEN_PAD_DDOWN);
+    key(SDL_SCANCODE_LEFT, HALOGEN_PAD_DLEFT);
+    key(SDL_SCANCODE_SPACE, HALOGEN_PAD_CROSS);
+    key(SDL_SCANCODE_KP_ENTER, HALOGEN_PAD_CROSS);
+    key(SDL_SCANCODE_F, HALOGEN_PAD_CIRCLE);
+    key(SDL_SCANCODE_R, HALOGEN_PAD_SQUARE);
+    key(SDL_SCANCODE_T, HALOGEN_PAD_TRIANGLE);
+    key(SDL_SCANCODE_Q, HALOGEN_PAD_L1);
+    key(SDL_SCANCODE_E, HALOGEN_PAD_R1);
+    key(SDL_SCANCODE_Z, HALOGEN_PAD_L2);
+    key(SDL_SCANCODE_C, HALOGEN_PAD_R2);
+    key(SDL_SCANCODE_LSHIFT, HALOGEN_PAD_L3);
+    key(SDL_SCANCODE_RSHIFT, HALOGEN_PAD_R3);
+    const auto axis = [&](SDL_Scancode neg, SDL_Scancode pos, int &v)
+    {
+        if (k[neg] != k[pos]) v = k[neg] ? -32767 : 32767; // SDL convention: -32767 is left/up
+    };
+    axis(SDL_SCANCODE_A, SDL_SCANCODE_D, lx);
+    axis(SDL_SCANCODE_W, SDL_SCANCODE_S, ly);
+    axis(SDL_SCANCODE_J, SDL_SCANCODE_L, rx);
+    axis(SDL_SCANCODE_I, SDL_SCANCODE_K, ry);
+}
+
 void pollController(WinHost &host, halogen_pad_state &pad)
 {
+    int klx = 0, kly = 0, krx = 0, kry = 0;
+    pollKeyboard(pad, klx, kly, krx, kry);
+    const auto stickFrom = [](int raw) -> uint8_t
+    {
+        if (raw > -9830 && raw < 9830) return 0x80;
+        const int v = 128 + (raw * 127) / 32767;
+        return static_cast<uint8_t>(v < 1 ? 1 : (v > 255 ? 255 : v));
+    };
     if (host.controllers.empty())
+    {
+        pad.lx = stickFrom(klx);
+        pad.ly = stickFrom(-kly);
+        pad.rx = stickFrom(krx);
+        pad.ry = stickFrom(-kry);
         return;
+    }
     SDL_GameController *c = host.controllers.front();
     uint32_t b = 0;
     const auto btn = [&](SDL_GameControllerButton gb, uint32_t bit)
@@ -324,10 +370,12 @@ void pollController(WinHost &host, halogen_pad_state &pad)
         return static_cast<uint8_t>(v);
     };
     pad.buttons |= b;
-    pad.lx = stick(SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTX));
-    pad.ly = stick(-static_cast<int>(SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTY)));
-    pad.rx = stick(SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_RIGHTX));
-    pad.ry = stick(-static_cast<int>(SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_RIGHTY)));
+    // A held movement key wins over the stick on that axis.
+    const auto ax = [&](SDL_GameControllerAxis a, int kv) { return kv ? kv : SDL_GameControllerGetAxis(c, a); };
+    pad.lx = stick(ax(SDL_CONTROLLER_AXIS_LEFTX, klx));
+    pad.ly = stick(-ax(SDL_CONTROLLER_AXIS_LEFTY, kly));
+    pad.rx = stick(ax(SDL_CONTROLLER_AXIS_RIGHTX, krx));
+    pad.ry = stick(-ax(SDL_CONTROLLER_AXIS_RIGHTY, kry));
 }
 
 // Live window: with HALOGEN_GPU_DRAW=1 the Vulkan image by default; F9 / HALOGEN_GPU_PRESENT=0: scanout
@@ -827,8 +875,7 @@ int main(int argc, char **argv)
         // Scripted input first, then the live controller ORs onto it.
         pad.buttons = host.heldButtons;
         pad.lx = pad.ly = pad.rx = pad.ry = 0x80;
-        if (!host.controllers.empty())
-            pollController(host, pad);
+        pollController(host, pad); // keyboard always, plus the first controller if any
         halogen_gs_regs regs{};
         halogen_core_gs_regs(core, &regs);
         host.dump.setRegs(&regs);
