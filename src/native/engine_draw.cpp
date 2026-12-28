@@ -539,8 +539,13 @@ namespace
             const bool ok = col && col->size() == m.pos.size() / 3u * 4u;
             d.colBase = static_cast<uint32_t>(f.colors.size() / 4u);
             d.lit = ok ? 1u : 0u;
-            for (const Vertex &v : m.verts)
-                for (int c = 0; c < 4; ++c) f.colors.push_back(ok ? (*col)[v.pos * 4u + c] : uint8_t(0x80));
+            const size_t at = f.colors.size();
+            f.colors.resize(at + m.verts.size() * 4u, uint8_t(0x80));
+            if (ok)
+            {
+                uint8_t *o = f.colors.data() + at;
+                for (const Vertex &v : m.verts) std::memcpy(o, col->data() + v.pos * 4u, 4), o += 4;
+            }
         };
         if (g_rt)
         {

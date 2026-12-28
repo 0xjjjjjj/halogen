@@ -26,8 +26,8 @@ namespace
     struct Tap
     {
         std::unique_ptr<uint8_t[]> vram{new uint8_t[kVram]()};
-        std::unique_ptr<uint8_t[]> vramRef; // HALOGEN_GPU_TEX_VERIFY=1: written the per-pixel way
-        uint64_t verified = 0, badTex = 0, badVram = 0;
+        std::unique_ptr<uint8_t[]> vramRef; // HALOGEN_GPU_TEX_VERIFY=N: per-pixel copy, check every Nth frame
+        uint64_t verified = 0, badTex = 0, badVram = 0, vframe = 0, vevery = 1; // check 1 frame in vevery
         uint64_t pageGen[kPages] = {};
         uint8_t pageDirty[kPages] = {}; // written since pageHash was taken
         uint64_t pageHash[kPages] = {};
@@ -46,12 +46,8 @@ namespace
         std::unordered_map<uint64_t, uint64_t> byContent; // cache key + its pages' content -> id
         std::unordered_map<uint64_t, std::shared_ptr<TexImage>> images;
         std::vector<uint64_t> fresh;
-        // Host-to-local uploads by (BITBLTBUF, TRXPOS, TRXREG): data hash, stamp and pages written
-        struct Upload { uint64_t hash, stamp; std::vector<uint32_t> pages; };
-        std::unordered_map<uint64_t, Upload> uploads;
-        std::vector<uint32_t> written; // pages the current upload wrote, each once
-        uint64_t upSkipped = 0, upWritten = 0;
         uint64_t decodes = 0, hits = 0, contentHits = 0;
+        uint64_t memoTex0 = 0, memoKey = 0, memoStamp = 0, memoId = 0; // last page-checked hit
     };
     Tap *g_tap = nullptr;
     int g_on = -1;
@@ -109,7 +105,6 @@ namespace
         uint8_t *v = t.vram.get();
         const uint32_t b = byteAddr(psm, a);
         const uint32_t pg = b / kPage;
-        if (t.pageGen[pg] != t.stamp) t.written.push_back(pg); // first write of this upload's stamp
         t.pageGen[pg] = t.stamp;
         t.pageDirty[pg] = 1;
         switch (psm)
@@ -141,7 +136,7 @@ namespace
     }
 
     // Swizzled addresses are block base + an offset that depends only on (x, y) inside the block
-    struct BlockShape { uint32_t xs = 0, ys = 0; std::vector<uint32_t> off; bool ok = false; };
+    struct BlockShape { uint32_t xs = 0, ys = 0; std::vector<uint32_t> off; bool ok = false, pairs = false; };
     void blockLog2(uint32_t psm, uint32_t &xs, uint32_t &ys)
     {
         switch (psm)
@@ -165,6 +160,8 @@ namespace
         for (uint32_t y = 0; y < bh; ++y)
             for (uint32_t x = 0; x < bw; ++x) b.off[y * bw + x] = addr(psm, 0, 1, x, y) - o0;
         b.ok = true; // checked against the per-pixel address over a few buffers before use
+        b.pairs = psm == CT32; // CT32 columns hold pixel pairs: x even and x + 1 are 4 bytes apart
+        for (uint32_t i = 0; i + 1 < b.off.size() && b.pairs; i += 2) b.pairs = b.off[i + 1] == b.off[i] + 4u && !(b.off[i] & 7u);
         const uint32_t tests[][2] = {{0, 1}, {0, 2}, {0x1234, 4}, {0x2a0, 10}, {0x3fe0, 16}};
         for (const auto &bpw : tests)
             for (uint32_t y = 0; y < 256 && b.ok; ++y)
@@ -225,11 +222,14 @@ namespace
             const uint32_t run = std::min<uint32_t>({xm + 1u - (x & xm), rw - t.xx, uint32_t(std::min<size_t>(total - k, 1u << 30))});
             const uint32_t base = addr(P, bp, bw, x & ~xm, y & ~ym) - o0;
             const uint32_t pg = byteAddr(P, base) / kPage;
-            if (t.pageGen[pg] != t.stamp) t.written.push_back(pg);
             t.pageGen[pg] = t.stamp;
             t.pageDirty[pg] = 1;
             const uint32_t *off = b.off.data() + ((y & ym) << b.xs);
-            for (uint32_t r = 0; r < run; ++r) store<P>(v, base + off[(x + r) & xm], pixelAt<P>(p, k + r));
+            if (P == CT32 && b.pairs && run == xm + 1u)
+                for (uint32_t r = 0; r < run; r += 2) // whole block row: 8-byte pair stores
+                    std::memcpy(v + ((base + off[r]) & (kVram - 8u)), p + (k + r) * 4u, 8);
+            else
+                for (uint32_t r = 0; r < run; ++r) store<P>(v, base + off[(x + r) & xm], pixelAt<P>(p, k + r));
             k += run;
             t.xx += run;
             if (t.xx >= rw) { t.xx = 0; ++t.xy; }
@@ -303,7 +303,7 @@ namespace
     }
 
     uint64_t hashBytes(const uint8_t *p, size_t n)
-    { // 4 independent lanes: the upload check runs over every byte the game uploads
+    { // 4 independent lanes: page hashes cover every page the game uploads to
         uint64_t h[4] = {0x243F6A8885A308D3ull, 0x13198A2E03707344ull, 0xA4093822299F31D0ull, 0x082EFA98EC4E6C89ull};
         size_t i = 0;
         for (; i + 32 <= n; i += 32)
@@ -318,48 +318,6 @@ namespace
         for (; i < n; ++i) r = (r ^ p[i]) * 0x100000001B3ull;
         for (int l = 0; l < 4; ++l) r = (r ^ h[l]) * 0x9E3779B97F4A7C15ull;
         return r;
-    }
-
-    uint32_t bitsPerPixel(uint32_t psm)
-    {
-        switch (psm)
-        {
-        case CT32: return 32;
-        case CT24: return 24;
-        case CT16: case CT16S: return 16;
-        case T8: case T8H: return 8;
-        default: return 4;
-        }
-    }
-
-    // A whole upload in one IMAGE tag that repeats the last one to the same place, with its pages
-    // not written since, leaves VRAM as it is: skip it. Else write it and remember it.
-    bool wholeUpload(Tap &t, const uint8_t *p, size_t want, size_t take)
-    {
-        const uint32_t psm = uint32_t(bits(t.bitbltbuf, 56, 6));
-        const uint32_t rw = uint32_t(bits(t.trxreg, 0, 12)), rh = uint32_t(bits(t.trxreg, 32, 12));
-        if (!t.xfer || t.xx || t.xy || !known(psm) || take != want) return false;
-        const size_t bytes = (size_t(rw) * rh * bitsPerPixel(psm) / 8u + 15u) / 16u * 16u;
-        if (bytes != want) return false;
-        const uint64_t dest = (t.bitbltbuf * 0x9E3779B97F4A7C15ull) ^ (t.trxpos * 0xC2B2AE3D27D4EB4Full) ^ t.trxreg;
-        const uint64_t h = hashBytes(p, want);
-        auto it = t.uploads.find(dest);
-        if (it != t.uploads.end() && it->second.hash == h)
-        {
-            bool same = true;
-            for (uint32_t pg : it->second.pages) same &= t.pageGen[pg] <= it->second.stamp;
-            if (same)
-            {
-                ++t.upSkipped;
-                t.xfer = false;
-                return true;
-            }
-        }
-        ++t.upWritten;
-        t.written.clear();
-        imageData(t, p, want);
-        t.uploads[dest] = Tap::Upload{h, t.stamp, t.written};
-        return true;
     }
 
     void loadClut(Tap &t, uint64_t tex0)
@@ -416,7 +374,6 @@ namespace
         case 0x53:
             t.xfer = bits(v, 0, 2) == 0;
             t.xx = t.xy = 0;
-            t.written.clear();
             ++t.stamp;
             break;
         default: break;
@@ -482,7 +439,6 @@ namespace
             else
             {
                 const size_t want = size_t(nloop) * 16u, take = std::min(want, n - o);
-                if (wholeUpload(t, d + o, want, take)) { o += take; continue; }
                 imageData(t, d + o, take);
                 o += take;
                 t.pendingImage = (want - take) / 16u;
@@ -495,15 +451,7 @@ namespace
         if (t.pageDirty[p])
         {
             const uint8_t *v = t.vram.get() + size_t(p) * kPage;
-            uint64_t h = 0x243F6A8885A308D3ull ^ p;
-            for (uint32_t i = 0; i < kPage; i += 8)
-            {
-                uint64_t w;
-                std::memcpy(&w, v + i, 8);
-                h = (h ^ w) * 0x9E3779B97F4A7C15ull;
-                h ^= h >> 29;
-            }
-            t.pageHash[p] = h;
+            t.pageHash[p] = hashBytes(v, kPage) ^ p;
             t.pageDirty[p] = 0;
         }
         return t.pageHash[p];
@@ -532,7 +480,7 @@ namespace
     uint64_t decode(Tap &t, uint64_t tex0, uint32_t &w, uint32_t &h)
     {
         const uint64_t id = decodeImpl(t, tex0, w, h);
-        if (!t.vramRef || !id) return id;
+        if (!t.vramRef || !id || t.vframe % t.vevery) return id;
         const uint32_t psm = uint32_t(bits(tex0, 20, 6)), bp = uint32_t(bits(tex0, 0, 14));
         const uint32_t bw = uint32_t(bits(tex0, 14, 6)), csa = uint32_t(bits(tex0, 56, 5)) * 16u;
         std::swap(t.vram, t.vramRef);
@@ -567,12 +515,22 @@ namespace
         const uint64_t keyBits = tex0 & ((1ull << 61) - 1ull) & ~(1ull << 34) & ~(3ull << 35); // drop CLD/TCC/TFX
         const bool pal = psm == T8 || psm == T4 || psm == T8H || psm == T4HL || psm == T4HH;
         uint64_t key = keyBits * 0x9E3779B97F4A7C15ull ^ (pal ? t.clutHash : 0) ^ (t.texa << 1);
+        if (tex0 == t.memoTex0 && key == t.memoKey && t.stamp == t.memoStamp)
+        { // same TEX0, CLUT and TEXA as the last call and nothing uploaded or decoded since
+            ++t.hits;
+            return t.memoId;
+        }
         auto it = t.cache.find(key);
         if (it != t.cache.end())
         {
             bool ok = true;
             for (uint32_t p : it->second.pages) ok &= t.pageGen[p] < it->second.stamp;
-            if (ok) { ++t.hits; return it->second.id; }
+            if (ok)
+            {
+                ++t.hits;
+                t.memoTex0 = tex0, t.memoKey = key, t.memoStamp = t.stamp, t.memoId = it->second.id;
+                return it->second.id;
+            }
         }
         // Re-uploaded with the same bytes (the game streams textures every frame): the content key hits
         std::vector<uint32_t> pages = it != t.cache.end() ? std::move(it->second.pages) : pagesOf(tex0, w, h, t);
@@ -635,12 +593,9 @@ namespace
             t.fresh.push_back(img->id);
         }
         if ((t.decodes & 0x3FFu) == 1u)
-            std::fprintf(stderr, "[enginetex] decodes=%llu hits=%llu content=%llu images=%zu uploads %llu/%llu"
-                                 " skipped\n",
+            std::fprintf(stderr, "[enginetex] decodes=%llu hits=%llu content=%llu images=%zu\n",
                          static_cast<unsigned long long>(t.decodes), static_cast<unsigned long long>(t.hits),
-                         static_cast<unsigned long long>(t.contentHits), t.images.size(),
-                         static_cast<unsigned long long>(t.upSkipped),
-                         static_cast<unsigned long long>(t.upSkipped + t.upWritten));
+                         static_cast<unsigned long long>(t.contentHits), t.images.size());
         return img->id;
     }
 }
@@ -653,7 +608,10 @@ bool enabled()
         g_on = g && std::atoi(g) != 0 && !(x && std::atoi(x) == 0);
         if (g_on) g_tap = new Tap();
         if (g_on && std::getenv("HALOGEN_GPU_TEX_VERIFY") && std::atoi(std::getenv("HALOGEN_GPU_TEX_VERIFY")))
+        {
             g_tap->vramRef.reset(new uint8_t[kVram]());
+            g_tap->vevery = uint64_t(std::atoi(std::getenv("HALOGEN_GPU_TEX_VERIFY")));
+        }
     }
     return g_on != 0;
 }
@@ -694,9 +652,8 @@ void takeNew(std::vector<TexImage> &out)
     if (!enabled()) return;
     if (Tap &t = *g_tap; t.vramRef)
     {
-        if (std::memcmp(t.vram.get(), t.vramRef.get(), kVram)) ++t.badVram;
-        static uint64_t n = 0;
-        if ((++n & 63u) == 0)
+        if (t.vframe % t.vevery == 0 && std::memcmp(t.vram.get(), t.vramRef.get(), kVram)) ++t.badVram;
+        if ((++t.vframe & 63u) == 0)
             std::fprintf(stderr, "[enginetex] verify: %llu textures checked, %llu differ; vram differs %llu times\n",
                          (unsigned long long)t.verified, (unsigned long long)t.badTex, (unsigned long long)t.badVram);
     }
