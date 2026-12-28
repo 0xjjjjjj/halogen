@@ -34,6 +34,7 @@
 #include "halogen_platform.h"
 
 #include <atomic>
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -896,7 +897,7 @@ int main(int argc, char **argv)
                     std::fprintf(stderr,
                                  "[gpudraw] present=%llu ef=%llu draws=%zu meshes=%zu uploads=%llu evicted=%llu %ux%u %s"
                                  " xyoff=%.1f,%.1f scissor=%u-%u,%u-%u fbp=%u fbw=%u smode2=%llx dispfb2=%llx display2=%llx"
-                                 "\n",
+                                 " clear=%08x fge=%zu\n",
                                  static_cast<unsigned long long>(f), static_cast<unsigned long long>(gf.frame),
                                  gf.draws.size(), gpuMeshes.entries.size(),
                                  static_cast<unsigned long long>(gpuMeshes.uploads),
@@ -905,7 +906,9 @@ int main(int argc, char **argv)
                                  gf.ofx, gf.ofy, gf.scissor[0], gf.scissor[1], gf.scissor[2], gf.scissor[3], gf.fbp,
                                  gf.fbw, static_cast<unsigned long long>(regs.smode2),
                                  static_cast<unsigned long long>(regs.dispfb2),
-                                 static_cast<unsigned long long>(regs.display2));
+                                 static_cast<unsigned long long>(regs.display2), gf.hud.clear,
+                                 size_t(std::count_if(gf.draws.begin(), gf.draws.end(),
+                                                      [](const auto &d) { return (d.tex.prim & 0x20u) != 0; })));
                 }
                 device->next_frame_context();
             }

@@ -209,10 +209,12 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
     rp.clear_attachments = 1;
     rp.store_attachments = 1;
     rp.op_flags = RENDER_PASS_OP_CLEAR_DEPTH_STENCIL_BIT;
-    rp.clear_color[0].float32[0] = 0.10f;
+    rp.clear_color[0].float32[0] = 0.10f; // no clear sprite seen (record mode, HALOGEN_GPU_2D=0)
     rp.clear_color[0].float32[1] = 0.12f;
     rp.clear_color[0].float32[2] = 0.16f;
     rp.clear_color[0].float32[3] = 1.0f;
+    if (frame.hud.clear)
+        for (int c = 0; c < 3; ++c) rp.clear_color[0].float32[c] = float((frame.hud.clear >> (8 * c)) & 0xFFu) / 255.0f;
     rp.clear_depth_stencil.depth = 0.0f; // reverse Z: far is 0
     cmd->begin_render_pass(rp);
     BufferHandle cols; // per draw and mesh vertex RGBA (binding 1, location 5), from the VU lighting
@@ -314,6 +316,7 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
         drawFx(device, *cmd, frame, pj.sx, pj.sy, opt.near, offX, offY);
     }
     drawHud(device, *cmd, cache, frame.hud, opt);
+    drawPost(device, *cmd, cache, frame.hud);
     cmd->end_render_pass();
     cmd->image_barrier(*color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,

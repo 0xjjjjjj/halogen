@@ -65,6 +65,8 @@ namespace gpf
         std::fwrite(hud, sizeof(hud), 1, f);
         putVec(f, g.hud.prims);
         putVec(f, g.colors); // vertex colours (Draw::colBase)
+        std::fwrite(&g.hud.clear, 4, 1, f); // the game's clear colour (older files end before it)
+        std::fwrite(&g.hud.post, 4, 1, f);  // and the display copy's colour scale
         std::fclose(f);
         return true;
     }
@@ -116,6 +118,8 @@ namespace gpf
             g.hud.width = hud[1];
             g.hud.height = hud[2];
             if (!getVec(f, g.colors)) g.colors.clear();
+            else if (std::fread(&g.hud.clear, 4, 1, f) != 1 || std::fread(&g.hud.post, 4, 1, f) != 1)
+                g.hud.clear = g.hud.post = 0;
         }
         std::fclose(f);
         return ok;

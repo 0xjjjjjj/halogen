@@ -8,6 +8,8 @@ namespace engine2d
 void classify(const std::vector<Prim> &all, Frame &out)
 {
     out.prims.clear();
+    out.clear = 0;
+    out.post = 0;
     // Kelethin: the HUD goes into the world target (FRAME fbw 20) with ZTST ALWAYS after the 3D
     uint32_t target = 0, fbw = 0;
     size_t first3d = all.size();
@@ -27,6 +29,15 @@ void classify(const std::vector<Prim> &all, Frame &out)
     const Prim &w = all[first3d]; // the 3D's scissor is the image; HUD prims may clip tighter
     out.width = w.scissor[1] - w.scissor[0] + 1u;
     out.height = w.scissor[3] - w.scissor[2] + 1u;
+    for (size_t i = 0; i < first3d; ++i)
+    { // Kelethin: 20 untextured sprites (fog colour 39,53,56) cover the target before the 3D
+        const Prim &p = all[i];
+        const uint32_t rgb = uint32_t(p.v[1].rgba[0]) | uint32_t(p.v[1].rgba[1]) << 8 | uint32_t(p.v[1].rgba[2]) << 16;
+        if (p.fbp == target && p.fbw == fbw && p.type == 6u && !p.tme && p.nv >= 2u) out.clear = rgb | 0xFF000000u;
+        // the previous frame's copy into the shown buffer, TFX MODULATE/HIGHLIGHT by 170 (1.33x, less in fades)
+        if (p.fbp != target && p.tbw == fbw && p.type == 6u && p.tme && p.nv >= 2u && p.tfx != 1u && !out.post)
+            out.post = rgb | 0xFF000000u;
+    }
     for (size_t i = first3d; i < all.size(); ++i)
     {
         const Prim &p = all[i];

@@ -46,6 +46,9 @@ namespace gpudraw
     void drawFx(Vulkan::Device &device, Vulkan::CommandBuffer &cmd, const enginedraw::GpuFrame &frame, float sx,
                 float sy, float near, float offX, float offY);
     // The frame's HUD primitives over the 3D, inside render()'s pass (gpu_draw_2d.cpp)
+    // The game's display copy brightness (engine2d::Frame::post) over the finished picture
+    void drawPost(Vulkan::Device &device, Vulkan::CommandBuffer &cmd, const MeshCache &cache,
+                  const engine2d::Frame &hud);
     void drawHud(Vulkan::Device &device, Vulkan::CommandBuffer &cmd, const MeshCache &cache,
                  const engine2d::Frame &hud, const Options &opt);
     // RGBA8 copy of a TRANSFER_SRC image (waits for the GPU)

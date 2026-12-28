@@ -96,6 +96,51 @@ namespace
     }
 }
 
+void drawPost(Device &device, CommandBuffer &cmd, const MeshCache &cache, const engine2d::Frame &hud)
+{
+    if (!hud.post || (hud.post & 0xFFFFFFu) == 0x808080u) return;
+    if (const char *s = std::getenv("HALOGEN_GPU_POST"); s && std::atoi(s) == 0) return;
+    auto white = cache.textures.find(0);
+    if (white == cache.textures.end()) return;
+    float k[3];
+    bool up = true;
+    for (int c = 0; c < 3; ++c)
+    {
+        k[c] = std::min(float((hud.post >> (8 * c)) & 0xFFu) / 128.0f, 2.0f);
+        up = up && k[c] >= 1.0f;
+    }
+    ResourceLayout vl{}, fl{};
+    vl.input_mask = 0xFu;
+    vl.output_mask = 0x7u;
+    fl.input_mask = 0x7u;
+    fl.output_mask = 0x1u;
+    fl.sets[0].sampled_image_mask = 1u;
+    fl.sets[0].meta[0].array_size = 1;
+    Program *prog = device.request_program(kGpuDraw2DVert, sizeof(kGpuDraw2DVert), kGpuDraw2DFrag,
+                                           sizeof(kGpuDraw2DFrag), &vl, &fl);
+    if (!prog) return;
+    cmd.set_program(prog);
+    cmd.set_opaque_state();
+    cmd.set_cull_mode(VK_CULL_MODE_NONE);
+    cmd.set_depth_test(false, false);
+    cmd.set_primitive_topology(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
+    cmd.set_vertex_attrib(0, 0, VK_FORMAT_R32G32_SFLOAT, 0);
+    cmd.set_vertex_attrib(1, 0, VK_FORMAT_R32G32_SFLOAT, 8);
+    cmd.set_vertex_attrib(2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 16);
+    cmd.set_vertex_attrib(3, 0, VK_FORMAT_R32_SFLOAT, 32);
+    cmd.set_texture(0, 0, white->second->get_view(), StockSampler::NearestClamp);
+    // Brighter: dst + dst * (k - 1); darker: dst * k (UNORM outputs clamp to 1, hence two forms)
+    const float r = up ? k[0] - 1.0f : k[0], g = up ? k[1] - 1.0f : k[1], b = up ? k[2] - 1.0f : k[2];
+    cmd.set_blend_enable(true);
+    cmd.set_blend_op(VK_BLEND_OP_ADD);
+    if (up) cmd.set_blend_factors(VK_BLEND_FACTOR_DST_COLOR, VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE);
+    else cmd.set_blend_factors(VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_SRC_COLOR, VK_BLEND_FACTOR_ONE);
+    const V2 tri[3] = {{-1, -1, 0, 0, r, g, b, 1, 0}, {3, -1, 0, 0, r, g, b, 1, 0}, {-1, 3, 0, 0, r, g, b, 1, 0}};
+    void *mem = cmd.allocate_vertex_data(0, sizeof(tri), sizeof(V2));
+    std::memcpy(mem, tri, sizeof(tri));
+    cmd.draw(3);
+}
+
 void drawHud(Device &device, CommandBuffer &cmd, const MeshCache &cache, const engine2d::Frame &hud,
              const Options &opt)
 {

@@ -27,6 +27,8 @@ namespace engine2d
         uint64_t frame = 0;
         uint32_t fbp = 0, width = 640, height = 448; // the display buffer the HUD is drawn into
         std::vector<Prim> prims;                     // HUD only, in draw order, x/y in buffer pixels
+        uint32_t clear = 0; // RGBA of the game's clear (last flat sprite before the 3D); 0: none seen
+        uint32_t post = 0;  // RGB of the downsample into the display buffer (0x80 = 1.0); 0: none seen
     };
     // With HALOGEN_GPU_DRAW (and HALOGEN_GPU_2D unset or not 0): watch every GS primitive
     void install(PS2Runtime &runtime);
