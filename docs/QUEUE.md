@@ -93,7 +93,7 @@ References:
 - **Defaults (2026-12-26):** native VU1 (exact program list) and native IOP are ON by default; det frames are
   byte-identical to the interpreters (`HALOGEN_NATIVE_VU=0`, `HALOGEN_NATIVE_IOP=0` turn them off).
 - **Fast configuration (2026-12-26):** `HALOGEN_HOSTCLOCK=1 HALOGEN_NATIVE_IOP=1 HALOGEN_ENGINE_DRAW=replace
-  HALOGEN_NATIVE_VU=0x230,0x220,0x210,0x3ce0,0xf0,0x20,0x10,0x180,0x1d0,0x60,0x3ff8,0x160,0xc0,0xb8` (+ `HALOGEN_GS_NORASTER=1`
+  HALOGEN_NATIVE_VU=0x230,0x220,0x210,0x3ce0,0xf0,0x20,0x10,0x180,0x1d0,0x60,0x3ff8,0x160,0xc0,0xb8,0x1c0` (+ `HALOGEN_GS_NORASTER=1`
   headless, or paraLLEl-GS in the Windows host). 0x3ff8 is the engine-draw program: leave it out and the
   interpreter runs stale microcode there. `HALOGEN_FPLOG=1` prints engine fps.
 - **CPU speed (2026-12-27):** generated code now builds at `-O1 -fwrapv -fno-strict-aliasing` (was `-O0`;
@@ -133,12 +133,20 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     the fire distortion does 19-20 TRXDIR=2 copies out of the render target per frame (drawDistortionParticles
     0x181758), the PCSX2 cost. Not done: live PCSX2 numbers (the bridge has only status and slot load); Windows
     battle1 stalls (docs/PARKING.md).
+  - Cause (1) fixed 2026-12-28 (agent/water): native 0x1c0, exact (0 mismatches), default list. Cave Linux
+    8.2 -> 29.8 efps (busy 120 -> 27 ms), Windows 6.5 -> 17.7 efps (139 -> 45 ms); rows r6.28w. Water in
+    the GPU draw list not done (needs textured fx; native-render.md "Cave test").
 - [ ] **29. Lighting without readbacks.** OWNER AGENTS. Do the engine's light / colour-buffer passes that read the
   render target natively (in the engine draw list and the Vulkan renderer) so no readback is needed. **Gate:** in
   item 28's cave, readbacks per frame go to 0 in enhanced mode, the picture matches original mode (halogen-score
   same present), det charcreate byte-identical with the feature off.
 - [ ] **30. Never drop to the 30 fps mode.** OWNER AGENTS. Find how the engine decides to run at half rate and keep
   every frame inside the budget. **Gate:** item 28's cave and battle hold 60 engine fps on Windows for 150 s.
+  - 2026-12-28 agent/pace: T0 under HOSTCLOCK = max(wall, guest), held at 0xFFFF for CoN (the cave no longer
+    flips back to 60 on a wrapped T0); `HALOGEN_FPS_MODE=auto|60|30` (Linux Kelethin: =60 60.0 efps, =30 a steady
+    30.0); Windows window pacing (vsync loop, even hold, guest vblanks locked to the refresh). Gate not met: the
+    cave is 6-7.5 efps on both hosts (busy 124-153 ms) and Windows Kelethin busy is 22.7 ms. Details:
+    `docs/native-render.md` "Frame pacing and the 30 fps mode". winbridge does not pass HALOGEN_FPS_MODE.
 - [ ] **31. Engine hooks by signature.** OWNER AGENTS, with 31a by Codex. Replace hard-coded CoN addresses
   (draw hooks, load-save, VU1 program slots, IOP services) with a per-game profile resolved by signature at start-up.
   **Gate:** CoN runs with every hook resolved by signature; det charcreate byte-identical.

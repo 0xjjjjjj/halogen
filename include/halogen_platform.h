@@ -120,6 +120,8 @@ int halogen_core_step(halogen_core *core, const halogen_pad_state *pad,
 uint64_t halogen_core_frame_count(const halogen_core *core);
 /* Engine frames: guest drawWaitFinished calls, the game's own frame count. */
 uint64_t halogen_core_engine_frames(const halogen_core *core);
+/* Host steady-clock ns (time_since_epoch) of the latest engine frame; 0 before the first. */
+uint64_t halogen_core_engine_frame_ns(const halogen_core *core);
 /* Wall ns the EE thread spent blocked in scheduler waits; busy time = wall - this. */
 uint64_t halogen_core_ee_idle_ns(const halogen_core *core);
 const char *halogen_core_error(const halogen_core *core);

@@ -11,6 +11,7 @@
 #include "halogen_display.h"
 #include "../load_save.h"
 #include "../native/cave_prof.h"
+#include "../native/fps_mode.h"
 #include "../native/engine_draw.h"
 #include "ps2_runtime.h"
 #include "runtime/ee_scheduler.h"
@@ -96,11 +97,17 @@ std::string freshMcRoot()
 
 // Engine frames: one per guest drawWaitFinished (0x15faa0), the game's frame boundary.
 std::atomic<uint64_t> g_engineFrames{0};
+std::atomic<uint64_t> g_engineFrameNs{0}; // steady_clock stamp of the latest one (frame pacing)
 PS2Runtime::RecompiledFunction g_drawWaitFinished = nullptr;
 void countDrawWaitFinished(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 {
     if (ctx->pc == 0x15faa0u)
+    {
         g_engineFrames.fetch_add(1, std::memory_order_relaxed);
+        g_engineFrameNs.store(uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                  std::chrono::steady_clock::now().time_since_epoch()).count()),
+                              std::memory_order_relaxed);
+    }
     g_drawWaitFinished(rdram, ctx, rt);
 }
 
@@ -232,6 +239,7 @@ extern "C" halogen_core *halogen_core_create(const halogen_core_config *config,
     if (g_drawWaitFinished)
         runtime.registerFunction(0x15faa0u, countDrawWaitFinished);
     enginedraw::install(runtime); // HALOGEN_ENGINE_DRAW / HALOGEN_GPU_DRAW; nothing without them
+    fpsmode::install(runtime); // HALOGEN_FPS_MODE=60|30; nothing when unset
     caveprof::install(runtime); // HALOGEN_CAVELOG; last, it chains over the hooks above
     runtime.gs().setHostPresentationMode(config->present_no_pixels == 0, false);
     GSCpuBackend::SetHostRasterOff(config->present_no_pixels != 0); // the host draws the picture
@@ -329,6 +337,11 @@ extern "C" uint64_t halogen_core_frame_count(const halogen_core *core)
 extern "C" uint64_t halogen_core_engine_frames(const halogen_core *)
 {
     return g_engineFrames.load(std::memory_order_relaxed);
+}
+
+extern "C" uint64_t halogen_core_engine_frame_ns(const halogen_core *)
+{
+    return g_engineFrameNs.load(std::memory_order_relaxed);
 }
 
 extern "C" uint64_t halogen_core_ee_idle_ns(const halogen_core *)

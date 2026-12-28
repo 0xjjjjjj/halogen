@@ -715,6 +715,41 @@ Fix: a native `drawWater` in `vu_world.cpp` (as 0x180/0x1d0 were done) checked w
 HALOGEN_NATIVE_VU_CHECK, then the patches in the engine draw list for HALOGEN_GPU_DRAW. Expected: the
 cave's EE busy drops by ~100 ms to the Kelethin range (12-20 ms).
 
+Done 2026-12-28 (agent/water): `run1c0` in `src/native/vu_world.cpp`, code fingerprint 0xa88-0xcb8,
+0x1c0 in the default exact list (vendor `ps2_vu1_core.cpp`).
+
+- The program: prologue (vf15 = 526336/526336/2^65/526337, vf31.y = -vf14.w), then 33 steps of a
+  2-stage software pipeline (one LQI.x height from ITOP+1.., one 4-qword vertex pair out at ITOP+0x80..:
+  last step's FTOI4 UV and projected XYZ, this step's two qwords from the previous row at vi4+0x80..).
+  vi9 > 0 (the first two rows of a patch): no XGKICK. Else SQ tag vf14 at ITOP+0x87, and with vi13 != 0
+  the cull pass 0xbb0 (the 0x230 cull core: 62 two-qword vertices, ADC from CLIP of the last 3 vs
+  1000), XGKICK ITOP+0x87 (62 vertices, tri strip PRIM 0x15c, UV + XYZF2). Every path ends with vi9 -= 1
+  and vf31.z += vf14.w (next row). VU timing checked on an interpreter PC/cycle trace: 18 cycles a step,
+  the DIV's Q is ready 13 cycles before its MULq and the cull FCAND reads CLIP 4 cycles after it, so
+  plain sequential order is exact.
+- Exactness: offline (`tools/dl_verify.cpp` built with link stubs, records of `HALOGEN_DL_REC`
+  `HALOGEN_DL_PCS=0x1c0`): 2500/2500 cave kicks, all 4 paths (main 2162, cull 180, no-kick 158), GIF,
+  memory and every register (VF, VI, ACC, Q, I, MAC, status, clip, PC) equal. In game
+  `HALOGEN_NATIVE_VU=0x1c0 HALOGEN_NATIVE_VU_CHECK=f HALOGEN_NATIVE_VU_CHECK_SKIP=0x3ff8`, cave 170 s:
+  786,432+ kicks compared, 0 mismatches, 0 fallbacks (the default list with the check: 1.31M kicks, 0).
+  Host time per kick 6 us native vs 115 us interpreted. Det charcreate (default list, 102 frames
+  4800-4850): byte-identical to the 2026-12-27 vkperf det run (charcreate never runs 0x1c0) and to
+  the same build's HALOGEN_NATIVE_VU=0 run (interpreter only).
+- Cave, fast config (+NORASTER on Linux, GPU_DRAW=1 on Windows), t >= 90 of 150 s:
+
+| host | before efps / busy ms | after efps / busy ms |
+|---|---|---|
+| Linux (2 runs each) | 8.33 / 117.8, 8.08 / 121.3 | 29.78 / 26.9, 29.74 / 26.8 |
+| Windows (1 run each) | 6.52 / 139.2 | 17.74 / 44.6 |
+
+  Kelethin s10:0 Linux: 59.97 / 12.0 (old list) and 59.99 / 11.9 (new). The cave now sits in the 30 fps
+  mode all the time (busy > 16.7 ms); Windows busy is still ~2x Linux (Kelethin is too: 20.5 ms).
+- Not done: the water in the GPU draw list. Feeding the handled kick into `enginedraw::gpuFx` (as the
+  particles do) gives the geometry vertex-exact by construction, but the fx pass is untextured and the
+  water has TME with UV and takes RGBAQ from the EE's earlier A+D (not in the GS snapshot), so it would
+  draw as flat quads. Needs: TEX0_1 (+CLUT) at the kick through `enginetex::decodeTex0` per fx batch,
+  RGBAQ in the GS debug snapshot (vendor), and a textured fx shader.
+
 ### Cause 2 (engine): the 30 fps mode latches once a frame is over budget
 
 The decision is in `engineFrameEnd__Fb` (0x190a48), every engine frame:
@@ -762,3 +797,78 @@ fires and torches. Item 29: in the Vulkan renderer do the copy as a GPU image co
 target region into the scratch target's texture (and draw the distortion sprites there), so no copy
 ever goes through host memory; the gate should count TRXDIR=2 copies resolved on the GPU, since
 TRXDIR=1 is already 0.
+
+## Frame pacing and the 30 fps mode (item 30, 2026-12-28, agent/pace)
+
+Three changes, all inert with `HALOGEN_HOSTCLOCK` off and `HALOGEN_FPS_MODE` unset (det charcreate
+4800-4850: 102/102 frame hashes identical to the parent commit's build).
+
+### T0 under HOSTCLOCK (vendor `ps2_memory.cpp`)
+
+`engineFrameEnd` reads T0 twice: at 0x190aec, before its vblank waits (the frame's busy time, for
+the slack that returns to 60), and at 0x190c98, after them, then resets it at 0x190ca0
+(`lastFrameVBlankCount` = whole frame in fields, the AI steps per frame, clamped 1-2). Under
+HOSTCLOCK an EE timer with no compare/overflow interrupt now reads max(wall time, guest-clock time)
+since its last COUNT write: wall time so busy reflects the host, guest time where repaid vblanks ran
+ahead. The old reading was the guest cycle estimate plus vblank catch-up, close to wall on Windows
+Kelethin but wrapping at 16 bits: a 113+ ms frame read as almost no busy time, so the cave flipped
+back to 60 every few seconds with `lastFrameVBlankCount` 0/1 (one AI step per frame, the game at half
+speed). `fpsmode::install` sets `g_eeHostTimerSaturate` for CoN, so the reset-every-frame T0 holds at
+0xFFFF instead of wrapping.
+
+| scene (fast config, t >= 100 s) | before | after |
+|---|---|---|
+| Linux NORASTER cave s04:1 | 8.0-8.2 efps, mode30 10-25%, 1 switch each way per 5 s, lfvb 0/1 | 7.4 efps, mode30 100%, 0 switches, lfvb = vbpf = 3+ |
+| Linux NORASTER Kelethin s10:0 | 60 efps, mode 60 | 60 efps, mode 60 (busy 11.5 ms) |
+| Windows Kelethin s10:0 (GPU_DRAW) | 28 efps, mode30 100%, busy 22.8 ms | 28 efps, mode30 100%, busy 22.7 ms |
+| Windows cave s04:1 (GPU_DRAW) | 6.7 efps (cave test) | 6.0 efps, busy 153 ms: two AI steps per frame now, not one |
+
+### HALOGEN_FPS_MODE=auto|60|30 (`src/native/fps_mode.cpp`)
+
+Unset or `auto`: nothing is installed (the game's own logic). `60` or `30`: a hook on
+`engineFrameEnd` sets `engineDisable30fps` (0x48441c, so `engineSetVideoMode` never runs) and writes
+the three mode words as `engineSetVideoMode` would (`fullFrameMode` 0x4843e4, `trippleBufferMode`
+0x4843e0, the mirror 0x484474) plus both switch counters, before every frame. The game sets and
+clears `engineDisable30fps` itself (`init` 0x27dda4, `allDone` 0x27de14); the hook overrides that.
+Linux NORASTER Kelethin, 130 s runs: `=60` 60.0 efps, mode30 0%, every frame 1 vblank (busy
+11.8 ms); `=30` 30.0 efps, mode30 100%, `lastFrameVBlankCount` 2 on every frame, vbpf 2 on 97-100%.
+winbridge does not pass `HALOGEN_FPS_MODE`, so it is untested on Windows; there Kelethin busy is
+22.7 ms, above the 16 ms the =60 gate assumes.
+
+### Windows host pacing (`hosts/windows/frame_pacer.h`, `main.cpp`)
+
+Before, the window loop slept to 60 Hz and presented the newest frame each pass, on its own clock
+next to the guest's wall-clock vblanks and the display's refresh, so a 30 fps engine showed as
+1/2/3 repeats and a 16 fps one as 3/4. Now, in window mode (`HALOGEN_PACE=0` restores the old loop):
+
+- the loop runs once per FIFO present (no `--fps`; `play.bat` no longer passes `--fps 60`); if
+  presents do not block (median under 4 ms) it falls back to the 60 Hz sleep;
+- `FramePacer` holds each engine frame for the nearest whole number of refreshes to the engine's
+  frame interval (EMA, 0.6 hysteresis): a frame that comes early waits, a late one is shown when
+  it lands, the newest replaces an unshown one (2.2 refreshes holds 2 with no drops; 3.75 holds 4,
+  a frame in 16 dropped); enhanced mode renders a frame once and re-blits it while held;
+- under HOSTCLOCK the guest vblank period follows the measured refresh when it is within 1.5% of
+  60 Hz (or half of 120 Hz), via `g_eeHostVblankPeriodNs`, so guest and display do not drift.
+
+Offscreen runs the same pacer on a simulated 60 Hz vsync (wall-time ticks; engine frames placed by
+the core's own stamp, `halogen_core_engine_frame_ns`), and FPLOG prints a `pace` line every 5 s and
+a `pace run` line at exit: `naive` = flip at the first refresh after each frame (the old window),
+`paced` = the pacer. A synthetic check (`tools/pace_sim.cpp`, 2 min per case at 16.683 ms):
+
+| engine | naive p50/p99, irregular | paced p50/p99, irregular, drops |
+|---|---|---|
+| 30 fps, 3 ms finish jitter | 33/50 ms, 31% | 33/33 ms, 0.1%, 0 |
+| 16 fps (62 ms, the laptop 3/4 case) | 67/83 ms, 60% | 67/67 ms, 2.4%, 138 of 1938 |
+| 27 fps (frames of 2 and 3 vblanks) | 33/50 ms, 49% | 33/50 ms, 44%, 0 |
+
+Windows Kelethin offscreen (GPU_DRAW, 150 s): naive p50/p99 33.3/100 ms, 48% irregular; paced
+33.3/100 ms, 26-28% irregular, 76-81 drops. What is left is the engine itself: 15-20% of its frames
+take 3 vblanks (vbpf 2:3 about 120:20 per 5 s at busy 22.7 ms), and no hold turns that into an even
+cadence without dropping a frame in five. `HALOGEN_FPS_MODE=30` does not change that on Windows
+(it is already 100% in the 30 fps mode); lower busy does.
+
+Not verified (no window through winbridge): that FIFO presents block on the owner's displays, the
+refresh measurement and the vblank lock on a real panel, the hold on the laptop's panel (if it is
+120/144 Hz, a 30 fps engine is 4-4.8 refreshes per frame and cannot be even), and the minimized /
+F9 paths. Tried and dropped: stretching the guest vblanks so a slow 30 fps-mode frame always takes
+exactly two (cave: frames took 3+ stretched vblanks anyway, efps fell to 1-5).
