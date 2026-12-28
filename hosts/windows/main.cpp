@@ -1049,7 +1049,21 @@ int main(int argc, char **argv)
                         ++written;
                     pngNs += uint64_t((clk::now() - p0).count());
                 }
-                if (enginedraw::gpuEnabled() && f + 60 >= pngLo && f <= pngHi && enginedraw::gpuTake(gf))
+                bool took = false;
+                if (enginedraw::gpuEnabled() && f + 60 >= pngLo && f <= pngHi)
+                { // the first capture hands over every mesh and texture and can outlast the 60 presents
+                    took = enginedraw::gpuTake(gf);
+                    const auto w0 = clk::now();
+                    while (!took && f >= pngLo && gf.draws.empty() && clk::now() - w0 < std::chrono::seconds(20))
+                    { // a G picture is due and none has come yet: wait for the capture, not the next present
+                        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                        took = enginedraw::gpuTake(gf);
+                    }
+                    if (!took && f >= pngLo && gf.draws.empty())
+                        std::fprintf(stderr, "[gpudraw] present=%llu: no engine frame after 20 s\n",
+                                     static_cast<unsigned long long>(f));
+                }
+                if (took)
                 { // gf stays the newest: presents outpace engine frames
                     static int checks = 0;
                     if (gpuOpt.vtxCheck && !gf.meshes.empty() && checks++ < 3)
