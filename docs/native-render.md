@@ -553,3 +553,46 @@ widescreen; (3) program 0x240 chunks and the frame lag check (objects vs polyset
 - Next: (1) the player: check its texture/CLUT against the scanout and draw the 0x220 env pass;
   (2) a moving-camera same-present run (pad walk) to pin the lag; (3) GS flat shading (PRIM.IIP=0)
   and per-instance polyset colours.
+
+### EE-thread cost of the GPU path (2026-12-27, agent/vkperf)
+
+- Measured with `HALOGEN_GPU_PROF=1` (src/native/gpu_prof.h: ms per engine frame per stage, every
+  64 frames; `=2` also captures every engine frame the way the host's gpuTake does, since
+  halogen-render has no GPU host; `=3` captures without timing). Kelethin s10:0, HOSTCLOCK, replace,
+  Linux halogen-render, main 3484b7f's code: texture decode 192 ms per engine frame (68 decodes of
+  ~2.8 ms, one per draw that found a re-uploaded texture; per-texel swizzle plus a byte-wise FNV of
+  the result), tap feed 4.5 ms (image writes 4.5 of it), HUD tap ~1.5, capture 0.6-0.8,
+  drawState parse 0.5. So the 230 ms the Windows host showed was the decode.
+- Fixes (engine_tex.cpp): (1) content key: when a cached texture's pages were written since, the
+  key is (TEX0 bits, CLUT hash, TEXA) mixed with a hash of each page it covers (pages hashed lazily,
+  only when written); same bytes give the decoded id without decoding. (2) GIF tags with no A+D and
+  no TEX0/CLAMP descriptor are skipped whole (geometry). (3) Uploads and decodes use one swizzle
+  address per block run (base + in-block offset table, checked against the per-pixel address at
+  first use per PSM), CT32 block rows as 8-byte pixel pairs. (4) Id hash 4-lane instead of FNV,
+  last-hit memo for consecutive draws with the same TEX0. HUD tap: lock-free 3D early-out, take
+  moves the closed list instead of copying it; capture fills colours with memcpy.
+- Not kept: skipping an upload that repeats the last one to the same place: 0.4% of uploads repeat
+  (the game streams textures through a rotating area), so the hash cost more than it saved.
+- Check: `HALOGEN_GPU_TEX_VERIFY=N` keeps a second VRAM written the original per-pixel way and on
+  every Nth captured frame re-decodes every texture a draw or HUD primitive gets from it the
+  original way and compares, plus a memcmp of the two VRAMs. Kelethin s10:0 (N=16, into the level,
+  ef 2322): 547442 textures checked, 0 differ, VRAM identical every checked frame. The renderer is
+  unchanged, so a GPF renders the same; only texture ids (cache keys) changed hash.
+- After (Linux, NORASTER, 2 runs each, PROF=3 so every engine frame is captured): GPU_DRAW=0
+  11.72 ms busy, GPU_DRAW=1 14.52 ms (+2.8 ms; main: 269 ms with the CPU raster, ~200 of it
+  decode). Stages: feed 1.8 (image writes 0.95), HUD tap ~1 (the timer itself is most of the 1.35
+  it shows), capture 0.4, take2d 0.25, drawState 0.2.
+- Windows (deployed agent/vkperf 70c8ff1, bench.sh win, 2 runs, t>=90 of 150 s): HALOGEN_GPU_DRAW=1
+  29.09 efps (29.29/28.89), 19.66 ms busy, pps 30 (main 3484b7f: ~4 efps, ~230 ms). GPU_DRAW=0 in
+  the same session: 8.92 efps, 103.7 ms busy, pps 4-6, but the LLM was resident (23 GB, GPU 85%),
+  so that paraLLEl-GS baseline is contended and not comparable.
+- Picture: GPF dumps (DUMP_AT=40, MIN=2600) from main's binary (ef 1337) and this one (ef 3853):
+  205 draws, 36 polysets, 6730 vertices, vertex check identical (x max 21.287 / mean 8.911 at the
+  square-pixel aspect, y 0, as in round 3); renders look the same apart from animation (orb, lamps,
+  player pose), `/tmp/vk_out/perf_base_vs_new_side.png`.
+- Open: (1) one Linux run of five went a different way (load-save through the title menu) and then
+  decoded ~60 new images per engine frame in the level (images grow without bound, decode ~6 ms
+  each, capture 58 ms copying them); not reproduced in later runs; `images` has no eviction.
+  (2) The tap (feed ~1.8 ms) still writes every upload into the shadow VRAM on the EE thread.
+- Det charcreate with HALOGEN_GPU_DRAW unset (this build, one run): 102 frames 4800-4850
+  byte-identical to /tmp/vkwin_det_a.
