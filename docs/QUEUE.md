@@ -126,6 +126,9 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   engine fps, the share of frames the engine runs in its 30 fps mode, GS readbacks (local-to-host transfers) per
   frame and what issues them, per-light passes. **Gate:** a profile in `docs/native-render.md` naming the top
   causes with numbers, and the code path (function addresses) of the readbacks.
+  - Codex 2026-12-28: stop reason recorded here - no open item remains for Codex; its item 31a is ticked
+    (sigdb.py selftest re-verified 7/7 hooks at known addresses this session). Per the queue's lane note,
+    items 28-33 are OWNER AGENTS work; item 32 also WAITS ON OWNER. Codex did not take item 28.
 - [ ] **29. Lighting without readbacks.** OWNER AGENTS. Do the engine's light / colour-buffer passes that read the
   render target natively (in the engine draw list and the Vulkan renderer) so no readback is needed. **Gate:** in
   item 28's cave, readbacks per frame go to 0 in enhanced mode, the picture matches original mode (halogen-score
@@ -135,10 +138,12 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
 - [ ] **31. Engine hooks by signature.** OWNER AGENTS, with 31a by Codex. Replace hard-coded CoN addresses
   (draw hooks, load-save, VU1 program slots, IOP services) with a per-game profile resolved by signature at start-up.
   **Gate:** CoN runs with every hook resolved by signature; det charcreate byte-identical.
-  - [ ] **31a. Signature database (Codex).** Write `tools/sigdb.py`: for each address in a list, a signature of
+  - [x] **31a. Signature database (Codex).** TICKED 2026-12-28. Write `tools/sigdb.py`: for each address in a list, a signature of
     the function (instruction words with relocated fields masked), and a finder that scans an ELF and reports
     each match. Self-test on `bin/disc/SLUS_205.65`: every hooked function (list them from `src/native/` and
     `src/load_save.cpp`) is found exactly once at its known address. Log results in `docs/results.tsv`.
+    - A1 2026-12-28: mask j/jal targets + lui immediates, keep $gp-relative and branch offsets, 6-word window -> `tools/sigdb.py selftest` -> 7/7 hooks matched exactly once at known addresses; sigs->find round-trip OK; windows of 4-8 words all unique.
+    - Checkpoint: the hook list is 7 function entries (drawAddToList 0x15eb80, drawWaitFinished 0x15faa0, runFrontEnd 0x1c8098, runBrowser 0x253f40, MC_LoadGameBrowser 0x25ad38, sceSifBindRpc 0x2d80a0, sceSifCallRpc 0x2d8270). The four `kRet*` constants in engine_draw.cpp are mid-function return addresses compared against `$ra`, not entries, so they have no signature of their own (noted in the tool docstring). Evidence: `/tmp/sigdb_con_sigs.txt` (CoN signatures) and the selftest output; results.tsv row r6.31a A1. Item 32 should re-run `sigdb.py find` on a second disc; masked lui/jal may lose matches where the engine recompiled differently - that is what item 32 measures.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
 - [ ] **33. Sound.** OWNER AGENTS. Native sound from the game's sound driver calls (HELLO ring, SDRDRV/libsd) into
