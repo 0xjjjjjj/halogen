@@ -641,4 +641,5 @@ widescreen; (3) program 0x240 chunks and the frame lag check (objects vs polyset
   pps 30, busy 18.8 ms; so the bad exe was a build problem, not a vkperf/vkwin interaction.
 - On Linux the merged tree breaks the game: det charcreate dies at f 1673 (JALR to 0 after
   preLevelStart) and every load-save run stalls at vblank ~900. Without 33df433's src/game changes
-  (same tree otherwise) det runs past it; 33df433's grind overrides are the cause.
+  (same tree otherwise, /tmp/vkperf_iso) det gives 102 frames 4800-4850 byte-identical to
+  /tmp/vkwin_det_a; 33df433's grind overrides are the cause.
