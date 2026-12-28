@@ -1733,6 +1733,90 @@ namespace
         st.pc = 0x0538u;
         return kHandled;
     }
+    float loiF(uint32_t bits) { float f; std::memcpy(&f, &bits, 4); return f; }
+    Fallback run1c0(VU1State &st, uint8_t *data, std::vector<uint8_t> &gif)
+    { // 0xa88 via 0x1c0 (drawWater): 33-step pipelined row loop, 2 vertices each; cull pass if vi13
+        Mem m{data};
+        float (*vf)[4] = st.vf;
+        float acc[4];
+        for (int c = 0; c < 4; ++c) acc[c] = st.acc[c];
+        const float kOff = loiF(0x49008000u), kBig = loiF(0x60000000u), kTex = loiF(0x3d4c78eau);
+        const float kHalf = loiF(0x42000000u);
+        const int32_t vi2s = static_cast<int16_t>(st.itop & 0x3FFu);
+        int32_t vi2 = vi2s, vi3 = vi2s + 0x80, vi5 = static_cast<int16_t>(st.vi[4]), vi6 = vi5 + 0x80;
+        const int32_t vi4 = vi2s, vi8 = vi2s + 0x22;
+        float q = st.q;
+        for (int c = 0; c < 3; ++c) vf[15][c] = add(0.0f, kOff);
+        vf[15][3] = add(1.0f, kOff);
+        vf[15][2] = add(0.0f, kBig);
+        vf[31][1] = sub(vf[31][1], vf[31][1]);
+        m.ld(static_cast<uint32_t>(vi2++), vf[31], 1);
+        vf[31][0] = itof(vf[31][0], 16.0f);
+        ++vi5;
+        vf[31][1] = sub(vf[31][1], vf[14][3]);
+        do
+        {
+            for (int c = 0; c < 3; ++c) vf[24][c] = add(vf[24][c], vf[15][c]);
+            m.ld(static_cast<uint32_t>(vi2++), vf[30], 1);
+            vf[26][0] = sub(vf[22][0], vf[31][0]);
+            const float qn = divq(1.0f, vf[28][3]); // ready before the MULq below (13 cycles)
+            vf[31][1] = add(vf[31][1], vf[14][3]);
+            m.ld(static_cast<uint32_t>(vi5++), vf[22], 4);
+            vf[26][1] = add(0.0f, vf[27][0]);
+            std::memcpy(vf[23], vf[31], 16);
+            vf[31][0] = itof(vf[30][0], 16.0f);
+            m.ld(static_cast<uint32_t>(vi6++), vf[21], 4);
+            ftoiV(vf[29], vf[29], 16.0);
+            m.ld(static_cast<uint32_t>(vi6++), vf[25], 3);
+            vf[22][0] = itof(vf[22][0], 16.0f);
+            for (int c = 0; c < 4; ++c) vf[26][c] = mul(vf[26][c], kTex);
+            for (int c = 0; c < 4; ++c) acc[c] = mul(vf[1][c], vf[31][0]);
+            vi6 += 2;
+            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[2][c], vf[31][1]);
+            m.st(static_cast<uint32_t>(vi3++), vf[29]);
+            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[3][c], vf[31][2]);
+            m.st(static_cast<uint32_t>(vi3++), vf[24]);
+            q = qn;
+            for (int c = 0; c < 3; ++c) vf[24][c] = mul(vf[28][c], q);
+            for (int c = 0; c < 4; ++c) vf[28][c] = madd(acc[c], vf[4][c], 1.0f);
+            m.st(static_cast<uint32_t>(vi3++), vf[21]);
+            vf[27][0] = sub(vf[23][0], vf[31][0]);
+            for (int c = 0; c < 4; ++c) vf[29][c] = add(vf[26][c], kHalf);
+            m.st(static_cast<uint32_t>(vi3++), vf[25]);
+        } while ((vi2 & 0xFFFF) != (vi8 & 0xFFFF));
+        int32_t vi9 = static_cast<int16_t>(st.vi[9]);
+        const int32_t vi7 = vi4 + 0x87;
+        float iReg = kHalf;
+        if (vi9 <= 0)
+        {
+            m.st(static_cast<uint32_t>(vi7), vf[14]);
+            if (st.vi[13] != 0)
+            { // cull pass 0xbb0: XYZ at vi7+2, 2-qword vertices, 62 of them
+                CullOut o{};
+                vf[24][0] = sub(0.0f, 0.0f); vf[24][3] = sub(1.0f, 1.0f); // SUB vf24, vf0, vf0
+                cullCore(m, static_cast<uint32_t>(vi7 + 2), 2u, 0x3E, o); // 62 >= 2: always runs
+                for (int c = 0; c < 4; ++c) vf[24][c] = add(0.0f, o.consts[c]);
+                std::memcpy(vf[26], o.last, 16);
+                st.clip = o.clip;
+                st.vi[1] = o.isw;
+                iReg = loiF(0x447a0000u);
+                vi2 = 0; vi3 = static_cast<int32_t>(o.ptr); vi5 = o.w16;
+            }
+            gifBytes(m, static_cast<uint32_t>(vi7), gif);
+        }
+        --vi9;
+        vf[31][2] = add(vf[31][2], vf[14][3]);
+        std::memcpy(st.acc, acc, 16);
+        st.q = q;
+        st.i = iReg;
+        st.vi[2] = static_cast<int16_t>(vi2); st.vi[3] = static_cast<int16_t>(vi3);
+        st.vi[4] = static_cast<int16_t>(vi4); st.vi[5] = static_cast<int16_t>(vi5);
+        st.vi[6] = static_cast<int16_t>(vi6); st.vi[7] = static_cast<int16_t>(vi7);
+        st.vi[8] = static_cast<int16_t>(vi8); st.vi[9] = static_cast<int16_t>(vi9);
+        setFlags(st, vf[31], 0x2u);
+        st.pc = 0x0BB0u;
+        return kHandled;
+    }
     uint64_t fnv(const uint8_t *p, size_t n, uint64_t h = 0xcbf29ce484222325ull)
     {
         for (size_t i = 0; i < n; ++i) h = (h ^ p[i]) * 0x100000001b3ull;
@@ -1749,6 +1833,7 @@ namespace
         {0x1D0u, 0x1338u, 0x1460u, 0x06d7b5a75181a67full}, {0x60u, 0x1460u, 0x1570u, 0x5d06d1e603241663ull},
         {0x160u, 0x0720u, 0x0870u, 0x6d1b1175e78ccf96ull},
         {0xC0u, 0x0420u, 0x0720u, 0xa69854a7baa72e3full}, {0xB8u, 0x0420u, 0x0720u, 0x1e27538eee8e0e65ull},
+        {0x1C0u, 0x0A88u, 0x0CB8u, 0x5861ad358c08dfdeull},
     };
     uint64_t g_lastHash = 0; // hash of the program that codeKnown accepted
     bool codeKnown(uint32_t pc)
@@ -1792,6 +1877,8 @@ Fallback run(uint32_t startPC, VU1State &st, uint8_t *data, uint32_t dataSize, s
         r = run160(st, data);
     else if (startPC == 0xC0u || startPC == 0xB8u)
         r = run0c0(st, data, gif);
+    else if (startPC == 0x1C0u)
+        r = run1c0(st, data, gif);
     else if (startPC == 0x3CE0u)
     {
         static thread_local std::vector<uint8_t> scratch3;
