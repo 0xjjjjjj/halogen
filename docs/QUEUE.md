@@ -68,7 +68,7 @@ Non-goals: a readable decompilation of the whole game (item 13b is stopped), onl
 other projects. Why the games slow down (research 2026-12-28): on PS2 the engine drops to a 30/25 fps mode when a
 frame does not fit (big battles, particles); under PCSX2 it is far worse in caves, near fires and chasms because
 the game reads the render target back to the CPU (PCSX2 Q2 2016 report) and thrashes textures.
-Lanes: the owner's agents do items 28-33; Codex does item 31a.
+Lanes: the owner's agents do items 28-33; Codex does items 31a and 31b.
 - **Oracles:** PCSX2 pictures (`docs/reference/`), save states and GS dumps in the gitignored `oracle/` and
   `output/`; our emulated path for vertex-exact checks.
 
@@ -148,6 +148,15 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     `src/load_save.cpp`) is found exactly once at its known address. Log results in `docs/results.tsv`.
     - A1 2026-12-28: mask j/jal targets + lui immediates, keep $gp-relative and branch offsets, 6-word window -> `tools/sigdb.py selftest` -> 7/7 hooks matched exactly once at known addresses; sigs->find round-trip OK; windows of 4-8 words all unique.
     - Checkpoint: the hook list is 7 function entries (drawAddToList 0x15eb80, drawWaitFinished 0x15faa0, runFrontEnd 0x1c8098, runBrowser 0x253f40, MC_LoadGameBrowser 0x25ad38, sceSifBindRpc 0x2d80a0, sceSifCallRpc 0x2d8270). The four `kRet*` constants in engine_draw.cpp are mid-function return addresses compared against `$ra`, not entries, so they have no signature of their own (noted in the tool docstring). Evidence: `/tmp/sigdb_con_sigs.txt` (CoN signatures) and the selftest output; results.tsv row r6.31a A1. Item 32 should re-run `sigdb.py find` on a second disc; masked lui/jal may lose matches where the engine recompiled differently - that is what item 32 measures.
+  - [ ] **31b. Signatures for the whole engine (Codex).** Extend `tools/sigdb.py` from the 7 hooks to every
+    function in `nm bin/disc/SLUS_205.65` (text symbols), plus the VU1 microcode programs (find the VU1 program
+    blobs the game uploads: `docs/native-render.md` names their slots, e.g. 0x230, 0x210, 0x1c0 water). Write
+    `docs/engine-signatures.tsv` (address, name, size, signature, unique-in-CoN yes/no) and a summary in
+    `docs/results.tsv`: how many functions have a unique signature at 6, 8, 12 words, and which engine subsystems
+    (`docs/engine-map.json`) they belong to. Then make `find` report, for another ELF, matched names per
+    subsystem. **Gate:** the self-test still finds 7/7 hooks; at least 80% of functions over 16 instructions are
+    unique in CoN at the chosen length; running `find` on CoN itself reports each unique function at its own
+    address. No game data in the TSV beyond addresses, names, sizes and masked instruction words.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
 - [ ] **33. Sound.** OWNER AGENTS. Native sound from the game's sound driver calls (HELLO ring, SDRDRV/libsd) into
