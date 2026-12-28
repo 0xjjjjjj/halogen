@@ -955,7 +955,9 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
     if (g_gpu && enginetex::enabled() && !m.mb.empty())
     {
         const Mesh::MBatch &b0 = m.mb[0];
-        ts = enginetex::drawState(b0.direct.data(), b0.direct.size(), b0.tag + (b0.prog == 0x220u ? 16 : 0));
+        // 0x220: the first kick (second tag, PRIM CTXT 2, env UV) is the env map; the GPU mesh carries the
+        // base UV, so take the base pass's state (first tag, context 1)
+        ts = enginetex::drawState(b0.direct.data(), b0.direct.size(), b0.tag);
     }
     for (size_t i = 0; i < npos && !model; ++i)
     {
