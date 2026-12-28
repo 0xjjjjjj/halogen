@@ -35,6 +35,11 @@ How it fits together:
   `nm bin/disc/SLUS_205.65 | sort` gives the global's name. Name struct fields as `constexpr` offsets.
 - Return with `g.ret()` (void), `g.ret(value)` (int, sign-extended like `lw`), or `g.retf(value)`.
   Pick the `Abi` from the demangled signature: `Void`, `Int` (ints, pointers, bools), `Int64`, `Float`.
+  `g.ret()` only sets `$pc`; C++ execution continues, so every non-terminal `g.ret` needs a `return;`
+  right after it (amxGetString 0x138900 fell through into the next loop and wrote extra bytes).
+- Branch delay slots: plain `beq/bne/beqz/bnez/bc1f/b` run their delay instruction on BOTH paths;
+  `beql/bnel` run it ONLY when the branch is taken. A `jr $ra` delay slot always runs and often carries
+  the real return value (getWeight's `add.s $f0,$f0,$f2`); read it in the disassembly, not the C listing.
 - One-line comments under 100 characters. No bare `except` in Python.
 
 ## The loop (per function)

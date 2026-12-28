@@ -130,6 +130,74 @@ void inventoryReset(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g.ret();
 }
 
+// float item::getWeight(item *it, ...): f2 = the float at [it]+8; when 15.0f
+// is below it, f2 -= (f2 - 15.0f) * k1 (k1 = [gp-0x7EAC]). Scales f2 by the
+// halfword at it+4, then scans up to four halfwords from it+0x24 in 8-byte
+// steps for the marker 0x24 (bnel is branch-likely: its delay slot, the
+// mismatch counter, runs only when taken; the bnez delay a1 += 8 runs on both
+// paths). On a match the halfword at it+6+a1 rides $v0 out (the `b` delay
+// slot); four mismatches ride 0. Result = (float)v0 * k2 ([gp-0x7EA8]) + f2,
+// the add.s riding the jr $ra delay slot. Loop head 0x108128, back-edge charge
+// 28; live registers go back to ctx (and $f2 to the context) before each
+// back-edge so a yield resumes correctly.
+void itemGetWeight(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(40);
+    const uint32_t it = g.arg(0);                          // $a0
+    constexpr uint32_t kWeightClipScale = 0x47fb44;       // lwc1 $f1,-0x7EAC($gp)
+    constexpr uint32_t kWeightResultScale = 0x47fb48;     // lwc1 $f1,-0x7EA8($gp)
+    const uint32_t p = g.ld32(it);                        // lw $v0,0($a0)
+    float f0 = 15.0f;                                     // lui $at,0x4170; mtc1 $at,$f0
+    float f2 = g.ldf(p + 8);                             // lwc1 $f2,8($v0)
+    ctx->fcr31 = FPU_C_OLT_S(f0, f2) ? (ctx->fcr31 | 0x800000) : (ctx->fcr31 & ~0x800000);
+    const bool clip = ctx->fcr31 & 0x800000;             // c.lt.s true: 15.0f < f2; bc1f skips the block then
+    int32_t v0 = g.lds16(it + 4);                        // bc1f delay: lh $v0,4($a0) (always)
+    if (clip)
+    {
+        f0 = FPU_SUB_S(f2, f0);                          // sub.s $f0,$f2,$f0
+        f0 = FPU_MUL_S(f0, g.ldf(kWeightClipScale));    // lwc1 $f1; mul.s $f0,$f0,$f1
+        f2 = FPU_SUB_S(f2, f0);                         // sub.s $f2,$f2,$f0
+    }
+    const uint32_t a3 = ADD32(it, 6);                   // label_108104: addiu $a3,$a0,6
+    const int32_t t0 = 0x24;                           // addiu $t0,$zero,0x24
+    const uint32_t a0p4 = ADD32(it, 4);               // addiu $a0,$a0,4
+    int32_t a1 = 0x20;                                // addiu $a1,$zero,0x20
+    int32_t a2 = 0;                                   // daddu $a2,$zero,$zero
+    f2 = FPU_MUL_S(f2, FPU_CVT_S_W(v0));              // mtc1/cvt.s.w; mul.s $f2,$f2,$f0
+    SET_GPR_S32(ctx, 7, static_cast<int32_t>(a3));    // keep the yield-live registers current
+    SET_GPR_S32(ctx, 8, t0);
+    SET_GPR_S32(ctx, 4, static_cast<int32_t>(a0p4));
+    int32_t v0ret = 0;
+    for (;;)                                           // label_108128
+    {
+        const int32_t v1 = g.lds16(ADD32(static_cast<uint32_t>(a0p4), static_cast<uint32_t>(a1))); // addu $v0,$a0,$a1; lh $v1,0($v0)
+        if (v1 != t0)                                 // bnel $v1,$t0 (likely): mismatch
+        {
+            ++a2;                                     // delay slot: addiu $a2,$a2,1 (taken only)
+            const bool cont = a2 < 4;                // label_108148: slti $v0,$a2,4; bnez $v0
+            a1 += 8;                                 // delay slot: addiu $a1,$a1,8 (always)
+            if (!cont)
+            {
+                v0ret = 0;                           // 0x108158: daddu $v0,$zero,$zero
+                break;
+            }
+            SET_GPR_S32(ctx, 5, a1);
+            SET_GPR_S32(ctx, 6, a2);
+            ctx->f[2] = f2;
+            if (g.backedge(0x108128u, 28u))
+                return;          // checkpoint may yield at the loop head
+            continue;
+        }
+        v0ret = g.lds16(ADD32(a3, static_cast<uint32_t>(a1))); // addu $v0,$a3,$a1; b delay: lh $v0,0($v0)
+        break;                                       // label_10815c
+    }
+    float r0 = FPU_CVT_S_W(v0ret);                  // mtc1 $v0,$f0; cvt.s.w $f0,$f0
+    r0 = FPU_MUL_S(r0, g.ldf(kWeightResultScale));  // lwc1 $f1,-0x7EA8($gp); mul.s $f0,$f0,$f1
+    r0 = FPU_ADD_S(r0, f2);                         // jr $ra delay: add.s $f0,$f0,$f2
+    g.retf(r0);
+}
+
 } // namespace
 
 HALOGEN_GAME_FUNC(0x108230, itemGetDamageMultiplier, Float);
@@ -137,3 +205,4 @@ HALOGEN_GAME_FUNC(0x108408, itemUnpack, Int);
 HALOGEN_GAME_FUNC(0x108498, itemGetProxyMeshId, Int);
 HALOGEN_GAME_FUNC(0x1084e0, itemDescriptionCompareToItem, Int);
 HALOGEN_GAME_FUNC(0x1b1808, inventoryReset, Void);
+HALOGEN_GAME_FUNC(0x1080d8, itemGetWeight, Float);

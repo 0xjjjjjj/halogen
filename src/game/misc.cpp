@@ -493,6 +493,116 @@ void netGetLocalPlayerNm(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g.ret(0xFFFFFFFFu);                               // 0x13549c jr delay: addiu $v0,$zero,-1
 }
 
+// int netRegisterMessageHandler(void (*handler)(int, uchar)): registers handler in the
+// 16-slot word table at 0x4F3ED0 (lui 0x4F + addiu 0x3ED0). The first pass scans all 16
+// slots for an existing registration of handler (11 cycles per step) and returns that
+// index. Not found: slot 0 is rechecked -- empty, register there and return 0; else
+// slots 1..15 are scanned for the first empty one (13 cycles per step), registered and
+// its index returned. All 16 full: handler is written to the word just past the table
+// (0x4F3F10) and 16 returned.
+void netRegisterMessageHandler(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(39);
+    constexpr uint32_t kTable = 0x4F3ED0; // 16 handler slots (0x4F0000 + 0x3ED0)
+    const uint64_t handler = GPR_U64(ctx, 4);        // $a0, compared as full 64-bit words
+
+    for (uint32_t i = 0;; ++i)                       // 0x134ed8: look for an existing registration
+    {
+        SET_GPR_S32(ctx, 2, (int32_t)g.ld32(kTable + i * 4u)); // lw $v0,0($a1)
+        if (GPR_U64(ctx, 2) == handler)              // beq $v0,$a0: already registered
+        {
+            g.ret(i);                                // jr delay: daddu $v0,$a2,$zero
+            return;
+        }
+        if (i + 1 >= 16)                            // slti $v0,$a2,0x10: all 16 checked
+            break;
+        if (g.backedge(0x134ED8u, 11u))             // bnel taken: charge 11, next slot
+            return;                                 // checkpoint may yield at the loop head
+    }
+
+    // 0x134efc: no match; the scan restarts at slot 0 ($a2 reset there).
+    if (g.ld32(kTable) == 0)                        // beqz $v0: empty slot 0 ($a3 = 0 delay)
+    {
+        g.st32(kTable, g.arg(0));                   // 0x134f5c jr delay: sw $a0,0($v1)
+        g.ret(0);                                   // $a2 was reset to 0 at 0x134f00
+        return;
+    }
+
+    for (uint32_t i = 1;; ++i)                      // 0x134f18: first empty slot ($t0 = table)
+    {
+        if (i >= 16)                                // slti taken -> beqz: table full, write past end
+        {
+            g.st32(kTable + 64u, g.arg(0));         // v1 = 0x4F3ED0 + 16*4; sw $a0 (jr delay)
+            g.ret(16);
+            return;
+        }
+        if (g.ld32(kTable + i * 4u) == 0)           // lw; bnel not taken: empty slot found
+        {
+            g.st32(kTable + i * 4u, g.arg(0));      // v1 = table + i*4; sw $a0 (jr delay)
+            g.ret(i);
+            return;
+        }
+        if (g.backedge(0x134F18u, 13u))             // bnel taken: charge 13, next slot
+            return;                                 // checkpoint may yield at the loop head
+    }
+}
+
+// int netRegisterPacketHandler(void (*handler)(int, uchar)): same shape as
+// netRegisterMessageHandler, for the 4-slot packet table at 0x4F3F10 (lui 0x4F +
+// addiu 0x3F10, right after the message-handler table). Scans the 4 slots for an
+// existing registration (11 cycles per step) and returns its index; else slot 0
+// empty -> register there, return 0; else first empty of slots 1..3 (13 cycles per
+// step), register, return index. All 4 full: writes to the word just past the table
+// (0x4F3F20) and returns 4.
+void netRegisterPacketHandler(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(39);
+    constexpr uint32_t kTable = 0x4F3F10; // 4 packet-handler slots
+    const uint64_t handler = GPR_U64(ctx, 4);        // $a0, compared as full 64-bit words
+
+    for (uint32_t i = 0;; ++i)                       // 0x135078: look for an existing registration
+    {
+        SET_GPR_S32(ctx, 2, (int32_t)g.ld32(kTable + i * 4u)); // lw $v0,0($a1)
+        if (GPR_U64(ctx, 2) == handler)              // beq $v0,$a0: already registered
+        {
+            g.ret(i);                                // jr delay: daddu $v0,$a2,$zero
+            return;
+        }
+        if (i + 1 >= 4)                             // slti $v0,$a2,0x4: all 4 checked
+            break;
+        if (g.backedge(0x135078u, 11u))             // bnel taken: charge 11, next slot
+            return;                                 // checkpoint may yield at the loop head
+    }
+
+    // 0x13509c: no match; the scan restarts at slot 0 ($a2 reset there).
+    if (g.ld32(kTable) == 0)                        // beqz $v0: empty slot 0 ($a3 = 0 delay)
+    {
+        g.st32(kTable, g.arg(0));                   // 0x1350fc jr delay: sw $a0,0($v1)
+        g.ret(0);                                   // $a2 was reset to 0 at 0x1350a0
+        return;
+    }
+
+    for (uint32_t i = 1;; ++i)                      // 0x1350b8: first empty slot ($t0 = table)
+    {
+        if (i >= 4)                                 // slti taken -> beqz: table full, write past end
+        {
+            g.st32(kTable + 16u, g.arg(0));         // v1 = 0x4F3F10 + 4*4; sw $a0 (jr delay)
+            g.ret(4);
+            return;
+        }
+        if (g.ld32(kTable + i * 4u) == 0)           // lw; bnel not taken: empty slot found
+        {
+            g.st32(kTable + i * 4u, g.arg(0));      // v1 = table + i*4; sw $a0 (jr delay)
+            g.ret(i);
+            return;
+        }
+        if (g.backedge(0x1350B8u, 13u))             // bnel taken: charge 13, next slot
+            return;                                 // checkpoint may yield at the loop head
+    }
+}
+
 // void wakeMonster(GameObject *go): clears bit 4 of the byte at go+0x23A for a monster
 // whose flags (go+0xC) have bit 5 set but bit 6 clear.
 void wakeMonster(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -671,6 +781,84 @@ void gameLineGetNextPoint(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime
     st64(g, sdrAddr, (ld64(g, sdrAddr) & ~sdrMask) | ((v0 << sdrShift) & sdrMask));
     g.st32(out + 8, pointEnd); // jr delay slot: sw $a0,8($a2)
     SET_GPR_U64(g.ctx, 2, v0); // $v0 keeps the full 64-bit ldr result
+    g.ret();
+}
+
+// void initPosition(gameLinePathState *state): finds the path point closest to the
+// state position and records it. state+0x1C indexes the gameLinePath table at
+// kGameLinePoints (0x8D57A8); the point header's +0x14 is the element array (stride
+// 0x40, x/y/z floats) and +4 its count; *state is the position vector. Point 0's
+// distance seeds $f3; elements 1..count-1 are measured (sqrt of the squared delta to
+// the state position, 53 cycles per step) and a strictly smaller distance updates $f3
+// and remembers the index in $t0. Exits: state+0x20 = best index ($t0; 0 when
+// count <= 1, else the incoming $t0 when nothing improves on point 0) and the byte
+// at state+0x11 = 1; returns 1.
+void initPosition(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    Guest g{rdram, ctx, runtime};
+    g.charge(60);
+    const uint32_t st = g.arg(0);                     // $a3 = $a0: state
+    uint32_t i = 1;                                  // $a2: element index, starts at 1
+    const uint32_t base = g.ld32(st);                // lw $v1,0($a3): position vector
+    const uint32_t sel = g.ld32(st + 0x1c) << 2;     // lw $v0,0x1C($a3); sll $v0,$v0,2
+    const uint32_t pt = g.ld32(kGameLinePoints + sel); // lw $a0,0x57A8(0x8D0000+$v0)
+    const uint32_t pts = g.ld32(pt + 0x14);          // lw $a1,0x14($a0): element array
+    const int64_t count = (int64_t)(int32_t)g.ld32(pt + 4); // lw $v1,0x4($a0): count
+
+    ctx->f[6] = g.ldf(base);                         // lwc1 $f6,0($v1)
+    ctx->f[5] = g.ldf(base + 4);                    // lwc1 $f5,0x4($v1)
+    ctx->f[0] = FPU_SUB_S(ctx->f[6], g.ldf(pts));   // sub.s $f0,$f6,$f0 ($f0 = [a1])
+    ctx->f[2] = FPU_SUB_S(ctx->f[5], g.ldf(pts + 4)); // sub.s $f2,$f5,$f2
+    ctx->f[4] = g.ldf(base + 8);                    // lwc1 $f4,0x8($v1)
+    ctx->f[1] = FPU_SUB_S(ctx->f[4], g.ldf(pts + 8)); // sub.s $f1,$f4,$f1
+    ctx->f[0] = FPU_MUL_S(ctx->f[0], ctx->f[0]);    // mul.s $f0,$f0,$f0
+    ctx->f[2] = FPU_MUL_S(ctx->f[2], ctx->f[2]);    // mul.s $f2,$f2,$f2
+    ctx->f[1] = FPU_MUL_S(ctx->f[1], ctx->f[1]);    // mul.s $f1,$f1,$f1
+    ctx->f[0] = FPU_ADD_S(ctx->f[0], ctx->f[2]);    // add.s $f0,$f0,$f2
+    ctx->f[0] = FPU_ADD_S(ctx->f[0], ctx->f[1]);    // add.s $f0,$f0,$f1
+    ctx->f[3] = FPU_SQRT_S(ctx->f[0]);              // c1 0xC4: $f3 = dist(point 0)
+    SET_GPR_U64(ctx, 8, 0);                         // 0x278bbc beqz delay: daddu $t0 (always)
+
+    if (1 >= count)                                  // slt $v0,$a2,$v1; beqz taken
+    {
+    }
+    else
+    {
+        uint32_t elem = pts + 0x40;                 // $v1 = $a1 + 0x40: element 1
+        ctx->f[0] = g.ldf(elem);                    // lwc1 $f0,0($v1)
+        for (;;)                                    // loop head 0x278bd0
+        {
+            ctx->f[2] = FPU_SUB_S(ctx->f[5], g.ldf(elem + 4)); // sub.s $f2,$f5,$f2
+            ctx->f[0] = FPU_SUB_S(ctx->f[6], ctx->f[0]);       // sub.s $f0,$f6,$f0
+            ctx->f[1] = FPU_SUB_S(ctx->f[4], g.ldf(elem + 8)); // sub.s $f1,$f4,$f1
+            ctx->f[0] = FPU_MUL_S(ctx->f[0], ctx->f[0]);
+            ctx->f[2] = FPU_MUL_S(ctx->f[2], ctx->f[2]);
+            ctx->f[1] = FPU_MUL_S(ctx->f[1], ctx->f[1]);
+            ctx->f[0] = FPU_ADD_S(ctx->f[0], ctx->f[2]);
+            ctx->f[0] = FPU_ADD_S(ctx->f[0], ctx->f[1]);
+            ctx->f[0] = FPU_SQRT_S(ctx->f[0]);      // c1 0x4: $f0 = dist(element)
+            ctx->fcr31 = FPU_C_OLT_S(ctx->f[0], ctx->f[3]) ? (ctx->fcr31 | 0x800000)
+                                                           : (ctx->fcr31 & ~0x800000);
+            elem += 0x40;                           // bc1f delay slot (always runs)
+            if (ctx->fcr31 & 0x800000)              // bc1f not taken: closer than best
+            {
+                ctx->f[3] = ctx->f[0];              // mov.s $f3,$f0
+                SET_GPR_U64(ctx, 8, i);             // daddu $t0,$a2,$zero: remember index
+            }
+            ++i;                                    // 0x278c18 addiu $a2,$a2,1
+            const bool more = (int64_t)i < count;   // slt $v0,$a2,$a0
+            SET_GPR_U64(ctx, 2, more ? 1u : 0u);
+            if (!more)
+                break;                              // bnel not taken -> 0x278c28
+            ctx->f[0] = g.ldf(elem);                // bnel delay: lwc1 $f0,0($v1)
+            if (g.backedge(0x278BD0u, 53u))
+                return;                             // checkpoint may yield at the loop head
+        }
+    }
+
+    SET_GPR_S32(ctx, 2, 1);                         // 0x278c28 addiu $v0,$zero,1
+    g.st32(st + 0x20, GPR_U32(ctx, 8));             // sw $t0,0x20($a3): best index
+    g.st8(st + 0x11, (uint8_t)GPR_U32(ctx, 2));     // jr delay: sb $v0,0x11($a3) = 1
     g.ret();
 }
 
@@ -1606,6 +1794,7 @@ HALOGEN_GAME_FUNC(0x174328, staticInitGuard2, Void);
 HALOGEN_GAME_FUNC(0x25b970, pushPause, Int);
 HALOGEN_GAME_FUNC(0x25b9b8, popPause, Int);
 HALOGEN_GAME_FUNC(0x279c10, gameLineGetNextPoint, Int);
+HALOGEN_GAME_FUNC(0x278b48, initPosition, Int);
 HALOGEN_GAME_FUNC(0x143630, objectUpdateInGrid, Void);
 HALOGEN_GAME_FUNC(0x186a70, particleEmitterEq, Int);
 HALOGEN_GAME_FUNC(0x193e20, lerpColor, Int);
@@ -1627,6 +1816,8 @@ HALOGEN_GAME_FUNC(0x25bbf0, prepareBrowserUndo, Void);
 HALOGEN_GAME_FUNC(0x277d60, setMassAndIBody, Void);
 HALOGEN_GAME_FUNC(0x135378, netGetCameraCustomControl, Int);
 HALOGEN_GAME_FUNC(0x135438, netGetLocalPlayerNm, Int);
+HALOGEN_GAME_FUNC(0x134ec8, netRegisterMessageHandler, Int);
+HALOGEN_GAME_FUNC(0x135068, netRegisterPacketHandler, Int);
 HALOGEN_GAME_FUNC(0x2562d8, moreRecent, Int);
 HALOGEN_GAME_FUNC(0x316460, swapUShort, Void);
 HALOGEN_GAME_FUNC(0x316478, swapFloat, Void);
