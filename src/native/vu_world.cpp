@@ -1,6 +1,7 @@
 // Native VU1 world programs 0x230 and 0x220: same memory writes and XGKICK bytes as the microcode.
 #include "vu_world.h"
 #include "engine_draw.h"
+#include "cave_prof.h"
 #include "runtime/ps2_vu1.h"
 
 #include <cfenv>
@@ -1906,6 +1907,7 @@ bool HalogenNativeVu1(uint32_t startPC, VU1State &st, uint8_t *data, uint32_t da
     if (r == vuworld::kHandled && (startPC == 0xC0u || startPC == 0xB8u) && enginedraw::gpuEnabled())
         enginedraw::gpuFx(1u, gif.data(), gif.size()); // particles for the GPU frame
     ++counts[r];
+    caveprof::noteVu1(startPC, r);
     uint64_t all = 0;
     for (uint64_t c : counts) all += c;
     if (verbose && (all & 0x3FFFu) == 0u)
