@@ -2,12 +2,14 @@
 #include "engine_2d.h"
 
 #include "engine_tex.h"
+#include "gpu_prof.h"
 #include "runtime/gs/gs_frontend.h"
 
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <atomic>
 #include <mutex>
 
 namespace engine2d
@@ -20,18 +22,20 @@ namespace
     std::vector<Prim> g_last;  // the last closed frame (raw)
     uint64_t g_lastFrame = 0;
     bool g_ready = false;
-    uint32_t g_fbw3d = 0; // widest z-tested target seen this frame (under g_mutex)
+    std::atomic<uint32_t> g_fbw3d{0}; // widest z-tested target seen this frame
     constexpr size_t kMaxPrims = 1u << 17;
 
     void tap(const GSPrimitiveBatch &b)
     {
+        gpuprof::Scope sc(gpuprof::Tap2d);
         const GSContext &c = b.state.context;
         const bool zte = (c.test >> 16) & 1u, always = ((c.test >> 17) & 3u) == 1u;
         if (zte && !always)
         { // 3D: keep only the first z-tested prim per target width (classify's start marker)
-            std::lock_guard<std::mutex> lk(g_mutex);
-            if (c.frame.fbw <= g_fbw3d) return;
-            g_fbw3d = c.frame.fbw;
+            uint32_t seen = g_fbw3d.load(std::memory_order_relaxed);
+            do
+                if (c.frame.fbw <= seen) return;
+            while (!g_fbw3d.compare_exchange_weak(seen, c.frame.fbw, std::memory_order_relaxed));
         }
         Prim p;
         p.type = static_cast<uint8_t>(b.state.prim.type);
@@ -133,9 +137,11 @@ bool take(Frame &out)
     {
         std::lock_guard<std::mutex> lk(g_mutex);
         if (!g_ready) return false;
-        all = g_last;
+        all.swap(g_last); // one take per closed frame: frameEnd runs before every capture
+        g_ready = false;
         frame = g_lastFrame;
     }
+    gpuprof::Scope sc(gpuprof::Take2d);
     classify(all, out);
     out.frame = frame;
     return true;
