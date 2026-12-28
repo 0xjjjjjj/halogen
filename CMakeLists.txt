@@ -308,6 +308,7 @@ endif()
 if(HALOGEN_HAVE_PARALLEL_GS)
     add_executable(halogen-windows-host
         hosts/windows/main.cpp
+        hosts/windows/ee_sampler.cpp
         hosts/windows/gpu_draw.cpp
         hosts/windows/gpu_draw_tex.cpp
         hosts/windows/gpu_draw_fx.cpp

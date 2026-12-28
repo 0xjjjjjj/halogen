@@ -28,6 +28,7 @@
 
 #include "gs_interface.hpp"
 
+#include "ee_sampler.h"
 #include "frame_pacer.h"
 #include "gpu_draw.h"
 #include "halogen_gs_dump.h"
@@ -107,7 +108,7 @@ void onGsTransfer(void *user, uint8_t path, const uint8_t *data, uint32_t size,
                   uint64_t frame)
 {
     auto *host = static_cast<WinHost *>(user);
-    host->transfers.fetch_add(1, std::memory_order_relaxed);
+    if (host->transfers.fetch_add(1, std::memory_order_relaxed) == 0) eesamp::attach();
     if (host->iface && !host->directGs)
     {
         using clk = std::chrono::steady_clock;
@@ -1169,6 +1170,7 @@ int main(int argc, char **argv)
                      !pace ? "off" : windowed ? "vsync" : "sim", periodMs, nv, pc, windowed ? "wall" : "loop",
                      pctOf(flipMsRun, 0.5), pctOf(flipMsRun, 0.99));
     }
+    eesamp::report();
     std::cerr << "[windows-host] presents=" << halogen_core_frame_count(core)
               << " vsyncs=" << host.vsyncs.load() << " gif=" << host.transfers.load()
               << " png=" << written
