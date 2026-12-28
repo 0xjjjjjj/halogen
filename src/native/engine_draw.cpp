@@ -524,6 +524,16 @@ namespace
         g_gpuKicks.push_back(std::move(k));
     }
 
+    // The host asked and took the last frame: a frame not taken yet must never be replaced, since
+    // its meshes and textures are marked as handed over (they would never reach the host)
+    bool gpuWanted()
+    {
+        std::lock_guard<std::mutex> lk(g_gpuMutex);
+        if (g_gpuReady || !g_gpuWant) return false;
+        g_gpuWant = false;
+        return true;
+    }
+
     void captureGpu(uint64_t frame)
     {
         gpuprof::Scope sc(gpuprof::Capture);
@@ -756,7 +766,7 @@ namespace
                          out.draws.size(), out.hud.prims.size(), name + 1);
             if (atDump && ++g_gdDone >= g_gdN) g_gdTail = g_vifLogFrame + 12;
         }
-        else if (g_gpu && (g_gpuWant.exchange(false) || gpuprof::level() >= 2)) captureGpu(static_cast<uint64_t>(frame));
+        else if (g_gpu && (gpuWanted() || gpuprof::level() >= 2)) captureGpu(static_cast<uint64_t>(frame));
         else if (g_gpu)
         {
             std::lock_guard<std::mutex> lk(g_gpuKickMutex);
@@ -1100,16 +1110,15 @@ bool gpuTake(GpuFrame &out)
     if (!g_gpu) return false;
     {
         std::lock_guard<std::mutex> lk(g_gpuMutex);
+        g_gpuWant = true; // under the lock: endFrame must not see want while the old frame is untaken
         if (g_gpuReady)
         {
             out = std::move(g_gpuOut);
             g_gpuOut = GpuFrame{};
             g_gpuReady = false;
-            g_gpuWant = true;
             return true;
         }
     }
-    g_gpuWant = true;
     return false;
 }
 }
