@@ -68,7 +68,7 @@ Non-goals: a readable decompilation of the whole game (item 13b is stopped), onl
 other projects. Why the games slow down (research 2026-12-28): on PS2 the engine drops to a 30/25 fps mode when a
 frame does not fit (big battles, particles); under PCSX2 it is far worse in caves, near fires and chasms because
 the game reads the render target back to the CPU (PCSX2 Q2 2016 report) and thrashes textures.
-Lanes: the owner's agents do items 28-33; Codex does items 31a and 31b.
+Lanes: the owner's agents do items 28-33; Codex does items 31a, 31b and 31c.
 - **Oracles:** PCSX2 pictures (`docs/reference/`), save states and GS dumps in the gitignored `oracle/` and
   `output/`; our emulated path for vertex-exact checks.
 
@@ -181,6 +181,13 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   Windows ~20, desktop Linux ~11.5). Move the Windows-only work off the EE thread (paraLLEl-GS packet hand-off,
   Vulkan capture, texture decode) and cut what remains. **Gate:** Kelethin under 33 ms per engine frame on the
   laptop (a steady 30 with even pacing), measured offscreen over ssh while the owner is not playing.
+  - [ ] **31c. VU1 blobs to program slots (Codex).** 31b found 17 VU microcode blobs in `.DVP.ovlytab` but not
+    which MSCAL start PC each serves. Add an env-gated [tmp] dump of VU1 micro memory at the first kick of each
+    program PC (vendor `ps2_vu1_core.cpp`, off by default), run Kelethin (`--load-save oracle/saves/s10:0`) and the
+    cave (`s04:1`) briefly, match the dumped code against the blobs, and record blob -> start PCs (0x230, 0x220,
+    0x210, 0x240, 0x1c0 water, 0xc0/0xb8, ...) in `docs/engine-signatures.md` (names only; the TSV stays local).
+    **Gate:** every native program in the default `HALOGEN_NATIVE_VU` list is mapped to one blob; det charcreate
+    identical with the dump off.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
 - [ ] **33. Sound.** OWNER AGENTS. Native sound from the game's sound driver calls (HELLO ring, SDRDRV/libsd) into
