@@ -148,7 +148,7 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     `src/load_save.cpp`) is found exactly once at its known address. Log results in `docs/results.tsv`.
     - A1 2026-12-28: mask j/jal targets + lui immediates, keep $gp-relative and branch offsets, 6-word window -> `tools/sigdb.py selftest` -> 7/7 hooks matched exactly once at known addresses; sigs->find round-trip OK; windows of 4-8 words all unique.
     - Checkpoint: the hook list is 7 function entries (drawAddToList 0x15eb80, drawWaitFinished 0x15faa0, runFrontEnd 0x1c8098, runBrowser 0x253f40, MC_LoadGameBrowser 0x25ad38, sceSifBindRpc 0x2d80a0, sceSifCallRpc 0x2d8270). The four `kRet*` constants in engine_draw.cpp are mid-function return addresses compared against `$ra`, not entries, so they have no signature of their own (noted in the tool docstring). Evidence: `/tmp/sigdb_con_sigs.txt` (CoN signatures) and the selftest output; results.tsv row r6.31a A1. Item 32 should re-run `sigdb.py find` on a second disc; masked lui/jal may lose matches where the engine recompiled differently - that is what item 32 measures.
-  - [ ] **31b. Signatures for the whole engine (Codex).** Extend `tools/sigdb.py` from the 7 hooks to every
+  - [x] **31b. Signatures for the whole engine (Codex).** TICKED 2026-12-28. Extend `tools/sigdb.py` from the 7 hooks to every
     function in `nm bin/disc/SLUS_205.65` (text symbols), plus the VU1 microcode programs (find the VU1 program
     blobs the game uploads: `docs/native-render.md` names their slots, e.g. 0x230, 0x210, 0x1c0 water). Write
     `docs/engine-signatures.tsv` (address, name, size, signature, unique-in-CoN yes/no) and a summary in
@@ -157,6 +157,22 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     subsystem. **Gate:** the self-test still finds 7/7 hooks; at least 80% of functions over 16 instructions are
     unique in CoN at the chosen length; running `find` on CoN itself reports each unique function at its own
     address. No game data in the TSV beyond addresses, names, sizes and masked instruction words.
+    - A1 2026-12-28: sigdb.py gains funcs/gensigs/scan (first-word index, symtab reader, `.DVP.ovlytab` VU blobs) -> gensigs --words 12 -> 14370 functions + 17 VU blobs in docs/engine-signatures.tsv; unique over >16-insn functions 67.5% (6w) / 77.2% (8w) / **83.4% (12w)**, so 12 words is the chosen length and clears the 80% gate.
+    - A2 2026-12-28: `scan ... --self` on CoN -> exit 0, 10890/10890 claimed-unique rows match only their own address, 0 false claims; selftest still 7/7.
+    - A3 2026-12-28: relayout control ELF (code segments at +0x20000/+0x100000) -> 14387/14387 signatures match at addr+shift (100% in every subsystem, all 17 VU blobs), 3497 ambiguous = exactly the non-unique set; one flipped bit -> 0 hits.
+    - Checkpoint: table `docs/engine-signatures.tsv` (2.3 MB, untracked) columns addr/name/size/subsystem/words/masked words/unique/hits; subsystems from `tools/classify_functions.py --json` (`readelf -sW` dump), so `docs/engine-map.json` is not re-parsed. Weakest subsystems at 12 words: Engine other VI* 1740/2651, Online/DNAS 995/1460; strongest C++ Runtime 322/372. Non-unique rows are tiny shared prologues (190 functions share `move $a0,$zero; nop`), and uniqueness grows with size (>=256 B: 87.3%). **VU half is partial:** the 17 blobs come from `.DVP.ovlytab` (rows {source addr, VU offset, word count}; sources in `.vutext` and `.srs`, all unique and stable under re-layout), but which MSCAL slot each lands in is not established - native-render's slots are VU start PCs (`startPC = MSCAL imm * 8`), the ovlytab offsets are 0x800-multiples, and row 3's unit is unconfirmed. Names are `vu_blob<N>_vuoff<off>` because no symbol lies inside a blob. Evidence: /tmp/r6_scan_self.txt, /tmp/r6_scan_relayout.txt, /tmp/r6_relayout.elf, results.tsv rows r6.31b A1-A3; regeneration byte-identical across two gensigs runs. Suggested follow-up for the owner: a VU-blob-to-slot item (dump VU1 microprogram memory at runtime with a [tmp] hook and match the blobs), needed only for naming, not for finding.
+    - Session note 2026-12-28 (supervised, non-interactively): no open item in the Codex lane. 31a/31b are ticked; `sigdb.py selftest` re-verified 7/7 at 14:59 local. Remaining open items (29, 30, 31, 32, 33) are all OWNER AGENTS lane; 32 WAITS ON OWNER. Nothing for this worker to do.
+- [ ] **34. Widescreen draw distance.** OWNER AGENTS. In widescreen / maximized Vulkan views the engine's
+  chunk cull (a radius around the camera sized for 4:3) shows as a visible arc where the world stops (owner
+  screenshot 2026-12-28, Kelethin 1920x1080). Find the cull in the world draw path (which polysets reach
+  drawAddToList) and widen it by the view's extra width, behind HALOGEN_DRAW_DISTANCE=ps2|wide (default wide
+  in enhanced mode, ps2 in original). **Gate:** no arc at 1920x1080 in Kelethin; det charcreate identical with
+  the option unset; CPU cost per frame reported.
+- [ ] **35. Laptop budget.** OWNER AGENTS. On sleeperblade (i7-9750H, RTX 2070 Max-Q; reach it with `ssh
+  sleeperblade`, builds in C:\halogen-winhost) Kelethin needs ~48 ms of EE time per engine frame (desktop
+  Windows ~20, desktop Linux ~11.5). Move the Windows-only work off the EE thread (paraLLEl-GS packet hand-off,
+  Vulkan capture, texture decode) and cut what remains. **Gate:** Kelethin under 33 ms per engine frame on the
+  laptop (a steady 30 with even pacing), measured offscreen over ssh while the owner is not playing.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
 - [ ] **33. Sound.** OWNER AGENTS. Native sound from the game's sound driver calls (HELLO ring, SDRDRV/libsd) into
