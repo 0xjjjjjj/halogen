@@ -30,6 +30,7 @@
 #include <condition_variable>
 #include "native/cave_prof.h"
 #include "native/fps_mode.h"
+#include "native/draw_distance.h"
 #include <algorithm>
 #include <chrono>
 #include <thread>
@@ -710,6 +711,7 @@ int main(int argc, char* argv[])
     }
     enginedraw::install(runtime); // HALOGEN_ENGINE_DRAW=record; after fplog so both hooks chain
     fpsmode::install(runtime); // HALOGEN_FPS_MODE=60|30; nothing when unset
+    drawdist::install(runtime); // HALOGEN_DRAW_DISTANCE; wide by default with HALOGEN_GPU_DRAW=1
     caveprof::install(runtime); // HALOGEN_CAVELOG; last, it chains over the hooks above
     runtime.gs().setHostPresentationMode(true, g_dumpFrames); // [tmp] A12 _R window only for dumps
 

@@ -1,0 +1,95 @@
+// HALOGEN_DRAW_DISTANCE (item 34): widen the world cull's side planes; docs/native-render.md 5
+#include "draw_distance.h"
+
+#include "ps2_runtime.h"
+
+#include <atomic>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+namespace drawdist
+{
+namespace
+{
+constexpr uint32_t kTransform = 0x177a48u; // worldTransformFrustum__FP8Matrix34
+constexpr uint32_t kPlanes = 0x6eb9b0u;    // worldSetFrustum's camera-space planes; 0/1 the sides
+
+PS2Runtime::RecompiledFunction g_orig = nullptr;
+std::atomic<float> g_aspect{0.0f};
+bool g_wide = false;
+
+void transform(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
+{
+    const float w = g_aspect.load(std::memory_order_relaxed) * 0.75f;
+    if (ctx->pc != kTransform || !(w > 1.001f && w < 8.0f))
+    {
+        g_orig(rdram, ctx, rt);
+        return;
+    }
+    float saved[6], p[6];
+    std::memcpy(saved, rdram + kPlanes, sizeof(saved));
+    for (int i = 0; i < 2; ++i)
+    {
+        float *n = p + 3 * i;
+        n[0] = saved[3 * i];
+        n[1] = saved[3 * i + 1];
+        n[2] = saved[3 * i + 2] * w; // side x = -t z becomes x = -t w z
+        const float len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        if (len > 0.0f)
+            for (int k = 0; k < 3; ++k) n[k] /= len;
+    }
+    std::memcpy(rdram + kPlanes, p, sizeof(p));
+    g_orig(rdram, ctx, rt);
+    std::memcpy(rdram + kPlanes, saved, sizeof(saved)); // the game's own planes stay the base
+}
+
+float aspectFromEnv()
+{ // the host's offscreen GPU view: HALOGEN_GPU_DRAW_ASPECT, else HALOGEN_GPU_DRAW_SIZE WxH[,A,B]
+    if (const char *s = std::getenv("HALOGEN_GPU_DRAW_ASPECT"))
+    {
+        float a = 0.0f, b = 0.0f;
+        const int n = std::sscanf(s, "%f:%f", &a, &b);
+        if (n == 2 && b > 0.0f) return a / b;
+        if (n == 1) return a;
+    }
+    unsigned w = 1920, h = 1080;
+    if (const char *s = std::getenv("HALOGEN_GPU_DRAW_SIZE"))
+    {
+        float a = 0.0f, b = 0.0f;
+        if (const char *at = std::strchr(s, ','); at && std::sscanf(at + 1, "%f,%f", &a, &b) == 2 && a > 0 && b > 0)
+            return a / b;
+        unsigned x = 0, y = 0;
+        if (std::sscanf(s, "%ux%u", &x, &y) == 2 && x >= 16 && y >= 16) w = x, h = y;
+    }
+    return float(w) / float(h);
+}
+} // namespace
+
+void setViewAspect(float aspect) { g_aspect.store(aspect, std::memory_order_relaxed); }
+
+bool wide() { return g_wide; }
+
+void install(PS2Runtime &runtime)
+{
+    const char *gpu = std::getenv("HALOGEN_GPU_DRAW");
+    const bool gpuOn = gpu && std::atoi(gpu) != 0;
+    const char *e = std::getenv("HALOGEN_DRAW_DISTANCE");
+    const bool want = e ? std::strcmp(e, "wide") == 0 : gpuOn;
+    if (e && !want && std::strcmp(e, "ps2") != 0)
+        std::fprintf(stderr, "[drawdist] HALOGEN_DRAW_DISTANCE=%s unknown (ps2|wide); ps2\n", e);
+    if (!want) return;
+    g_orig = runtime.lookupFunction(kTransform);
+    if (!g_orig)
+    {
+        std::fprintf(stderr, "[drawdist] worldTransformFrustum 0x%x not found; ps2 cull kept\n", kTransform);
+        return;
+    }
+    g_aspect.store(aspectFromEnv());
+    runtime.registerFunction(kTransform, transform);
+    g_wide = true;
+    std::fprintf(stderr, "[drawdist] wide: side planes x%.3f (view aspect %.4f)\n",
+                 std::fmax(1.0f, g_aspect.load() * 0.75f), g_aspect.load());
+}
+} // namespace drawdist

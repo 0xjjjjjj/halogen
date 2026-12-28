@@ -872,3 +872,44 @@ refresh measurement and the vblank lock on a real panel, the hold on the laptop'
 120/144 Hz, a 30 fps engine is 4-4.8 refreshes per frame and cannot be even), and the minimized /
 F9 paths. Tried and dropped: stretching the guest vblanks so a slow 30 fps-mode frame always takes
 exactly two (cave: frames took 3+ stretched vblanks anyway, efps fell to 1-5).
+
+## Widescreen world cull (item 34, 2026-12-28, agent/widecull)
+
+The cull is a 6-plane frustum test, no radius. `worldInit` calls `worldSetFrustum(50, 1.33, 80, 1)`
+(0x177810; 1.33 is the float at 0x4800c4) and stores 1800.0 at gp-0x1018. worldSetFrustum builds
+camera-space plane normals at 0x6eb9b0 (6 x vec3): sides (+-1, 0, tan(25.5 deg) * 1.33), top/bottom
+(0, +-1, tan(25.5 deg)), back/front (0, 0, -+1); a second set for the 80 deg guard-band frustum at
+0x6eba58. `worldTransformFrustum` (0x177a48, from worldSetViewMatricies 0x17b4e8 every frame and
+worldPrecacheWorld) turns both into world planes (0x37eea0 and 0x6eb9f8, vec4), adds 1800 to plane 4's
+d (far) and takes 18 off plane 5's (near), and keeps the p-vertex sign tables at 0x6ec790. Split-screen
+half-frustum mode (gp-0x38bc) swaps the side planes for (+-1, 0, 0) inside the same call.
+`worldDrawWorld` (0x17ab38) walks the world tree; each node and each polyset AABB (record +0x08..+0x1c)
+goes through `worldClipCubeToFrustum` (0x177ed0, mask of planes already passed, 0 = outside); a
+polyset inside it is drawn (`drawWorldPolyset` 0x179b40, which dispatches the 0x80/0x800/0x4000/0x8000
+kinds to drawWorldObject etc.), and `worldClipCubeToClipFrustum` (0x178008) against the 80 deg set only
+decides the VU clip pass (a2/ITOP). drawWorldPolyset is skipped once the DMA list has fewer than 3000
+qwords left (0x17b014). Objects (drawObjectsTask 0x13f930) test the same world planes.
+
+`HALOGEN_DRAW_DISTANCE=ps2|wide` (`src/native/draw_distance.cpp`): wide hooks worldTransformFrustum and,
+for that call only, multiplies the side planes' z by (GPU view aspect) / (4/3) and renormalises, so the
+world planes cover the hor+ view; the camera-space planes are restored afterwards (cutscene re-inits of
+worldSetFrustum stay the game's). Default wide with HALOGEN_GPU_DRAW=1, else ps2 (nothing installed).
+Aspect: HALOGEN_GPU_DRAW_ASPECT / HALOGEN_GPU_DRAW_SIZE (default 1920x1080) at start; the Windows window
+sets it from the swapchain every shown frame, and to 0 (PS2 planes) while F9 shows paraLLEl-GS. At or
+below 4:3 the hook calls the original unchanged. Top, bottom, near and far are not touched.
+
+- Kelethin s10:0 at load, 1920x1080: polyset draws 36 -> 40, all draws 205 -> 248 (Windows, main
+  c3a890c vs this branch, present 2600) / 208 -> 251 (Linux GPF). Pictures: `/tmp/vk_out/wide_win_before_G.png`,
+  `wide_win_after_G.png` (H scanout `wide_win_after_H.png`), Linux `wide_before.png` / `wide_after.png`,
+  and after a walk north (`--pad-script` SUP 2700-3060) `wide_walk_before.png` / `wide_walk_after.png`:
+  with ps2 the upper walkway stops short of the right edge, with wide it runs to the edge (the two runs
+  walked different distances, so the views differ).
+- CPU (Windows, one run each, HOSTCLOCK + replace, t >= 60 s before the PNG window): main 23.0 ms busy /
+  27.7 efps, wide 30.4 ms / 22.9 (a second wide run: 25.9 ms / 25.9). The hook itself is two 24-byte
+  copies per frame; the cost is the ~20% more draws. Shared machine (other agents' runs), so +3-7 ms.
+- Det charcreate, option unset (nothing installed): 102 frames 4800-4850 byte-identical to the branch
+  base binary and to /tmp/vkwin_det_a.
+- Open: the owner's arc (top of a 1920x1027 window in front of the hut north of the save point) was not
+  reproduced; the walk that should reach it fell into a fight. The vertical extent is the same as 4:3,
+  so a cut at the top centre is not from the side planes; next look: the far plane (1800) on the tree
+  AABBs and the 3000-qword DMA budget stop above, both of which drop whole chunks.
