@@ -176,6 +176,10 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   drawAddToList) and widen it by the view's extra width, behind HALOGEN_DRAW_DISTANCE=ps2|wide (default wide
   in enhanced mode, ps2 in original). **Gate:** no arc at 1920x1080 in Kelethin; det charcreate identical with
   the option unset; CPU cost per frame reported.
+  - 2026-12-28 (agent/widecull): cull = 6-plane frustum (worldSetFrustum 50 deg, aspect 1.33, far 1800,
+    near 18) on tree/polyset AABBs, no radius. HALOGEN_DRAW_DISTANCE=wide widens the side planes by
+    aspect/(4/3) in worldTransformFrustum (native-render.md "Widescreen world cull"); det identical unset.
+    Owner's top-centre arc not reproduced yet (see Open there); winbridge needs HALOGEN_DRAW_DISTANCE listed.
 - [ ] **35. Laptop budget.** OWNER AGENTS. On sleeperblade (i7-9750H, RTX 2070 Max-Q; reach it with `ssh
   sleeperblade`, builds in C:\halogen-winhost) Kelethin needs ~48 ms of EE time per engine frame (desktop
   Windows ~20, desktop Linux ~11.5). Move the Windows-only work off the EE thread (paraLLEl-GS packet hand-off,

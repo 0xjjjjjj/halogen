@@ -28,6 +28,7 @@
 
 #include "gs_interface.hpp"
 
+#include "draw_distance.h"
 #include "frame_pacer.h"
 #include "gpu_draw.h"
 #include "halogen_gs_dump.h"
@@ -1087,6 +1088,12 @@ int main(int argc, char **argv)
             }
             else if (wsi.begin_frame())
             {
+                if (drawdist::wide())
+                { // the cull follows the picture shown: the window's aspect, the PS2's when original (F9)
+                    const auto &sc = device->get_swapchain_view().get_image();
+                    const float sa = sc.get_height() ? float(sc.get_width()) / float(sc.get_height()) : 0.0f;
+                    drawdist::setViewAspect(!enh ? 0.0f : gpuOpt.aspect > 0.0f ? gpuOpt.aspect : sa);
+                }
                 ImageHandle gpuImg;
                 if (enh)
                 { // enhanced: the newest engine frame drawn at the window size, held while paced
