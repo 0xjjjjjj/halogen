@@ -187,17 +187,14 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   Vulkan capture, texture decode) and cut what remains. **Gate:** Kelethin under 33 ms per engine frame on the
   laptop (a steady 30 with even pacing), measured offscreen over ssh while the owner is not playing.
   - [x] **31c. VU1 blobs to program slots (Codex).** 31b found 17 VU microcode blobs in `.DVP.ovlytab` but not
-    which MSCAL start PC each serves. Add an env-gated [tmp] dump of VU1 micro memory at the first kick of each
-    program PC (vendor `ps2_vu1_core.cpp`, off by default), run Kelethin (`--load-save oracle/saves/s10:0`) and the
-    cave (`s04:1`) briefly, match the dumped code against the blobs, and record blob -> start PCs (0x230, 0x220,
-    0x210, 0x240, 0x1c0 water, 0xc0/0xb8, ...) in `docs/engine-signatures.md` (names only; the TSV stays local).
-    **Gate:** every native program in the default `HALOGEN_NATIVE_VU` list is mapped to one blob; det charcreate
-    identical with the dump off.
-    - A1 2026-12-28: [tmp] r6.31c first-kick dump + runs s10:0/s04:1 -> pages 0-6 = family A rows 1-7 sources at the table's off column (byte-exact; 8-byte page markers stripped, src stride 0x808); row 0 and family B (.srs) never present; 13 of 14 default-list PCs are entries into the one page-0 program (row 1 src).
-    - A2 2026-12-28: page-7 tail provenance -> per-level overlay block copied verbatim from .data at level load (Kelethin vaddr 0x333df0, cave 0x334120, adjacent 0x330 B blocks); 0x3ce0/0x3cd0 are entries into it - not an ovlytab blob (premise corrected with evidence).
-    - A3 2026-12-28: det gate -> grind_det_check r6-31c: 336/336 identical ov-vs-gen AND byte-identical to the pre-change loop26 baseline md5s (dump off by default changes nothing).
-    - A4 2026-12-28: charcreate third scene + tail timeline -> det probe w/ dump env (23 dumps f=45..4621) -> pages 0-6 = rows 1-7 byte-exact, family B/row 0 absent; 0x3ce0 never kicked, tail stays zero; tail written just-in-time pre-first-kick (cave f783 shared block -> f784 per-level .data), correcting A2 'at level load'.
-    - DONE 2026-12-28. Gate met: all 14 default-list PCs mapped - 13 are entries into the one page-0 image (ovlytab row 1 src, `.vutext` 0x31b7a0), 0x3ce0/0x3cd0 into the per-level `.data` tail block (kels 0x333df0 / cave 0x334120, just-in-time), 0x3ff8 halogen engine-draw native. det charcreate byte-identical with dump off (A3). Names in docs/engine-signatures.md; evidence build-render/runs/r6-31c/ (76 dumps + matcher outputs).
+  A1 12-28: Windows EE cost unknown -> EE sampler (HALOGEN_FPLOG=..samp.., tools/ee_samp_sym.py), desktop -> busy
+    samples: mingw fesetround CPUID 9%, VU1 XGKICK 64 KB clear 5%, malloc 4%, tap image 5.5%, CPU-GS upload 8%
+  A2 12-28: rounding w/o CPUID + no XGKICK clear + reused buffers -> desktop 2+2 runs -> busy minus GPU wait
+    16.70/17.66 -> 14.44/14.60 ms (-15%) [keep]; det 102/102 identical; p2900 G/H unchanged; laptop busy (owner)
+  A3 12-28: CPU GS async (its VRAM work on the GS thread) -> desktop 1 run -> tap decode runaway, 0.2-1 efps [discard]
+  WAITS ON LAPTOP: run tools/laptop_run.sh NAME EXE FPLOG (exe staged as C:\halogen-winhost\halogen-windows-host.laptop.exe,
+    baseline .laptop0.exe) twice each; FPLOG=1,samp gives the laptop's own busy breakdown.
+  NEXT LEAD: enginetex feed + paraLLEl queue copy on one worker (fence at drawState); VU0 bone micro 10%.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
 - [ ] **33. Sound.** OWNER AGENTS. Native sound from the game's sound driver calls (HELLO ring, SDRDRV/libsd) into

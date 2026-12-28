@@ -1,0 +1,152 @@
+// [tmp] HALOGEN_FPLOG=..samp..: EE-thread sampling profiler from t >= 60 s (item 35)
+#include "ee_sampler.h"
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <thread>
+#include <unordered_map>
+#include <vector>
+
+namespace eesamp
+{
+namespace
+{
+    std::atomic<HANDLE> g_ee{nullptr};
+    std::atomic<bool> g_stop{false};
+    std::unordered_map<uint64_t, uint64_t> g_self, g_incl, g_bself, g_bincl, g_bcaller;
+    uint64_t g_samples = 0, g_busy = 0;
+    std::thread g_thread;
+
+    bool wanted()
+    {
+        const char *f = std::getenv("HALOGEN_FPLOG");
+        return f && std::strstr(f, "samp");
+    }
+
+    // Key: exe RVA of the function start, or (1 << 63) | module base for code outside the exe.
+    uint64_t keyOf(uint64_t pc, uint64_t exeBase, uint64_t exeEnd)
+    {
+        DWORD64 base = 0;
+        if (pc >= exeBase && pc < exeEnd)
+        {
+            PRUNTIME_FUNCTION rf = RtlLookupFunctionEntry(pc, &base, nullptr);
+            return rf ? uint64_t(rf->BeginAddress) : (pc - exeBase) | (1ull << 62); // leaf w/o pdata
+        }
+        HMODULE m = nullptr;
+        GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCSTR>(pc), &m);
+        return (1ull << 63) | uint64_t(reinterpret_cast<uintptr_t>(m));
+    }
+
+    void loop()
+    {
+        using TimeFn = UINT(WINAPI *)(UINT); // winmm loaded late: raylib's PlaySound clashes at link
+        HMODULE wm = LoadLibraryA("winmm.dll");
+        auto tbp = wm ? reinterpret_cast<TimeFn>(GetProcAddress(wm, "timeBeginPeriod")) : nullptr;
+        auto tep = wm ? reinterpret_cast<TimeFn>(GetProcAddress(wm, "timeEndPeriod")) : nullptr;
+        if (tbp) tbp(1);
+        const uint64_t exeBase = uint64_t(reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr)));
+        const auto *dos = reinterpret_cast<const IMAGE_DOS_HEADER *>(exeBase);
+        const auto *nt = reinterpret_cast<const IMAGE_NT_HEADERS64 *>(exeBase + dos->e_lfanew);
+        const uint64_t exeEnd = exeBase + nt->OptionalHeader.SizeOfImage;
+        const auto t0 = std::chrono::steady_clock::now();
+        const uint64_t waitKey = (1ull << 63) | uint64_t(reinterpret_cast<uintptr_t>(GetModuleHandleA("KERNELBASE.dll")));
+        std::vector<uint64_t> keys;
+        while (!g_stop.load())
+        {
+            Sleep(1);
+            HANDLE h = g_ee.load();
+            if (!h || std::chrono::steady_clock::now() - t0 < std::chrono::seconds(60)) continue;
+            if (SuspendThread(h) == DWORD(-1)) continue;
+            CONTEXT c{};
+            c.ContextFlags = CONTEXT_FULL;
+            if (!GetThreadContext(h, &c)) { ResumeThread(h); continue; }
+            keys.clear();
+            for (int depth = 0; depth < 48 && c.Rip; ++depth)
+            {
+                keys.push_back(keyOf(c.Rip, exeBase, exeEnd));
+                DWORD64 base = 0;
+                PRUNTIME_FUNCTION rf = RtlLookupFunctionEntry(c.Rip, &base, nullptr);
+                if (!rf)
+                { // leaf: return address at [rsp]
+                    if (c.Rsp & 7) break;
+                    c.Rip = *reinterpret_cast<DWORD64 *>(c.Rsp);
+                    c.Rsp += 8;
+                    continue;
+                }
+                void *hd = nullptr;
+                DWORD64 est = 0;
+                RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, c.Rip, rf, &c, &hd, &est, nullptr);
+            }
+            ResumeThread(h);
+            if (keys.empty()) continue;
+            ++g_samples;
+            ++g_self[keys[0]];
+            const uint64_t leaf = keys[0];
+            uint64_t caller = 0; // first exe function above a leaf outside the exe (msvcrt, ntdll)
+            if (leaf >> 63)
+                for (uint64_t k : keys)
+                    if (!(k >> 63)) { caller = k; break; }
+            std::sort(keys.begin(), keys.end());
+            keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
+            for (uint64_t k : keys) ++g_incl[k];
+            if (std::binary_search(keys.begin(), keys.end(), waitKey)) continue; // blocked in a wait
+            ++g_busy;
+            ++g_bself[leaf];
+            if (caller) ++g_bcaller[caller];
+            for (uint64_t k : keys) ++g_bincl[k];
+        }
+        if (tep) tep(1);
+    }
+
+}
+
+    void attach()
+    {
+        if (g_ee.load() || !wanted()) return;
+        HANDLE h = nullptr;
+        DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &h,
+                        THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, 0);
+        g_ee.store(h);
+        g_thread = std::thread(loop);
+    }
+
+    static void print(const char *what, const std::unordered_map<uint64_t, uint64_t> &m, size_t n, uint64_t of)
+    {
+        std::vector<std::pair<uint64_t, uint64_t>> v(m.begin(), m.end());
+        std::sort(v.begin(), v.end(), [](const auto &a, const auto &b) { return a.second > b.second; });
+        for (size_t i = 0; i < v.size() && i < n; ++i)
+        {
+            char mod[MAX_PATH] = "";
+            if (v[i].first >> 63)
+                GetModuleFileNameA(reinterpret_cast<HMODULE>(uintptr_t(v[i].first & ~(1ull << 63))), mod, MAX_PATH);
+            std::fprintf(stderr, "[eesamp] %s %.2f%% %llx %s\n", what, 100.0 * double(v[i].second) / double(of),
+                         (unsigned long long)v[i].first, mod);
+        }
+    }
+
+    void report()
+    {
+        if (!g_ee.load()) return;
+        g_stop = true;
+        if (g_thread.joinable()) g_thread.join();
+        std::fprintf(stderr, "[eesamp] samples=%llu busy=%llu\n", (unsigned long long)g_samples,
+                     (unsigned long long)g_busy);
+        print("self", g_self, 30, g_samples);
+        print("incl", g_incl, 60, g_samples);
+        print("bself", g_bself, 100, g_busy);
+        print("bincl", g_bincl, 200, g_busy);
+        print("bcaller", g_bcaller, 60, g_busy);
+    }
+}

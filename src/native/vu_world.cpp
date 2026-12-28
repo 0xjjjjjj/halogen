@@ -5,6 +5,7 @@
 #include "runtime/ps2_vu1.h"
 
 #include <cfenv>
+#include "runtime/ps2_round.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -1853,8 +1854,8 @@ Fallback run(uint32_t startPC, VU1State &st, uint8_t *data, uint32_t dataSize, s
 {
     if (dataSize < kQwords * 16u)
         return kOtherPc;
-    const int mode = std::fegetround();
-    std::fesetround(FE_TOWARDZERO);
+    const int mode = ps2round::get();
+    ps2round::set(FE_TOWARDZERO);
     g_sticky = 1u; // the prologues always clear a register with SUB (zero flag)
     g_di = st.status & 0x30u; // programs without DIV keep the previous D/I bits
     g_diSticky = 0u;
@@ -1905,7 +1906,7 @@ Fallback run(uint32_t startPC, VU1State &st, uint8_t *data, uint32_t dataSize, s
         else
             gif.clear();
     }
-    std::fesetround(mode);
+    ps2round::set(mode);
     return r;
 }
 

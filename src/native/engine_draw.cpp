@@ -964,10 +964,12 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
     const float *m1 = st.vf[1], *m2 = st.vf[2], *m3 = st.vf[3], *m4 = st.vf[4];
     const float bxy = 526336.0f, bz = std::ldexp(1.0f, 65);
     const size_t npos = m.pos.size() / 3u;
-    std::vector<float> scr(npos * 3u), rgba(lit ? npos * 4u : 0u);
+    static thread_local std::vector<float> scr, rgba, env; // reused: allocation is slow on Windows
+    scr.assign(npos * 3u, 0.0f);
+    rgba.assign(lit ? npos * 4u : 0u, 0.0f);
     float base[4];
     std::memcpy(base, colour, 16);
-    std::vector<float> env(model ? npos * 2u : 0u, 524480.0f);
+    env.assign(model ? npos * 2u : 0u, 524480.0f);
     if (model) bones(m, st, data, scr, rgba, env);
     enginetex::DrawState ts;
     if (g_gpu && enginetex::enabled() && !m.mb.empty())
