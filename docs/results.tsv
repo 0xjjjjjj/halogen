@@ -340,3 +340,4 @@ date	item	attempt	run	median	p90	status	description
 2026-12-28	r6.35	A2	bench-win	19.73/20.89	14.44/14.60	keep	same, agent/laptop 57526d4 (vendor a7f3082): VU rounding without mingw CPUID, no 64 KB XGKICK clear, reused buffers; busy minus gs_wait, raw 36.43/34.43 under GPU contention; -15%
 2026-12-28	r6.35	A3	bench-win	8.81	738.6	discard	CPU GS SetAsync in halogen_core for present_no_pixels: enginetex decode runs away (msvcrt+decode 90% of EE), 0.2-1 efps; reverted
 2026-12-28	r6.35	det	det	102/102	-	keep	det charcreate 4800-4850, Linux build of 57526d4: byte-identical to /tmp/vkperf_det4
+2026-12-28	r6.35	pic	diag	-	-	keep	same-present check p2900, 57526d4 vs main+sampler: G 0.72% / H 0.94% of pixels differ >15 (lamps, orb, pose); vtxcheck draws 36 vertices 6730 x max 0 both; /tmp/lap/pic_G_base_vs_new.png

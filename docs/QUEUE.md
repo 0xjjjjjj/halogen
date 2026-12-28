@@ -184,7 +184,7 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   A1 12-28: Windows EE cost unknown -> EE sampler (HALOGEN_FPLOG=..samp.., tools/ee_samp_sym.py), desktop -> busy
     samples: mingw fesetround CPUID 9%, VU1 XGKICK 64 KB clear 5%, malloc 4%, tap image 5.5%, CPU-GS upload 8%
   A2 12-28: rounding w/o CPUID + no XGKICK clear + reused buffers -> desktop 2+2 runs -> busy minus GPU wait
-    16.70/17.66 -> 14.44/14.60 ms (-15%) [keep]; det charcreate 102/102 identical; laptop not run (owner playing)
+    16.70/17.66 -> 14.44/14.60 ms (-15%) [keep]; det 102/102 identical; p2900 G/H unchanged; laptop busy (owner)
   A3 12-28: CPU GS async (its VRAM work on the GS thread) -> desktop 1 run -> tap decode runaway, 0.2-1 efps [discard]
   WAITS ON LAPTOP: run tools/laptop_run.sh NAME EXE FPLOG (exe staged as C:\halogen-winhost\halogen-windows-host.laptop.exe,
     baseline .laptop0.exe) twice each; FPLOG=1,samp gives the laptop's own busy breakdown.
