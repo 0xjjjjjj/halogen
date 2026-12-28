@@ -331,3 +331,4 @@ date	item	attempt	run	median	p90	status	description
 2026-12-28	r6.28w	kelethin-linux	bench-linux	59.99	11.9	keep	Kelethin s10:0 fast config + NORASTER, t>=60 of 120s: new list 59.99/11.9, old list 59.97/12.0 (0x1c0 never runs there)
 2026-12-28	r6.28w	orccave1-win-interp	bench-win	6.52	139.2	baseline	winbridge run-host s04:1 HOSTCLOCK ENGINE_DRAW=replace GPU_DRAW=1 FPLOG=1, agent/water exe f7691526 with the old list (HALOGEN_NATIVE_VU decimal), 1 run t>=90 of 150s
 2026-12-28	r6.28w	orccave1-win-native	bench-win	17.74	44.6	keep	same exe, default list (0x1c0 native), 1 run t>=90 of 150s; steady 18.5-19 efps / 40-41 ms with two slow windows; pictures /tmp/vk_out/water_cave_win_*.png
+2026-12-28	r6.28w	det-charcreate	det	102/102	-	keep	det charcreate 4800-4850, agent/water build: default list == HALOGEN_NATIVE_VU=0 == /tmp/vkperf_det4 (12-27), 102 of 102 frames byte-identical

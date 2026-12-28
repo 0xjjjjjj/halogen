@@ -733,7 +733,8 @@ Done 2026-12-28 (agent/water): `run1c0` in `src/native/vu_world.cpp`, code finge
   `HALOGEN_NATIVE_VU=0x1c0 HALOGEN_NATIVE_VU_CHECK=f HALOGEN_NATIVE_VU_CHECK_SKIP=0x3ff8`, cave 170 s:
   786,432+ kicks compared, 0 mismatches, 0 fallbacks (the default list with the check: 1.31M kicks, 0).
   Host time per kick 6 us native vs 115 us interpreted. Det charcreate (default list, 102 frames
-  4800-4850): byte-identical to the 2026-12-27 vkperf det run (charcreate never runs 0x1c0).
+  4800-4850): byte-identical to the 2026-12-27 vkperf det run (charcreate never runs 0x1c0) and to
+  the same build's HALOGEN_NATIVE_VU=0 run (interpreter only).
 - Cave, fast config (+NORASTER on Linux, GPU_DRAW=1 on Windows), t >= 90 of 150 s:
 
 | host | before efps / busy ms | after efps / busy ms |
