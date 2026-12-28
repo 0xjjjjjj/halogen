@@ -68,7 +68,7 @@ Non-goals: a readable decompilation of the whole game (item 13b is stopped), onl
 other projects. Why the games slow down (research 2026-12-28): on PS2 the engine drops to a 30/25 fps mode when a
 frame does not fit (big battles, particles); under PCSX2 it is far worse in caves, near fires and chasms because
 the game reads the render target back to the CPU (PCSX2 Q2 2016 report) and thrashes textures.
-Lanes: the owner's agents do items 28-33; Codex does items 31a, 31b and 31c.
+Lanes: the owner's agents do items 28-33; Codex does items 31a-31d.
 - **Oracles:** PCSX2 pictures (`docs/reference/`), save states and GS dumps in the gitignored `oracle/` and
   `output/`; our emulated path for vertex-exact checks.
 
@@ -195,6 +195,12 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   WAITS ON LAPTOP: run tools/laptop_run.sh NAME EXE FPLOG (exe staged as C:\halogen-winhost\halogen-windows-host.laptop.exe,
     baseline .laptop0.exe) twice each; FPLOG=1,samp gives the laptop's own busy breakdown.
   NEXT LEAD: enginetex feed + paraLLEl queue copy on one worker (fence at drawState); VU0 bone micro 10%.
+  - [ ] **31d. Hook profile from signatures (Codex).** Make `tools/sigdb.py profile ELF` write
+    `profiles/<ELF name>.json` (hook name -> address, resolved by the 31b signatures; game data rule: names and
+    addresses only). Add a C++ loader (`src/native/profile.cpp`, off unless `HALOGEN_PROFILE=path`) that reads it at
+    start-up and compares every entry with the hard-coded constant it would replace (draw hooks, load-save, IOP
+    services, fps_mode, draw_distance, water), logging `profile ok N/N` or each mismatch; no behaviour change yet.
+    **Gate:** `profile ok` for all hooks on CoN; det charcreate identical with it set and unset.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
 - [ ] **33. Sound.** OWNER AGENTS. Native sound from the game's sound driver calls (HELLO ring, SDRDRV/libsd) into
