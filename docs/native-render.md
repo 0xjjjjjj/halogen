@@ -634,3 +634,11 @@ widescreen; (3) program 0x240 chunks and the frame lag check (objects vs polyset
   (2) The tap (feed ~1.8 ms) still writes every upload into the shadow VRAM on the EE thread.
 - Det charcreate with HALOGEN_GPU_DRAW unset (this build, one run): 102 frames 4800-4850
   byte-identical to /tmp/vkwin_det_a.
+- Merge check (main 6e8d4ad = vkperf + vkwin + Codex 33df433): the deployed build that drew no 3D
+  had meshes=0 uploads=0 on the host (no mesh or texture ever handed over). A fresh build of the same
+  commit (build-win, prebuilt recompiled lib) draws correctly in two Windows runs at present 2900
+  (meshes 68 / 64 uploaded, G matches H: `/tmp/vk_out/perf_merge_win_p2900_G_H.png`), 29.4-29.8 efps,
+  pps 30, busy 18.8 ms; so the bad exe was a build problem, not a vkperf/vkwin interaction.
+- On Linux the merged tree breaks the game: det charcreate dies at f 1673 (JALR to 0 after
+  preLevelStart) and every load-save run stalls at vblank ~900. Without 33df433's src/game changes
+  (same tree otherwise) det runs past it; 33df433's grind overrides are the cause.
