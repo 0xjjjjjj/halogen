@@ -8,16 +8,16 @@
 
 namespace gpuprof
 {
-    enum Stage { Feed, DrawState, Tap2d, Decode, EmitCol, Capture, Take2d, Count };
+    enum Stage { Feed, DrawState, Tap2d, Decode, EmitCol, Capture, Take2d, Image, Count };
     inline std::atomic<uint64_t> g_ns[Count];
     inline std::atomic<uint64_t> g_calls[Count];
-    // 2: also capture every engine frame as a host would (halogen-render has no GPU host)
+    // 2: also capture every engine frame as a host would (halogen-render has no GPU host); 3: capture only
     inline int level()
     {
         static const int v = std::getenv("HALOGEN_GPU_PROF") ? std::atoi(std::getenv("HALOGEN_GPU_PROF")) : 0;
         return v;
     }
-    inline bool on() { return level() != 0; }
+    inline bool on() { return level() == 1 || level() == 2; }
     inline uint64_t now()
     {
         return static_cast<uint64_t>(
@@ -41,7 +41,7 @@ namespace gpuprof
     {
         static uint64_t frames = 0;
         if (!on() || (++frames & 63u)) return;
-        static const char *names[Count] = {"feed", "drawState", "tap2d", "decode", "emitCol", "capture", "take2d"};
+        static const char *names[Count] = {"feed", "drawState", "tap2d", "decode", "emitCol", "capture", "take2d", "image"};
         std::fprintf(stderr, "[gpuprof] ms/frame:");
         for (int i = 0; i < Count; ++i)
             std::fprintf(stderr, " %s=%.2f(%llu)", names[i], double(g_ns[i].exchange(0)) / 64e6,

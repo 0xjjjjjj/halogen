@@ -26,6 +26,8 @@ namespace
     struct Tap
     {
         std::unique_ptr<uint8_t[]> vram{new uint8_t[kVram]()};
+        std::unique_ptr<uint8_t[]> vramRef; // HALOGEN_GPU_TEX_VERIFY=1: written the per-pixel way
+        uint64_t verified = 0, badTex = 0, badVram = 0;
         uint64_t pageGen[kPages] = {};
         uint8_t pageDirty[kPages] = {}; // written since pageHash was taken
         uint64_t pageHash[kPages] = {};
@@ -44,6 +46,11 @@ namespace
         std::unordered_map<uint64_t, uint64_t> byContent; // cache key + its pages' content -> id
         std::unordered_map<uint64_t, std::shared_ptr<TexImage>> images;
         std::vector<uint64_t> fresh;
+        // Host-to-local uploads by (BITBLTBUF, TRXPOS, TRXREG): data hash, stamp and pages written
+        struct Upload { uint64_t hash, stamp; std::vector<uint32_t> pages; };
+        std::unordered_map<uint64_t, Upload> uploads;
+        std::vector<uint32_t> written; // pages the current upload wrote, each once
+        uint64_t upSkipped = 0, upWritten = 0;
         uint64_t decodes = 0, hits = 0, contentHits = 0;
     };
     Tap *g_tap = nullptr;
@@ -77,10 +84,8 @@ namespace
     }
     uint32_t byteAddr(uint32_t psm, uint32_t a) { return (psm == T4 ? a >> 1 : a) & (kVram - 1u); }
 
-    uint32_t read(const Tap &t, uint32_t psm, uint32_t bp, uint32_t bw, uint32_t x, uint32_t y)
+    uint32_t readAt(const uint8_t *v, uint32_t psm, uint32_t a)
     {
-        const uint32_t a = addr(psm, bp, bw, x, y);
-        const uint8_t *v = t.vram.get();
         switch (psm)
         {
         case CT32: { uint32_t w; std::memcpy(&w, v + (a & (kVram - 4u)), 4); return w; }
@@ -94,13 +99,19 @@ namespace
         default: return 0;
         }
     }
+    uint32_t read(const Tap &t, uint32_t psm, uint32_t bp, uint32_t bw, uint32_t x, uint32_t y)
+    {
+        return readAt(t.vram.get(), psm, addr(psm, bp, bw, x, y));
+    }
     void write(Tap &t, uint32_t psm, uint32_t bp, uint32_t bw, uint32_t x, uint32_t y, uint32_t val)
     {
         const uint32_t a = addr(psm, bp, bw, x, y);
         uint8_t *v = t.vram.get();
         const uint32_t b = byteAddr(psm, a);
-        t.pageGen[b / kPage] = t.stamp;
-        t.pageDirty[b / kPage] = 1;
+        const uint32_t pg = b / kPage;
+        if (t.pageGen[pg] != t.stamp) t.written.push_back(pg); // first write of this upload's stamp
+        t.pageGen[pg] = t.stamp;
+        t.pageDirty[pg] = 1;
         switch (psm)
         {
         case CT32: std::memcpy(v + (a & (kVram - 4u)), &val, 4); break;
@@ -129,15 +140,151 @@ namespace
         return r | g << 8 | b << 16 | a << 24;
     }
 
+    // Swizzled addresses are block base + an offset that depends only on (x, y) inside the block
+    struct BlockShape { uint32_t xs = 0, ys = 0; std::vector<uint32_t> off; bool ok = false; };
+    void blockLog2(uint32_t psm, uint32_t &xs, uint32_t &ys)
+    {
+        switch (psm)
+        {
+        case CT16: case CT16S: xs = 4; ys = 3; break;
+        case T8: xs = 4; ys = 4; break;
+        case T4: xs = 5; ys = 4; break;
+        default: xs = 3; ys = 3; break;
+        }
+    }
+    const BlockShape &shapeOf(uint32_t psm)
+    {
+        static BlockShape shapes[64];
+        static bool built[64] = {};
+        BlockShape &b = shapes[psm & 63u];
+        if (built[psm & 63u]) return b;
+        built[psm & 63u] = true;
+        blockLog2(psm, b.xs, b.ys);
+        const uint32_t bw = 1u << b.xs, bh = 1u << b.ys, o0 = addr(psm, 0, 1, 0, 0);
+        b.off.resize(bw * bh);
+        for (uint32_t y = 0; y < bh; ++y)
+            for (uint32_t x = 0; x < bw; ++x) b.off[y * bw + x] = addr(psm, 0, 1, x, y) - o0;
+        b.ok = true; // checked against the per-pixel address over a few buffers before use
+        const uint32_t tests[][2] = {{0, 1}, {0, 2}, {0x1234, 4}, {0x2a0, 10}, {0x3fe0, 16}};
+        for (const auto &bpw : tests)
+            for (uint32_t y = 0; y < 256 && b.ok; ++y)
+                for (uint32_t x = 0; x < 256; ++x)
+                {
+                    const uint32_t base = addr(psm, bpw[0], bpw[1], x & ~(bw - 1u), y & ~(bh - 1u)) - o0;
+                    if (addr(psm, bpw[0], bpw[1], x, y) != base + b.off[(y & (bh - 1u)) * bw + (x & (bw - 1u))])
+                    {
+                        b.ok = false;
+                        std::fprintf(stderr, "[enginetex] psm 0x%x: block offsets do not match, per-pixel upload\n",
+                                     psm);
+                        break;
+                    }
+                }
+        return b;
+    }
+
+    template <uint32_t P> void store(uint8_t *v, uint32_t a, uint32_t val)
+    { // the same stores as write()
+        switch (P)
+        {
+        case CT32: std::memcpy(v + (a & (kVram - 4u)), &val, 4); break;
+        case CT16: case CT16S: { const uint16_t w = uint16_t(val); std::memcpy(v + (a & (kVram - 2u)), &w, 2); break; }
+        case T8: v[a & (kVram - 1u)] = uint8_t(val); break;
+        case T4:
+        {
+            uint8_t &d = v[(a >> 1) & (kVram - 1u)];
+            d = (a & 1u) ? uint8_t((d & 0x0Fu) | (val << 4)) : uint8_t((d & 0xF0u) | (val & 0xFu));
+            break;
+        }
+        default: break;
+        }
+    }
+
+    template <uint32_t P> uint32_t pixelAt(const uint8_t *p, size_t k)
+    { // k-th pixel of the upload data
+        switch (P)
+        {
+        case CT32: { uint32_t w; std::memcpy(&w, p + k * 4u, 4); return w; }
+        case CT16: case CT16S: return uint32_t(p[k * 2u]) | uint32_t(p[k * 2u + 1u]) << 8;
+        case T8: return p[k];
+        default: return (p[k >> 1] >> ((k & 1u) * 4u)) & 0xFu; // 4-bit, low nibble first
+        }
+    }
+
+    // Fast path of imageData for CT32/CT16/CT16S/T8/T4: row runs inside a block share one base address
+    template <uint32_t P>
+    void imageFast(Tap &t, const BlockShape &b, const uint8_t *p, size_t n, uint32_t bp, uint32_t bw, uint32_t sx,
+                   uint32_t sy, uint32_t rw, uint32_t rh)
+    {
+        uint8_t *v = t.vram.get();
+        const uint32_t xm = (1u << b.xs) - 1u, ym = (1u << b.ys) - 1u, o0 = addr(P, 0, 1, 0, 0);
+        const size_t total = P == CT32 ? n / 4u : (P == T8 ? n : (P == T4 ? n * 2u : n / 2u));
+        size_t k = 0;
+        while (k < total && t.xy < rh)
+        {
+            const uint32_t x = sx + t.xx, y = sy + t.xy;
+            const uint32_t run = std::min<uint32_t>({xm + 1u - (x & xm), rw - t.xx, uint32_t(std::min<size_t>(total - k, 1u << 30))});
+            const uint32_t base = addr(P, bp, bw, x & ~xm, y & ~ym) - o0;
+            const uint32_t pg = byteAddr(P, base) / kPage;
+            if (t.pageGen[pg] != t.stamp) t.written.push_back(pg);
+            t.pageGen[pg] = t.stamp;
+            t.pageDirty[pg] = 1;
+            const uint32_t *off = b.off.data() + ((y & ym) << b.xs);
+            for (uint32_t r = 0; r < run; ++r) store<P>(v, base + off[(x + r) & xm], pixelAt<P>(p, k + r));
+            k += run;
+            t.xx += run;
+            if (t.xx >= rw) { t.xx = 0; ++t.xy; }
+        }
+    }
+
     // Host to local IMAGE data: pixels in raster order inside TRXREG at TRXPOS
     void imageData(Tap &t, const uint8_t *p, size_t n)
     {
         if (!t.xfer) return;
+        gpuprof::Scope sc(gpuprof::Image);
         const uint32_t psm = uint32_t(bits(t.bitbltbuf, 56, 6)), bp = uint32_t(bits(t.bitbltbuf, 32, 14));
         const uint32_t bw = uint32_t(bits(t.bitbltbuf, 48, 6));
         const uint32_t sx = uint32_t(bits(t.trxpos, 32, 11)), sy = uint32_t(bits(t.trxpos, 48, 11));
         const uint32_t rw = uint32_t(bits(t.trxreg, 0, 12)), rh = uint32_t(bits(t.trxreg, 32, 12));
         if (!known(psm) || !rw || !rh) { t.xfer = false; return; }
+        if (t.vramRef)
+        { // verify mode: the per-pixel path into the reference copy, then the fast one as usual
+            const uint32_t xx = t.xx, xy = t.xy;
+            std::swap(t.vram, t.vramRef);
+            auto slow = [&](uint32_t v) {
+                if (t.xy >= rh) return;
+                write(t, psm, bp, bw, sx + t.xx, sy + t.xy, v);
+                if (++t.xx >= rw) { t.xx = 0; ++t.xy; }
+            };
+            size_t i = 0;
+            switch (psm)
+            {
+            case CT32: for (; i + 4 <= n; i += 4) { uint32_t v; std::memcpy(&v, p + i, 4); slow(v); } break;
+            case CT24: for (; i + 3 <= n; i += 3) slow(uint32_t(p[i]) | uint32_t(p[i + 1]) << 8 | uint32_t(p[i + 2]) << 16); break;
+            case CT16: case CT16S: for (; i + 2 <= n; i += 2) slow(uint32_t(p[i]) | uint32_t(p[i + 1]) << 8); break;
+            case T8: case T8H: for (; i < n; ++i) slow(p[i]); break;
+            default: for (; i < n; ++i) { slow(p[i] & 0xFu); slow(p[i] >> 4); } break;
+            }
+            std::swap(t.vram, t.vramRef);
+            t.xx = xx;
+            t.xy = xy;
+        }
+        if (psm == CT32 || psm == CT16 || psm == CT16S || psm == T8 || psm == T4)
+        {
+            const BlockShape &b = shapeOf(psm);
+            if (b.ok)
+            {
+                switch (psm)
+                {
+                case CT32: imageFast<CT32>(t, b, p, n, bp, bw, sx, sy, rw, rh); break;
+                case CT16: imageFast<CT16>(t, b, p, n, bp, bw, sx, sy, rw, rh); break;
+                case CT16S: imageFast<CT16S>(t, b, p, n, bp, bw, sx, sy, rw, rh); break;
+                case T8: imageFast<T8>(t, b, p, n, bp, bw, sx, sy, rw, rh); break;
+                default: imageFast<T4>(t, b, p, n, bp, bw, sx, sy, rw, rh); break;
+                }
+                if (t.xy >= rh) t.xfer = false;
+                return;
+            }
+        }
         auto put = [&](uint32_t v) {
             if (t.xy >= rh) return;
             write(t, psm, bp, bw, sx + t.xx, sy + t.xy, v);
@@ -153,6 +300,66 @@ namespace
         default: for (; i < n; ++i) { put(p[i] & 0xFu); put(p[i] >> 4); } break; // 4-bit, low nibble first
         }
         if (t.xy >= rh) t.xfer = false;
+    }
+
+    uint64_t hashBytes(const uint8_t *p, size_t n)
+    { // 4 independent lanes: the upload check runs over every byte the game uploads
+        uint64_t h[4] = {0x243F6A8885A308D3ull, 0x13198A2E03707344ull, 0xA4093822299F31D0ull, 0x082EFA98EC4E6C89ull};
+        size_t i = 0;
+        for (; i + 32 <= n; i += 32)
+            for (int l = 0; l < 4; ++l)
+            {
+                uint64_t w;
+                std::memcpy(&w, p + i + l * 8, 8);
+                h[l] = (h[l] ^ w) * 0x9E3779B97F4A7C15ull;
+                h[l] ^= h[l] >> 31;
+            }
+        uint64_t r = n;
+        for (; i < n; ++i) r = (r ^ p[i]) * 0x100000001B3ull;
+        for (int l = 0; l < 4; ++l) r = (r ^ h[l]) * 0x9E3779B97F4A7C15ull;
+        return r;
+    }
+
+    uint32_t bitsPerPixel(uint32_t psm)
+    {
+        switch (psm)
+        {
+        case CT32: return 32;
+        case CT24: return 24;
+        case CT16: case CT16S: return 16;
+        case T8: case T8H: return 8;
+        default: return 4;
+        }
+    }
+
+    // A whole upload in one IMAGE tag that repeats the last one to the same place, with its pages
+    // not written since, leaves VRAM as it is: skip it. Else write it and remember it.
+    bool wholeUpload(Tap &t, const uint8_t *p, size_t want, size_t take)
+    {
+        const uint32_t psm = uint32_t(bits(t.bitbltbuf, 56, 6));
+        const uint32_t rw = uint32_t(bits(t.trxreg, 0, 12)), rh = uint32_t(bits(t.trxreg, 32, 12));
+        if (!t.xfer || t.xx || t.xy || !known(psm) || take != want) return false;
+        const size_t bytes = (size_t(rw) * rh * bitsPerPixel(psm) / 8u + 15u) / 16u * 16u;
+        if (bytes != want) return false;
+        const uint64_t dest = (t.bitbltbuf * 0x9E3779B97F4A7C15ull) ^ (t.trxpos * 0xC2B2AE3D27D4EB4Full) ^ t.trxreg;
+        const uint64_t h = hashBytes(p, want);
+        auto it = t.uploads.find(dest);
+        if (it != t.uploads.end() && it->second.hash == h)
+        {
+            bool same = true;
+            for (uint32_t pg : it->second.pages) same &= t.pageGen[pg] <= it->second.stamp;
+            if (same)
+            {
+                ++t.upSkipped;
+                t.xfer = false;
+                return true;
+            }
+        }
+        ++t.upWritten;
+        t.written.clear();
+        imageData(t, p, want);
+        t.uploads[dest] = Tap::Upload{h, t.stamp, t.written};
+        return true;
     }
 
     void loadClut(Tap &t, uint64_t tex0)
@@ -209,6 +416,7 @@ namespace
         case 0x53:
             t.xfer = bits(v, 0, 2) == 0;
             t.xx = t.xy = 0;
+            t.written.clear();
             ++t.stamp;
             break;
         default: break;
@@ -235,6 +443,18 @@ namespace
             const uint32_t nloop = uint32_t(bits(lo, 0, 15)), flg = uint32_t(bits(lo, 58, 2));
             uint32_t nreg = uint32_t(bits(lo, 60, 4));
             if (!nreg) nreg = 16;
+            bool state = false; // A+D or TEX0/CLAMP descriptors: geometry-only tags are skipped whole
+            for (uint32_t k = 0; k < nreg; ++k)
+            {
+                const uint32_t desc = uint32_t(bits(hi, int(k * 4), 4));
+                state |= (flg == 0 && desc == 0xE) || (desc >= 6 && desc <= 9);
+            }
+            if (flg < 2 && !state)
+            {
+                const size_t bytes = flg == 0 ? size_t(nloop) * nreg * 16u : (size_t(nloop) * nreg + 1u) / 2u * 16u;
+                o += std::min(bytes, n - o);
+                continue;
+            }
             if (flg == 0)
             {
                 for (uint32_t l = 0; l < nloop; ++l)
@@ -262,6 +482,7 @@ namespace
             else
             {
                 const size_t want = size_t(nloop) * 16u, take = std::min(want, n - o);
+                if (wholeUpload(t, d + o, want, take)) { o += take; continue; }
                 imageData(t, d + o, take);
                 o += take;
                 t.pendingImage = (want - take) / 16u;
@@ -306,7 +527,37 @@ namespace
         return pg;
     }
 
+    uint64_t decodeImpl(Tap &t, uint64_t tex0, uint32_t &w, uint32_t &h);
+    // Verify mode: every texture a draw gets is decoded again per pixel from the reference VRAM
     uint64_t decode(Tap &t, uint64_t tex0, uint32_t &w, uint32_t &h)
+    {
+        const uint64_t id = decodeImpl(t, tex0, w, h);
+        if (!t.vramRef || !id) return id;
+        const uint32_t psm = uint32_t(bits(tex0, 20, 6)), bp = uint32_t(bits(tex0, 0, 14));
+        const uint32_t bw = uint32_t(bits(tex0, 14, 6)), csa = uint32_t(bits(tex0, 56, 5)) * 16u;
+        std::swap(t.vram, t.vramRef);
+        const TexImage &img = *t.images[id];
+        bool same = img.w == w && img.h == h;
+        for (uint32_t y = 0; y < h && same; ++y)
+            for (uint32_t x = 0; x < w && same; ++x)
+            {
+                const uint32_t v = read(t, psm, bp, bw, x, y);
+                uint32_t c;
+                if (psm == CT32) c = v;
+                else if (psm == CT24) c = v | (bits(t.texa, 15, 1) && !v ? 0u : uint32_t(bits(t.texa, 0, 8)) << 24);
+                else if (psm == CT16 || psm == CT16S) c = ct16ToRgba(v, t.texa);
+                else if (psm == T8 || psm == T8H) c = t.clut[v & 0xFFu];
+                else c = t.clut[(csa + v) & 511u];
+                same = img.rgba[size_t(y) * w + x] == c;
+            }
+        std::swap(t.vram, t.vramRef);
+        ++t.verified;
+        if (!same && ++t.badTex <= 20)
+            std::fprintf(stderr, "[enginetex] verify: tex0 %016llx decodes differently\n", (unsigned long long)tex0);
+        return id;
+    }
+
+    uint64_t decodeImpl(Tap &t, uint64_t tex0, uint32_t &w, uint32_t &h)
     {
         const uint32_t psm = uint32_t(bits(tex0, 20, 6));
         const uint32_t tw = uint32_t(bits(tex0, 26, 4)), th = uint32_t(bits(tex0, 30, 4));
@@ -341,10 +592,25 @@ namespace
         img->w = w;
         img->h = h;
         img->rgba.resize(size_t(w) * h);
+        const BlockShape &shape = shapeOf(psm);
+        const uint32_t bxm = (1u << shape.xs) - 1u, bym = (1u << shape.ys) - 1u, o0 = addr(psm, 0, 1, 0, 0);
+        uint32_t blockKey = ~0u, base = 0;
+        const uint8_t *vram = t.vram.get();
         for (uint32_t y = 0; y < h; ++y)
             for (uint32_t x = 0; x < w; ++x)
             {
-                const uint32_t v = read(t, psm, bp, bw, x, y);
+                uint32_t v;
+                if (shape.ok)
+                { // block base once per block, then the in-block offset (shapeOf checked the split)
+                    const uint32_t key = (x >> shape.xs) | (y >> shape.ys) << 16;
+                    if (key != blockKey)
+                    {
+                        blockKey = key;
+                        base = addr(psm, bp, bw, x & ~bxm, y & ~bym) - o0;
+                    }
+                    v = readAt(vram, psm, base + shape.off[((y & bym) << shape.xs) | (x & bxm)]);
+                }
+                else v = read(t, psm, bp, bw, x, y);
                 uint32_t c;
                 if (psm == CT32) c = v;
                 else if (psm == CT24)
@@ -357,7 +623,8 @@ namespace
                 else c = t.clut[(csa + v) & 511u];
                 img->rgba[size_t(y) * w + x] = c;
             }
-        img->id = fnv64(img->rgba.data(), img->rgba.size() * 4u, w * 131u + h) | 1u;
+        img->id = (hashBytes(reinterpret_cast<const uint8_t *>(img->rgba.data()), img->rgba.size() * 4u) ^
+                   (w * 131u + h)) | 1u;
         ++t.decodes;
         ++t.stamp;
         t.byContent[ckey] = img->id;
@@ -368,9 +635,12 @@ namespace
             t.fresh.push_back(img->id);
         }
         if ((t.decodes & 0x3FFu) == 1u)
-            std::fprintf(stderr, "[enginetex] decodes=%llu hits=%llu content=%llu images=%zu\n",
+            std::fprintf(stderr, "[enginetex] decodes=%llu hits=%llu content=%llu images=%zu uploads %llu/%llu"
+                                 " skipped\n",
                          static_cast<unsigned long long>(t.decodes), static_cast<unsigned long long>(t.hits),
-                         static_cast<unsigned long long>(t.contentHits), t.images.size());
+                         static_cast<unsigned long long>(t.contentHits), t.images.size(),
+                         static_cast<unsigned long long>(t.upSkipped),
+                         static_cast<unsigned long long>(t.upSkipped + t.upWritten));
         return img->id;
     }
 }
@@ -382,6 +652,8 @@ bool enabled()
         const char *g = std::getenv("HALOGEN_GPU_DRAW"), *x = std::getenv("HALOGEN_GPU_DRAW_TEX");
         g_on = g && std::atoi(g) != 0 && !(x && std::atoi(x) == 0);
         if (g_on) g_tap = new Tap();
+        if (g_on && std::getenv("HALOGEN_GPU_TEX_VERIFY") && std::atoi(std::getenv("HALOGEN_GPU_TEX_VERIFY")))
+            g_tap->vramRef.reset(new uint8_t[kVram]());
     }
     return g_on != 0;
 }
@@ -420,6 +692,14 @@ DrawState drawState(const uint8_t *direct, size_t n, const uint8_t *tag)
 void takeNew(std::vector<TexImage> &out)
 {
     if (!enabled()) return;
+    if (Tap &t = *g_tap; t.vramRef)
+    {
+        if (std::memcmp(t.vram.get(), t.vramRef.get(), kVram)) ++t.badVram;
+        static uint64_t n = 0;
+        if ((++n & 63u) == 0)
+            std::fprintf(stderr, "[enginetex] verify: %llu textures checked, %llu differ; vram differs %llu times\n",
+                         (unsigned long long)t.verified, (unsigned long long)t.badTex, (unsigned long long)t.badVram);
+    }
     for (uint64_t id : g_tap->fresh)
     {
         auto it = g_tap->images.find(id);
