@@ -762,3 +762,78 @@ fires and torches. Item 29: in the Vulkan renderer do the copy as a GPU image co
 target region into the scratch target's texture (and draw the distortion sprites there), so no copy
 ever goes through host memory; the gate should count TRXDIR=2 copies resolved on the GPU, since
 TRXDIR=1 is already 0.
+
+## Frame pacing and the 30 fps mode (item 30, 2026-12-28, agent/pace)
+
+Three changes, all inert with `HALOGEN_HOSTCLOCK` off and `HALOGEN_FPS_MODE` unset (det charcreate
+4800-4850: 102/102 frame hashes identical to the parent commit's build).
+
+### T0 under HOSTCLOCK (vendor `ps2_memory.cpp`)
+
+`engineFrameEnd` reads T0 twice: at 0x190aec, before its vblank waits (the frame's busy time, for
+the slack that returns to 60), and at 0x190c98, after them, then resets it at 0x190ca0
+(`lastFrameVBlankCount` = whole frame in fields, the AI steps per frame, clamped 1-2). Under
+HOSTCLOCK an EE timer with no compare/overflow interrupt now reads max(wall time, guest-clock time)
+since its last COUNT write: wall time so busy reflects the host, guest time where repaid vblanks ran
+ahead. The old reading was the guest cycle estimate plus vblank catch-up, close to wall on Windows
+Kelethin but wrapping at 16 bits: a 113+ ms frame read as almost no busy time, so the cave flipped
+back to 60 every few seconds with `lastFrameVBlankCount` 0/1 (one AI step per frame, the game at half
+speed). `fpsmode::install` sets `g_eeHostTimerSaturate` for CoN, so the reset-every-frame T0 holds at
+0xFFFF instead of wrapping.
+
+| scene (fast config, t >= 100 s) | before | after |
+|---|---|---|
+| Linux NORASTER cave s04:1 | 8.0-8.2 efps, mode30 10-25%, 1 switch each way per 5 s, lfvb 0/1 | 7.4 efps, mode30 100%, 0 switches, lfvb = vbpf = 3+ |
+| Linux NORASTER Kelethin s10:0 | 60 efps, mode 60 | 60 efps, mode 60 (busy 11.5 ms) |
+| Windows Kelethin s10:0 (GPU_DRAW) | 28 efps, mode30 100%, busy 22.8 ms | 28 efps, mode30 100%, busy 22.7 ms |
+| Windows cave s04:1 (GPU_DRAW) | 6.7 efps (cave test) | 6.0 efps, busy 153 ms: two AI steps per frame now, not one |
+
+### HALOGEN_FPS_MODE=auto|60|30 (`src/native/fps_mode.cpp`)
+
+Unset or `auto`: nothing is installed (the game's own logic). `60` or `30`: a hook on
+`engineFrameEnd` sets `engineDisable30fps` (0x48441c, so `engineSetVideoMode` never runs) and writes
+the three mode words as `engineSetVideoMode` would (`fullFrameMode` 0x4843e4, `trippleBufferMode`
+0x4843e0, the mirror 0x484474) plus both switch counters, before every frame. The game sets and
+clears `engineDisable30fps` itself (`init` 0x27dda4, `allDone` 0x27de14); the hook overrides that.
+Linux NORASTER Kelethin, 130 s runs: `=60` 60.0 efps, mode30 0%, every frame 1 vblank (busy
+11.8 ms); `=30` 30.0 efps, mode30 100%, `lastFrameVBlankCount` 2 on every frame, vbpf 2 on 97-100%.
+winbridge does not pass `HALOGEN_FPS_MODE`, so it is untested on Windows; there Kelethin busy is
+22.7 ms, above the 16 ms the =60 gate assumes.
+
+### Windows host pacing (`hosts/windows/frame_pacer.h`, `main.cpp`)
+
+Before, the window loop slept to 60 Hz and presented the newest frame each pass, on its own clock
+next to the guest's wall-clock vblanks and the display's refresh, so a 30 fps engine showed as
+1/2/3 repeats and a 16 fps one as 3/4. Now, in window mode (`HALOGEN_PACE=0` restores the old loop):
+
+- the loop runs once per FIFO present (no `--fps`; `play.bat` no longer passes `--fps 60`); if
+  presents do not block (median under 4 ms) it falls back to the 60 Hz sleep;
+- `FramePacer` holds each engine frame for the nearest whole number of refreshes to the engine's
+  frame interval (EMA, 0.6 hysteresis): a frame that comes early waits, a late one is shown when
+  it lands, the newest replaces an unshown one (2.2 refreshes holds 2 with no drops; 3.75 holds 4,
+  a frame in 16 dropped); enhanced mode renders a frame once and re-blits it while held;
+- under HOSTCLOCK the guest vblank period follows the measured refresh when it is within 1.5% of
+  60 Hz (or half of 120 Hz), via `g_eeHostVblankPeriodNs`, so guest and display do not drift.
+
+Offscreen runs the same pacer on a simulated 60 Hz vsync (wall-time ticks; engine frames placed by
+the core's own stamp, `halogen_core_engine_frame_ns`), and FPLOG prints a `pace` line every 5 s and
+a `pace run` line at exit: `naive` = flip at the first refresh after each frame (the old window),
+`paced` = the pacer. A synthetic check (`tools/pace_sim.cpp`, 2 min per case at 16.683 ms):
+
+| engine | naive p50/p99, irregular | paced p50/p99, irregular, drops |
+|---|---|---|
+| 30 fps, 3 ms finish jitter | 33/50 ms, 31% | 33/33 ms, 0.1%, 0 |
+| 16 fps (62 ms, the laptop 3/4 case) | 67/83 ms, 60% | 67/67 ms, 2.4%, 138 of 1938 |
+| 27 fps (frames of 2 and 3 vblanks) | 33/50 ms, 49% | 33/50 ms, 44%, 0 |
+
+Windows Kelethin offscreen (GPU_DRAW, 150 s): naive p50/p99 33.3/100 ms, 48% irregular; paced
+33.3/100 ms, 26-28% irregular, 76-81 drops. What is left is the engine itself: 15-20% of its frames
+take 3 vblanks (vbpf 2:3 about 120:20 per 5 s at busy 22.7 ms), and no hold turns that into an even
+cadence without dropping a frame in five. `HALOGEN_FPS_MODE=30` does not change that on Windows
+(it is already 100% in the 30 fps mode); lower busy does.
+
+Not verified (no window through winbridge): that FIFO presents block on the owner's displays, the
+refresh measurement and the vblank lock on a real panel, the hold on the laptop's panel (if it is
+120/144 Hz, a 30 fps engine is 4-4.8 refreshes per frame and cannot be even), and the minimized /
+F9 paths. Tried and dropped: stretching the guest vblanks so a slow 30 fps-mode frame always takes
+exactly two (cave: frames took 3+ stretched vblanks anyway, efps fell to 1-5).

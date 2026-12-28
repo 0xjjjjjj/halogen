@@ -139,6 +139,11 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   same present), det charcreate byte-identical with the feature off.
 - [ ] **30. Never drop to the 30 fps mode.** OWNER AGENTS. Find how the engine decides to run at half rate and keep
   every frame inside the budget. **Gate:** item 28's cave and battle hold 60 engine fps on Windows for 150 s.
+  - 2026-12-28 agent/pace: T0 under HOSTCLOCK = max(wall, guest), held at 0xFFFF for CoN (the cave no longer
+    flips back to 60 on a wrapped T0); `HALOGEN_FPS_MODE=auto|60|30` (Linux Kelethin: =60 60.0 efps, =30 a steady
+    30.0); Windows window pacing (vsync loop, even hold, guest vblanks locked to the refresh). Gate not met: the
+    cave is 6-7.5 efps on both hosts (busy 124-153 ms) and Windows Kelethin busy is 22.7 ms. Details:
+    `docs/native-render.md` "Frame pacing and the 30 fps mode". winbridge does not pass HALOGEN_FPS_MODE.
 - [ ] **31. Engine hooks by signature.** OWNER AGENTS, with 31a by Codex. Replace hard-coded CoN addresses
   (draw hooks, load-save, VU1 program slots, IOP services) with a per-game profile resolved by signature at start-up.
   **Gate:** CoN runs with every hook resolved by signature; det charcreate byte-identical.
