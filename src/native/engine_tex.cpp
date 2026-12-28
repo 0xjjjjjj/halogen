@@ -1,5 +1,6 @@
 // GS tap and texture decode for HALOGEN_GPU_DRAW (docs/native-render.md section 5, textures).
 #include "engine_tex.h"
+#include "gpu_prof.h"
 
 #include "runtime/gs/ps2_gs_psmct16.h"
 #include "runtime/gs/ps2_gs_psmct32.h"
@@ -26,6 +27,8 @@ namespace
     {
         std::unique_ptr<uint8_t[]> vram{new uint8_t[kVram]()};
         uint64_t pageGen[kPages] = {};
+        uint8_t pageDirty[kPages] = {}; // written since pageHash was taken
+        uint64_t pageHash[kPages] = {};
         uint64_t stamp = 1;
         Ctx ctx[2];
         uint64_t texa = 0, bitbltbuf = 0, trxpos = 0, trxreg = 0;
@@ -38,9 +41,10 @@ namespace
         uint64_t pendingImage = 0; // IMAGE qwords still to come in the next transfer
         struct Entry { uint64_t id, stamp; std::vector<uint32_t> pages; };
         std::unordered_map<uint64_t, Entry> cache; // (tex0 bits, texa, clut) -> decoded id
+        std::unordered_map<uint64_t, uint64_t> byContent; // cache key + its pages' content -> id
         std::unordered_map<uint64_t, std::shared_ptr<TexImage>> images;
         std::vector<uint64_t> fresh;
-        uint64_t decodes = 0, hits = 0;
+        uint64_t decodes = 0, hits = 0, contentHits = 0;
     };
     Tap *g_tap = nullptr;
     int g_on = -1;
@@ -96,6 +100,7 @@ namespace
         uint8_t *v = t.vram.get();
         const uint32_t b = byteAddr(psm, a);
         t.pageGen[b / kPage] = t.stamp;
+        t.pageDirty[b / kPage] = 1;
         switch (psm)
         {
         case CT32: std::memcpy(v + (a & (kVram - 4u)), &val, 4); break;
@@ -264,6 +269,25 @@ namespace
         }
     }
 
+    uint64_t hashPage(Tap &t, uint32_t p)
+    {
+        if (t.pageDirty[p])
+        {
+            const uint8_t *v = t.vram.get() + size_t(p) * kPage;
+            uint64_t h = 0x243F6A8885A308D3ull ^ p;
+            for (uint32_t i = 0; i < kPage; i += 8)
+            {
+                uint64_t w;
+                std::memcpy(&w, v + i, 8);
+                h = (h ^ w) * 0x9E3779B97F4A7C15ull;
+                h ^= h >> 29;
+            }
+            t.pageHash[p] = h;
+            t.pageDirty[p] = 0;
+        }
+        return t.pageHash[p];
+    }
+
     std::vector<uint32_t> pagesOf(uint64_t tex0, uint32_t w, uint32_t h, const Tap &t)
     {
         const uint32_t psm = uint32_t(bits(tex0, 20, 6)), bp = uint32_t(bits(tex0, 0, 14));
@@ -299,8 +323,20 @@ namespace
             for (uint32_t p : it->second.pages) ok &= t.pageGen[p] < it->second.stamp;
             if (ok) { ++t.hits; return it->second.id; }
         }
+        // Re-uploaded with the same bytes (the game streams textures every frame): the content key hits
+        std::vector<uint32_t> pages = it != t.cache.end() ? std::move(it->second.pages) : pagesOf(tex0, w, h, t);
+        uint64_t ckey = key;
+        for (uint32_t p : pages) ckey = (ckey ^ hashPage(t, p)) * 0x100000001B3ull + p;
+        if (auto ci = t.byContent.find(ckey); ci != t.byContent.end())
+        {
+            ++t.contentHits;
+            ++t.stamp;
+            t.cache[key] = Tap::Entry{ci->second, t.stamp, std::move(pages)};
+            return ci->second;
+        }
         const uint32_t bp = uint32_t(bits(tex0, 0, 14)), bw = uint32_t(bits(tex0, 14, 6));
         const uint32_t csa = uint32_t(bits(tex0, 56, 5)) * 16u;
+        gpuprof::Scope sc(gpuprof::Decode);
         auto img = std::make_shared<TexImage>();
         img->w = w;
         img->h = h;
@@ -324,16 +360,17 @@ namespace
         img->id = fnv64(img->rgba.data(), img->rgba.size() * 4u, w * 131u + h) | 1u;
         ++t.decodes;
         ++t.stamp;
-        t.cache[key] = Tap::Entry{img->id, t.stamp, pagesOf(tex0, w, h, t)};
+        t.byContent[ckey] = img->id;
+        t.cache[key] = Tap::Entry{img->id, t.stamp, std::move(pages)};
         if (!t.images.count(img->id))
         {
             t.images[img->id] = img;
             t.fresh.push_back(img->id);
         }
         if ((t.decodes & 0x3FFu) == 1u)
-            std::fprintf(stderr, "[enginetex] decodes=%llu hits=%llu images=%zu\n",
+            std::fprintf(stderr, "[enginetex] decodes=%llu hits=%llu content=%llu images=%zu\n",
                          static_cast<unsigned long long>(t.decodes), static_cast<unsigned long long>(t.hits),
-                         t.images.size());
+                         static_cast<unsigned long long>(t.contentHits), t.images.size());
         return img->id;
     }
 }
@@ -352,6 +389,7 @@ bool enabled()
 void feed(const uint8_t *data, uint32_t size)
 {
     if (!enabled() || !data) return;
+    gpuprof::Scope sc(gpuprof::Feed);
     parse(*g_tap, data, size);
 }
 
@@ -359,6 +397,7 @@ DrawState drawState(const uint8_t *direct, size_t n, const uint8_t *tag)
 {
     DrawState s;
     if (!enabled()) return s;
+    gpuprof::Scope sc(gpuprof::DrawState);
     Tap &t = *g_tap;
     if (direct && n) parse(t, direct, n);
     if (tag)

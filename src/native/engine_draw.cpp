@@ -2,6 +2,7 @@
 #include "engine_draw.h"
 #include "engine_2d.h"
 #include "gpu_frame_io.h"
+#include "gpu_prof.h"
 
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
@@ -525,6 +526,7 @@ namespace
 
     void captureGpu(uint64_t frame)
     {
+        gpuprof::Scope sc(gpuprof::Capture);
         {
             std::lock_guard<std::mutex> lk(g_gpuMutex);
             for (uint64_t k : g_gpuForget) g_gpuSent.erase(k);
@@ -749,7 +751,7 @@ namespace
                          out.draws.size(), out.hud.prims.size(), name + 1);
             if (atDump && ++g_gdDone >= g_gdN) g_gdTail = g_vifLogFrame + 12;
         }
-        else if (g_gpu && g_gpuWant.exchange(false)) captureGpu(static_cast<uint64_t>(frame));
+        else if (g_gpu && (g_gpuWant.exchange(false) || gpuprof::level() >= 2)) captureGpu(static_cast<uint64_t>(frame));
         else if (g_gpu)
         {
             std::lock_guard<std::mutex> lk(g_gpuKickMutex);
@@ -757,6 +759,7 @@ namespace
             gpuFxTake(nullptr);
         }
         g_polyTex.clear();
+        gpuprof::frameEnd();
         g_callers.clear();
         g_items.clear();
     }
@@ -1001,6 +1004,7 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
     }
     if (g_gpu)
     { // GPU copy: RGBAQ bytes per stored vertex as the GS reads them (low byte of each lane)
+        gpuprof::Scope sc(gpuprof::EmitCol);
         std::vector<uint8_t> col(npos * 4u);
         for (size_t i = 0; i < npos; ++i)
             for (int c = 0; c < 4; ++c)

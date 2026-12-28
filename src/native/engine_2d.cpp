@@ -2,6 +2,7 @@
 #include "engine_2d.h"
 
 #include "engine_tex.h"
+#include "gpu_prof.h"
 #include "runtime/gs/gs_frontend.h"
 
 #include <cmath>
@@ -25,6 +26,7 @@ namespace
 
     void tap(const GSPrimitiveBatch &b)
     {
+        gpuprof::Scope sc(gpuprof::Tap2d);
         const GSContext &c = b.state.context;
         const bool zte = (c.test >> 16) & 1u, always = ((c.test >> 17) & 3u) == 1u;
         if (zte && !always)
@@ -136,6 +138,7 @@ bool take(Frame &out)
         all = g_last;
         frame = g_lastFrame;
     }
+    gpuprof::Scope sc(gpuprof::Take2d);
     classify(all, out);
     out.frame = frame;
     return true;
