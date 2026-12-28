@@ -278,13 +278,24 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
         Program *skin = opt.skinned && !frame.palette.empty() ? skinProgram(device) : nullptr;
         Program *texSkin = skin ? texturedProgram(device, true) : nullptr;
         if (texSkin) skin = texSkin;
+        BufferHandle pal;
         if (skin)
         {
             BufferCreateInfo bi{};
             bi.domain = BufferDomain::Device;
             bi.size = frame.palette.size() * sizeof(float);
             bi.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-            auto pal = device.create_buffer(bi, frame.palette.data());
+            pal = device.create_buffer(bi, frame.palette.data());
+            if (!pal)
+            { // allocation can fail on 8 GB cards next to paraLLEl-GS: skip this frame's skinned draws
+                static bool warned = false;
+                if (!warned) std::fprintf(stderr, "[gpudraw] palette buffer allocation failed\n");
+                warned = true;
+                skin = nullptr;
+            }
+        }
+        if (skin)
+        {
             cmd->set_program(skin);
             cmd->set_storage_buffer(0, 0, *pal);
             for (int a = 0; a < 5; ++a)
@@ -313,7 +324,8 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
                 cmd->draw_indexed(e->second.count);
             }
         }
-        drawFx(device, *cmd, frame, pj.sx, pj.sy, opt.near, offX, offY);
+        static const bool fx = [] { const char *v = std::getenv("HALOGEN_GPU_DRAW_FX"); return v && std::atoi(v) > 0; }();
+        if (fx) drawFx(device, *cmd, frame, pj.sx, pj.sy, opt.near, offX, offY); // unverified, so off by default
     }
     drawHud(device, *cmd, cache, frame.hud, opt);
     drawPost(device, *cmd, cache, frame.hud);
