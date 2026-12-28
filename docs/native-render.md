@@ -553,3 +553,40 @@ widescreen; (3) program 0x240 chunks and the frame lag check (objects vs polyset
 - Next: (1) the player: check its texture/CLUT against the scanout and draw the 0x220 env pass;
   (2) a moving-camera same-present run (pad walk) to pin the lag; (3) GS flat shading (PRIM.IIP=0)
   and per-instance polyset colours.
+
+### Windows: character, lamps, background, outfit (2026-12-27, agent/vkwin)
+
+- Characters, lamps, ropes and leaf cards were missing on Windows (native NVIDIA driver) because
+  `gpu_draw_tex.frag`'s push block ran from byte 96 to 144, past Granite's 128-byte
+  `VULKAN_PUSH_CONSTANT_SIZE`: the GS TEST fields (bytes 128-143) were never pushed, so every
+  alpha-tested draw read ATST 0 (NEVER) and was discarded. On Linux (Dozen) the stale bytes happened
+  to pass. ATST/AREF/AFAIL now ride in `mode.yzw` (32 bytes at 96).
+- Background: each frame list starts with 20 flat sprites into the world target before the 3D
+  (Kelethin: 39,53,56, the fog colour); `classify` records it as `Frame::clear` and render() clears to
+  it. The distant tree cards are alpha-tested 0x210 objects, so they came back with the fix above.
+  The game's 0x220 PRIMs seen have FGE 0; no GS fog was added.
+- Brightness: the downsample into the shown buffer is TFX HIGHLIGHT with vertex colour 170 (1.33x)
+  and lower during fades; `Frame::post` keeps it and `drawPost` scales the finished picture
+  (HALOGEN_GPU_POST=0: off). Plank mean G/H at present 2600: 41/53 before, 38/37 after (a fade run).
+- Outfit: a 0x220 packet kicks the second tag first (regs NOP, UV, RGBAQ, XYZF2, PRIM 0x35c = CTXT 2):
+  that is the env map (context-2 TEX0 128x128 CT32, env UV, ALPHA FIX 0x80) under the base pass
+  (first tag, regs UV, NOP, RGBAQ, XYZF2, context 1). The GPU mesh carries the base UV but took the
+  env pass's state, hence the dark purple armour. It now takes the first tag's state; the state
+  packet at 0x3f6 was empty in Kelethin. The env pass itself is still not drawn (needs the per-frame
+  env UV per vertex as a second stream).
+- Windows, same run, G (centre 4:3 crop of 1920x1080, scaled to 640x448) vs H, halogen-score median:
+
+| build | present | score |
+|---|---|---|
+| main 3484b7f (/tmp/smoke1) | 2600-2601 | 0.882 |
+| push fix only | 2600-2601 | 0.838 |
+| + clear, post (fade frame) | 2600-2601 | 0.876 |
+| + 0x220 base state | 2600-2601 | 0.876 |
+| + 0x220 base state | 2900-2902 | 0.873 |
+
+  The edge score does not reward the added player, lamps and trees (it fell with the push fix, which
+  added correct objects in the wrong colours). Pictures: `/tmp/vk_out/win_before_p2600_G_H.png`,
+  `win_pushfix_p2600_G_H.png`, `win_post_p2600_G_H.png`, `win_outfit_p2600_G_H.png`,
+  `win_final_p2900_G_H.png` (G left, H right).
+- Next: the 0x220 env pass (env UV stream, context-2 state, drawn before the base pass); the orb glow
+  and other effects; the [gpudraw] host line (clear, FGE count) is not in winbridge's log tail.
