@@ -336,3 +336,7 @@ date	item	attempt	run	median	p90	status	description
 2026-12-28	r6.28w	orccave1-win-interp	bench-win	6.52	139.2	baseline	winbridge run-host s04:1 HOSTCLOCK ENGINE_DRAW=replace GPU_DRAW=1 FPLOG=1, agent/water exe f7691526 with the old list (HALOGEN_NATIVE_VU decimal), 1 run t>=90 of 150s
 2026-12-28	r6.28w	orccave1-win-native	bench-win	17.74	44.6	keep	same exe, default list (0x1c0 native), 1 run t>=90 of 150s; steady 18.5-19 efps / 40-41 ms with two slow windows; pictures /tmp/vk_out/water_cave_win_*.png
 2026-12-28	r6.28w	det-charcreate	det	102/102	-	keep	det charcreate 4800-4850, agent/water build: default list == HALOGEN_NATIVE_VU=0 == /tmp/vkperf_det4 (12-27), 102 of 102 frames byte-identical
+2026-12-28	r6.35	A2-base	bench-win	27.77/15.88	16.70/17.66	baseline	Kelethin s10:0 desktop winbridge, HOSTCLOCK replace GPU_DRAW=1 FPS_MODE=30 FPLOG=1, main 92fa1cc + inert sampler, 2 runs t>=90 of 150s; busy minus gs_wait (GPU backpressure: local LLM resident, raw busy 17.45/57.77)
+2026-12-28	r6.35	A2	bench-win	19.73/20.89	14.44/14.60	keep	same, agent/laptop 57526d4 (vendor a7f3082): VU rounding without mingw CPUID, no 64 KB XGKICK clear, reused buffers; busy minus gs_wait, raw 36.43/34.43 under GPU contention; -15%
+2026-12-28	r6.35	A3	bench-win	8.81	738.6	discard	CPU GS SetAsync in halogen_core for present_no_pixels: enginetex decode runs away (msvcrt+decode 90% of EE), 0.2-1 efps; reverted
+2026-12-28	r6.35	det	det	102/102	-	keep	det charcreate 4800-4850, Linux build of 57526d4: byte-identical to /tmp/vkperf_det4
