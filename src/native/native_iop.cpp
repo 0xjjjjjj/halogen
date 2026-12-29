@@ -71,6 +71,8 @@ void callWrap(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
         // The game's own sifrpc only writes the packet into IOP RAM; the runtime path answers it.
         if (g_native && nativeSid(sid))
         {
+            // Return to $ra first: run by the scheduler, pc left at entry repeated the call forever
+            ctx->pc = getRegU32(ctx, 31);
             ps2_syscalls::sceSifCallRpc(rdram, ctx, rt);
             return;
         }
