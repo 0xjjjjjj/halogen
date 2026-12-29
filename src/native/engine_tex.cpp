@@ -910,12 +910,19 @@ uint64_t decodeTex0(uint64_t tex0, uint32_t &w, uint32_t &h)
     if (!enabled()) return 0;
     if (g_w)
     {
+        Worker &k = *g_w;
+        w = h = 0;
+        static uint64_t lastTex0 = 0, lastPub = 0; // EE thread only
+        static size_t lastEnd = 0;
+        static uint32_t lastTk = 0;
+        if (lastTk && tex0 == lastTex0 && k.cur.size() == lastEnd && k.published == lastPub)
+            return uint64_t(lastTk) << 1; // no op since the same TEX0: the worker would decode the same
         uint8_t head[12];
-        const uint32_t tk = g_w->ticket++;
+        const uint32_t tk = k.ticket++;
         std::memcpy(head, &tk, 4);
         std::memcpy(head + 4, &tex0, 8);
-        append(*g_w, OpTex0, head, sizeof(head));
-        w = h = 0;
+        append(k, OpTex0, head, sizeof(head));
+        lastTex0 = tex0, lastPub = k.published, lastEnd = k.cur.size(), lastTk = tk;
         return uint64_t(tk) << 1;
     }
     return decode(*g_tap, tex0, w, h);
