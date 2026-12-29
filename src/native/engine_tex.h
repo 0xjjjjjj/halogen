@@ -39,8 +39,8 @@ namespace enginetex
     void resolveTex(uint64_t &texId, uint32_t &w, uint32_t &h);
     // Engine frame end, after any capture: results of this frame's tickets are dropped
     void frameDone();
-    // Textures decoded since the last call (each id handed over once)
-    void takeNew(std::vector<TexImage> &out);
+    // The textures of `used` (ids) not handed over yet (each id once)
+    void takeNew(const std::vector<uint64_t> &used, std::vector<TexImage> &out);
     // Decode TEX0 with the tap's current CLUT/TEXA (HUD sprites); 0 when not decodable; a ticket with
     // the worker (resolveTex)
     uint64_t decodeTex0(uint64_t tex0, uint32_t &w, uint32_t &h);

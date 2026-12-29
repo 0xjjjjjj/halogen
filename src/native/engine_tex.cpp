@@ -13,6 +13,7 @@
 #include <cstring>
 #include <memory>
 #include <unordered_map>
+#include <unordered_set>
 #include <condition_variable>
 #include <deque>
 #include <mutex>
@@ -50,7 +51,7 @@ namespace
         std::unordered_map<uint64_t, Entry> cache; // (tex0 bits, texa, clut) -> decoded id
         std::unordered_map<uint64_t, uint64_t> byContent; // cache key + its pages' content -> id
         std::unordered_map<uint64_t, std::shared_ptr<TexImage>> images;
-        std::vector<uint64_t> fresh;
+        std::unordered_set<uint64_t> handed; // ids already in a host frame
         uint64_t decodes = 0, hits = 0, contentHits = 0;
         uint64_t memoTex0 = 0, memoKey = 0, memoStamp = 0, memoId = 0; // last page-checked hit
     };
@@ -595,7 +596,6 @@ namespace
         if (!t.images.count(img->id))
         {
             t.images[img->id] = img;
-            t.fresh.push_back(img->id);
         }
         if ((t.decodes & 0x3FFu) == 1u)
             std::fprintf(stderr, "[enginetex] decodes=%llu hits=%llu content=%llu images=%zu\n",
@@ -875,7 +875,7 @@ bool setForward(void (*fn)(const uint8_t *data, uint32_t size, uint32_t frame))
     return true;
 }
 
-void takeNew(std::vector<TexImage> &out)
+void takeNew(const std::vector<uint64_t> &used, std::vector<TexImage> &out)
 {
     if (!enabled()) return;
     sync();
@@ -886,10 +886,13 @@ void takeNew(std::vector<TexImage> &out)
             std::fprintf(stderr, "[enginetex] verify: %llu textures checked, %llu differ; vram differs %llu times\n",
                          (unsigned long long)t.verified, (unsigned long long)t.badTex, (unsigned long long)t.badVram);
     }
-    // Texels move to the host unless a whole-frame dump (find) or verify mode reads them again
+    // Only what this frame draws, each id once: decoded-but-unused images stay here (the first
+    // capture used to carry every image since boot, ~1700, past the laptop's 8 GB of VRAM).
+    // Texels move to the host unless a whole-frame dump (find) or verify mode reads them again.
     static const bool keep = std::getenv("HALOGEN_GPU_DRAW_DUMP") || g_tap->vramRef;
-    for (uint64_t id : g_tap->fresh)
+    for (uint64_t id : used)
     {
+        if (!id || !g_tap->handed.insert(id).second) continue;
         auto it = g_tap->images.find(id);
         if (it == g_tap->images.end()) continue;
         if (keep) out.push_back(*it->second);
@@ -900,7 +903,6 @@ void takeNew(std::vector<TexImage> &out)
             std::vector<uint32_t>().swap(it->second->rgba);
         }
     }
-    g_tap->fresh.clear();
 }
 
 uint64_t decodeTex0(uint64_t tex0, uint32_t &w, uint32_t &h)

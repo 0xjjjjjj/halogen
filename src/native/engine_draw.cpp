@@ -650,7 +650,13 @@ namespace
             f.draws.push_back(d);
         }
         engine2d::take(f.hud);
-        enginetex::takeNew(f.textures);
+        {
+            static std::vector<uint64_t> used; // EE thread only
+            used.clear();
+            for (const GpuFrame::Draw &d : f.draws) used.push_back(d.tex.texId);
+            for (const engine2d::Prim &p : f.hud.prims) used.push_back(p.texId);
+            enginetex::takeNew(used, f.textures);
+        }
         std::lock_guard<std::mutex> lk(g_gpuMutex);
         g_gpuOut = std::move(f);
         g_gpuReady = true;
