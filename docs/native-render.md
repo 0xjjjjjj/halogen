@@ -714,6 +714,76 @@ run; p2900 G/H differ from a base run by 0.6-0.9% / 0.8-1.8% of pixels (base vs 
 orb, pose, lamps, the HUD bars' liquid); Linux HALOGEN_GPU_TEX_VERIFY=16 with the worker: 601170
 textures checked, 0 differ, shadow VRAM identical.
 
+### CPU GS parse and EE copies with the raster off (item 35, 2026-12-28, agent/gsparse)
+
+- **Idle geometry tags** (vendor `gs_frontend.cpp` processGIFPacket, `HALOGEN_GS_IDLE_GEOM=0` or
+  FPLOG token `noidle` turns it off): with the CPU raster off, a PACKED tag whose registers are only
+  RGBAQ/ST/UV/FOG/XYZ*/NOP, prim type point..tristrip (not trifan, not sprite), and whose context
+  the HUD tap does not want (`g_gsSubmitTapWants` false), with no event observer, debug history
+  paused and no display-source pick pending on its target, has no consumer for its kicks: Submit
+  drops them (raster off), the tap drops them, nothing else reads them. Such a tag only advances the
+  vertex count for all but its last 4 loops (closed form per prim type), then the last 4 loops run
+  as before. Loops of a tag are uniform, so those 4 (>= 3 kicks) leave the same registers and the
+  same vertex queue. `HALOGEN_GS_IDLE_GEOM=2` runs every idle tag both ways from the same state and
+  compares queue, count and current registers: Kelethin 7.2M tags, 0 differ. With the raster on
+  (det, original CPU-raster picture) nothing changes.
+- **Copies and allocations**: DMA chains reuse their gather buffers (a fresh vector grew by
+  doubling and was freed per kick, `ps2_memory.cpp`); the tap worker's append inserts instead of
+  resize + memcpy (resize zero-filled the GIF bytes first: memset was 2% of the Linux EE); emit
+  keeps the 0x220 records in a reused buffer instead of a vector per batch, and its scratch arrays
+  are plain statics (mingw `thread_local` is emulated TLS) and are not zero-filled for 0x230 meshes,
+  whose loop writes every entry; the same for the native VU1 GIF buffer and the GifArbiter spares;
+  classify reserves the HUD list; the HUD tap pushes without a lock (tap, frameEnd and take all run
+  on the EE thread); a TEX0 decoded again with no tap op in between reuses its ticket.
+- **EE timers** (vendor `ps2_memory.cpp`, `HALOGEN_EE_TIMER_DEFER=0` off): advanceEeTimers ran the
+  timer step on every guest function charge. The step now waits while no active count can reach
+  its compare or overflow value (`eeTimerRoom`: fewest EE cycles to the next such tick); the tick
+  math carries its remainder, so one step over the summed cycles equals the steps it replaces, and
+  the interrupt comes at the same advance. Timer register reads and writes and the scheduler's
+  next-interrupt query step the pending cycles first. `=2` steps a shadow copy on every advance and
+  compares at each real step: Kelethin 460K steps, 0 differ, no missed interrupt. IPU and the GIF
+  FQC clear still run on every advance.
+- Not done (next lead): native engine draws build GIF bytes that the CPU GS now mostly skips and
+  the tap skips (geometry); only paraLLEl (H) reads them, through the worker's forward. Emitting
+  the records on the tap worker (an OpEmit with the transformed positions/colours, the EE handing
+  the CPU GS a packet of the same layout with only the last 4 records of each tag filled) would take
+  emit's record loop (~half of emit, ~5% of the laptop's EE) and the feed copy off the EE thread;
+  needs a byte-compare check mode against the EE-built GIF for the H gate.
+
+Numbers (EE busy ms per engine frame, t >= 90 s, lines with gs_wait >= 5 left out). Linux:
+halogen-render, HOSTCLOCK replace GPU_DRAW=1 GS_NORASTER=1 GPU_PROF=3 DRAW_DISTANCE=ps2, the two
+builds side by side (other agents shared the machine, so only same-time pairs compare). Laptop:
+the item's offscreen command, FPS_MODE=30; the laptop alternates between a fast and a slow state
+(host step 4% vs 5.5-6% of the host loop for the same exe), so runs pair with a base in the same state.
+
+| Linux pair (same time) | base 757ad68 | new |
+|---|---|---|
+| idle tags + copies (load ~6) | 11.32 | 9.97 |
+| final (load ~7 / ~5) | 12.27 / 11.78 | 10.05 / 9.91 |
+| timers + lockless tap vs the build before (load ~6) | 9.57 | 9.30 |
+| separate (load ~10): base / idle tags only | 11.00 / 10.57 | 8.79 / 9.29 |
+
+| laptop | base 757ad68 (.gsbase.exe) | new (.gsparse.exe) |
+|---|---|---|
+| fast state (host step 4%) | 22.13 / 22.34 / 22.10 | idle tags + copies: 17.88 / 19.72; + memo, reserve: 19.75 (sampler on) |
+| slow state (host step 5.5-6%) | 27.66 / 27.10 / 27.23 | final: 22.33 / 24.76 / 23.17; timers not deferred: 23.17 |
+
+So about -3.5 to -4 ms on the laptop in either state (-15%), -1.4 to -2.2 ms on Linux (-16%). efps (FPS_MODE=30):
+fast 28.0 -> 28.7-29.4, slow 24.5-24.8 -> 25.6-26.2. Checks: det charcreate 102/102 byte-identical to
+/tmp/vkperf_det4 (builds after the memo, after the timers, and the final one); vertex check x max 0 in every run;
+p2900 G/H vs a base run 0.59-0.89% / 1.12-1.99% of pixels (base vs base 0.66-0.84% / 1.01-2.48%);
+pictures viewed (/tmp/gsp/side_c2.png). Original mode (HALOGEN_GPU_DRAW=0, paraLLEl draws; there no tap,
+so every non-sprite geometry tag is idle): p2900/2901 H vs a base run 1.57% / 1.31%, viewed
+(/tmp/gsp/side_orig.png); busy base 28.49 (slow state) vs new 19.91 (host step 4.4%), not a clean pair. One Linux run of each build stalled for good in the level
+(EE at 0x2d8270, base at ef 1229, new at ef 6885) while other agents loaded the machine (load 20+).
+
+Left on the laptop EE (sampler, build with the memo, busy samples; mingw unwinds of emit land in
+KERNELBASE, so emit's own samples count as waits and these shares are ~5% high): CPU GS parse 14.4
+incl (vertexKick 8.3 incl: HUD tap 5.5, buildDrawBatch 1.4; tap append copy 2.5), emit 12.4 incl,
+native VU1 programs 11.7 incl (3ce0 HUD 4.1), interpreted VU1 ~20 incl (commitReadyPipelines 3.1),
+EE timers 5.9 incl before the deferral (IPU 1.8 of it stays), pthread mutex 2.3, SPU2 1.6, DMA chain
+gather copy ~1.5, GifArbiter queue copy 1.5.
+
 ## Cave test (item 28, 2026-12-28, agent/cave)
 
 Profile of a cave with fires, Kelethin and a bigger fight, measured in our port with the new

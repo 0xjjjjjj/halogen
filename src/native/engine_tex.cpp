@@ -757,12 +757,11 @@ namespace
     void append(Worker &w, Op op, const void *a, size_t na, const void *b = nullptr, size_t nb = 0)
     {
         const uint32_t hdr[2] = {op, uint32_t(na + nb)};
-        const size_t at = w.cur.size();
-        w.cur.resize(at + 8u + na + nb);
-        uint8_t *d = w.cur.data() + at;
-        std::memcpy(d, hdr, 8);
-        if (na) std::memcpy(d + 8, a, na);
-        if (nb) std::memcpy(d + 8 + na, b, nb);
+        const uint8_t *h = reinterpret_cast<const uint8_t *>(hdr);
+        const uint8_t *pa = static_cast<const uint8_t *>(a), *pb = static_cast<const uint8_t *>(b);
+        w.cur.insert(w.cur.end(), h, h + 8); // insert, not resize: resize zero-fills first
+        if (na) w.cur.insert(w.cur.end(), pa, pa + na);
+        if (nb) w.cur.insert(w.cur.end(), pb, pb + nb);
         if (w.cur.size() >= kBatch) publish(w);
     }
 }
@@ -911,12 +910,19 @@ uint64_t decodeTex0(uint64_t tex0, uint32_t &w, uint32_t &h)
     if (!enabled()) return 0;
     if (g_w)
     {
+        Worker &k = *g_w;
+        w = h = 0;
+        static uint64_t lastTex0 = 0, lastPub = 0; // EE thread only
+        static size_t lastEnd = 0;
+        static uint32_t lastTk = 0;
+        if (lastTk && tex0 == lastTex0 && k.cur.size() == lastEnd && k.published == lastPub)
+            return uint64_t(lastTk) << 1; // no op since the same TEX0: the worker would decode the same
         uint8_t head[12];
-        const uint32_t tk = g_w->ticket++;
+        const uint32_t tk = k.ticket++;
         std::memcpy(head, &tk, 4);
         std::memcpy(head + 4, &tex0, 8);
-        append(*g_w, OpTex0, head, sizeof(head));
-        w = h = 0;
+        append(k, OpTex0, head, sizeof(head));
+        lastTex0 = tex0, lastPub = k.published, lastEnd = k.cur.size(), lastTk = tk;
         return uint64_t(tk) << 1;
     }
     return decode(*g_tap, tex0, w, h);
