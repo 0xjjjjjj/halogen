@@ -161,6 +161,14 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     ef 5314; s02:0 cloudt never leaves its load: C++ unwinds every frame, ~100 ms, a port bug;
     battle1 warp from s04:1: 8.8 ms at 60, DrvCreature 2, no crowd). Gate still open: a crowd scene
     needs a walk (stick input: pad scripts have buttons only) and a Windows run with the GPU free.
+  - 2026-12-29 agent/wincave: cave EE on Windows (native-render.md "Cave EE on Windows: SIMD water,
+    gpuFx"). Water 0x1c0 FMAC ops in SSE with exact flags (HALOGEN_VU_SIMD=0 scalar, =2 compare),
+    gpuFx appends in place, tap batches not regrown. Linux cave 10.76 -> 8.32 ms (NORASTER), 20.39 ->
+    16.51 ms with GPU_DRAW; Windows EE (busy x (1 - gs_wait)) 13.6-19.2 -> 10.0-11.0 ms, efps 45-51 -> 50-52 at
+    FPS_MODE=60; the GS wait (43-46%) is now the limit.
+    VU check 0 mismatches (cave, Kelethin, faydark1), det 102/102, cave G/H vs main unchanged.
+    Open: 17-27K ZTST-ALWAYS PATH1 strips a frame from native 0x3ce0 (automap?) go through the HUD
+    tap into hud.prims (~10% of the Windows EE).
 - [ ] **31. Engine hooks by signature.** OWNER AGENTS, with 31a by Codex. Replace hard-coded CoN addresses
   (draw hooks, load-save, VU1 program slots, IOP services) with a per-game profile resolved by signature at start-up.
   **Gate:** CoN runs with every hook resolved by signature; det charcreate byte-identical.

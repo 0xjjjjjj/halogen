@@ -1104,6 +1104,55 @@ cleanly: the local LLM held the GPU at 99-100% in every run (llama-server, 23 GB
 of the contention, not a regression (`fin` 11% of busy samples -> gone, `run1c0` 21%, msvcrt 15%,
 HUD tap 7.6%, gpuFx 4.5%, emit 3%). Next on Windows: msvcrt copies (15% of busy) and the HUD tap.
 
+### Cave EE on Windows: SIMD water, gpuFx (agent/wincave, 2026-12-29)
+
+Windows sampler, main 517da6a, cave s04:1, GPU_DRAW, FPS_MODE=60 (% of EE busy samples): `run1c0`
+22.3 self, msvcrt 13.5 (callers: tap feed 5.3, operator new 4.8, gpuFx 2.6, FxVertex inserts 2.5,
+endFrame 2.0, gif inserts 1.9, arbiter 1.0), ntdll 9.3, gpuFx 14.2 incl, HUD tap 7.1 incl.
+
+- **Water 0x1c0 in SSE** (`vu_world.cpp` `sv::` ops, `run1c0T<true>`): each FMAC op of the row loop is
+  one 4-lane SSE op on normalized operands (same IEEE op and MXCSR as the scalar code, so the same
+  bits per lane). Sticky Z/S come from movemasks of the same results; a lane the fast rules do not
+  cover (under/overflow, a zero sum, a zero product with acc 0) reruns the whole op through the
+  scalar functions, so `fin` keeps the exact rule. FTOI4 is `cvttps` with the saturation of `ftoiS`
+  (v * 16 is exact in float). `HALOGEN_VU_SIMD=0` runs the scalar loop, `=2` runs both from the same
+  state and compares memory, GIF, registers and the flag accumulators.
+- **gpuFx** (`engine_fx.cpp`): appends straight into the frame lists under one lock (no per-kick
+  vectors), a 3-slot vertex queue for strips/fans (the old queue grew by one vertex per kick), and
+  the lists keep the last frame's size reserved.
+- captureGpu read the GS snapshot through a reference into a temporary (dangling); now a copy.
+
+Checks: `HALOGEN_VU_SIMD=2` cave 200 s 9.7M kicks, 0 differ; `HALOGEN_NATIVE_VU_CHECK=f
+HALOGEN_NATIVE_VU_CHECK_SKIP=0x3ff8` 200 s: cave 1.31M, Kelethin 3.67M, faydark1 s10:3 1.57M kicks,
+0 mismatches, 0 fallbacks; det charcreate 102/102 byte-identical to /tmp/vkperf_det4; Windows
+same-present cave p2600/2601 vs main's exe: G 0.35-0.37%, H 0.35-0.36% of pixels differ by > 15
+(animation; base vs base is 0.6-1.2%), pictures viewed.
+
+| EE ms per engine frame, cave s04:1, t >= 90 s | main 517da6a | this branch |
+|---|---|---|
+| Linux fast + NORASTER (4 runs in parallel) | 10.76 | 8.32 |
+| Linux fast + NORASTER, perf on (pair) | 12.86 | 9.97 |
+| Linux + GPU_DRAW=1 GPU_PROF=3 (pair; efps) | 20.39 (49.0) | 16.51 (59.8) |
+| Windows busy x (1 - gs_wait), sampler on, 3 runs each | 19.2 / 15.5 / 13.6 | 11.0 / 9.95 / 10.5 |
+| Windows efps (FPS_MODE=60), same runs | 45.4 / 49.9 / 51.1 | 50.1 / 52.0 / 52.3 |
+| Windows sampler non-wait share x frame time | 20.4 / 18.0 / 16.9 | 14.9 / 13.8 / 14.4 |
+
+Windows base runs: main's exe (517da6a, then main 00bc9d8 whose changes are outside the EE paths);
+new: 8236031+gpuFx (two runs) and the final cedb126. Runs alternate with other agents' Windows
+runs and Linux load, so the spread is wide; the GS wait share rises from 11-29% to 43-46%.
+
+On Windows the GS wait grows as the EE shrinks (gs_wait 11% -> 43%): paraLLEl is now the limit
+(agent pgsidle's lane). Left on the Windows EE (% of busy, this branch): `run1c0` 12 incl, HUD tap 8.2
+self + buildDrawBatch 2.5, gpuFx 8.5 self (230K FxVertex a frame: the strips become a triangle
+list), tap feed copy 7.4, emit 5.6, `run3ce0Hud` 3.9, VIF 3.5.
+
+Open: in the cave 17-27K textured PATH1 tristrips a frame (TEX0 tbp 14567, ALPHA 0x44, TEST
+0x3001c = ZTE with ZTST ALWAYS, FRAME fbp 0 fbw 20, PRIM 0x15c) come out of native 0x3ce0 kicks
+(probably drawAutoMap 0x1cabd0's map) and pass the HUD tap as 2D, so classify keeps them in
+`hud.prims` and the host's 2D pass draws them. They are not the water (gpuFx's water: tbp 16111,
+ALPHA 0x1e00000064, TEST 0x71001). Tap, batch build and the classify copies for them are ~10% of the
+Windows EE; whether the picture needs them is the next question.
+
 ### Cause 2 (engine): the 30 fps mode latches once a frame is over budget
 
 The decision is in `engineFrameEnd__Fb` (0x190a48), every engine frame:
