@@ -759,7 +759,7 @@ the item's offscreen command, FPS_MODE=30; the laptop alternates between a fast 
 | Linux pair (same time) | base 757ad68 | new |
 |---|---|---|
 | idle tags + copies (load ~6) | 11.32 | 9.97 |
-| final (load ~7) | 12.27 | 10.05 |
+| final (load ~7 / ~5) | 12.27 / 11.78 | 10.05 / 9.91 |
 | timers + lockless tap vs the build before (load ~6) | 9.57 | 9.30 |
 | separate (load ~10): base / idle tags only | 11.00 / 10.57 | 8.79 / 9.29 |
 
@@ -768,9 +768,9 @@ the item's offscreen command, FPS_MODE=30; the laptop alternates between a fast 
 | fast state (host step 4%) | 22.13 / 22.34 / 22.10 | idle tags + copies: 17.88 / 19.72; + memo, reserve: 19.75 (sampler on) |
 | slow state (host step 5.5-6%) | 27.66 / 27.10 / 27.23 | final: 22.33 / 24.76 / 23.17; timers not deferred: 23.17 |
 
-So about -3.5 to -4 ms on the laptop in either state (-15%), -1.4 to -2.2 ms on Linux. efps (FPS_MODE=30):
+So about -3.5 to -4 ms on the laptop in either state (-15%), -1.4 to -2.2 ms on Linux (-16%). efps (FPS_MODE=30):
 fast 28.0 -> 28.7-29.4, slow 24.5-24.8 -> 25.6-26.2. Checks: det charcreate 102/102 byte-identical to
-/tmp/vkperf_det4 (builds after the idle tags and after the timers); vertex check x max 0 in every run;
+/tmp/vkperf_det4 (builds after the memo, after the timers, and the final one); vertex check x max 0 in every run;
 p2900 G/H vs a base run 0.59-0.89% / 1.12-1.99% of pixels (base vs base 0.66-0.84% / 1.01-2.48%);
 pictures viewed (/tmp/gsp/side_c2.png). Original mode (HALOGEN_GPU_DRAW=0, paraLLEl draws; there no tap,
 so every non-sprite geometry tag is idle): p2900/2901 H vs a base run 1.57% / 1.31%, viewed

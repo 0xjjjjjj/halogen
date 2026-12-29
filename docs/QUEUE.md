@@ -224,7 +224,8 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   A11 12-28: EE timer steps wait while no count can reach compare/overflow (exact: remainder carried; =2
     shadow check 460K steps 0 differ) + lockless HUD tap push + VU1 GIF buffer / arbiter spares plain
     statics -> Linux pair 9.57 -> 9.30; laptop slow state base 27.7/27.1/27.2 -> 22.3/24.8/23.2 [keep]
-  Checks A9-A11: det charcreate 102/102 byte-identical (A10 and A11 builds); vertex check x max 0 in every
+  Checks A9-A11: det charcreate 102/102 byte-identical (A10, A11 and final builds); Linux final pairs
+    12.27 -> 10.05, 11.78 -> 9.91; vertex check x max 0 in every
     run; p2900 G/H vs base 0.59-0.89% / 1.12-1.99% (base vs base 0.66-0.84% / 1.01-2.48%).
     Original mode (GPU_DRAW=0): H vs base 1.57% / 1.31% (p2900/2901), viewed; busy 28.5 -> 19.9 (states differ).
   LEFT (laptop sampler, busy %): CPU GS parse 14 incl (HUD tap 5.5, buildDrawBatch 1.4, tap copy 2.5),
