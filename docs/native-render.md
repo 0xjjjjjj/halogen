@@ -772,7 +772,9 @@ So about -3.5 to -4 ms on the laptop in either state (-15%), -1.4 to -2.2 ms on 
 fast 28.0 -> 28.7-29.4, slow 24.5-24.8 -> 25.6-26.2. Checks: det charcreate 102/102 byte-identical to
 /tmp/vkperf_det4 (builds after the idle tags and after the timers); vertex check x max 0 in every run;
 p2900 G/H vs a base run 0.59-0.89% / 1.12-1.99% of pixels (base vs base 0.66-0.84% / 1.01-2.48%);
-pictures viewed (/tmp/gsp/side_c2.png). One Linux run of each build stalled for good in the level
+pictures viewed (/tmp/gsp/side_c2.png). Original mode (HALOGEN_GPU_DRAW=0, paraLLEl draws; there no tap,
+so every non-sprite geometry tag is idle): p2900/2901 H vs a base run 1.57% / 1.31%, viewed
+(/tmp/gsp/side_orig.png); busy base 28.49 (slow state) vs new 19.91 (host step 4.4%), not a clean pair. One Linux run of each build stalled for good in the level
 (EE at 0x2d8270, base at ef 1229, new at ef 6885) while other agents loaded the machine (load 20+).
 
 Left on the laptop EE (sampler, build with the memo, busy samples; mingw unwinds of emit land in
