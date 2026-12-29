@@ -221,6 +221,12 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     tree (uncommitted edits are 31g's fuzzy-matcher output in tools/sigdb.py + docs; left untouched),
     vendor diff clean. Open items 29/30/this parent/34/35/37/38/33 are OWNER AGENTS lane and 32 WAITS ON
     OWNER; nothing is available to this worker.
+  - Session note 2026-12-29 09:45 (Codex, supervised): Codex lane still done (31a-31g, 36, 36b, 39a all ticked);
+    no REOPENED items. Re-verified at 09:45 local: `tools/sigdb.py selftest` 7/7 hooks exactly once on the current
+    tree (rc=0), `git -C vendor/PS2Recomp diff --stat` clean. Uncommitted tree state is 39a's own output (the
+    QUEUE.md tick + notes, untracked docs/port-arm64.md and tools/arm64_audit.py); left in place, cannot commit in
+    the sandbox. Open items 29/30/this parent/34/35/37/38/33 are OWNER AGENTS lane and 32 WAITS ON OWNER; nothing
+    is available to this worker. STOP-REASON: no open items in the Codex lane.
   - [x] **31a. Signature database (Codex).** TICKED 2026-12-28. Write `tools/sigdb.py`: for each address in a list, a signature of
     the function (instruction words with relocated fields masked), and a finder that scans an ELF and reports
     each match. Self-test on `bin/disc/SLUS_205.65`: every hooked function (list them from `src/native/` and
@@ -468,7 +474,7 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     245-254, goblins vs wood elves): the player moves (count 1, sometimes 0: maybe below the ground), no spawn.
     NEXT LEAD: live enemies: --poke the player (game-knowledge.md 4) next to an unvisited faydark1 MSpawn group
     (`gob_reader.py objects FAYDARK1.GOB --type MSpawn`), or a card saved before a fight.
-- [ ] **39a. x86 intrinsics audit for an ARM64 (Apple Silicon) build (Codex).** List every x86-specific construct the
+- [x] **39a. x86 intrinsics audit for an ARM64 (Apple Silicon) build (Codex).** List every x86-specific construct the
   build uses: SSE/SSE2/SSSE3/SSE4 intrinsics (`_mm_*`), `<immintrin.h>`/`<xmmintrin.h>`/`<emmintrin.h>` includes,
   inline asm (x87 control word, MXCSR in `ps2_round.h` and friends), `__cpuid`, `_mm_getcsr/_mm_setcsr` (FTZ/DAZ),
   and any `#ifdef _WIN32`/`__x86_64__` paths, across vendor/PS2Recomp (runtime, recompiler emitter and the macros
@@ -478,6 +484,8 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   at all. Write `docs/port-arm64.md` with the table and a proposed plan (sse2neon shim vs native NEON paths;
   rounding-mode control on ARM via FPCR). **Gate:** the table covers every hit of a grep for `_mm_|__asm|asm(|
   __cpuid|immintrin|xmmintrin|emmintrin|tmmintrin|smmintrin` outside build dirs, with counts that add up.
+  - A1 2026-12-29: audit the x86 surface -> tools/arm64_audit.py scan + sse2neon v1.9.1 (the tag vendor pins) name check -> docs/port-arm64.md: all 105 scoped intrinsics (+15 Granite names) covered; blockers found, see checkpoint
+  - Checkpoint: TICKED 2026-12-29. docs/port-arm64.md meets the gate: whole-repo grep reconciled to 13,134 lines (scoped 3,602 in 293 files + unbuilt output/* copies 12,166 + prose/tool residuals 13; command and exclusions in its section 9). Findings: vendor already ships an sse2neon v1.9.1 ARM path but halogen's root CMake adds ps2xIOP/ps2xRuntime directly, bypassing it (blocker 1); src/native/vu_world.cpp:14 includes <smmintrin.h> unguarded (blocker 2); _MSC_VER is tested before USE_SSE2NEON (Windows-ARM64 MSVC only). Generated code needs no regeneration; asm is ps2_round.h-only with a portable fallback; no __cpuid/CSR/FTZ use; Granite is arch-guarded and portable as-is. Plan + on-device verification ladder in sections 6/8. Data regenerates with tools/arm64_audit.py (new). No scored gate: results.tsv untouched.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
   Partial run 2026-12-29 on the Demon Stone prototype already in `bin/` (SLUS_208.04, Stormfront's licensed
