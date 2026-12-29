@@ -41,7 +41,7 @@ namespace enginetex
     void frameDone();
     // The textures of `used` (ids) not handed over yet (each id once)
     void takeNew(const std::vector<uint64_t> &used, std::vector<TexImage> &out);
-    // Decode TEX0 with the tap's current CLUT/TEXA (HUD sprites); 0 when not decodable; a ticket with
+    // Decode TEX0 with the current CLUT/TEXA (HUD sprites); 0: not decodable; a ticket with
     // the worker (resolveTex)
     uint64_t decodeTex0(uint64_t tex0, uint32_t &w, uint32_t &h);
     // Appends texture `id` to `out` unless it is already there (whole-frame dumps)

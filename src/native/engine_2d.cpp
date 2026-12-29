@@ -158,7 +158,7 @@ bool take(Frame &out)
     }
     gpuprof::Scope sc(gpuprof::Take2d);
     classify(all, out);
-    for (Prim &p : out.prims) enginetex::resolveTex(p.texId, p.texW, p.texH); // after sync() (capture)
+    for (Prim &p : out.prims) enginetex::resolveTex(p.texId, p.texW, p.texH); // after sync()
     out.frame = frame;
     return true;
 }

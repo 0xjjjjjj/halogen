@@ -605,7 +605,7 @@ namespace
     }
 }
 
-// HALOGEN_GPU_TEX_ASYNC (default 1): the tap runs on one worker thread fed in order by the EE thread
+// HALOGEN_GPU_TEX_ASYNC (default 1): the tap runs on one worker fed in order by the EE thread
 namespace
 {
     struct Worker
@@ -623,8 +623,8 @@ namespace
         uint64_t waits = 0, waitNs = 0, frames = 0;
     };
     Worker *g_w = nullptr;
-    void (*g_fwd)(const uint8_t *, uint32_t, uint32_t) = nullptr; // runs on the worker after each feed
-    constexpr size_t kBatch = 64u << 10; // small: the worker keeps up, the frame-end wait stays short
+    void (*g_fwd)(const uint8_t *, uint32_t, uint32_t) = nullptr; // on the worker, after each feed
+    constexpr size_t kBatch = 64u << 10; // small: short frame-end wait
     constexpr uint64_t kMaxQueued = 96ull << 20; // backpressure: the EE waits past this
 
     enum Op : uint8_t { OpFeed = 1, OpDraw = 2, OpTex0 = 3, OpReset = 4 };
@@ -780,7 +780,8 @@ bool enabled()
             g_tap->vevery = uint64_t(std::atoi(std::getenv("HALOGEN_GPU_TEX_VERIFY")));
         }
         const char *as = std::getenv("HALOGEN_GPU_TEX_ASYNC"), *fl = std::getenv("HALOGEN_FPLOG");
-        const bool off = (as && std::atoi(as) == 0) || (fl && std::strstr(fl, "noasync")); // FPLOG: winbridge
+        // FPLOG token too: winbridge passes few env names
+        const bool off = (as && std::atoi(as) == 0) || (fl && std::strstr(fl, "noasync"));
         if (g_on && !off)
         {
             g_w = new Worker();

@@ -38,8 +38,8 @@ namespace
         const uint32_t e = (b >> 23) & 0xFFu;
         return e != 0u && e != 0xFFu && (b & 0x7FFFFFFFu) != 0x7F7FFFFFu;
     }
-    // Flag accumulators for a kick: plain statics, VU1 runs on the EE thread only (mingw thread_local
-    // is emulated TLS, a pthread_getspecific per access)
+    // Flag accumulators for a kick: plain statics, VU1 runs on the EE thread only (mingw
+    // thread_local is emulated TLS, a pthread_getspecific per access)
     uint32_t g_sticky = 0, g_di = 0, g_diSticky = 0;
     __attribute__((noinline)) float fin(float host, long double exact) // FMAC result rule of the interpreter
     {
