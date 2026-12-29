@@ -759,6 +759,7 @@ namespace
         const uint32_t hdr[2] = {op, uint32_t(na + nb)};
         const uint8_t *h = reinterpret_cast<const uint8_t *>(hdr);
         const uint8_t *pa = static_cast<const uint8_t *>(a), *pb = static_cast<const uint8_t *>(b);
+        if (!w.cur.empty() && w.cur.size() + 8u + na + nb > w.cur.capacity()) publish(w); // no regrow copy
         w.cur.insert(w.cur.end(), h, h + 8); // insert, not resize: resize zero-fills first
         if (na) w.cur.insert(w.cur.end(), pa, pa + na);
         if (nb) w.cur.insert(w.cur.end(), pb, pb + nb);
