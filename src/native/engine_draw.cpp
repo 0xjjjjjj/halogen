@@ -455,7 +455,8 @@ namespace
 
     // Skinned meshes (0x210 kicks in replace mode): the palette rows the VU had, per kick
     struct GpuKick { uint64_t key; uint32_t gen; int32_t lo; float scale; std::vector<float> rows;
-                     enginetex::DrawState tex; std::vector<uint8_t> col; };
+                     enginetex::DrawState tex; std::vector<uint8_t> col;
+                     enginetex::DrawState envTex; std::vector<float> env; }; // 0x220 env pass, texels
     struct PolyKick { enginetex::DrawState tex; std::vector<uint8_t> col; }; // col: RGBA per stored vertex
     std::unordered_map<uint64_t, PolyKick> g_polyTex; // polyset key -> state and colours at its kick
     std::mutex g_gpuKickMutex;
@@ -504,7 +505,14 @@ namespace
         }
     }
 
-    void gpuKick(const Mesh &m, const uint8_t *data, const enginetex::DrawState &tex, std::vector<uint8_t> &col)
+    bool envPass() // HALOGEN_GPU_DRAW_ENV=1: the 0x220 env-map pass (unverified, off)
+    {
+        static const bool on = [] { const char *v = std::getenv("HALOGEN_GPU_DRAW_ENV"); return v && std::atoi(v) != 0; }();
+        return on;
+    }
+
+    void gpuKick(const Mesh &m, const uint8_t *data, const enginetex::DrawState &tex, std::vector<uint8_t> &col,
+                 const enginetex::DrawState &envTex, const std::vector<float> &env)
     {
         uint32_t lo = 1023u, hi = 0u;
         for (const Mesh::MBatch &b : m.mb)
@@ -518,8 +526,14 @@ namespace
                     }
             }
         if (lo > hi) return;
-        GpuKick k{(static_cast<uint64_t>(m.qwc) << 32) | m.key, m.gen, static_cast<int32_t>(lo), 0.0f, {}, tex, {}};
+        GpuKick k{(static_cast<uint64_t>(m.qwc) << 32) | m.key, m.gen, static_cast<int32_t>(lo), 0.0f, {}, tex, {},
+                  envTex, {}};
         k.col.swap(col);
+        if (envTex.texId)
+        { // per stored vertex: env UV in texels (the 524288.0 bias off)
+            k.env.resize(env.size());
+            for (size_t i = 0; i < env.size(); ++i) k.env[i] = env[i] - 524288.0f;
+        }
         std::memcpy(&k.scale, data + 1023u * 16u + 4u, 4);
         const uint32_t n = std::min(hi + 4u, 1024u) - lo;
         k.rows.resize(n * 4u);
@@ -672,6 +686,17 @@ namespace
             enginetex::resolve(d.tex);
             colours(m, &k.col, d);
             f.palette.insert(f.palette.end(), k.rows.begin(), k.rows.end());
+            if (!k.env.empty() && k.env.size() == m.pos.size() / 3u * 2u)
+            { // 0x220 env pass: the context-2 state and one env UV per mesh vertex
+                GpuFrame::EnvDraw e{};
+                e.draw = static_cast<uint32_t>(f.draws.size());
+                e.uvBase = static_cast<uint32_t>(f.envUv.size() / 2u);
+                e.tex = k.envTex;
+                enginetex::resolve(e.tex);
+                for (const Vertex &v : m.verts)
+                    f.envUv.insert(f.envUv.end(), k.env.begin() + v.pos * 2u, k.env.begin() + v.pos * 2u + 2u);
+                if (e.tex.texId) f.envDraws.push_back(e);
+            }
             f.draws.push_back(d);
         }
         engine2d::take(f.hud);
@@ -687,6 +712,7 @@ namespace
             static std::vector<uint64_t> used; // EE thread only
             used.clear();
             for (const GpuFrame::FxTex &t : f.fxTex) used.push_back(t.texId);
+            for (const GpuFrame::EnvDraw &e : f.envDraws) used.push_back(e.tex.texId);
             for (const GpuFrame::Draw &d : f.draws) used.push_back(d.tex.texId);
             for (const engine2d::Prim &p : f.hud.prims) used.push_back(p.texId);
             enginetex::takeNew(used, f.textures);
@@ -803,6 +829,8 @@ namespace
                 if (p.texId) enginetex::find(p.texId, out.textures);
             for (const GpuFrame::FxTex &t : out.fxTex)
                 if (t.texId) enginetex::find(t.texId, out.textures);
+            for (const GpuFrame::EnvDraw &e : out.envDraws)
+                if (e.tex.texId) enginetex::find(e.tex.texId, out.textures);
             char name[64];
             if (atDump) std::snprintf(name, sizeof(name), "/gpu_e%06d.gpf", frame);
             else std::snprintf(name, sizeof(name), "/gpu_%06d.gpf", g_vifLogFrame);
@@ -1029,13 +1057,14 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
     std::memcpy(base, colour, 16);
     env.assign(model ? npos * 2u : 0u, 524480.0f);
     if (model) bones(m, st, data, scr, rgba, env);
-    enginetex::DrawState ts;
+    enginetex::DrawState ts, envTs;
     if (g_gpu && enginetex::enabled() && !m.mb.empty())
     {
         const Mesh::MBatch &b0 = m.mb[0];
         // 0x220: the first kick (second tag, PRIM CTXT 2, env UV) is the env map; the GPU mesh carries the
         // base UV, so take the base pass's state (first tag, context 1)
         ts = enginetex::drawState(b0.direct.data(), b0.direct.size(), b0.tag);
+        if (model && b0.prog == 0x220u && envPass()) envTs = enginetex::drawState(nullptr, 0, b0.tag + 16);
     }
     for (size_t i = 0; i < npos && !model; ++i)
     {
@@ -1091,7 +1120,7 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
                 else std::memcpy(&bits, colour + c * 4, 4);
                 col[i * 4u + c] = static_cast<uint8_t>(bits & 0xFFu);
             }
-        if (model) gpuKick(m, data, ts, col); // palette for the GPU copy (cleared at each frame end)
+        if (model) gpuKick(m, data, ts, col, envTs, env); // palette for the GPU copy (cleared at each frame end)
         else g_polyTex[(static_cast<uint64_t>(m.qwc) << 32) | m.key] = {ts, std::move(col)};
     }
     for (const Mesh::MBatch &b : m.mb)

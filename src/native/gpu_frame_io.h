@@ -70,6 +70,8 @@ namespace gpf
         putVec(f, g.fxTex);                 // fx textures and the Z mapping (older files end before)
         std::fwrite(&g.zA, 4, 1, f);
         std::fwrite(&g.zB, 4, 1, f);
+        putVec(f, g.envDraws); // 0x220 env pass (older files end before)
+        putVec(f, g.envUv);
         std::fclose(f);
         return true;
     }
@@ -127,6 +129,11 @@ namespace gpf
             {
                 g.fxTex.clear();
                 g.zA = g.zB = 0.0f;
+            }
+            else if (!getVec(f, g.envDraws) || !getVec(f, g.envUv))
+            {
+                g.envDraws.clear();
+                g.envUv.clear();
             }
         }
         std::fclose(f);

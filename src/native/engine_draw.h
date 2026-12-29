@@ -60,6 +60,10 @@ namespace enginedraw
         // Per fx batch (parallel to fxBatches): texture at the kick; texId 0 = untextured or not decoded
         struct FxTex { uint64_t texId = 0, tex0 = 0, tex1 = 0, clamp = 0; uint32_t w = 0, h = 0; };
         std::vector<FxTex> fxTex;
+        // 0x220 env-map pass of a skinned draw: drawn before it with envUv (texels) as its UV
+        struct EnvDraw { uint32_t draw = 0, uvBase = 0; enginetex::DrawState tex; };
+        std::vector<EnvDraw> envDraws;
+        std::vector<float> envUv; // 2 per mesh vertex of each env draw
         // GS Z (XYZF2, 24 bit) to 1/w: invw = (Z - zA) / zB, from a polyset's clip rows (0: no depth)
         float zA = 0.0f, zB = 0.0f;
         engine2d::Frame hud;        // the 2D layer (HUD primitives) of the same engine frame
