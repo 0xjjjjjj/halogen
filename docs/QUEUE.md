@@ -68,7 +68,7 @@ Non-goals: a readable decompilation of the whole game (item 13b is stopped), onl
 other projects. Why the games slow down (research 2026-12-28): on PS2 the engine drops to a 30/25 fps mode when a
 frame does not fit (big battles, particles); under PCSX2 it is far worse in caves, near fires and chasms because
 the game reads the render target back to the CPU (PCSX2 Q2 2016 report) and thrashes textures.
-Lanes: the owner's agents do items 28-33; Codex does items 31a-31g, 36, 36b and 39a.
+Lanes: the owner's agents do items 28-33; Codex does items 31a-31g, 36, 36b, 39a and 39b.
 - **Oracles:** PCSX2 pictures (`docs/reference/`), save states and GS dumps in the gitignored `oracle/` and
   `output/`; our emulated path for vertex-exact checks.
 
@@ -486,6 +486,16 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   __cpuid|immintrin|xmmintrin|emmintrin|tmmintrin|smmintrin` outside build dirs, with counts that add up.
   - A1 2026-12-29: audit the x86 surface -> tools/arm64_audit.py scan + sse2neon v1.9.1 (the tag vendor pins) name check -> docs/port-arm64.md: all 105 scoped intrinsics (+15 Granite names) covered; blockers found, see checkpoint
   - Checkpoint: TICKED 2026-12-29. docs/port-arm64.md meets the gate: whole-repo grep reconciled to 13,134 lines (scoped 3,602 in 293 files + unbuilt output/* copies 12,166 + prose/tool residuals 13; command and exclusions in its section 9). Findings: vendor already ships an sse2neon v1.9.1 ARM path but halogen's root CMake adds ps2xIOP/ps2xRuntime directly, bypassing it (blocker 1); src/native/vu_world.cpp:14 includes <smmintrin.h> unguarded (blocker 2); _MSC_VER is tested before USE_SSE2NEON (Windows-ARM64 MSVC only). Generated code needs no regeneration; asm is ps2_round.h-only with a portable fallback; no __cpuid/CSR/FTZ use; Granite is arch-guarded and portable as-is. Plan + on-device verification ladder in sections 6/8. Data regenerates with tools/arm64_audit.py (new). No scored gate: results.tsv untouched.
+- [ ] **39b. llvm-mingw build of the Windows host (Codex).** The laptop profile spends ~4.5% of EE time in
+  `__emutls_get_address`/`pthread_getspecific` (gcc-mingw emulates `thread_local`) and ~10% in msvcrt.dll. llvm-mingw
+  (clang, native TLS, UCRT) is unpacked at `~/opt/llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64` (no download needed).
+  Add a CMake toolchain file `cmake/toolchain-llvm-mingw.cmake` and make targets `winhost-llvm-configure` /
+  `winhost-llvm-build` building into `build-winhost-llvm` with the same flags as the gcc build (`-O1 -fwrapv
+  -fno-strict-aliasing` for generated code, as `HALOGEN_RECOMP_OPT`). Fix only what clang rejects; guard each fix so
+  the gcc-mingw and Linux builds are unchanged. Do not change the default build or the deployed exe. **Gate:**
+  `build-winhost-llvm/halogen-windows-host.exe` links, needs no DLL beyond what the gcc exe ships (list `objdump -p`
+  DLL imports for both), `x86_64-w64-mingw32-nm` on it shows no `__emutls_get_address`, and the gcc build plus Linux
+  det (`tools/regress.sh` without --win) still pass. Timing on Windows is the owner agents' job afterwards.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
   Partial run 2026-12-29 on the Demon Stone prototype already in `bin/` (SLUS_208.04, Stormfront's licensed
