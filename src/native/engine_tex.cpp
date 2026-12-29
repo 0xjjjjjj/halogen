@@ -779,8 +779,9 @@ bool enabled()
             g_tap->vramRef.reset(new uint8_t[kVram]());
             g_tap->vevery = uint64_t(std::atoi(std::getenv("HALOGEN_GPU_TEX_VERIFY")));
         }
-        const char *as = std::getenv("HALOGEN_GPU_TEX_ASYNC");
-        if (g_on && !(as && std::atoi(as) == 0))
+        const char *as = std::getenv("HALOGEN_GPU_TEX_ASYNC"), *fl = std::getenv("HALOGEN_FPLOG");
+        const bool off = (as && std::atoi(as) == 0) || (fl && std::strstr(fl, "noasync")); // FPLOG: winbridge
+        if (g_on && !off)
         {
             g_w = new Worker();
             g_w->cur.reserve(kBatch + 4096u);
@@ -867,8 +868,8 @@ void frameDone()
 
 bool setForward(void (*fn)(const uint8_t *data, uint32_t size, uint32_t frame))
 {
-    const char *f = std::getenv("HALOGEN_GPU_TEX_FWD");
-    if (!enabled() || !g_w || (f && std::atoi(f) == 0)) return false;
+    const char *f = std::getenv("HALOGEN_GPU_TEX_FWD"), *fl = std::getenv("HALOGEN_FPLOG");
+    if (!enabled() || !g_w || (f && std::atoi(f) == 0) || (fl && std::strstr(fl, "nofwd"))) return false;
     g_fwd = fn;
     std::fprintf(stderr, "[enginetex] GS transfers reach the host from the tap worker (HALOGEN_GPU_TEX_FWD=0: EE)\n");
     return true;
