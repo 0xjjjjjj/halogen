@@ -1247,6 +1247,10 @@ int main(int argc, char* argv[])
                                 std::fwrite(&pixels[i], 1, 3, ppm);
                             std::fclose(ppm);
                         }
+                        if (g_padScriptEngine) // map present stamps to the script's vsyncTick
+                            std::cerr << "[render] dump f=" << frameNum << " vb="
+                                      << runtime.memory().gs().vsyncTick.load(std::memory_order_acquire)
+                                      << " ef=" << g_engineFrames.load(std::memory_order_relaxed) << std::endl;
                         // [tmp] round-2 item 7 A12: the FBP columns right of the
                         // 640 clamp, same frame; does the village live out there?
                         // CopyFrameToHostRgba fills full 640x512 rows; use the first rh.

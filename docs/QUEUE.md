@@ -371,6 +371,25 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   0x80 centre) to the pad-script grammar in halogen-render and the Windows host, docs in docs/QUEUE.md References.
   Then find a crowd: walk from a loaded save into enemies (s10:3 faydark1 or a battle1 warp) and record the
   route as a fixed command. **Gate:** a documented command that reaches a fight with 8+ creatures drawn.
+  - 2026-12-29 (agent/crowd): PARTIAL. Stick grammar done (References "Pad scripts"). HALOGEN_FPLOG now prints
+    `creatures=avg/max`: Creature::draw (0x109808) calls per engine frame; corpses count too. Crowd command:
+    ```
+    cd build-render && HALOGEN_HOSTCLOCK=1 HALOGEN_ENGINE_DRAW=replace HALOGEN_GS_NORASTER=1 HALOGEN_FPLOG=1 \
+      HALOGEN_FPS_MODE=60 timeout 150 ./halogen-render ../bin/disc/SLUS_205.65 --max-calls 8000000000 \
+      --load-save ../oracle/saves/s10:3
+    ```
+    From vb ~2700: 11-13 creature draws per frame at the faydark1 save point (8 runs, all 11+). They are goblin
+    corpses from the saved fight plus camp NPCs (raster run picture /tmp/vk_out/crowd_s103_3200.png); nothing
+    attacks, so this is a crowd, not a fight. Walking N/E/S/W/SW with the stick (+CROSS taps) leaves the corpses:
+    1-8. s11:0: 9-11, corpses too; s12:2: 7; battle1 (s04:1, `--warp 5000:battle1`, 70 s walking north): 1.
+    Cost (2 runs): busy 6.5-7.4 ms per engine frame, 60 efps, FPS_MODE=60 or auto: fits 16.7 ms twice over.
+    EE perf, 40 s: enginedraw::emit 15.5%, memmove 5.3%, skinning boneXform 4.7%, GS vertexKick/packed 5%,
+    HUD 0x3ce0 3.4%, scheduler 2.8%, VIF1 1.7%; game code small (modelDrawShadow 1.3%). With the CPU GS
+    rasteriser (no NORASTER) the same view costs 120-140 ms per frame and 50 ms once the corpses leave view.
+    Tried once: `--poke '2500:*40db70+10=00409c45000016c40000dcc2'` (x 5000, y -600, z -110, beside MSpawn
+    245-254, goblins vs wood elves): the player moves (count 1, sometimes 0: maybe below the ground), no spawn.
+    NEXT LEAD: live enemies: --poke the player (game-knowledge.md 4) next to an unvisited faydark1 MSpawn group
+    (`gob_reader.py objects FAYDARK1.GOB --type MSpawn`), or a card saved before a fight.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
 - [ ] **33. Sound.** OWNER AGENTS. Native sound from the game's sound driver calls (HELLO ring, SDRDRV/libsd) into
