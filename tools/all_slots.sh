@@ -26,7 +26,8 @@ for s in "${slots[@]}"; do
   f="$out/${s/:/_}.log"
   zone=$(grep -a 'scePrintf: to level' "$f" | tail -1 | awk '{print $NF}')
   play=$(grep -aq '\[load-save\] play mode' "$f" && echo y || echo n)
-  grep -aq 'is a gameComplete save' "$f" && { zone=gameComplete; play=-; }  # refused, as the game does
+  # refused, as the game itself does
+  grep -aq "is a gameComplete save" "$f" && { zone=gameComplete; play=-; }
   last=$(grep -a 'fplog t=' "$f" | tail -1)
   efps=$(sed -nE 's/.*efps=([0-9.]+).*/\1/p' <<<"$last"); busy=$(sed -nE 's/.*busy_ms=([0-9.]+).*/\1/p' <<<"$last")
   ef=$(sed -nE 's/.* ef=([0-9]+).*/\1/p' <<<"$last")

@@ -26,6 +26,30 @@ cd build-render && HALOGEN_HOSTCLOCK=1 timeout 300 ./halogen-render ../bin/disc/
 - Checked: s10:0 Kelethin, s10:3 faydark1, s11:0 faydark1, s12:0 gnomehub, all with HUD; s10:0 walks
   with `--pad-script` SDOWN presses from 2900.
 
+## Second disc layer (levels after act 1)
+
+The retail ISO is a DVD-9. `bin/disc` (a 7z extraction) holds only layer 0, which lacks 103
+files, among them most later-act level GOBs (cloudt, desert, beachhub, elfhub, airhub, ...); such
+saves sat on LOADING with `'cloudt.gob' not found` in the log. Extract layer 1 once:
+
+```
+python3 tools/extract_layer1.py "bin/Champions of Norrath (USA).iso" bin/disc-layer1
+```
+
+The virtual disc (vendor `virtual_disc.h`) merges `<cd root>-layer1` (or `$PS2X_CD_LAYER1`)
+under the cd root: one directory per path, layer 0 wins on the 427 names in both (byte-identical).
+`[virtual-disc] layer 1 merged from ...` in the log confirms it. Windows host: copy the folder
+next to its disc folder. Game-side: cdInit asks sceCdReadDvdDualInfo (stubbed: single layer), so
+cdDirectoryLookup never needs its layer-1 path; the merged `\BG\DATA` lists 573 entries (the
+table holds 768).
+
+Play mode: after the pick `[load-save] v=N frontEnd=.. levelLoading=.. loadScreen=..` lines
+follow the three flags; `[load-save] play mode v=N` once all stay clear for 120 vblanks.
+`tools/all_slots.sh OUT [SECONDS] [JOBS]` runs every slot and prints a table.
+
+End-of-game saves (level `gameComplete`) are not loadable: the game's browser ignores CROSS on
+them (runBrowser 0x254668), and `--load-save` now refuses them the same way.
+
 ## Platform hosts (halogen_core_config.load_save_card / load_save_slot)
 
 - `halogen-reference-host ... --load-save CARD:SLOT` and `halogen-windows-host ... --load-save CARD:SLOT`

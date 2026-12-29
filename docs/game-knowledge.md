@@ -169,6 +169,54 @@ consistent with Savepoint 163 (z=60, below the boardwalk at z=120). Not yet veri
 at f16450 came before the character settled, and no sceMc call followed. Next run: poke at
 ~f16700 (after the HUD shows), SQUARE ~150 frames later, look for `MC_SaveGameBrowser` / sceMc.
 
+
+## 5. Every save slot under --load-save (item 37, 2026-12-29)
+
+`tools/all_slots.sh /tmp/lv/all2 120 5` with `bin/disc-layer1` merged (here via
+`PS2X_CD_LAYER1`), fast config (HOSTCLOCK=1, ENGINE_DRAW=replace, GS_NORASTER=1, FPLOG=1), 120 s
+each, 5 in parallel (busy ms is inflated by the parallel runs). play = `[load-save] play mode`
+(frontEndRunning, gameLevelLoading, coreLoadingScreenRunning all clear for 120 vblanks after the
+pick). efps and busy are the last 5 s fplog window. s05 has no slot files.
+
+| slot | zone | play | efps | busy ms |
+| --- | --- | --- | --- | --- |
+| s01:0 | beachhub | y | 59.9 | 5.16 |
+| s01:1 | gameComplete | refused (gameComplete) | 59.9 | 3.99 |
+| s02:0 | cloudt | y | 60.0 | 6.28 |
+| s02:2 | beachhub | y | 59.9 | 6.24 |
+| s02:3 | gnomehub | y | 60.0 | 4.81 |
+| s03:0 | beachhub | y | 60.1 | 4.59 |
+| s03:1 | beachhub | y | 60.0 | 4.93 |
+| s04:0 | elfhub | y | 60.1 | 5.08 |
+| s04:1 | orccave1 | y | 60.1 | 10.74 |
+| s06:0 | gameComplete | refused (gameComplete) | 59.9 | 4.32 |
+| s06:1 | beachhub | y | 59.9 | 4.55 |
+| s06:3 | kelethin | y | 60.1 | 4.95 |
+| s07:0 | beachhub | y | 60.1 | 4.64 |
+| s07:1 | beachhub | y | 59.9 | 4.82 |
+| s08:0 | gameComplete | refused (gameComplete) | 59.9 | 4.14 |
+| s08:1 | kelethin | y | 60.0 | 4.95 |
+| s09:0 | desert | y | 60.1 | 5.74 |
+| s10:0 | kelethin | y | 60.1 | 5.65 |
+| s10:1 | kelethin | y | 60.1 | 5.41 |
+| s10:2 | kelethin | y | 60.1 | 5.34 |
+| s10:3 | faydark1 | y | 59.9 | 6.56 |
+| s11:0 | faydark1 | y | 59.8 | 8.31 |
+| s11:1 | airhub | y | 60.0 | 11.51 |
+| s12:0 | gnomehub | y | 59.9 | 7.76 |
+| s12:1 | cloudt | y | 60.0 | 6.34 |
+| s12:2 | faydark3 | y | 60.0 | 7.06 |
+| s13:0 | cloudt | y | 60.0 | 6.66 |
+| s13:2 | beachhub | y | 60.0 | 6.21 |
+| s13:3 | gnomehub | y | 59.9 | 4.70 |
+
+26 of 26 loadable slots reach play mode (cloudt, desert, beachhub, elfhub, airhub need layer 1).
+s01:1, s06:0 and s08:0 are end-of-game saves (level `gameComplete`): the game's own browser
+ignores CROSS on them (runBrowser 0x254668 strcmp against slotInfoHeaders[browserSlot]), so
+`--load-save` leaves them unpicked and the title menu keeps running. Before that fix the host
+forced the load and the game looked for `gameComplete.gob`. Logs: /tmp/lv/all2/*.log.
+Frames (raster on): cloudt s02:0 and desert s09:0 show the HUD and the player in the level.
+
 ## Next steps
 
 - Decode `gameStateData` to set `ke_goblinQuestDone` directly if the lift route is needed.
