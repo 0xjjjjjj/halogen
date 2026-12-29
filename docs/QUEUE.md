@@ -68,7 +68,7 @@ Non-goals: a readable decompilation of the whole game (item 13b is stopped), onl
 other projects. Why the games slow down (research 2026-12-28): on PS2 the engine drops to a 30/25 fps mode when a
 frame does not fit (big battles, particles); under PCSX2 it is far worse in caves, near fires and chasms because
 the game reads the render target back to the CPU (PCSX2 Q2 2016 report) and thrashes textures.
-Lanes: the owner's agents do items 28-33; Codex does items 31a-31g, 36 and 36b.
+Lanes: the owner's agents do items 28-33; Codex does items 31a-31g, 36, 36b and 39a.
 - **Oracles:** PCSX2 pictures (`docs/reference/`), save states and GS dumps in the gitignored `oracle/` and
   `output/`; our emulated path for vertex-exact checks.
 
@@ -468,6 +468,16 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     245-254, goblins vs wood elves): the player moves (count 1, sometimes 0: maybe below the ground), no spawn.
     NEXT LEAD: live enemies: --poke the player (game-knowledge.md 4) next to an unvisited faydark1 MSpawn group
     (`gob_reader.py objects FAYDARK1.GOB --type MSpawn`), or a card saved before a fight.
+- [ ] **39a. x86 intrinsics audit for an ARM64 (Apple Silicon) build (Codex).** List every x86-specific construct the
+  build uses: SSE/SSE2/SSSE3/SSE4 intrinsics (`_mm_*`), `<immintrin.h>`/`<xmmintrin.h>`/`<emmintrin.h>` includes,
+  inline asm (x87 control word, MXCSR in `ps2_round.h` and friends), `__cpuid`, `_mm_getcsr/_mm_setcsr` (FTZ/DAZ),
+  and any `#ifdef _WIN32`/`__x86_64__` paths, across vendor/PS2Recomp (runtime, recompiler emitter and the macros
+  the generated code uses), src/, hosts/ and the generated code under output/champions-of-norrath-stable (count
+  only, no copying). For each: file, count, and whether `sse2neon.h` (github.com/DLTcollab/sse2neon, MIT) covers
+  it exactly, approximately (note rounding/denormal/NaN differences that could break byte-exact determinism) or not
+  at all. Write `docs/port-arm64.md` with the table and a proposed plan (sse2neon shim vs native NEON paths;
+  rounding-mode control on ARM via FPCR). **Gate:** the table covers every hit of a grep for `_mm_|__asm|asm(|
+  __cpuid|immintrin|xmmintrin|emmintrin|tmmintrin|smmintrin` outside build dirs, with counts that add up.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
   Partial run 2026-12-29 on the Demon Stone prototype already in `bin/` (SLUS_208.04, Stormfront's licensed
