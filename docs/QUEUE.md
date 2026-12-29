@@ -354,6 +354,16 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   same for s04:1 (--frames 2600-2601). Pass = both frame_N_G.png and frame_N_H.png exist, engine fps > 0 at the end,
   and the G picture is not blank (more than 20% of pixels differ from the clear colour). Rows in the PASS/FAIL table.
   **Gate:** two PASS runs on current main; a run with `--env HALOGEN_GPU_DRAW=0` FAILs the G row.
+- [ ] **37. Levels that do not load.** OWNER AGENTS. `--load-save oracle/saves/s02:0` (cloudt) never leaves its
+  load screen: the EE runs C++ exception unwinding every frame (`_Unwind_Find_FDE`, `animMapAnimationSounds`,
+  ~100 ms per frame). `--load-save oracle/saves/s09:0` (desert) hangs at engine frame 5314. Find and fix both;
+  then load every slot of every card in `oracle/saves/` once and list any other failure. **Gate:** all slots
+  reach play mode; det charcreate identical.
+- [ ] **38. Stick input in pad scripts.** OWNER AGENTS. `--pad-script` only presses buttons; in-game test
+  scenes (a crowd, walking into a fight) need the analog sticks. Add `F:LX=v,LY=v` (held like buttons, 0-255,
+  0x80 centre) to the pad-script grammar in halogen-render and the Windows host, docs in docs/QUEUE.md References.
+  Then find a crowd: walk from a loaded save into enemies (s10:3 faydark1 or a battle1 warp) and record the
+  route as a fixed command. **Gate:** a documented command that reaches a fight with 8+ creatures drawn.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
 - [ ] **33. Sound.** OWNER AGENTS. Native sound from the game's sound driver calls (HELLO ring, SDRDRV/libsd) into
