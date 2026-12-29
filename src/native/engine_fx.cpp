@@ -38,18 +38,23 @@ void gpuFx(uint32_t kind, const uint8_t *gif, size_t bytes)
     { // ALPHA_1 / TEST_1 / TEX0_1 / RGBAQ as the EE's DIRECT left them before this kick
         const GSDebugSnapshot snap = rt->gs().getDebugSnapshot();
         const GSContext &c = snap.ctx[0];
+        std::memcpy(cur.rgba, snap.rgba, 4); // water: UV + XYZF2 only, colour from the EE's A+D
+        cur.q = snap.q;
         alpha = c.alpha;
         test = c.test;
         tex0 = tex0Bits(c.tex0);
         tex1 = c.tex1;
         clamp = c.clamp;
-        std::memcpy(cur.rgba, snap.rgba, 4); // water: UV + XYZF2 only, colour from the EE's A+D
-        cur.q = snap.q;
     }
-    std::vector<GpuFrame::FxVertex> v, q;
-    std::vector<GpuFrame::FxBatch> b;
-    std::vector<GpuFrame::FxTex> t;
-    size_t pos = 0, start = 0;
+    // Straight into the frame lists (gpuFxTake runs on this thread too); q is reused scratch
+    std::lock_guard<std::mutex> lk(g_fxMutex);
+    std::vector<GpuFrame::FxVertex> &v = g_fxV;
+    std::vector<GpuFrame::FxBatch> &b = g_fxB;
+    std::vector<GpuFrame::FxTex> &t = g_fxT;
+    GpuFrame::FxVertex q[3]; // kicks since PRIM: list/sprite in order; strip the last 3; fan the first + last 2
+    size_t qn = 0;
+    const size_t base = v.size(), b0 = b.size();
+    size_t pos = 0, start = base;
     uint64_t &lastTex0 = g_memoTex0;
     GpuFrame::FxTex &lastTex = g_memo;
     auto flush = [&]() {
@@ -76,27 +81,40 @@ void gpuFx(uint32_t kind, const uint8_t *gif, size_t bytes)
         start = v.size();
     };
     auto kick = [&](bool adc) {
-        q.push_back(cur);
         const uint32_t type = prim & 7u;
-        if (type == 3u && q.size() == 3u) { v.insert(v.end(), q.begin(), q.end()); q.clear(); }
-        else if ((type == 4u || type == 5u) && q.size() >= 3u)
+        if (type == 3u)
         {
-            const size_t n = q.size();
-            if (!adc) { v.push_back(type == 5u ? q[0] : q[n - 3]); v.push_back(q[n - 2]); v.push_back(q[n - 1]); }
+            q[qn++] = cur;
+            if (qn == 3u) { v.insert(v.end(), q, q + 3); qn = 0; }
         }
-        else if (type == 6u && q.size() == 2u)
-        { // sprite: corners from the two kicks, colour and depth of the second
-            GpuFrame::FxVertex a = q[1], c = q[1], d = q[1], e = q[1];
-            a.x = q[0].x; a.y = q[0].y; a.u = q[0].u; a.v = q[0].v;
-            c.x = q[0].x; c.u = q[0].u;
-            d.y = q[0].y; d.v = q[0].v;
-            const GpuFrame::FxVertex t[6] = {a, d, c, d, e, c};
-            v.insert(v.end(), t, t + 6);
-            q.clear();
+        else if (type == 4u || type == 5u)
+        {
+            if (type == 5u && qn == 0u) q[0] = cur;
+            else
+            {
+                if (type == 4u) q[0] = q[1];
+                q[1] = q[2];
+                q[2] = cur;
+            }
+            if (++qn >= 3u && !adc) v.insert(v.end(), q, q + 3);
         }
-        else if (type < 3u || type > 6u) q.clear();
+        else if (type == 6u)
+        {
+            q[qn++] = cur;
+            if (qn == 2u)
+            { // sprite: corners from the two kicks, colour and depth of the second
+                GpuFrame::FxVertex a = q[1], c = q[1], d = q[1], e = q[1];
+                a.x = q[0].x; a.y = q[0].y; a.u = q[0].u; a.v = q[0].v;
+                c.x = q[0].x; c.u = q[0].u;
+                d.y = q[0].y; d.v = q[0].v;
+                const GpuFrame::FxVertex t[6] = {a, d, c, d, e, c};
+                v.insert(v.end(), t, t + 6);
+                qn = 0;
+            }
+        }
+        else qn = 0;
     };
-    auto setPrim = [&](uint64_t p) { flush(); prim = p; q.clear(); };
+    auto setPrim = [&](uint64_t p) { flush(); prim = p; qn = 0; };
     while (pos + 16u <= bytes)
     {
         uint64_t lo, hi;
@@ -150,26 +168,22 @@ void gpuFx(uint32_t kind, const uint8_t *gif, size_t bytes)
     }
     flush();
     static int listed = 0;
-    if (listed < 3 && !v.empty())
+    if (listed < 3 && v.size() > base)
     {
         ++listed;
         std::fprintf(stderr, "[enginedraw] fx kind %u: %zu bytes, %zu batches, %zu verts, prim 0x%llx alpha 0x%llx "
-                     "test 0x%llx q %g z %g\n", kind, bytes, b.size(), v.size(), static_cast<unsigned long long>(prim),
-                     static_cast<unsigned long long>(alpha), static_cast<unsigned long long>(test), v[0].q, v[0].z);
+                     "test 0x%llx q %g z %g\n", kind, bytes, b.size() - b0, v.size() - base,
+                     static_cast<unsigned long long>(prim), static_cast<unsigned long long>(alpha),
+                     static_cast<unsigned long long>(test), v[base].q, v[base].z);
     }
-    std::lock_guard<std::mutex> lk(g_fxMutex);
     ++g_fxKicks;
-    g_fxTris += v.size() / 3u;
-    const uint32_t base = static_cast<uint32_t>(g_fxV.size());
-    for (GpuFrame::FxBatch &x : b) x.first += base;
-    g_fxV.insert(g_fxV.end(), v.begin(), v.end());
-    g_fxB.insert(g_fxB.end(), b.begin(), b.end());
-    g_fxT.insert(g_fxT.end(), t.begin(), t.end());
+    g_fxTris += (v.size() - base) / 3u;
 }
 
 void gpuFxTake(GpuFrame *f)
 {
     std::lock_guard<std::mutex> lk(g_fxMutex);
+    const size_t nv = g_fxV.size(), nb = g_fxB.size(); // the next frame's lists start at this size
     if (f)
     {
         f->fx.swap(g_fxV);
@@ -180,6 +194,9 @@ void gpuFxTake(GpuFrame *f)
     g_fxV.clear();
     g_fxB.clear();
     g_fxT.clear();
+    g_fxV.reserve(nv);
+    g_fxB.reserve(nb);
+    g_fxT.reserve(nb);
     g_memoTex0 = ~0ull; // tickets do not outlive the engine frame
 }
 }
