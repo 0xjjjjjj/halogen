@@ -2005,3 +2005,149 @@ bool HalogenNativeVu1(uint32_t startPC, VU1State &st, uint8_t *data, uint32_t da
                      static_cast<unsigned long long>(counts[0]), static_cast<unsigned long long>(all - counts[0]));
     return r == vuworld::kHandled;
 }
+
+// Native VU0 micro programs, called with VCALLMS from evaluateAnimation (0x161df0): 0x10 writes the
+// identity root rows, 0x20 turns a bone quaternion into rows times the parent rows.
+namespace vuworld
+{
+namespace
+{
+    constexpr uint32_t kVu0Qwords = 0x100u; // VU0 data memory is 256 qwords, addresses wrap
+    constexpr uint32_t kVu0CodeEnd = 0x268u; // the two programs end with the 0x20 delay slot
+    int32_t ftoi(float v, double scale) // FTOIn as the interpreter does it: truncate, saturate
+    {
+        const double s = static_cast<double>(norm(v)) * scale;
+        if (s >= static_cast<double>(std::numeric_limits<int32_t>::max())) return std::numeric_limits<int32_t>::max();
+        if (s <= static_cast<double>(std::numeric_limits<int32_t>::min())) return std::numeric_limits<int32_t>::min();
+        return static_cast<int32_t>(s);
+    }
+    void ftoiTo(float &dst, float v, double scale)
+    {
+        const int32_t i = ftoi(v, scale);
+        std::memcpy(&dst, &i, 4);
+    }
+    void mr32(float *d, const float *s) // MR32: rotate lanes left
+    {
+        const float t[4] = {s[1], s[2], s[3], s[0]};
+        std::memcpy(d, t, 16);
+    }
+    bool vu0CodeKnown(const uint8_t *code)
+    { // fingerprint once, then a byte compare with the verified copy
+        static uint8_t snap[kVu0CodeEnd];
+        static bool valid = false;
+        if (valid && std::memcmp(code, snap, kVu0CodeEnd) == 0) return true;
+        valid = fnv(code + 0x50u, 0x60u, fnv(code + 0x10u, 8)) == 0x4e4de60bdd09be1dull &&
+                fnv(code + 0xB0u, 0x1B8u, fnv(code + 0x20u, 8)) == 0xc671214510ca1578ull;
+        if (valid) std::memcpy(snap, code, kVu0CodeEnd);
+        return valid;
+    }
+    void vu0Identity(VU1State &st, uint8_t *data) // 0x10 -> 0x50: identity rows at qwords 0..2
+    {
+        float (*vf)[4] = st.vf;
+        float z[4];
+        for (int c = 0; c < 4; ++c) z[c] = sub(vf[0][c], vf[0][c]); // SUB vf1..vf4: equal results
+        for (int r = 1; r <= 4; ++r) std::memcpy(vf[r], z, 16);
+        vf[2][0] = add(vf[1][0], vf[0][3]);
+        vf[3][1] = add(vf[1][1], vf[0][3]);
+        vf[4][2] = add(vf[1][2], vf[0][3]);
+        for (int r = 0; r < 3; ++r) std::memcpy(data + r * 16u, vf[2 + r], 16);
+        setFlags(st, vf[4], 2u);
+        st.pc = 0xB0u;
+    }
+    void vu0Bone(VU1State &st, uint8_t *data) // 0x20 -> 0xb0: parent rows at vi1, result at vi1+3
+    {
+        float (*vf)[4] = st.vf;
+        float *acc = st.acc;
+        const int32_t base = st.vi[1];
+        auto q = [&](int32_t k) { return data + ((static_cast<uint32_t>(base + k) & (kVu0Qwords - 1u)) * 16u); };
+        for (int c = 0; c < 3; ++c) vf[6][c] = add(vf[5][c], vf[5][c]); // ADD.xyz vf6, vf5, vf5
+        mr32(vf[28], vf[12]);
+        for (int c = 0; c < 4; ++c) vf[11][c] = add(vf[0][c], vf[0][3]);
+        for (int c = 0; c < 4; ++c) vf[10][c] = itof(vf[10][c], 4096.0f);
+        std::memcpy(vf[1], q(0), 16);
+        std::memcpy(vf[2], q(1), 16);
+        float v7[4], v8[4], v9[4];
+        for (int c = 0; c < 4; ++c) v7[c] = mul(vf[5][c], vf[6][0]);
+        std::memcpy(vf[3], q(2), 16);
+        for (int c = 0; c < 4; ++c) v8[c] = mul(vf[5][c], vf[6][1]);
+        for (int c = 0; c < 4; ++c) v9[c] = mul(vf[5][c], vf[6][2]);
+        std::memcpy(vf[7], v7, 16);
+        std::memcpy(vf[8], v8, 16);
+        std::memcpy(vf[9], v9, 16);
+        mr32(vf[29], vf[28]);
+        float *r0 = vf[28], *r1 = vf[29], *r2 = vf[30];
+        r0[0] = sub(vf[11][0], v8[1]);
+        r0[1] = add(vf[0][1], v8[0]);
+        r0[2] = add(vf[0][2], v9[0]);
+        mr32(r2, r1); // lower MR32 reads vf29 before the upper ADDw.x of the same pair writes it
+        r1[0] = add(v8[0], v9[3]);
+        r0[0] = sub(r0[0], v9[2]);
+        r0[1] = sub(r0[1], v9[3]);
+        r0[2] = add(r0[2], v8[3]);
+        r1[1] = sub(vf[11][1], v7[0]);
+        r1[2] = add(vf[0][2], v9[1]);
+        r2[0] = sub(v9[0], v8[3]);
+        r2[2] = sub(vf[11][2], v7[0]);
+        r2[1] = add(v9[1], v7[3]);
+        r1[1] = sub(r1[1], v9[2]);
+        r1[2] = sub(r1[2], v7[3]);
+        r2[2] = sub(r2[2], v8[1]);
+        for (int row = 0; row < 3; ++row) // vf25..27 = rotation rows x parent row, parent w added
+        {
+            const float *p = vf[1 + row];
+            float *o = vf[25 + row];
+            for (int c = 0; c < 4; ++c) acc[c] = mul(r0[c], p[0]);
+            if (row == 0) mr32(vf[4], vf[10]);
+            else mr32(vf[4 + row], vf[3 + row]);
+            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], r1[c], p[1]);
+            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], r2[c], p[2]);
+            for (int c = 0; c < 4; ++c) o[c] = madd(acc[c], vf[0][c], p[3]);
+        }
+        float *o25 = vf[25], *o26 = vf[26], *o27 = vf[27];
+        auto wdot = [&](float *o) { // MULAx/MADDAy/MADDAz .w with vf4..vf6 w (vf10 xyz)
+            acc[3] = mul(vf[4][3], o[0]);
+            acc[3] = madd(acc[3], vf[5][3], o[1]);
+            acc[3] = madd(acc[3], vf[6][3], o[2]);
+        };
+        wdot(o25);
+        std::memcpy(q(3), o25, 16);
+        std::memcpy(q(4), o26, 16);
+        o25[3] = madd(acc[3], vf[0][3], o25[3]);
+        std::memcpy(q(5), o27, 16);
+        wdot(o26);
+        o26[3] = madd(acc[3], vf[0][3], o26[3]);
+        const uint32_t iBits = 0x40800000u; // LOI 4.0
+        std::memcpy(&st.i, &iBits, 4);
+        o25[3] = mul(o25[3], st.i);
+        wdot(o27);
+        o27[3] = madd(acc[3], vf[0][3], o27[3]);
+        o26[3] = mul(o26[3], st.i);
+        for (int c = 0; c < 3; ++c) ftoiTo(o25[c], o25[c], 4096.0);
+        ftoiTo(o25[3], o25[3], 16.0);
+        o27[3] = mul(o27[3], st.i);
+        setFlags(st, o27, 1u); // MULi.w vf27 is the last op that sets flags
+        for (int c = 0; c < 3; ++c) ftoiTo(o26[c], o26[c], 4096.0);
+        ftoiTo(o26[3], o26[3], 16.0);
+        for (int c = 0; c < 3; ++c) ftoiTo(o27[c], o27[c], 4096.0);
+        ftoiTo(o27[3], o27[3], 16.0);
+        st.pc = 0x268u;
+    }
+}
+}
+
+// Weak hook the vendor VU0 (VCALLMS) calls: true when startPC ran natively on st and data.
+bool HalogenNativeVu0(uint32_t startPC, VU1State &st, uint8_t *data, uint32_t dataSize, const uint8_t *code)
+{
+    using namespace vuworld;
+    if ((startPC != 0x10u && startPC != 0x20u) || dataSize < kVu0Qwords * 16u || !vu0CodeKnown(code))
+        return false;
+    const int mode = ps2round::get();
+    ps2round::set(FE_TOWARDZERO);
+    g_sticky = 0u;
+    g_di = st.status & 0x30u; // no DIV here: keep the D/I bits
+    g_diSticky = 0u;
+    if (startPC == 0x10u) vu0Identity(st, data);
+    else vu0Bone(st, data);
+    ps2round::set(mode);
+    return true;
+}

@@ -3,6 +3,7 @@
 // is set, so the hook sets the gate and the three mode words, as engineSetVideoMode would.
 #include "fps_mode.h"
 
+#include "profile.h"
 #include "ps2_runtime.h"
 
 #include <atomic>
@@ -25,6 +26,7 @@ constexpr uint32_t kSwitchToHalf = 0x48446cu;  // switchToHalfCounter (T0 slack 
 constexpr uint32_t kSwitchTo30 = 0x484470u;    // switchTo30Counter (missed flips in 60 mode)
 
 PS2Runtime::RecompiledFunction g_orig = nullptr;
+uint32_t g_frameEndAddr = kFrameEnd; // item 31e: profile-resolved
 const uint8_t *g_ram = nullptr;
 uint32_t g_mode = 0; // fullFrameMode to hold
 
@@ -32,7 +34,7 @@ void st32(uint8_t *ram, uint32_t a, uint32_t v) { std::memcpy(ram + a, &v, 4); }
 
 void frameEnd(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 {
-    if (ctx->pc == kFrameEnd)
+    if (ctx->pc == g_frameEndAddr)
     {
         st32(rdram, kDisable30, 1u);
         st32(rdram, kFullFrameMode, g_mode);
@@ -73,13 +75,17 @@ void install(PS2Runtime &runtime)
     const int want = requested();
     if (want == 0) return;
     g_mode = want == 30 ? 1u : 0u;
-    g_orig = runtime.lookupFunction(kFrameEnd);
-    if (!g_orig)
+    const uint32_t frameEndAddr = profile::addr("engineFrameEnd", kFrameEnd);
+    if (!frameEndAddr)
+        return; // profile entry missing (addr() logged it); HALOGEN_FPS_MODE ignored
+    if (!runtime.hasFunction(frameEndAddr))
     {
-        std::fprintf(stderr, "[fpsmode] engineFrameEnd 0x%x not found; HALOGEN_FPS_MODE ignored\n", kFrameEnd);
+        std::fprintf(stderr, "[fpsmode] engineFrameEnd 0x%x not found; HALOGEN_FPS_MODE ignored\n", frameEndAddr);
         return;
     }
-    runtime.registerFunction(kFrameEnd, frameEnd);
+    g_frameEndAddr = frameEndAddr;
+    g_orig = runtime.lookupFunction(frameEndAddr);
+    runtime.registerFunction(frameEndAddr, frameEnd);
     std::fprintf(stderr, "[fpsmode] HALOGEN_FPS_MODE=%d: fullFrameMode held at %u\n", want, g_mode);
 }
 } // namespace fpsmode

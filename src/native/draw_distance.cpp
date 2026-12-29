@@ -1,5 +1,6 @@
 // HALOGEN_DRAW_DISTANCE (item 34): widen the world cull's side planes; docs/native-render.md 5
 #include "draw_distance.h"
+#include "profile.h"
 
 #include "ps2_runtime.h"
 
@@ -17,13 +18,14 @@ constexpr uint32_t kTransform = 0x177a48u; // worldTransformFrustum__FP8Matrix34
 constexpr uint32_t kPlanes = 0x6eb9b0u;    // worldSetFrustum's camera-space planes; 0/1 the sides
 
 PS2Runtime::RecompiledFunction g_orig = nullptr;
+uint32_t g_transformAddr = kTransform; // item 31e: profile-resolved
 std::atomic<float> g_aspect{0.0f};
 bool g_wide = false;
 
 void transform(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 {
     const float w = g_aspect.load(std::memory_order_relaxed) * 0.75f;
-    if (ctx->pc != kTransform || !(w > 1.001f && w < 8.0f))
+    if (ctx->pc != g_transformAddr || !(w > 1.001f && w < 8.0f))
     {
         g_orig(rdram, ctx, rt);
         return;
@@ -80,14 +82,18 @@ void install(PS2Runtime &runtime)
     if (e && !want && std::strcmp(e, "ps2") != 0)
         std::fprintf(stderr, "[drawdist] HALOGEN_DRAW_DISTANCE=%s unknown (ps2|wide); ps2\n", e);
     if (!want) return;
-    g_orig = runtime.lookupFunction(kTransform);
-    if (!g_orig)
+    const uint32_t transformAddr = profile::addr("worldTransformFrustum", kTransform);
+    if (!transformAddr)
+        return; // profile entry missing (addr() logged it); ps2 cull kept
+    if (!runtime.hasFunction(transformAddr))
     {
-        std::fprintf(stderr, "[drawdist] worldTransformFrustum 0x%x not found; ps2 cull kept\n", kTransform);
+        std::fprintf(stderr, "[drawdist] worldTransformFrustum 0x%x not found; ps2 cull kept\n", transformAddr);
         return;
     }
+    g_transformAddr = transformAddr;
+    g_orig = runtime.lookupFunction(transformAddr);
     g_aspect.store(aspectFromEnv());
-    runtime.registerFunction(kTransform, transform);
+    runtime.registerFunction(transformAddr, transform);
     g_wide = true;
     std::fprintf(stderr, "[drawdist] wide: side planes x%.3f (view aspect %.4f)\n",
                  std::fmax(1.0f, g_aspect.load() * 0.75f), g_aspect.load());

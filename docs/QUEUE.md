@@ -68,7 +68,7 @@ Non-goals: a readable decompilation of the whole game (item 13b is stopped), onl
 other projects. Why the games slow down (research 2026-12-28): on PS2 the engine drops to a 30/25 fps mode when a
 frame does not fit (big battles, particles); under PCSX2 it is far worse in caves, near fires and chasms because
 the game reads the render target back to the CPU (PCSX2 Q2 2016 report) and thrashes textures.
-Lanes: the owner's agents do items 28-33; Codex does items 31a-31e.
+Lanes: the owner's agents do items 28-33; Codex does items 31a-31f.
 - **Oracles:** PCSX2 pictures (`docs/reference/`), save states and GS dumps in the gitignored `oracle/` and
   `output/`; our emulated path for vertex-exact checks.
 
@@ -151,6 +151,8 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   (draw hooks, load-save, VU1 program slots, IOP services) with a per-game profile resolved by signature at start-up.
   **Gate:** CoN runs with every hook resolved by signature; det charcreate byte-identical.
   - Session note 2026-12-28 17:28 (Codex, supervised): Codex lane done, nothing open here. 31a/31b/31c ticked; re-verified at 17:28 local: `tools/sigdb.py selftest` 7/7 hooks exactly once, `git -C vendor/PS2Recomp diff --stat` = only the intended `[tmp] r6.31c` VU dump (`ps2_vu1_core.cpp`, +28, env-gated off by default), `docs/engine-signatures.md` present (77 lines). Remaining open items 29, 30, this parent, 34, 35, 33 are OWNER AGENTS lane and 32 WAITS ON OWNER, so no queue item is available to this worker.
+  - Session note 2026-12-28 18:45 (Codex, supervised): Codex lane done. 31e TICKED (profile-applied hooks; all gate clauses: boot ok 10/10 via default discovery, det charcreate 102/102 identical x3 incl. the final binary, --load-save s10:0 kelethin HUD viewed, bad-profile logs "not found"/stays off). See 31e checkpoint and results.tsv r6.31e A1-A5. Remaining open items 29, 30, this parent, 34, 35, 33 are OWNER AGENTS lane and 32 WAITS ON OWNER; nothing for this worker. Note: tests/test_gen_recomp_stubs.py TestRealData fails 2/97 on a pinned stub count (PARKING) - not from this lane.
+  - Session note 2026-12-28 18:52 (Codex, supervised): Codex lane done; `sigdb.py selftest` 7/7 at 18:47 local. Item 35's WAITS ON LAPTOP verified actionable-but-blocked: ssh sleeperblade OK, both exes staged (`halogen-windows-host.laptop.exe` / `.laptop0.exe`, 12-28 17:14), but the owner's `halogen-windows-host.exe` was running (PID 11140, checked 18:46) so `tools/laptop_run.sh` would skip; the gate requires measuring while the owner is not playing. Tree carries active uncommitted edits from other lanes (profile.cpp 18:13, draw_distance.cpp 18:30, QUEUE/results 18:44): do not build or edit over them.
   - Session note 2026-12-28 18:06 (Codex, supervised): re-verified; Codex lane still done. `sigdb.py selftest` 7/7 at 18:05 local, `[tmp] r6.31c` vendor dump now committed (`0cbbb6f`, merged via `agent/laptop`), 31d code committed at `ea0e412` (uncommitted tree edits are other lanes', left untouched). No REOPENED items; open items 29, 30, this parent, 34, 35, 33 are OWNER AGENTS and 32 WAITS ON OWNER.
   - [x] **31a. Signature database (Codex).** TICKED 2026-12-28. Write `tools/sigdb.py`: for each address in a list, a signature of
     the function (instruction words with relocated fields masked), and a finder that scans an ELF and reports
@@ -213,6 +215,15 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     native VU1 8 + emit 10; msvcrt 9 (copies: emit's GIF 2, arbiter 1.6), ntdll 5; EE timers 2.7, SPU2 1.
   NEXT LEAD: VU0 bone programs in the interpreter (other agent); CPU GS register/vertex path with the raster
     off (writeRegisterPacked + vertexKick + processGIFPacket); emit's GIF building copies; malloc.
+  A4 12-28: native VU0 bone micro (VCALLMS 0x10 identity root, 0x20 quat->rows x parent, both from
+    evaluateAnimation 0x161df0; Kelethin 116+6 calls/engine frame, cave 126+2) in vu_world.cpp, default on,
+    HALOGEN_NATIVE_VU0=0 off, HALOGEN_NATIVE_VU0_CHECK=1 compare -> 786k Kelethin + 393k cave calls 0 mismatch;
+    Linux fast busy 11.36 -> 10.20 ms; laptop busy 41.0/41.2 -> 36.0/36.4 ms (efps ~18.1 -> ~19.3); det 102/102 [keep]
+  WAITS ON LAPTOP: run tools/laptop_run.sh NAME EXE FPLOG (exe staged as C:\halogen-winhost\halogen-windows-host.laptop.exe,
+    baseline .laptop0.exe) twice each; FPLOG=1,samp gives the laptop's own busy breakdown.
+    Status 2026-12-28 18:52 (Codex): ssh OK and both exes staged (17:14); runs blocked while the owner's halogen-windows-host.exe is up (PID 11140 at 18:46) - retry when idle.
+  NEXT LEAD: enginetex feed + paraLLEl queue copy on one worker (fence at drawState); VU0 bone micro 10%.
+  NEXT LEAD: enginetex feed + paraLLEl queue copy on one worker (fence at drawState).
   - [x] **31d. Hook profile from signatures (Codex).** TICKED 2026-12-28. Make `tools/sigdb.py profile ELF` write
     `profiles/<ELF name>.json` (hook name -> address, resolved by the 31b signatures; game data rule: names and
     addresses only). Add a C++ loader (`src/native/profile.cpp`, off unless `HALOGEN_PROFILE=path`) that reads it at
@@ -222,13 +233,28 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   - A1 2026-12-28: sigdb.py `profile` (9 EE hooks by 12-word signature + water slot 0x1c0 constant, page-0 blob checked) + src/native/profile.cpp loader -> `profile ok 10/10` on CoN; bad JSON logs mismatch+missing; unset logs nothing [offline]
   - A2 2026-12-28: two det charcreate runs (4800-4850), HALOGEN_PROFILE set (`[profile] ok 10/10`) vs unset -> all 102 frames byte-identical, and the profiled run also matches the pre-change baseline /tmp/vkperf_det4.
   - Checkpoint: `sigdb.py profile ELF` -> `profiles/<ELF>.json` (names+addresses only): 9 EE hooks (31a's 7 + engineFrameEnd 0x190a48 + worldTransformFrustum 0x177a48) by unique 12-word signature; unresolved reported and omitted. Water slot 0x1c0 is a constant (13 slots share page-0 blob vu_blob1_vuoff0: no one-to-one signature), blob presence checked. `src/native/profile.cpp` (`HALOGEN_PROFILE=path`, log-only, called after grind::install) compares all 10 with the hard-coded constants; PROFILE_HOOKS and its kEntries must stay in sync. Evidence: ok 10/10, det 102/102 set=unset=baseline /tmp/vkperf_det4; results.tsv r6.31d.
-  - [ ] **31e. Hooks use the profile (Codex).** When `HALOGEN_PROFILE` is set, every hook in 31d's list takes its
+  - [x] **31e. Hooks use the profile (Codex).** TICKED 2026-12-28. When `HALOGEN_PROFILE` is set, every hook in 31d's list takes its
     address from the profile instead of its hard-coded constant (one lookup helper in `src/native/profile.cpp`
     used by engine_draw, load_save, the IOP services, fps_mode, draw_distance and the water slot); unset keeps
     today's constants. Then make the Windows host and halogen-render load `profiles/<ELF name>.json` by default
     when it exists next to the binary or in `profiles/`. **Gate:** CoN boots, loads a save (`--load-save
     oracle/saves/s10:0`) and det charcreate is identical with the profile in use; a profile with one address
     deliberately wrong makes that hook log "not found" and stay off instead of crashing.
+  - A1 2026-12-28: profile-applied hooks implemented (profile::addr helper, default profiles/<ELF>.json search cwd-upward, HALOGEN_PROFILE=off kill, water-slot env rewrite) -> boot-check r6-31e-profile-hooks -> clean boot, `[profile] using .../SLUS_205.65.json: ok 10/10`, native-iop wrapped via profile, 0 exceptions
+  - A2 2026-12-28: det charcreate x2 with the profile in use (default discovery) -> md5 vs pre-change baseline /tmp/vkperf_det4 -> 102/102 byte-identical, both runs equal to each other [det]
+  - A3 2026-12-28: bad profile (drawAddToList=0x12345 + sceSifCallRpc deleted), HALOGEN_ENGINE_DRAW=replace -> 45 s run -> first attempt installed anyway: lookupFunction never returns null (missing-function stub), fixed with runtime.hasFunction guards -> "[enginedraw] ... not found in ELF; engine draw stays off" + "[profile] sceSifCallRpc not found in profile; hook stays off", no crash; HALOGEN_PROFILE=off logs nothing, constants used
+  - A4 2026-12-28: --load-save ../oracle/saves/s10:0 with the profile -> title menu driven, slot0 picked, levelName 'kelethin' f=751, HUD frame 2250 viewed (/tmp/31e_ls_2250.png) [keep]
+  - A5 2026-12-28: det charcreate run 3 on the final binary (after the hasFunction change) -> 102/102 identical to baseline and runs 1-2 [det]
+  - Checkpoint: `profile::addr(name, fallback)` in src/native/profile.cpp is the one lookup helper; HALOGEN_PROFILE unset searches profiles/<ELF name>.json from the cwd upward (build-render reaches the repo root), "off"/"0" disables. engine_draw, load_save, native_iop, fps_mode, draw_distance and both drawWaitFinished counters (render fplog, halogen_core) take their addresses from it; a missing entry or an address with no function (`runtime.hasFunction`, since lookupFunction returns a stub for unknown PCs) logs "not found" and keeps that hook off. A vuWaterProgram differing from 0x1c0 rewrites HALOGEN_NATIVE_VU before the first XGKICK (never fires on CoN). halogen_core now loads the profile by default for the Windows host; profile.cpp added to the halogen_core library. Evidence: boot-check build-render/runs/20261228-181453_r6-31e-profile-hooks.log (`ok 10/10`, 0 exceptions); det /tmp/frames_det_cc_31e{,_b,_c} == /tmp/vkperf_det4; load-save /tmp/run_31e_ls.log + /tmp/31e_ls_2250.png; bad profile /tmp/run_31e_bad2.log; results.tsv r6.31e.
+  - [ ] **31f. Data addresses in the profile (Codex).** The native layers also use fixed guest DATA addresses
+    (e.g. fps_mode: fullFrameMode 0x4843e4, engineDisable30fps 0x48441c, switch counters; draw_distance: the frustum
+    planes; load_save: browserSlot 0x486c48, sortedDir 0x7f7d40; the `$gp` value 0x4879f0). Signatures cannot find
+    data, so derive each from code: for every such address, record an anchor function (already in the profile) and
+    the instruction offset whose `lui/addiu/lw/sw` or `$gp`-relative operand yields it, have `sigdb.py profile`
+    resolve them by decoding that instruction, and use them through the same `profile::addr` helper. List every
+    remaining hard-coded guest address in `src/native/` and `src/*.cpp` in `docs/engine-signatures.md` with its
+    status. **Gate:** profile `ok` for all entries on CoN; det charcreate identical; Kelethin save loads; a grep
+    shows no unlisted guest address constants left in those files.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
 - [ ] **33. Sound.** OWNER AGENTS. Native sound from the game's sound driver calls (HELLO ring, SDRDRV/libsd) into

@@ -1,6 +1,7 @@
 // HALOGEN_NATIVE_IOP=1 routes sound RPCs to native services; HALOGEN_IOPSTAT=1 counts them.
 #include "ps2_runtime.h"
 #include "ps2_syscalls.h"
+#include "profile.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -14,6 +15,7 @@ constexpr uint32_t kBindRpc = 0x2d80a0u; // sceSifBindRpc (recompiled EE sifrpc)
 constexpr uint32_t kCallRpc = 0x2d8270u; // sceSifCallRpc
 PS2Runtime::RecompiledFunction g_bindGen = nullptr;
 PS2Runtime::RecompiledFunction g_callGen = nullptr;
+uint32_t g_bindAddr = kBindRpc, g_callAddr = kCallRpc; // item 31e: profile-resolved
 std::mutex g_mu;
 std::map<uint32_t, uint32_t> g_clientSid;
 std::map<std::pair<uint32_t, uint32_t>, uint64_t> g_calls;
@@ -39,7 +41,7 @@ void dumpLocked()
 
 void bindWrap(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 {
-    if (ctx->pc == kBindRpc)
+    if (ctx->pc == g_bindAddr)
     {
         std::lock_guard<std::mutex> lock(g_mu);
         const uint32_t client = getRegU32(ctx, 4), sid = getRegU32(ctx, 5);
@@ -52,7 +54,7 @@ void bindWrap(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 
 void callWrap(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 {
-    if (ctx->pc == kCallRpc)
+    if (ctx->pc == g_callAddr)
     {
         uint32_t sid = 0;
         {
@@ -84,11 +86,20 @@ void installNativeIop(PS2Runtime &runtime)
     g_stat = std::getenv("HALOGEN_IOPSTAT") != nullptr;
     if (!g_native && !g_stat)
         return;
-    g_bindGen = runtime.lookupFunction(kBindRpc);
-    g_callGen = runtime.lookupFunction(kCallRpc);
-    if (!g_bindGen || !g_callGen)
+    const uint32_t bindAddr = profile::addr("sceSifBindRpc", kBindRpc);
+    const uint32_t callAddr = profile::addr("sceSifCallRpc", kCallRpc);
+    if (!bindAddr || !callAddr)
+        return; // profile entry missing: native IOP stays off (addr() logged it)
+    if (!runtime.hasFunction(bindAddr) || !runtime.hasFunction(callAddr))
+    {
+        std::fprintf(stderr, "[native-iop] 0x%x/0x%x not found in ELF; native IOP stays off\n", bindAddr, callAddr);
         return;
-    runtime.replaceFunction(kBindRpc, bindWrap);
-    runtime.replaceFunction(kCallRpc, callWrap);
+    }
+    g_bindAddr = bindAddr;
+    g_callAddr = callAddr;
+    g_bindGen = runtime.lookupFunction(bindAddr);
+    g_callGen = runtime.lookupFunction(callAddr);
+    runtime.replaceFunction(bindAddr, bindWrap);
+    runtime.replaceFunction(callAddr, callWrap);
     std::fprintf(stderr, "[native-iop] sifrpc wrapped native=%d stat=%d\n", g_native ? 1 : 0, g_stat ? 1 : 0);
 }

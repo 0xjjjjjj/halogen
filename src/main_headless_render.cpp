@@ -700,7 +700,7 @@ int main(int argc, char* argv[])
 
     std::cout << "[render] ELF loaded. Entry: 0x" << std::hex << runtime.cpu().pc << std::dec << std::endl;
     halogen::grind::install(runtime);
-    profile::loadAndReport(); // item 31d: compare hook addresses, log only
+    profile::loadAndReport(std::filesystem::path(elfPath).filename().string().c_str()); // items 31d/31e
     if (loadSaveSlot >= 0) {
         halogen::load_save::install(runtime, loadSaveSlot);
         mcRootArg = halogen::load_save::copyCard(loadSaveCard);
@@ -708,8 +708,12 @@ int main(int argc, char* argv[])
     }
     static const bool fplog = std::getenv("HALOGEN_FPLOG") != nullptr;
     if (fplog) {
-        g_drawWaitFinishedGen = runtime.lookupFunction(0x15faa0u);
-        runtime.registerFunction(0x15faa0u, fplogDrawWaitFinished);
+        const uint32_t wfAddr = profile::addr("drawWaitFinished", 0x15faa0u);
+        if (wfAddr && runtime.hasFunction(wfAddr))
+        {
+            g_drawWaitFinishedGen = runtime.lookupFunction(wfAddr);
+            runtime.registerFunction(wfAddr, fplogDrawWaitFinished);
+        }
     }
     enginedraw::install(runtime); // HALOGEN_ENGINE_DRAW=record; after fplog so both hooks chain
     fpsmode::install(runtime); // HALOGEN_FPS_MODE=60|30; nothing when unset
