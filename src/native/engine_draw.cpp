@@ -987,9 +987,10 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
     const float *m1 = st.vf[1], *m2 = st.vf[2], *m3 = st.vf[3], *m4 = st.vf[4];
     const float bxy = 526336.0f, bz = std::ldexp(1.0f, 65);
     const size_t npos = m.pos.size() / 3u;
-    static thread_local std::vector<float> scr, rgba, env; // reused: allocation is slow on Windows
-    scr.assign(npos * 3u, 0.0f);
-    rgba.assign(lit ? npos * 4u : 0u, 0.0f);
+    static std::vector<float> scr, rgba, env; // EE thread only; mingw thread_local is emulated
+    static std::vector<uint8_t> twoRecs; // a 0x220 batch's records, sent again after the state packet
+    if (model) scr.assign(npos * 3u, 0.0f), rgba.assign(lit ? npos * 4u : 0u, 0.0f);
+    else scr.resize(npos * 3u), rgba.resize(lit ? npos * 4u : 0u); // the loop below writes every entry
     float base[4];
     std::memcpy(base, colour, 16);
     env.assign(model ? npos * 2u : 0u, 524480.0f);
@@ -1106,7 +1107,7 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
             std::memcpy(x16 + 12, &lane3, 4);
         }
         if (!two) continue;
-        const std::vector<uint8_t> records(gif.begin() + static_cast<std::ptrdiff_t>(at), gif.end());
+        twoRecs.assign(gif.begin() + static_cast<std::ptrdiff_t>(at), gif.end()); // no allocation per batch
         for (uint32_t a = 0x3F6u, guard = 0; a < 0x400u && guard < 8u; ++guard)
         { // the state packet the setup left at qword 0x3f6, as the program's middle XGKICK sends it
             uint64_t tag;
@@ -1119,7 +1120,7 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
             if ((tag >> 15) & 1u) break;
         }
         gif.insert(gif.end(), b.tag, b.tag + 16);
-        gif.insert(gif.end(), records.begin(), records.end());
+        gif.insert(gif.end(), twoRecs.begin(), twoRecs.end());
     }
     return true;
 }

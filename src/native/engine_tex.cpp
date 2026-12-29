@@ -757,12 +757,11 @@ namespace
     void append(Worker &w, Op op, const void *a, size_t na, const void *b = nullptr, size_t nb = 0)
     {
         const uint32_t hdr[2] = {op, uint32_t(na + nb)};
-        const size_t at = w.cur.size();
-        w.cur.resize(at + 8u + na + nb);
-        uint8_t *d = w.cur.data() + at;
-        std::memcpy(d, hdr, 8);
-        if (na) std::memcpy(d + 8, a, na);
-        if (nb) std::memcpy(d + 8 + na, b, nb);
+        const uint8_t *h = reinterpret_cast<const uint8_t *>(hdr);
+        const uint8_t *pa = static_cast<const uint8_t *>(a), *pb = static_cast<const uint8_t *>(b);
+        w.cur.insert(w.cur.end(), h, h + 8); // insert, not resize: resize zero-fills first
+        if (na) w.cur.insert(w.cur.end(), pa, pa + na);
+        if (nb) w.cur.insert(w.cur.end(), pb, pb + nb);
         if (w.cur.size() >= kBatch) publish(w);
     }
 }
