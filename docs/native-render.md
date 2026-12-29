@@ -1126,7 +1126,9 @@ Checks: `HALOGEN_VU_SIMD=2` cave 200 s 9.7M kicks, 0 differ; `HALOGEN_NATIVE_VU_
 HALOGEN_NATIVE_VU_CHECK_SKIP=0x3ff8` 200 s: cave 1.31M, Kelethin 3.67M, faydark1 s10:3 1.57M kicks,
 0 mismatches, 0 fallbacks; det charcreate 102/102 byte-identical to /tmp/vkperf_det4; Windows
 same-present cave p2600/2601 vs main's exe: G 0.35-0.37%, H 0.35-0.36% of pixels differ by > 15
-(animation; base vs base is 0.6-1.2%), pictures viewed.
+(animation; base vs base is 0.6-1.2%), pictures viewed; Kelethin p2900/2901 vs main's exe in the
+same session: G 1.75%, H 1.67-1.88%, main vs main (its regress run) G 1.46-1.48%, H 1.82-1.89%.
+`tools/regress.sh --win`: 8/8 Linux checks + win s10:0 / s04:1 PASS (results.tsv r6.36 A9 rows).
 
 | EE ms per engine frame, cave s04:1, t >= 90 s | main 517da6a | this branch |
 |---|---|---|
@@ -1148,10 +1150,11 @@ list), tap feed copy 7.4, emit 5.6, `run3ce0Hud` 3.9, VIF 3.5.
 
 Open: in the cave 17-27K textured PATH1 tristrips a frame (TEX0 tbp 14567, ALPHA 0x44, TEST
 0x3001c = ZTE with ZTST ALWAYS, FRAME fbp 0 fbw 20, PRIM 0x15c) come out of native 0x3ce0 kicks
-(probably drawAutoMap 0x1cabd0's map) and pass the HUD tap as 2D, so classify keeps them in
+(the automap: Kelethin p2900 G shows it top right; drawAutoMap 0x1cabd0) and pass the HUD tap as 2D, so classify keeps them in
 `hud.prims` and the host's 2D pass draws them. They are not the water (gpuFx's water: tbp 16111,
 ALPHA 0x1e00000064, TEST 0x71001). Tap, batch build and the classify copies for them are ~10% of the
-Windows EE; whether the picture needs them is the next question.
+Windows EE; the cave's map is a big mesh. Cheaper: a per-kick 2D capture of the 0x3ce0 GIF (as
+gpuFx does for fx) instead of one tap call and one Prim per triangle.
 
 ### Cause 2 (engine): the 30 fps mode latches once a frame is over budget
 

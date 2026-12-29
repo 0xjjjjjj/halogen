@@ -167,8 +167,8 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     16.51 ms with GPU_DRAW; Windows EE (busy x (1 - gs_wait)) 13.6-19.2 -> 10.0-11.0 ms, efps 45-51 -> 50-52 at
     FPS_MODE=60; the GS wait (43-46%) is now the limit.
     VU check 0 mismatches (cave, Kelethin, faydark1), det 102/102, cave G/H vs main unchanged.
-    Open: 17-27K ZTST-ALWAYS PATH1 strips a frame from native 0x3ce0 (automap?) go through the HUD
-    tap into hud.prims (~10% of the Windows EE).
+    regress --win PASS. Open: 17-27K ZTST-ALWAYS PATH1 strips a frame from native 0x3ce0 (the
+    automap) go one Prim per triangle through the HUD tap into hud.prims (~10% of the Windows EE).
 - [ ] **31. Engine hooks by signature.** OWNER AGENTS, with 31a by Codex. Replace hard-coded CoN addresses
   (draw hooks, load-save, VU1 program slots, IOP services) with a per-game profile resolved by signature at start-up.
   **Gate:** CoN runs with every hook resolved by signature; det charcreate byte-identical.
