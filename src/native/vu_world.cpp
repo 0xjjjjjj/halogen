@@ -2005,7 +2005,7 @@ bool HalogenNativeVu1(uint32_t startPC, VU1State &st, uint8_t *data, uint32_t da
 }
 
 // Native VU0 micro programs, called with VCALLMS from evaluateAnimation (0x161df0): 0x10 writes the
-// identity root rows, 0x20 turns a bone quaternion into rows and multiplies them by the parent rows.
+// identity root rows, 0x20 turns a bone quaternion into rows times the parent rows.
 namespace vuworld
 {
 namespace
@@ -2039,11 +2039,11 @@ namespace
         if (valid) std::memcpy(snap, code, kVu0CodeEnd);
         return valid;
     }
-    void vu0Identity(VU1State &st, uint8_t *data) // 0x10 -> 0x50: rows (1,0,0,0) (0,1,0,0) (0,0,1,0) at 0..2
+    void vu0Identity(VU1State &st, uint8_t *data) // 0x10 -> 0x50: identity rows at qwords 0..2
     {
         float (*vf)[4] = st.vf;
         float z[4];
-        for (int c = 0; c < 4; ++c) z[c] = sub(vf[0][c], vf[0][c]); // SUB vf1..vf4: four equal results
+        for (int c = 0; c < 4; ++c) z[c] = sub(vf[0][c], vf[0][c]); // SUB vf1..vf4: equal results
         for (int r = 1; r <= 4; ++r) std::memcpy(vf[r], z, 16);
         vf[2][0] = add(vf[1][0], vf[0][3]);
         vf[3][1] = add(vf[1][1], vf[0][3]);
