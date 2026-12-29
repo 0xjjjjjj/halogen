@@ -14,7 +14,8 @@
 // ---------------------------------------------------------------------------
 static void drawObjectsTask_internal_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
-    (void)rdram; (void)ctx; (void)runtime;
+    (void)rdram; (void)runtime;
+    ctx->pc = getRegU32(ctx, 31);
 }
 
 // ---------------------------------------------------------------------------
@@ -22,7 +23,8 @@ static void drawObjectsTask_internal_noop(uint8_t *rdram, R5900Context *ctx, PS2
 // ---------------------------------------------------------------------------
 static void worldClipCubeToFrustum_internal_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
-    (void)rdram; (void)ctx; (void)runtime;
+    (void)rdram; (void)runtime;
+    ctx->pc = getRegU32(ctx, 31);
 }
 
 // ---------------------------------------------------------------------------
@@ -106,7 +108,8 @@ static void _listCheckAllIntegrity_noop(uint8_t *rdram, R5900Context *ctx, PS2Ru
 // ---------------------------------------------------------------------------
 static void engineFrameEnd_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
-    (void)rdram; (void)ctx; (void)runtime;
+    (void)rdram; (void)runtime;
+    ctx->pc = getRegU32(ctx, 31);
 }
 
 // ---------------------------------------------------------------------------
@@ -125,7 +128,8 @@ static void ReferThreadStatus_alive(uint8_t *rdram, R5900Context *ctx, PS2Runtim
 // ---------------------------------------------------------------------------
 static void textureSmoothBorder_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
-    (void)rdram; (void)ctx; (void)runtime;
+    (void)rdram; (void)runtime;
+    ctx->pc = getRegU32(ctx, 31);
 }
 
 // ---------------------------------------------------------------------------
@@ -136,6 +140,7 @@ static void sceSifQueryMaxFreeMemSize_noop(uint8_t *rdram, R5900Context *ctx, PS
 {
     (void)rdram; (void)runtime;
     ctx->r[2] = _mm_setzero_si128();
+    ctx->pc = getRegU32(ctx, 31);
 }
 
 // ---------------------------------------------------------------------------
@@ -146,6 +151,7 @@ static void sceSifQueryTotalFreeMemSize_noop(uint8_t *rdram, R5900Context *ctx, 
 {
     (void)rdram; (void)runtime;
     ctx->r[2] = _mm_setzero_si128();
+    ctx->pc = getRegU32(ctx, 31);
 }
 
 static void engineInit_stub(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);

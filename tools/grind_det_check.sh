@@ -11,7 +11,7 @@ mkdir -p "$runs"
 stamp=$(date +%Y%m%d-%H%M%S)_$label
 out="$runs/$stamp"
 mkdir -p "$out"
-if ! make -C build-render -j8 halogen-render halogen-grind-replay > "$out/build.txt" 2>&1; then
+if ! cmake --build build-render -j8 --target halogen-render halogen-grind-replay > "$out/build.txt" 2>&1; then
   echo "BUILD FAILED"; grep -E 'error' "$out/build.txt" | head -15; exit 1
 fi
 cp build-render/halogen-render "$out/halogen-render"

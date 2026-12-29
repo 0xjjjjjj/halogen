@@ -958,6 +958,8 @@ int main(int argc, char* argv[])
                 }
             }
 
+            if (!loadSaveCard.empty()) halogen::load_save::poll(rdram, &runtime);
+
             if (fplog) {
                 static auto lastT = startTime;
                 static uint64_t lastEf = 0, lastVb = 0, lastIdle = 0;

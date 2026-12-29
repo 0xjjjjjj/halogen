@@ -25,6 +25,9 @@ constexpr uint32_t kAttemptLoadGame = 0x486af0;  // attemptLoadGame (byte)
 constexpr uint32_t kBrowserSlot = 0x486c48;      // browserSlot: index into sortedDir
 constexpr uint32_t kSortedDir = 0x7f7d40;        // sortedDir: 10 sceMcTblGetDir (64 bytes)
 constexpr uint32_t kDirEntries = 10, kDirEntrySize = 64, kDirName = 0x20;
+// slotInfoHeaders: per sortedDir entry, 0x70 bytes, the save's level name first. runBrowser
+// (0x254668) ignores CROSS on a "gameComplete" save (an end-of-game save, not loadable here).
+constexpr uint32_t kSlotInfoHeaders = 0x8d0c08, kSlotInfoSize = 0x70;
 constexpr uint32_t kTitleMenuNm = 0, kTitleMenu = 0x4286e0;  // the title main menu (Start New Game...)
 // Item 31f: the data addresses above are resolved from the profile at install
 // time (anchor instructions in runFrontEnd/runBrowser); constants stay as
@@ -43,6 +46,14 @@ std::string g_slotName;
 enum class State { WaitTitle, WaitBrowser, Done } g_state = State::WaitTitle;
 int g_stableCalls = 0;
 uint32_t g_lastNm = 0xffffffffu, g_lastMenu = 0;
+// Play-mode report (item 37): after the pick, the first 120 vblanks with all three flags clear.
+constexpr uint32_t kFrontEndRunning = 0x483f30;  // frontEndRunning (int)
+constexpr uint32_t kGameLevelLoading = 0x484cd4; // gameLevelLoading (int)
+constexpr uint32_t kLoadScreenRunning = 0x4866cc; // coreLoadingScreenRunning (byte)
+constexpr uint32_t kLevelName = 0x34b660;        // levelName: the zone the main loop loads next
+uint32_t g_lastFlags = 0xffffffffu;
+uint64_t g_clearSince = 0;
+bool g_playReported = false, g_sawLoading = false;
 
 uint64_t tick(PS2Runtime *rt) { return rt->memory().gs().vsyncTick.load(std::memory_order_relaxed); }
 
@@ -96,6 +107,15 @@ void runBrowser(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
     for (uint32_t i = 0; i < kDirEntries; ++i) {
         const char *name = reinterpret_cast<const char *>(rdram + g_sortedDir + i * kDirEntrySize + kDirName);
         if (strncmp(name, g_slotName.c_str(), 32) != 0) continue;
+        const char *level = reinterpret_cast<const char *>(rdram + kSlotInfoHeaders + i * kSlotInfoSize);
+        static int waitHeader = 0; // headers fill after the list; pick anyway after 300 calls
+        if (level[0] == 0 && ++waitHeader < 300) return;
+        if (strncmp(level, "gameComplete", 13) == 0) {
+            std::cerr << "[load-save] v=" << tick(rt) << " " << g_slotName << " is a gameComplete save: the game's"
+                      << " browser does not load these (runBrowser 0x254668); not picked" << std::endl;
+            g_state = State::Done;
+            return;
+        }
         std::cerr << "[load-save] v=" << tick(rt) << " browser lists " << g_slotName << " at " << i << ": picked" << std::endl;
         std::memcpy(rdram + g_browserSlot, &i, 4);
         SET_GPR_S32(ctx, 2, 1);
@@ -105,6 +125,31 @@ void runBrowser(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 }
 
 } // namespace
+
+void poll(const uint8_t *rdram, PS2Runtime *rt)
+{
+    if (g_state != State::Done || g_playReported || g_slotName.empty()) return;
+    const uint32_t fe = rd32(rdram, kFrontEndRunning) != 0, ll = rd32(rdram, kGameLevelLoading) != 0;
+    const uint32_t ls = rdram[kLoadScreenRunning] != 0;
+    const uint32_t flags = fe | (ll << 1) | (ls << 2);
+    const uint64_t v = tick(rt);
+    if (flags != g_lastFlags) {
+        std::cerr << "[load-save] v=" << v << " frontEnd=" << fe << " levelLoading=" << ll << " loadScreen=" << ls
+                  << std::endl;
+        g_lastFlags = flags;
+        g_clearSince = v;
+    }
+    if (flags != 0) {
+        g_sawLoading = g_sawLoading || ll || ls;
+        return;
+    }
+    if (!g_sawLoading || v < g_clearSince + 120) return;
+    char zone[33] = {};
+    std::memcpy(zone, rdram + kLevelName, 32);
+    std::cerr << "[load-save] play mode v=" << g_clearSince << " (clear since)" << (zone[0] ? " pending " : "")
+              << zone << std::endl;
+    g_playReported = true;
+}
 
 bool parse(const std::string &arg, std::string &card, int &slot)
 {

@@ -370,6 +370,18 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   ~100 ms per frame). `--load-save oracle/saves/s09:0` (desert) hangs at engine frame 5314. Find and fix both;
   then load every slot of every card in `oracle/saves/` once and list any other failure. **Gate:** all slots
   reach play mode; det charcreate identical.
+  - 2026-12-29 (agent/levels): one cause for both: the zones live on the DVD-9's layer 1, which
+    `bin/disc` (7z, layer 0 only) lacks (103 files); cdDirectoryLookup logs `'cloudt.gob' not
+    found` and the EE spins in animMapAnimationSounds on the never-loaded level (dispatch PCs
+    0x15fdf4/0x15fef8; the `_Unwind_Find_FDE` samples were not chased, they go with it). Desert's
+    "hang" is the same spin. Fix: tools/extract_layer1.py +
+    the virtual disc merges `<cd root>-layer1` / `$PS2X_CD_LAYER1` (vendor 8f36851). End-of-game
+    saves (level `gameComplete`) are refused like the game's browser does. Result: 26/26 loadable
+    slots reach play mode, 60 efps (table: game-knowledge.md section 5). `[load-save] play mode`
+    log + tools/all_slots.sh. pc=$ra audit: live stubs/overrides all return; the 6 dead
+    applyHeadlessStubs noops fixed too. Det charcreate 102/102 identical to /tmp/vkperf_det4 with
+    and without layer 1. WAITS ON OWNER: `python3 tools/extract_layer1.py "bin/Champions of Norrath
+    (USA).iso" bin/disc-layer1` in the main tree (game data; agents may not write there).
 - [ ] **38. Stick input in pad scripts.** OWNER AGENTS. `--pad-script` only presses buttons; in-game test
   scenes (a crowd, walking into a fight) need the analog sticks. Add `F:LX=v,LY=v` (held like buttons, 0-255,
   0x80 centre) to the pad-script grammar in halogen-render and the Windows host, docs in docs/QUEUE.md References.
@@ -377,6 +389,11 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   route as a fixed command. **Gate:** a documented command that reaches a fight with 8+ creatures drawn.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
+  Partial run 2026-12-29 on the Demon Stone prototype already in `bin/` (SLUS_208.04, Stormfront's licensed
+  build): `sigdb.py scan` matched ~1,300 of 14,387 CoN signatures (engine VI* 206/2651, Sony SDK 289/815,
+  DMA/GIF 49/131); `profile` leaves most hooks unresolved or ambiguous (drawAddToList 3 hits). Exact 12-word
+  signatures are too strict across engine forks: next, fuzzier matching (shorter windows, call-graph and
+  string-reference anchors). A Snowblind sibling (Return to Arms / Justice League Heroes) is still the real test.
 - [ ] **33. Sound.** OWNER AGENTS. Native sound from the game's sound driver calls (HELLO ring, SDRDRV/libsd) into
   a small SPU2-style mixer on the host. **Gate:** Kelethin ambience and a spell sound audible on Windows.
   - 2026-12-28 (agent/sound): native sound behind `HALOGEN_AUDIO=1` (protocol in docs/native-iop.md

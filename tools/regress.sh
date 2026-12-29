@@ -34,9 +34,9 @@ mkdir -p "$out"
 pids=()
 if want det || want replay || want smoke; then
 echo "== regress build (halogen-render halogen-grind-replay)"
-if ! make -C build-render -j8 halogen-render halogen-grind-replay > "$out/build.txt" 2>&1; then
+if ! cmake --build build-render -j8 --target halogen-render halogen-grind-replay > "$out/build.txt" 2>&1; then
   # Sandbox note: ccache's default dir (~/.cache) can be read-only; retry with /tmp.
-  if ! CCACHE_DIR=/tmp/ccache make -C build-render -j8 halogen-render halogen-grind-replay > "$out/build2.txt" 2>&1; then
+  if ! CCACHE_DIR=/tmp/ccache cmake --build build-render -j8 --target halogen-render halogen-grind-replay > "$out/build2.txt" 2>&1; then
     echo "BUILD FAIL"; grep -E 'error' "$out/build.txt" "$out/build2.txt" 2>/dev/null | head -15; exit 2
   fi
 fi
