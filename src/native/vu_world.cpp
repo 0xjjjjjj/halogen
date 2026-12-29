@@ -68,11 +68,10 @@ namespace
         a = norm(a); b = norm(b);
         const float r = a + b; // a normal host result needs no exact check
         if (normal(r)) return mark(r);
-        if (a == -b) // exact zero: fin's result without the call (sign from the same long double sum)
+        if (a == -b) // exact zero: x87 and MXCSR share the rounding mode (ps2round), so r's sign is fin's
         {
-            const bool neg = std::signbit(static_cast<long double>(a) + b);
-            g_sticky |= neg ? 3u : 1u;
-            return neg ? -0.0f : 0.0f;
+            g_sticky |= std::signbit(r) ? 3u : 1u;
+            return r;
         }
         return fin(r, static_cast<long double>(a) + b);
     }
@@ -239,11 +238,10 @@ namespace
         a = norm(a); b = norm(b);
         const float r = a - b;
         if (normal(r)) return mark(r);
-        if (a == b) // exact zero (SUB vf, vf0, vf0 and friends): fin's result inline
+        if (a == b) // exact zero (SUB vf, vf0, vf0 and friends): fin's result inline, as in add
         {
-            const bool neg = std::signbit(static_cast<long double>(a) - b);
-            g_sticky |= neg ? 3u : 1u;
-            return neg ? -0.0f : 0.0f;
+            g_sticky |= std::signbit(r) ? 3u : 1u;
+            return r;
         }
         return fin(r, static_cast<long double>(a) - b);
     }
@@ -2253,13 +2251,30 @@ namespace
         {0xB0u, 0x1058u, 0x10B8u, 0xc413521e6108bf75ull}, {0x1A0u, 0x12A0u, 0x12D8u, 0x77698e07aca319baull},
     };
     uint64_t g_lastHash = 0; // hash of the program that codeKnown accepted
+    constexpr size_t kKnownN = sizeof(kKnown) / sizeof(kKnown[0]);
+    struct KnownMemo { std::vector<uint8_t> bytes; bool match = false; }; // last bytes hashed, result
+    KnownMemo g_knownMemo[kKnownN];
+    bool knownMatch(size_t idx, uint32_t pc) // fnv of the program's bytes, memoized on the bytes themselves
+    {
+        const Known &k = kKnown[idx];
+        KnownMemo &mm = g_knownMemo[idx];
+        const size_t n = k.b - k.a;
+        const uint8_t *code = g_halogenVu1Code;
+        if (mm.bytes.size() == n + 8u && std::memcmp(mm.bytes.data(), code + pc, 8) == 0 &&
+            std::memcmp(mm.bytes.data() + 8, code + k.a, n) == 0)
+            return mm.match;
+        mm.bytes.assign(code + pc, code + pc + 8);
+        mm.bytes.insert(mm.bytes.end(), code + k.a, code + k.b);
+        mm.match = fnv(code + k.a, n, fnv(code + pc, 8)) == k.hash;
+        return mm.match;
+    }
     bool codeKnown(uint32_t pc)
     {
         if (!g_halogenVu1Code) return false;
-        for (const Known &k : kKnown)
-            if (k.pc == pc && fnv(g_halogenVu1Code + k.a, k.b - k.a, fnv(g_halogenVu1Code + pc, 8)) == k.hash)
+        for (size_t idx = 0; idx < kKnownN; ++idx)
+            if (kKnown[idx].pc == pc && knownMatch(idx, pc))
             {
-                g_lastHash = k.hash;
+                g_lastHash = kKnown[idx].hash;
                 return true;
             }
         return false;
@@ -2317,13 +2332,14 @@ Fallback run(uint32_t startPC, VU1State &st, uint8_t *data, uint32_t dataSize, s
         if (r == kHandled) { std::memcpy(data, scratch4.data(), kQwords * 16u); st = tmp; }
         else gif.clear();
     }
+    else if (startPC == 0x3CE0u && g_lastHash == 0x724f98dcc7e3c989ull)
+        r = run3ce0Hud(st, data, gif); // never falls back: no scratch copy (32 KB moved per kick)
     else if (startPC == 0x3CE0u)
     {
         static thread_local std::vector<uint8_t> scratch3;
         scratch3.assign(data, data + kQwords * 16u);
         VU1State tmp = st;
-        r = g_lastHash == 0x724f98dcc7e3c989ull ? run3ce0Hud(tmp, scratch3.data(), gif)
-                                                : run3ce0Kel(tmp, scratch3.data(), gif);
+        r = run3ce0Kel(tmp, scratch3.data(), gif);
         if (r == kHandled) { std::memcpy(data, scratch3.data(), kQwords * 16u); st = tmp; }
         else gif.clear();
     }
