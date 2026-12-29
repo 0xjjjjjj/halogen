@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <csignal>
 #include <cstdio>
+#include <fstream>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
@@ -277,6 +278,21 @@ void installRecorder()
             continue;
         }
         const std::string name = dir + "/" + tok + ".bin";
+        // Never truncate an existing trace that already holds recorded calls: a later batch
+        // whose run does not call the function would otherwise clobber good data with a
+        // header-only file (this lost 7 traces before the guard). HALOGEN_TRACE_OVERWRITE=1
+        // re-records anyway.
+        {
+            std::ifstream probe(name, std::ios::binary | std::ios::ate);
+            const std::streamoff have = probe.tellg();
+            if (have > static_cast<std::streamoff>(sizeof(TraceFileHeader)) &&
+                std::getenv("HALOGEN_TRACE_OVERWRITE") == nullptr)
+            {
+                std::cerr << "[grind] keeping existing trace " << tok << " (" << have
+                          << " bytes, has calls); HALOGEN_TRACE_OVERWRITE=1 re-records\n";
+                continue;
+            }
+        }
         FILE *f = std::fopen(name.c_str(), "wb");
         if (!f)
         {

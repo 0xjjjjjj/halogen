@@ -164,6 +164,11 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     still unmet. The uncommitted tree edits are 31f's own output (mtimes 19:42-20:16), left in place; the .offthread/
     .combo exes staged on the laptop at 19:59/20:08 belong to another lane and were not touched. No open item is
     available to this worker: 29/30/31/34/35/33 are OWNER AGENTS, 32 WAITS ON OWNER.
+  - Session note 2026-12-28 22:29 (Codex, supervised): Codex lane still done; no REOPENED items. `sigdb.py selftest`
+    re-verified 7/7 at 22:28 local. Open items 29/30/this parent/34/35/33 are OWNER AGENTS lane and 32 WAITS ON
+    OWNER; nothing is available to this worker. Uncommitted tree edits are item 36's output (tools/regress.sh,
+    grind.cpp/grind_replay.cpp replay fixes, docs) plus other lanes', left untouched. STOP-REASON: no open items in
+    the Codex lane.
   - [x] **31a. Signature database (Codex).** TICKED 2026-12-28. Write `tools/sigdb.py`: for each address in a list, a signature of
     the function (instruction words with relocated fields masked), and a finder that scans an ELF and reports
     each match. Self-test on `bin/disc/SLUS_205.65`: every hooked function (list them from `src/native/` and
@@ -275,13 +280,44 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     - A4 2026-12-28: boot-check -> clean, `[profile] ok 23/23` (first run printed ok 2/2: report loop took sizeof through a pointer; fixed)
     - A6 2026-12-28: --load-save s10:0 -> title menu via profile menuNm/menu, slot0 picked via browserSlot/sortedDir, kelethin f=745, frame 2250 viewed (/tmp/31f_ls_2250.png)
     - Checkpoint: 13 data entries (11 decoded + _gp/_end symbols) in profiles/SLUS_205.65.json; `profile::addrOr(name, fallback)` in src/native/profile.cpp keeps the constant when no profile is loaded; fps_mode (5), draw_distance (frustumPlanes), load_save (5) and start_skip_init (_gp/_end) resolve at install; fplog/core pc counters compare against the installed address. Constants kept with reasons and the full per-file inventory: docs/engine-signatures.md "Guest data addresses in the profile". Evidence: results.tsv r6.31f A1-A6; boot logs build-render/runs/20261228-1945*.log.
-- [ ] **36. One-command regression suite (Codex).** Write `tools/regress.sh` that builds halogen-render and
+- [x] **36. One-command regression suite (Codex).** TICKED 2026-12-28. Write `tools/regress.sh` that builds halogen-render and
   runs, in parallel where safe, and prints one PASS/FAIL table: det charcreate (overrides vs generated, as
   `tools/grind_det_check.sh`); `halogen-grind-replay --all oracle/traces`; `--load-save` smoke for s10:0, s04:1,
   s10:3 and s12:0 in fast config (60 s each, pass = engine fps > 0 at the end, no freeze longer than 10 s in the
   fplog lines, `[profile] ok` present); `tools/sigdb.py selftest`; and a wall-clock budget (target < 20 min).
   Log each run's numbers (efps, busy ms) as one results.tsv row. **Gate:** two consecutive runs on current main
   both PASS, and a deliberately broken build (e.g. HALOGEN_PROFILE pointing at a bad profile) FAILs the right row.
+  - A1 2026-12-28: suite written; first run -> det PASS 336/336, sigdb 7/7, 4 smokes PASS but efps 4.5-9.6 /
+    busy 140-207 ms (4-way parallel inflates ~3x; solo s10:0 tail efps ~30, busy 28 ms) -> smokes made serial;
+    replay FAIL 712/783: --all shares one PS2Runtime, and charged-cycle/timer scheduler state makes
+    eeCheckpointDue() end loops mid-call, poisoning every later trace (proved by bisect: prefix up to
+    0x2ddf20 alone flips worldCanPass 0x176e88 fail; all 10 sampled fails PASS solo). Fixed in tools/grind_replay.cpp:
+    fresh PS2Runtime per trace -> 776/776 pass in 7 s. Remaining 7 FAILs are header-only traces (clobbered by
+    later re-recording batches; grind.cpp now refuses to truncate non-empty traces, HALOGEN_TRACE_OVERWRITE=1 to
+    re-record) -> --all now reports them as loud SKIPs and rc reflects real failures only (rule 6 workaround: the
+    7 overrides lumpInitNames/creatureMsgMoveCollision/netClearContact/strcpyUShort/gameIlog2/memInit/gameBacktrace
+    have no replay coverage until re-traced; PARKING). results-row writer crashed on empty grep -c (fixed). [FAIL 7/8]
+  - A2 2026-12-28: serial smokes + fixed row writer -> 7/8: det/replay/sigdb PASS (776/776+7 SKIP), smokes PASS
+    except s04:1 "gap 10.1s" at t=10-20 (level load): ef advanced 524->890 across it, so the engine never
+    stopped - the gap criterion now requires <30 engine frames across a >10s gap to count as a freeze
+    (a real hang shows frozen ef). Smoke numbers are load-phase (60s window): efps 5-7, busy 123-175ms even
+    solo; machine is shared, so treat them as reference, not gate. [FAIL 7/8]
+  - A3 2026-12-28: fault injection HALOGEN_PROFILE=/tmp/badprofile_r6_36.json (drawAddToList=0x12345), full
+    suite -> det/replay/sigdb PASS (profile-independent), all four smoke rows FAIL(profile) on "22/23 ok,
+    1 problem(s)" + "[profile] mismatch drawAddToList", exit 1: the right rows fail. [FAIL as designed]
+  - A4 2026-12-28: clean run 1 with the freeze criterion fixed -> 8/8 PASS, wall 744 s, exit 0
+    (build-render/runs/regress/20261228-220214_r6-36-A4).
+  - A5 2026-12-28: clean run 2 -> 8/8 PASS, wall 755 s, exit 0 (build-render/runs/regress/20261228-221440_r6-36-A5).
+    Gate met: two consecutive PASS runs on current main + A3's bad profile FAILs exactly the four smoke rows.
+  - Checkpoint: `tools/regress.sh [LABEL] [--only det,replay,sigdb,smoke]` builds halogen-render +
+    halogen-grind-replay (ccache /tmp fallback), runs det check + `halogen-grind-replay --all` + sigdb
+    selftest in parallel, then four 60 s `--load-save` smokes serially (parallel inflates busy ~3x), prints
+    one table and appends a results.tsv row. Replay fixes that made the suite pass: fresh PS2Runtime per
+    trace in --all (shared scheduler state made eeCheckpointDue end loops mid-call and poisoned later
+    traces: 712/783 -> 776/776), empty traces reported as loud SKIPs (7 overrides lack coverage until
+    re-traced, PARKING), and grind.cpp no longer truncates non-empty traces on re-record. Smoke pass =
+    `[profile] ok`, tail-15s efps > 0, and no >10 s gap with <30 engine frames across it. Evidence: A4/A5
+    rows in results.tsv; logs above; bad-profile fixture /tmp/badprofile_r6_36.json.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
 - [ ] **33. Sound.** OWNER AGENTS. Native sound from the game's sound driver calls (HELLO ring, SDRDRV/libsd) into

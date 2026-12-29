@@ -147,29 +147,31 @@ PS2Runtime &replayRuntime()
     return rt;
 }
 
+
 // Replays one trace file; prints a report and returns true on PASS.
-bool replayFile(const std::string &path, Abi abi, bool generatedOnly, uint32_t expectAddress)
+// Returns 1 on PASS, 0 on FAIL, -1 on SKIP (no replayable calls in the trace).
+int replayFile(PS2Runtime &rt, const std::string &path, Abi abi, bool generatedOnly,
+               uint32_t expectAddress)
 {
     TraceFileHeader fh;
     std::vector<Call> calls;
     if (!loadTrace(path.c_str(), fh, calls))
     {
         std::printf("%s: cannot load trace\nFAIL\n", path.c_str());
-        return false;
+        return 0;
     }
     if (expectAddress != 0 && fh.address != expectAddress)
     {
         std::printf("%s: trace is for %s\nFAIL\n", path.c_str(), hex(fh.address).c_str());
-        return false;
+        return 0;
     }
-    PS2Runtime &rt = replayRuntime();
     const GameFn gen = generatedFunction(fh.address);
     const Override *ov = findOverride(fh.address);
     if (!gen || (!ov && !generatedOnly))
     {
         std::printf("%s: no %s function for %s\nFAIL\n", path.c_str(), gen ? "src/game" : "generated",
                     hex(fh.address).c_str());
-        return false;
+        return 0;
     }
     if (ov && !generatedOnly)
         abi = ov->abi;
@@ -201,7 +203,13 @@ bool replayFile(const std::string &path, Abi abi, bool generatedOnly, uint32_t e
                     firstGen.c_str());
     if (!generatedOnly)
         std::printf("override %s: %zu mismatches%s%s\n", ov->name, bad, bad ? "; first: " : "", firstBad.c_str());
-    const bool pass = checked > 0 && genBad == 0 && bad == 0;
+    if (checked == 0)
+    {
+        // Header-only or all-flagged trace: nothing replayable, so nothing to verify.
+        std::printf("SKIP (no replayable calls)\n");
+        return -1;
+    }
+    const bool pass = genBad == 0 && bad == 0;
     std::printf("%s\n", pass ? "PASS" : "FAIL");
     return pass;
 }
@@ -219,15 +227,56 @@ int main(int argc, char **argv)
     {
         if (argc != 3)
             return usage();
-        size_t pass = 0, total = 0;
+        // HALOGEN_REPLAY_ONLY=0x..,0x.. restricts --all to these addresses (triage aid).
+        std::vector<uint32_t> onlyAddrs;
+        if (const char *e = std::getenv("HALOGEN_REPLAY_ONLY"))
+        {
+            const char *p = e;
+            while (*p)
+            {
+                onlyAddrs.push_back(static_cast<uint32_t>(std::strtoul(p, const_cast<char **>(&p), 16)));
+                if (*p == ',')
+                    ++p;
+            }
+        }
+        size_t pass = 0, total = 0, skip = 0;
+        std::vector<uint32_t> skipped;
         for (const Override &o : overrides())
         {
+            if (!onlyAddrs.empty())
+            {
+                bool hit = false;
+                for (uint32_t a : onlyAddrs)
+                    hit |= (a == o.address);
+                if (!hit)
+                    continue;
+            }
             ++total;
+            // A fresh runtime per trace: the shared one carries scheduler state (charged
+            // cycles, armed timers, time slices) that makes eeCheckpointDue() end loops
+            // mid-call, so later traces diverge from their recordings.
+            auto rt = std::make_unique<PS2Runtime>();
+            if (!rt->memory().initialize())
+                return 2;
             const std::string path = std::string(argv[2]) + "/" + hex(o.address) + ".bin";
-            pass += replayFile(path, o.abi, false, o.address) ? 1 : 0;
+            const int r = replayFile(*rt, path, o.abi, false, o.address);
+            if (r < 0)
+            {
+                ++skip;
+                skipped.push_back(o.address);
+            }
+            else
+                pass += r ? 1 : 0;
         }
-        std::printf("ALL: %zu/%zu overrides pass\n", pass, total);
-        return pass == total ? 0 : 1;
+        std::printf("ALL: %zu/%zu overrides pass", pass, total - skip);
+        if (skip)
+        {
+            std::printf(", %zu skipped (no replayable calls):", skip);
+            for (uint32_t a : skipped)
+                std::printf(" %s", hex(a).c_str());
+        }
+        std::printf("\n");
+        return pass == total - skip ? 0 : 1;
     }
     Abi abi = Abi::Int;
     bool generatedOnly = false;
@@ -248,5 +297,6 @@ int main(int argc, char **argv)
         else
             return usage();
     }
-    return replayFile(first, abi, generatedOnly, 0) ? 0 : 1;
+    const int r = replayFile(replayRuntime(), first, abi, generatedOnly, 0);
+    return r == 1 ? 0 : 1;
 }
