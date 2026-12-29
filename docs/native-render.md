@@ -1279,6 +1279,64 @@ refresh measurement and the vblank lock on a real panel, the hold on the laptop'
 F9 paths. Tried and dropped: stretching the guest vblanks so a slow 30 fps-mode frame always takes
 exactly two (cave: frames took 3+ stretched vblanks anyway, efps fell to 1-5).
 
+### paraLLEl-GS idle while the Vulkan picture is shown (item 30, 2026-12-29, agent/pgsidle)
+
+Before, enhanced mode (Windows host, `HALOGEN_GPU_DRAW=1`) still fed paraLLEl the whole GS stream
+so F9 could show the original picture. Cave s04:1, FPS_MODE=60, offscreen, main 517da6a, per 5 s:
+25.5M primitives, ~9.9k render passes, ~4.0k pressure flushes (4096-primitive limit), stalls
+submit 2.6k / 210-300 ms and pressure 2.3k / 230-330 ms; host thread 45% in the feed. The stream is
+14.3 MB per engine frame (~700 MB/s at 47 efps); the host drains it once per loop pass (30 Hz
+offscreen), so the 24 MB queue cap was reached between passes and the tap worker, then the EE
+(frameDone waits for the forward), waited: gs_wait 12-14%.
+
+Now, while the Vulkan picture is shown (window: enhanced and a G frame exists; offscreen: from the
+start, except from present `pgsorigN` (HALOGEN_FPLOG token, default 30 presents before
+`--png-frames`) to the last PNG):
+
+- **Compaction on the EE** (`enginetex::forwardCompact`, in `feed()`, before the tap append and the
+  forward): every XYZ2/XYZF2 becomes its no-kick form (PACKED: the ADC bit 111; A+D and REGLIST:
+  address 0x04/0x05 -> 0x0c/0x0d), so paraLLEl moves its vertex queue but appends no primitive. A
+  PACKED tag that sets PRIM (PRE, not a fan) and writes only RGBAQ/ST/UV/FOG/XYZ*/NOP keeps its last
+  4 loops (same registers and vertex queue after it). IMAGE data, A+D state (TEX0 with CLUT loads,
+  TRXREG/TRXDIR, FRAME, ...), REGLIST and partial tags pass unchanged; IMAGE data continued from the
+  last transfer passes by count. The tap skips geometry tags anyway, so G is unchanged. 8.58 GB ->
+  3.38 GB per 600 engine frames; what is left is mostly uploads (Linux count over 20000 transfers:
+  IMAGE 25-27 MB, cut geometry tags 4 MB, A+D tags 0.5 MB).
+- The EE latches the host's request (`enginetex::setForwardIdle`) at frameDone, where no transfer
+  is half done, and then skips the frame-end wait for the forward. No scanout (`iface.vsync`) while
+  idle; the per-present flush still submits the uploads.
+- Idle paraLLEl per 5 s: 0 primitives, 0 passes, 0 pressure flushes, ~186k copies, ~6.3k palette
+  updates; host thread 8% in the feed. `pgsfull` (FPLOG token) or `HALOGEN_WINHOST_PGS_IDLE=0`
+  keeps the old path; with `HALOGEN_GPU_TEX_FWD=0` (EE forwards directly) nothing is compacted.
+- Tried first: the same kick rewrite on the host thread at drain (no compaction): host feed 46% ->
+  20% but gs_wait 22-26%, since the queue still carried every byte between 30 Hz drains.
+
+F9 / switch back: the engine frame in flight when paraLLEl stops idling was fed without draws, and
+the first whole frame lacks its previous frame (a full-screen pass, bloom-like, reads it). Offscreen
+`pgsorig2600`, H vs a `pgsfull` run of the same build at the same presents: 2601 black, 2602 8%
+darker (mean 19.7 vs 21.4), 2603-2610 0.7-1.3% of pixels differ by > 24 (original-mode base vs
+base at 2601/2602: 0.6-0.9%). So the second whole frame is right. The window keeps the last Vulkan
+frame until 4 engine frames after F9, so the black and dark frames are not shown (not verified in
+a window: winbridge runs offscreen only).
+
+Numbers (offscreen, t >= 90 of 170 s, `--frames 2600-2601 --max-frames 6000`, GPU free):
+
+| build | efps | EE busy ms | gs_wait |
+|---|---|---|---|
+| main 517da6a | 46.25 / 43.81 (other agents loading the CPU) | 21.41 / 22.58 | 13.8 / 11.6% |
+| main 00bc9d8 | 49.45 | 19.80 | 23.3% |
+| kick rewrite at drain, no scanout | 48.11 | 20.61 | 21.9% |
+| + no frame-end wait | 49.20 | 20.03 | 26.1% |
+| compaction on the host (onGsTransfer) | 54.19 | 18.30 | 1.0% |
+| compaction on the EE feed (kept) | 56.45 | 17.46 | 1.0% |
+| final, token `pgsfull` (old path), 2 runs | 49.71 / 50.68 | 19.67 / 19.55 | 22.7 / 29.6% |
+| final, idle, 3 runs | 57.89 / 55.46 / 49.38 (another agent's det run) | 16.75 / 17.78 / 19.83 | 1.0 / 1.3 / 0.8% |
+
+G picture: idle for the whole run (`pgsorig99999`), G 2600/2601 vs main runs 0.5-1.4% of pixels
+(main vs main 0.4-1.4%). Linux cave GPU_DRAW=1 (no paraLLEl, same day) is 17.2-17.4 ms, so the
+Windows EE now costs what Linux does; what is left is the engine's own work (water 0x1c0 ~25% of
+the EE, gpuFx, the 2D tap, emit), not paraLLEl.
+
 ## Widescreen world cull (item 34, 2026-12-28, agent/widecull)
 
 The cull is a 6-plane frustum test, no radius. `worldInit` calls `worldSetFrustum(50, 1.33, 80, 1)`

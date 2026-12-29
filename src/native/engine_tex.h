@@ -28,6 +28,14 @@ namespace enginetex
     // frameDone() then waits for the worker. False (fn unused) without the worker or with
     // HALOGEN_GPU_TEX_FWD=0
     bool setForward(void (*fn)(const uint8_t *data, uint32_t size, uint32_t frame));
+    // True: the host's GS draws nothing now (its picture is not shown). From the next frameDone()
+    // on, frameDone() does not wait for the forward and fed geometry is compacted (forwardCompact)
+    // before the tap and the forward see it. Any thread.
+    void setForwardIdle(bool idle);
+    // One GIF transfer appended to `out` for an idle host GS: XYZ2/XYZF2 become XYZ3/XYZF3 (no
+    // drawing kick); PACKED tags that set PRIM (not a fan) and write only vertex registers keep
+    // their last 4 loops. `pass`: qwords of a tag continued from the last transfer (IMAGE data).
+    void forwardCompact(const uint8_t *p, size_t n, std::vector<uint8_t> &out, size_t &pass);
     // GS state plus the A+D writes of `direct` (GIF bytes) and PRIM of `tag` (16 bytes or null).
     // With the worker (HALOGEN_GPU_TEX_ASYNC, default on) only texId is set, to an even ticket:
     // sync() then resolve() before use, in the same engine frame (frameDone() drops the results)

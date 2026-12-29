@@ -102,6 +102,9 @@ struct WinHost
     uint64_t feedPackets = 0, feedBytes = 0, feedSlow = 0, feedSlowNs = 0, feedImage = 0, feedImageNs = 0;
     uint64_t lastPresent = ~0ull;
     bool newPresent = false;
+    // paraLLEl idle (the Vulkan picture is shown): fed with no drawing kicks (enginetex::forwardCompact),
+    // so its state, VRAM uploads, CLUTs and transfers stay current but it draws nothing.
+    std::atomic<bool> pgsIdle{false};
 };
 
 WinHost *g_host = nullptr;
@@ -254,6 +257,8 @@ void doVsync(GSInterface &iface, const halogen_gs_regs &regs, WinHost &host)
     }
     std::memcpy(&iface.get_priv_register_state(), priv, sizeof(PrivRegisterState));
     iface.flush();
+    if (host.pgsIdle.load(std::memory_order_relaxed))
+        return; // idle: no scanout (nothing shows it); the flush still submits the uploads
 
     VSyncInfo info = {};
     info.phase = 0;
@@ -859,6 +864,16 @@ int main(int argc, char **argv)
     const bool feedThread = host.iface && gsLockMode == 3;
     if (const char *e = std::getenv("HALOGEN_GPU_DRAW")) g_enhanced = std::atoi(e) != 0; // Vulkan picture default
     if (const char *e = std::getenv("HALOGEN_GPU_PRESENT")) g_enhanced = std::atoi(e) != 0;
+    // paraLLEl idles while the Vulkan picture is shown (HALOGEN_WINHOST_PGS_IDLE=0 or FPLOG token pgsfull:
+    // it draws everything, as before). Offscreen the G picture counts as shown, except from present
+    // pgsorigN (FPLOG token; default 30 before --png-frames) to the last PNG: the F9 switch test.
+    const char *fplTok = std::getenv("HALOGEN_FPLOG");
+    const char *idleEnv = std::getenv("HALOGEN_WINHOST_PGS_IDLE");
+    const bool pgsIdleOn = host.iface && !host.directGs && !(idleEnv && std::atoi(idleEnv) == 0) &&
+                           !(fplTok && std::strstr(fplTok, "pgsfull"));
+    uint64_t pgsOrigAt = pngLo > 30 ? pngLo - 30 : 0;
+    if (const char *t = fplTok ? std::strstr(fplTok, "pgsorig") : nullptr)
+        pgsOrigAt = std::strtoull(t + 7, nullptr, 10);
 
     halogen_host_ops ops{};
     ops.gs_transfer = &onGsTransfer;
@@ -901,6 +916,9 @@ int main(int argc, char **argv)
     uint64_t simT = 0;
     std::deque<std::pair<uint64_t, uint32_t>> simArrivals; // (engine frame stamp ns, frames)
     ImageHandle shownImg, shownScan;
+    // F9 from an idle paraLLEl (window): the Vulkan frame stays up to this engine frame. The frame in
+    // flight was fed without draws and the first full one lacks its previous frame (bloom): ~3 frames
+    uint64_t pgsWarmEf = 0;
     bool shownEnh = false;
     auto frameStart = std::chrono::steady_clock::now();
     halogen_pad_state pad{};
@@ -941,10 +959,11 @@ int main(int argc, char **argv)
                 lastWork = work;
                 lastIdle = idle;
                 logHostAudio("t");
-                std::fprintf(stderr, "[windows-host] feed pkts=%llu MB=%.1f image=%llu image_ms=%.1f slow=%llu slow_ms=%.1f\n",
+                std::fprintf(stderr, "[windows-host] feed pkts=%llu MB=%.1f image=%llu image_ms=%.1f slow=%llu slow_ms=%.1f"
+                             " idle=%d\n",
                              (unsigned long long)host.feedPackets, host.feedBytes / 1e6,
                              (unsigned long long)host.feedImage, host.feedImageNs / 1e6,
-                             (unsigned long long)host.feedSlow, host.feedSlowNs / 1e6);
+                             (unsigned long long)host.feedSlow, host.feedSlowNs / 1e6, int(host.pgsIdle.load()));
                 host.feedPackets = host.feedBytes = host.feedSlow = host.feedSlowNs = 0;
                 {
                     char nv[96], pc[96];
@@ -1026,6 +1045,20 @@ int main(int argc, char **argv)
             gsLock.lock();
             host.hostWants.store(false, std::memory_order_release);
         };
+        if (pgsIdleOn)
+        { // offscreen: lastPresent is the newest present, so the stream after present N is drawn
+            const uint64_t f = host.lastPresent;
+            const bool idle = enginedraw::gpuEnabled() && g_enhanced &&
+                              (windowed ? bool(shownImg) : !(f != ~0ull && f >= pgsOrigAt && f <= pngHi));
+            if (idle != host.pgsIdle.load(std::memory_order_relaxed))
+            {
+                std::fprintf(stderr, "[windows-host] paraLLEl %s at present %llu\n", idle ? "idle" : "draws",
+                             (unsigned long long)f);
+                host.pgsIdle.store(idle, std::memory_order_relaxed);
+                if (!idle) pgsWarmEf = halogen_core_engine_frames(core) + 4;
+                enginetex::setForwardIdle(idle); // from the next engine frame end
+            }
+        }
         if (host.iface && !host.directGs && (!feedThread || presented))
         {
             const auto d0 = clk::now();
@@ -1209,6 +1242,8 @@ int main(int argc, char **argv)
                     }
                     gpuImg = shownImg;
                 }
+                else if (efNow < pgsWarmEf)
+                    gpuImg = shownImg; // paraLLEl has not drawn a whole frame since it idled
                 if (enh || show || !shownScan)
                     shownScan = local.image; // enhanced: the fallback until the first engine frame
                 auto cmd = device->request_command_buffer();

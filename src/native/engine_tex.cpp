@@ -8,6 +8,7 @@
 #include "runtime/gs/ps2_gs_psmt8.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -624,6 +625,11 @@ namespace
     };
     Worker *g_w = nullptr;
     void (*g_fwd)(const uint8_t *, uint32_t, uint32_t) = nullptr; // on the worker, after each feed
+    std::atomic<bool> g_idleReq{false}; // host: its GS draws nothing (setForwardIdle)
+    bool g_idle = false;                 // EE: latched at frameDone, when no transfer is half done
+    size_t g_idlePass = 0;               // EE: qwords continued from the last transfer
+    std::vector<uint8_t> g_idleBuf;      // EE: compacted transfer
+    uint64_t g_idleIn = 0, g_idleOut = 0;
     constexpr size_t kBatch = 64u << 10; // small: short frame-end wait
     constexpr uint64_t kMaxQueued = 96ull << 20; // backpressure: the EE waits past this
 
@@ -797,6 +803,15 @@ bool enabled()
 void feed(const uint8_t *data, uint32_t size, uint32_t frame)
 {
     if (!enabled() || !data) return;
+    if (g_w && g_idle)
+    { // host GS idle: its copy (the forward) and the tap need no geometry loops
+        g_idleBuf.clear();
+        forwardCompact(data, size, g_idleBuf, g_idlePass);
+        g_idleIn += size;
+        g_idleOut += g_idleBuf.size();
+        append(*g_w, OpFeed, &frame, 4, g_idleBuf.data(), g_idleBuf.size());
+        return;
+    }
     if (g_w) { append(*g_w, OpFeed, &frame, 4, data, size); return; }
     gpuprof::Scope sc(gpuprof::Feed);
     parse(*g_tap, data, size);
@@ -857,14 +872,78 @@ void frameDone()
     if (!g_w) return;
     const uint32_t nb = g_w->ticket;
     append(*g_w, OpReset, &nb, 4);
-    if (g_fwd) sync(); // the host's GS gets the whole frame before the game flips to it
+    if (g_fwd && !g_idle)
+        sync(); // the host's GS gets the whole frame before the game flips to it
     else publish(*g_w); // the worker starts on this frame's tail while the EE runs the next frame
+    if (g_fwd)
+    { // engine frame end: no transfer is half done, so compaction can start parsing at a tag
+        const bool was = g_idle;
+        g_idle = g_idleReq.load(std::memory_order_relaxed);
+        if (g_idle && !was) g_idlePass = 0;
+    }
     if (++g_w->frames % 600u == 0u)
     {
-        std::fprintf(stderr, "[enginetex] worker: EE waited %.3f ms per engine frame (%llu waits / 600)\n",
-                     double(g_w->waitNs) / 600e6, (unsigned long long)g_w->waits);
+        std::fprintf(stderr, "[enginetex] worker: EE waited %.3f ms per engine frame (%llu waits / 600)"
+                     " idle=%d fed MB %.1f -> %.1f\n", double(g_w->waitNs) / 600e6, (unsigned long long)g_w->waits,
+                     int(g_idle), g_idleIn / 1e6, g_idleOut / 1e6);
         g_w->waitNs = g_w->waits = 0;
+        g_idleIn = g_idleOut = 0;
     }
+}
+
+void setForwardIdle(bool idle) { g_idleReq.store(idle, std::memory_order_relaxed); }
+
+void forwardCompact(const uint8_t *p, size_t n, std::vector<uint8_t> &out, size_t &pass)
+{
+    size_t o = std::min(n, pass * 16u);
+    pass -= o / 16u;
+    out.insert(out.end(), p, p + o);
+    while (o + 16 <= n)
+    {
+        uint64_t lo, hi;
+        std::memcpy(&lo, p + o, 8);
+        std::memcpy(&hi, p + o + 8, 8);
+        const uint32_t nloop = uint32_t(lo & 0x7fffu), flg = uint32_t(lo >> 58) & 3u;
+        const uint32_t nreg = (uint32_t(lo >> 60) & 0xfu) ? uint32_t(lo >> 60) & 0xfu : 16u;
+        const size_t dataQw = flg == 0 ? size_t(nloop) * nreg
+                              : flg == 1 ? (size_t(nloop) * nreg + 1u) / 2u : size_t(nloop);
+        const size_t end = std::min(n, o + 16 + dataQw * 16);
+        pass = dataQw - (end - o - 16) / 16u; // the rest arrives with the next transfer
+        uint64_t tlo = lo, thi = hi;
+        size_t from = o + 16;
+        if (flg == 0)
+        {
+            bool geom = ((lo >> 46) & 1u) && ((lo >> 47) & 7u) != 5u && nloop > 4 && !pass;
+            for (uint32_t r = 0; r < nreg && geom; ++r) // RGBAQ ST UV XYZF2 XYZ2 FOG XYZF3 XYZ3 NOP
+                geom = (0xB43Eu >> (uint32_t(hi >> (4 * r)) & 0xfu)) & 1u;
+            if (geom)
+            {
+                from = o + 16 + (size_t(nloop) - 4u) * nreg * 16u;
+                tlo = (lo & ~uint64_t(0x7fffu)) | 4u;
+            }
+        }
+        else if (flg == 1) // REGLIST: XYZF2/XYZ2 descriptors become XYZF3/XYZ3
+            for (uint32_t r = 0; r < nreg; ++r)
+                if (((thi >> (4 * r)) & 0xeu) == 4u) thi |= 8ull << (4 * r);
+        const size_t at = out.size();
+        out.resize(at + 16 + (end - from));
+        std::memcpy(out.data() + at, &tlo, 8);
+        std::memcpy(out.data() + at + 8, &thi, 8);
+        std::memcpy(out.data() + at + 16, p + from, end - from);
+        if (flg == 0)
+        { // ADC (bit 111) on packed XYZF2/XYZ2; A+D to XYZF2/XYZ2 goes to XYZF3/XYZ3
+            uint8_t *q = out.data() + at + 16;
+            const size_t qn = (end - from) / 16u;
+            for (size_t i = 0; i < qn; ++i)
+            {
+                const uint32_t reg = uint32_t(hi >> (4 * (i % nreg))) & 0xfu;
+                if (reg == 4 || reg == 5) q[i * 16 + 13] |= 0x80u;
+                else if (reg == 0xe && (q[i * 16 + 8] == 4 || q[i * 16 + 8] == 5)) q[i * 16 + 8] |= 8u;
+            }
+        }
+        o = end;
+    }
+    if (o < n) out.insert(out.end(), p + o, p + n); // a partial tag: as it came
 }
 
 bool setForward(void (*fn)(const uint8_t *data, uint32_t size, uint32_t frame))

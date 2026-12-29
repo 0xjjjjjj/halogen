@@ -176,6 +176,10 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     VU check 0 mismatches (cave, Kelethin, faydark1), det 102/102, cave G/H vs main unchanged.
     regress --win PASS. Open: 17-27K ZTST-ALWAYS PATH1 strips a frame from native 0x3ce0 (the
     automap) go one Prim per triangle through the HUD tap into hud.prims (~10% of the Windows EE).
+  - A1 2026-12-29 (agent/pgsidle): paraLLEl draws the whole stream in enhanced mode -> compact the fed GIF on the
+    EE (no kicks, geometry tags cut to 4 loops), no frame-end wait/scanout while idle -> Windows cave FPS_MODE=60
+    old path 49.7-50.7 efps / 19.6 ms / gs_wait 23-30% -> 55.5-57.9 / 16.8-17.8 / 1%; G same; F9: 2nd whole frame right [keep]
+    (native-render.md "paraLLEl-GS idle"). Gate still open: busy ~= Linux now, the rest is engine work.
 - [ ] **31. Engine hooks by signature.** OWNER AGENTS, with 31a by Codex. Replace hard-coded CoN addresses
   (draw hooks, load-save, VU1 program slots, IOP services) with a per-game profile resolved by signature at start-up.
   **Gate:** CoN runs with every hook resolved by signature; det charcreate byte-identical.
