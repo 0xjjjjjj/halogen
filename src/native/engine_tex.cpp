@@ -630,7 +630,6 @@ namespace
     std::atomic<bool> g_idleReq{false}; // host: its GS draws nothing (setForwardIdle)
     bool g_idle = false;                 // EE: latched at frameDone, when no transfer is half done
     size_t g_idlePass = 0;               // EE: qwords continued from the last transfer
-    std::vector<uint8_t> g_idleBuf;      // EE: compacted transfer
     uint64_t g_idleIn = 0, g_idleOut = 0;
     constexpr size_t kBatch = 64u << 10; // small: short frame-end wait
     constexpr uint64_t kMaxQueued = 96ull << 20; // backpressure: the EE waits past this
@@ -812,11 +811,17 @@ void feed(const uint8_t *data, uint32_t size, uint32_t frame)
     if (!enabled() || !data) return;
     if (g_w && g_idle)
     { // host GS idle: its copy (the forward) and the tap need no geometry loops
-        g_idleBuf.clear();
-        forwardCompact(data, size, g_idleBuf, g_idlePass);
+        Worker &w = *g_w; // compacted straight into the batch (output <= input): one copy, no temp
+        if (!w.cur.empty() && w.cur.size() + 12u + size > w.cur.capacity()) publish(w);
+        const size_t at = w.cur.size();
+        const uint32_t hdr[3] = {OpFeed, 0u, frame};
+        w.cur.insert(w.cur.end(), reinterpret_cast<const uint8_t *>(hdr), reinterpret_cast<const uint8_t *>(hdr) + 12);
+        forwardCompact(data, size, w.cur, g_idlePass);
+        const uint32_t len = uint32_t(w.cur.size() - at - 8u);
+        std::memcpy(w.cur.data() + at + 4u, &len, 4);
         g_idleIn += size;
-        g_idleOut += g_idleBuf.size();
-        append(*g_w, OpFeed, &frame, 4, g_idleBuf.data(), g_idleBuf.size());
+        g_idleOut += len - 4u;
+        if (w.cur.size() >= kBatch) publish(w);
         return;
     }
     if (g_w) { append(*g_w, OpFeed, &frame, 4, data, size); return; }
@@ -935,10 +940,9 @@ void forwardCompact(const uint8_t *p, size_t n, std::vector<uint8_t> &out, size_
             for (uint32_t r = 0; r < nreg; ++r)
                 if (((thi >> (4 * r)) & 0xeu) == 4u) thi |= 8ull << (4 * r);
         const size_t at = out.size();
-        out.resize(at + 16 + (end - from));
-        std::memcpy(out.data() + at, &tlo, 8);
-        std::memcpy(out.data() + at + 8, &thi, 8);
-        std::memcpy(out.data() + at + 16, p + from, end - from);
+        const uint64_t tag[2] = {tlo, thi}; // insert, not resize: resize zero-fills first
+        out.insert(out.end(), reinterpret_cast<const uint8_t *>(tag), reinterpret_cast<const uint8_t *>(tag) + 16);
+        out.insert(out.end(), p + from, p + end);
         if (flg == 0)
         { // ADC (bit 111) on packed XYZF2/XYZ2; A+D to XYZF2/XYZ2 goes to XYZF3/XYZ3
             uint8_t *q = out.data() + at + 16;

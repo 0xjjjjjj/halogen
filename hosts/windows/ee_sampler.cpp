@@ -15,6 +15,14 @@
 #include <cstdlib>
 #include <cstring>
 #include <thread>
+#include <pthread.h>
+#include <time.h>
+
+extern "C" void *__emutls_get_address(void *);
+namespace ps2host
+{
+std::chrono::steady_clock::time_point now();
+}
 #include <unordered_map>
 #include <vector>
 
@@ -62,7 +70,15 @@ namespace
         const uint64_t exeEnd = exeBase + nt->OptionalHeader.SizeOfImage;
         const auto t0 = std::chrono::steady_clock::now();
         const uint64_t waitKey = (1ull << 63) | uint64_t(reinterpret_cast<uintptr_t>(GetModuleHandleA("KERNELBASE.dll")));
+        void *(*opNew)(std::size_t) = &::operator new; // wrappers: bcaller names their caller instead
+        auto key = [&](const void *f) { return keyOf(DWORD64(reinterpret_cast<uintptr_t>(f)), exeBase, exeEnd); };
+        const uint64_t skip[5] = {key(reinterpret_cast<const void *>(opNew)),
+                                  key(reinterpret_cast<const void *>(&__emutls_get_address)),
+                                  key(reinterpret_cast<const void *>(&pthread_getspecific)),
+                                  key(reinterpret_cast<const void *>(&clock_gettime)),
+                                  key(reinterpret_cast<const void *>(&ps2host::now))};
         std::vector<uint64_t> keys;
+        keys.reserve(64); // no heap call while the EE is suspended (it may hold the heap lock)
         while (!g_stop.load())
         {
             Sleep(1);
@@ -97,7 +113,7 @@ namespace
             uint64_t caller = 0; // first exe function above a leaf outside the exe (msvcrt, ntdll)
             if (leaf >> 63)
                 for (uint64_t k : keys)
-                    if (!(k >> 63)) { caller = k; break; }
+                    if (!(k >> 63) && std::find(skip, skip + 5, k) == skip + 5) { caller = k; break; }
             std::sort(keys.begin(), keys.end());
             keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
             for (uint64_t k : keys) ++g_incl[k];

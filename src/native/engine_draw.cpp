@@ -364,10 +364,12 @@ namespace
         it.flags = rd32(it.record + 0x24u);
         it.cellWord = rd32(it.record + 0x34u);
         it.texOffset = rd32(it.record + 0x20u);
-        std::vector<uint8_t> setup;
+        static std::vector<uint8_t> setup; // EE thread only, not re-entered: reused, not reallocated
+        setup.clear();
         uint32_t tagAt = GPR_U32(ctx, 4) & kRamMask;
         struct Ref { uint32_t at, addr, qwc; };
-        std::vector<Ref> refs;
+        static std::vector<Ref> refs;
+        refs.clear();
         for (int guard = 0; guard < 16; ++guard)
         {
             const uint64_t tag = rd64(tagAt);
@@ -387,7 +389,8 @@ namespace
             tagAt += 16u + qwc * 16u;
             if (id == 7u) break;
         }
-        std::vector<VifOp> ops;
+        static std::vector<VifOp> ops;
+        ops.clear();
         walkVif(setup.data(), static_cast<uint32_t>(setup.size()), ops);
         static int listed[5] = {};
         if (g_list && listed[kind]++ < 2)
@@ -444,6 +447,15 @@ namespace
     std::atomic<bool> g_gpuWant{false};
     std::mutex g_gpuMutex;
     GpuFrame g_gpuOut;
+    GpuFrame g_gpuSpare; // the frame the host last gave back (under g_gpuMutex): its buffers are reused
+    void reuseBuffers(GpuFrame &f, GpuFrame &old) // f fresh: take old's cleared vectors (capacity)
+    {
+        auto take = [](auto &dst, auto &src) { src.clear(); dst.swap(src); };
+        take(f.draws, old.draws); take(f.palette, old.palette); take(f.colors, old.colors);
+        take(f.fx, old.fx); take(f.fxBatches, old.fxBatches); take(f.fxTex, old.fxTex);
+        take(f.envDraws, old.envDraws); take(f.envUv, old.envUv);
+        old = GpuFrame{};
+    }
     std::unordered_map<uint64_t, uint32_t> g_gpuSent; // mesh key -> build number already handed over
     bool g_gpuReady = false;
     std::vector<uint64_t> g_gpuForget; // evicted on the host (under g_gpuMutex), applied at capture
@@ -462,9 +474,17 @@ namespace
     // col: RGBA per stored vertex; m: the kick's clip rows vf1-vf4 (which draw of the key it was)
     struct PolyKick { enginetex::DrawState tex; std::vector<uint8_t> col; float m[4][4]; int32_t row[3]; bool used; };
     // polyset key -> state and colours of each kick this frame (instances lit by different lights)
-    std::unordered_map<uint64_t, std::vector<PolyKick>> g_polyTex;
+    struct PolyKicks // the first n are this frame's; the rest keep their col capacity for reuse
+    {
+        std::vector<PolyKick> k;
+        size_t n = 0;
+        PolyKick *begin() { return k.data(); }
+        PolyKick *end() { return k.data() + n; }
+    };
+    std::unordered_map<uint64_t, PolyKicks> g_polyTex;
     std::mutex g_gpuKickMutex;
-    std::vector<GpuKick> g_gpuKicks; // since the last engine frame end
+    std::vector<GpuKick> g_gpuKicks; // first g_gpuKickN: since the last frame end; the rest: spare slots
+    size_t g_gpuKickN = 0;
     std::vector<enginetex::DrawState> g_kick240; // GS state at native 0x240 kicks (meshes not replaced)
 
 
@@ -530,9 +550,16 @@ namespace
                     }
             }
         if (lo > hi) return;
-        GpuKick k{(static_cast<uint64_t>(m.qwc) << 32) | m.key, m.gen, static_cast<int32_t>(lo), 0.0f, {}, tex, {},
-                  envTex, {}};
-        k.col.swap(col);
+        std::lock_guard<std::mutex> lk(g_gpuKickMutex);
+        if (g_gpuKickN == g_gpuKicks.size()) g_gpuKicks.emplace_back();
+        GpuKick &k = g_gpuKicks[g_gpuKickN++]; // a reused slot: assign/resize keep the capacity
+        k.key = (static_cast<uint64_t>(m.qwc) << 32) | m.key;
+        k.gen = m.gen;
+        k.lo = static_cast<int32_t>(lo);
+        k.tex = tex;
+        k.envTex = envTex;
+        k.col.assign(col.begin(), col.end());
+        k.env.clear();
         if (envTex.texId)
         { // per stored vertex: env UV in texels (the 524288.0 bias off)
             k.env.resize(env.size());
@@ -542,8 +569,6 @@ namespace
         const uint32_t n = std::min(hi + 4u, 1024u) - lo;
         k.rows.resize(n * 4u);
         std::memcpy(k.rows.data(), data + lo * 16u, n * 16u);
-        std::lock_guard<std::mutex> lk(g_gpuKickMutex);
-        g_gpuKicks.push_back(std::move(k));
     }
 
     // The host asked and took the last frame: a frame not taken yet must never be replaced, since
@@ -565,12 +590,13 @@ namespace
             ~FtScope() { if (t0) ftstat::add(ftstat::CaptureNs, gpuprof::now() - t0); }
         } ftScope;
         enginetex::sync(); // the tap worker has run this frame's uploads and draw states
+        GpuFrame f;
         {
             std::lock_guard<std::mutex> lk(g_gpuMutex);
             for (uint64_t k : g_gpuForget) g_gpuSent.erase(k);
             g_gpuForget.clear();
+            reuseBuffers(f, g_gpuSpare);
         }
-        GpuFrame f;
         f.frame = frame;
         // Per draw one RGBA per mesh vertex: the kick's VU colours, else 0x80 (record mode, 0x240 meshes)
         auto colours = [&f](const Mesh &m, const std::vector<uint8_t> *col, GpuFrame::Draw &d) {
@@ -642,7 +668,7 @@ namespace
             d.flags = it.flags;
             auto ti = g_polyTex.find(key);
             const PolyKick *pk = nullptr;
-            if (ti != g_polyTex.end() && !ti->second.empty())
+            if (ti != g_polyTex.end() && ti->second.n)
             { // the kick with this draw's clip rows, else the last one
                 for (PolyKick &k : ti->second)
                     if (!k.used && std::memcmp(k.m, it.m, sizeof(k.m)) == 0 && std::memcmp(k.row, it.row, 12) == 0)
@@ -651,7 +677,7 @@ namespace
                         pk = &k;
                         break;
                     }
-                if (!pk) pk = &ti->second.back();
+                if (!pk) pk = &ti->second.k[ti->second.n - 1u];
             }
             if (pk) d.tex = pk->tex;
             else if (n240 && n240 == k240.size())
@@ -666,13 +692,22 @@ namespace
             f.draws.push_back(d);
         }
         std::vector<GpuKick> kicks;
+        size_t nKicks = 0;
         {
             std::lock_guard<std::mutex> lk(g_gpuKickMutex);
             kicks.swap(g_gpuKicks);
+            nKicks = g_gpuKickN;
+            g_gpuKickN = 0;
         }
-        gpuFxTake(&f);
-        for (const GpuKick &k : kicks)
+        struct KicksBack // the slots go back for reuse when this scope ends
         {
+            std::vector<GpuKick> &v;
+            ~KicksBack() { std::lock_guard<std::mutex> lk(g_gpuKickMutex); if (g_gpuKicks.empty()) g_gpuKicks.swap(v); }
+        } kicksBack{kicks};
+        gpuFxTake(&f);
+        for (size_t ki = 0; ki < nKicks; ++ki)
+        {
+            const GpuKick &k = kicks[ki];
             auto mi = g_meshes.find(k.key);
             if (mi == g_meshes.end() || mi->second.gen != k.gen || mi->second.tris.empty()) continue;
             const Mesh &m = mi->second;
@@ -868,11 +903,12 @@ namespace
         else if (g_gpu)
         {
             std::lock_guard<std::mutex> lk(g_gpuKickMutex);
-            g_gpuKicks.clear();
+            g_gpuKickN = 0;
             g_kick240.clear();
             gpuFxTake(nullptr);
         }
-        g_polyTex.clear();
+        if (g_polyTex.size() > 8192u) g_polyTex.clear(); // keys of meshes long gone
+        else for (auto &kv : g_polyTex) kv.second.n = 0;
         enginetex::frameDone();
         gpuprof::frameEnd();
         g_callers.clear();
@@ -1142,25 +1178,37 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
     if (g_gpu)
     { // GPU copy: RGBAQ bytes per stored vertex as the GS reads them (low byte of each lane)
         gpuprof::Scope sc(gpuprof::EmitCol);
-        std::vector<uint8_t> col(npos * 4u);
-        for (size_t i = 0; i < npos; ++i)
-            for (int c = 0; c < 4; ++c)
-            {
-                uint32_t bits;
-                if (lit) std::memcpy(&bits, &rgba[i * 4u + c], 4);
-                else std::memcpy(&bits, colour + c * 4, 4);
-                col[i * 4u + c] = static_cast<uint8_t>(bits & 0xFFu);
-            }
-        if (model) gpuKick(m, data, ts, col, envTs, env); // palette for the GPU copy (cleared at each frame end)
-        else
+        PolyKick *pk = nullptr; // world polyset: a reused slot (its col keeps its capacity), <= 64 a frame
+        if (!model)
         {
-            std::vector<PolyKick> &v = g_polyTex[(static_cast<uint64_t>(m.qwc) << 32) | m.key];
-            if (v.size() < 64u)
+            PolyKicks &v = g_polyTex[(static_cast<uint64_t>(m.qwc) << 32) | m.key];
+            if (v.n < 64u)
             {
-                v.push_back({ts, std::move(col), {}, {}, false});
-                for (int r = 0; r < 4; ++r) std::memcpy(v.back().m[r], st.vf[1 + r], 16);
-                std::memcpy(v.back().row, s.row, 12); // STROW: tiles share the clip rows
+                if (v.n == v.k.size()) v.k.emplace_back();
+                pk = &v.k[v.n++];
             }
+        }
+        static std::vector<uint8_t> modelCol; // EE thread only, like scr/rgba above
+        std::vector<uint8_t> &col = pk ? pk->col : modelCol;
+        if (model || pk)
+        {
+            col.resize(npos * 4u);
+            for (size_t i = 0; i < npos; ++i)
+                for (int c = 0; c < 4; ++c)
+                {
+                    uint32_t bits;
+                    if (lit) std::memcpy(&bits, &rgba[i * 4u + c], 4);
+                    else std::memcpy(&bits, colour + c * 4, 4);
+                    col[i * 4u + c] = static_cast<uint8_t>(bits & 0xFFu);
+                }
+        }
+        if (model) gpuKick(m, data, ts, col, envTs, env); // palette for the GPU copy (cleared at each frame end)
+        else if (pk)
+        {
+            pk->tex = ts;
+            pk->used = false;
+            for (int r = 0; r < 4; ++r) std::memcpy(pk->m[r], st.vf[1 + r], 16);
+            std::memcpy(pk->row, s.row, 12); // STROW: tiles share the clip rows
         }
     }
     for (const Mesh::MBatch &b : m.mb)
@@ -1263,7 +1311,8 @@ bool gpuTake(GpuFrame &out)
         g_gpuWant = true; // under the lock: endFrame must not see want while the old frame is untaken
         if (g_gpuReady)
         {
-            out = std::move(g_gpuOut);
+            std::swap(out, g_gpuOut); // the host's previous frame becomes the next capture's buffers
+            g_gpuSpare = std::move(g_gpuOut);
             g_gpuOut = GpuFrame{};
             g_gpuReady = false;
             return true;
