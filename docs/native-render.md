@@ -309,17 +309,9 @@ Det charcreate with replace unset (9a7e5e6): 4800-4850 byte-identical to /tmp/fr
 ## 4. Next
 
 - GPU backend: section 5, "Next".
-- Fire heat-shimmer on the GPU (item 29, agent/vkfx2 ran out of time): drawDistortionParticles
-  (0x181758) queues 19-20 TRXDIR=2 copies per frame of small world-target rects (FBP 0) into a
-  buffer, draws them into a 128x128 scratch target (FRAME page 475) and samples that back over the
-  fire. The GPU version needs the three steps in GS order from the submit tap: (1) the copies
-  (BITBLTBUF/TRXPOS/TRXREG at TRXDIR=2) as `vkCmdCopyImage`/blit of our colour target's matching
-  rect (GS pixels mapped through the same 4:3 window as the HUD) into a scratch image, after the
-  3D and particles are drawn (so render() must split its pass there); (2) the sprites drawn into
-  FBP 475 (classify drops them now: other FBP) rendered into a 128x128 Vulkan target sampling (1);
-  (3) the sprites into the world target whose TEX0 points at page 475, drawn sampling (2) instead
-  of the shadow VRAM (which never holds rendered pixels). Count the copies resolved on the GPU as
-  the gate (TRXDIR=1 is already 0).
+- Fire heat-shimmer on the GPU: done (section 5, "Effects round 3"). Not done there: the 128x128
+  scratch targets FBP 439/479 (character blob shadows: sprites into them, then a subtractive quad
+  sampling them onto the floor, ALPHA 0xa1) are not drawn on the GPU.
 - Cave black edge gaps (item c of the same round): not reproduced at presents 2600/2601.
 
 - Characters: modelDraw (0x16ae78; Bozos hook 0x16b21c after the pose is built). The 0x210/0x220
@@ -830,8 +822,8 @@ Cave s04:1 and Kelethin s10:0, Windows offscreen, same present G (centre 4:3 cro
   stays valid), ALPHA 0x1e00000064 (FIX 30/128 lerp), ZTST GREATER through the Z mapping above. Cave
   frame: 1303 water batches, 26 particle batches. The floor gets the bluish water film H shows:
   `fx2_d_before_p2600_G_H.png` (no water) vs `fx2_d_water_p2600_G_H.png`.
-- **(e) Fire heat-shimmer: not done** (time). Plan: section 4.
-- **(f) 0x220 env pass: plumbed, unverified, off** (`HALOGEN_GPU_DRAW_ENV=1`). emit keeps the env UV
+- **(e) Fire heat-shimmer**: done in round 3 (below).
+- **(f) 0x220 env pass** (on since round 3, `HALOGEN_GPU_DRAW_ENV=0` turns it off). emit keeps the env UV
   it already computes (texels = value - 524288.0, 10.4 through the 524480 bias) and a drawState for
   the second tag (context 2); `GpuFrame::envDraws/envUv` (GPF tail); the host draws it before the
   base pass with the env UV bound as attribute 2, no Z write. Kelethin s10:0: 7 env draws per frame,
@@ -839,13 +831,77 @@ Cave s04:1 and Kelethin s10:0, Windows offscreen, same present G (centre 4:3 cro
   ALPHA 1 ((Cd - Cs) As + Cs) should let the env show where the texel alpha is high: check the
   blend mapping and the base texel alpha before turning it on.
 - Not in the picture yet (seen in G vs H): the warm floor halo around each brazier
-  (`drawWorldDynamicLight`) and the Kelethin lamp/orb glow sprites.
+  (`drawWorldDynamicLight`) and the Kelethin lamp/orb glow sprites (both done in round 3).
 - Gates: det charcreate (GPU draw off, this branch with the vendor change) 102 frames 4800-4850
   byte-identical to /tmp/vkwin_det_a. Windows cave s04:1, fast config + GPU_DRAW, fplog lines t >= 40 s
   with gs_wait < 5%: main b5ef64ad (fx off) 28.65 ms busy / 24.4 efps (7 lines); this branch with
   particles + water on (326a679's code) 27.24 ms / 25.4 efps (7 lines), so no added cost seen. Two
   more runs of the final exe were stalled by the shared GPU (pps 5-8, gs_wait 60%) and are left out.
 - GPF files gain fxTex, zA/zB, envDraws, envUv at the end (older files still read).
+
+### Effects round 3 (2026-12-29, agent/vkfx3): heat shimmer, glow sprites, floor lights, env shine
+
+Cave s04:1 present 2600 and Kelethin s10:0 present 2900, Windows offscreen, fast config + GPU_DRAW,
+G (centre 4:3 crop of 1920x1080) | H. Before = main's exe (build-winhost2), after = this branch.
+
+- **(1) Fire heat shimmer, GPU-side** (`HALOGEN_GPU_DRAW_SHIMMER=0`: off). What the game does (cave,
+  raw GS list of one frame): after the 3D and before the particles and water, per distortion particle
+  one TRXDIR=2 copy of a 24x12..32x16 rect of the world target (FBP 0, PSMCT16, 1280 wide) to (0, 0) of
+  a 128-wide buffer (block 15594), then a 4-triangle fan into FBP 0 with TEX0 on that buffer (128x64
+  CT16, UV/FST), ALPHA 0x44 (lerp), TEST 0x71001 (ZTST GREATER, colour only): centre alpha 72/128,
+  edges 0, the centre's UV a few pixels off its position, so the fire's background wobbles. 18 copies
+  and 72 prims per frame here. Capture: the vendor's `g_gsCopyTap` (gs_frontend, at the TRXDIR write)
+  puts each copy into engine2d's raw list as an `engine2d::kCopy` prim, in GS order with the submit
+  tap; the tap keeps the z-tested prims whose TEX0 is a copy destination (GS Z in Q, FST) and
+  `classify` groups them as `Frame::grabs` / `Frame::distort` (GPF tail). Draw
+  (`gpudraw::drawDistort`, after the skinned draws, before the fx): the source rects are mapped
+  through the fx projection into our pixels, copied out of the colour target into a grab image with
+  `vkCmdCopyImage` (the pass ends and restarts with load ops around it; one copy batch per run of
+  grabs whose sources no earlier fan of the run touches), and the fans sample it with UVs
+  pre-mapped to target pixels. Nothing goes through host memory; gate: copies resolved on the GPU =
+  copies seen (18 of 18 per cave frame, `[gpudraw] shimmer ... resolved on the GPU=`; the exit line
+  `[gpudraw] totals` sums them). Same engine frame on Linux, off | on | diff x4:
+  `/tmp/vk_out/fx3_shimmer_linux_e1782_off_on_diff.png` (bowl rim and barrel edge displaced).
+- **(2) Warm floor glow around each brazier.** drawWorldDynamicLight (0x17cb18, polysets with flag
+  0x8000) does two things: lightAdd (0x13d230) puts a point light into the 256-unit light grid that
+  the VU's lit 0x230/0x210 paths use, and P_FaceSprite (0x1815c8) queues a face sprite (type 2 at
+  +0x1e) that drawSingleParticles (0x1820f8) sends as a DIRECT (PATH2) packet: z-tested sprites /
+  strips with a 32x32 or 64x64 PSMT4 glow, ALPHA 0x44 or 0x48 (additive). The tap dropped them as 3D.
+  Now (a) the vendor's `g_gsGifPath` (set by the GIF arbiter) lets the tap keep z-tested PATH2 prims;
+  classify puts those into the target that sample a decodable texture into `Frame::sprites3d`
+  (scratch targets are skipped), drawn by `gpudraw::drawSprites3d` after the shimmer
+  (`HALOGEN_GPU_DRAW_SPRITES=0`: off); (b) the point light itself: a polyset mesh is drawn many times
+  a frame (cave floor tiles share mesh and clip rows, STROW differs) and its VU colours were kept per
+  mesh key, last kick wins, so every tile took one instance's colours (mostly an unlit 0x80). Each
+  kick now keeps its colours with its clip rows and STROW, and each draw takes the matching kick.
+  Mean brightness in rings around the right brazier (40-70 / 110-160 px, 640x448): before G
+  21.6 / 24.5 (no falloff), H 25.1 / 18.6; after G 29.3 / 22.1. Linux, same kind of frame, rows-only
+  match (hard-edged lit tiles) vs rows + STROW: `fx3_floorlight_linux_rows_vs_rows_strow.png`.
+  Pictures: `fx3_cave_before_p2600_G_H.png`, `fx3_cave_after_p2600_G_H.png`, zooms
+  `fx3_fire_before_p2600_G_H_zoom.png`, `fx3_fire_after_p2600_G_H_zoom.png`.
+- **(3) Kelethin lamp and orb glows**: the same PATH2 face sprites (3 per frame at present 3903 on
+  Linux: 32x32 PSMT4, ALPHA 0x48); now drawn. `fx3_kel_before_p2900_G_H.png`,
+  `fx3_kel_after_p2900_G_H.png` (yellow lamps and the blue orb get their halos); Linux, sprites off |
+  on: `fx3_kel_linux_p3903_sprites_off_on.png`.
+- **(4) 0x220 env shine, now on** (`HALOGEN_GPU_DRAW_ENV=0`: off). The base pass is PRIM 0x15c (ABE)
+  with ALPHA 0x9 = (Cd - 0) * As + Cs, TCC 1, TFX HIGHLIGHT2: the env colour the env pass wrote
+  (ALPHA 0x8000000064, FIX 0x80 = replace) is added scaled by the base texel alpha (Kelethin: mean
+  5-38 of 128). That form was unmapped in `bindDrawState`, so the base drew opaque over the env. It
+  maps to ONE / SRC_ALPHA, Z writes kept (GS ZMSK, not ABE, decides them). Linux, Kelethin frame
+  at present 3901, env off | on: shine on the player's shoulder pads and hood (4210 pixels differ),
+  `fx3_env_kel_linux_p3901_off_on_zoom.png`. Not checked against H on Windows (the bridge's env
+  whitelist has no HALOGEN_GPU_DRAW_ENV, so only the default could be run there).
+- Not drawn yet: the character blob shadows (sprites into the 128x128 scratch targets FBP 439/479,
+  then quads with TEX0 on them and ALPHA 0xa1 = (Cd - Cs) * FIX, subtractive); z-tested PATH2 prims
+  without FST (Q holds the real Q there, no Z kept).
+- Gates: vertex check x 0.000 / y 0.000 (4:3) in every Windows run (geometry unchanged; the new
+  draws take the GS's own vertices). Det charcreate with GPU draw off: 102 frames 4800-4850
+  byte-identical to /tmp/vkperf_det4 (two runs: after the shimmer/sprite commit and on the final
+  Linux build). Windows cave EE busy, fplog lines t 65-85 s, gs_wait < 2%: main 22.36 ms / 28.2 efps,
+  this branch 22.23 ms / 28.5 efps (5 lines each, back to back, 29d9c25's code); Kelethin
+  7.94 ms / 60.0 efps. The near-fire GS stalls seen in other runs (gs_wait 35-80% from present ~2400)
+  hit main's exe too: paraLLEl-GS resolving the same copies, not the GPU draw.
+- engine2d: `HALOGEN_GPU_2D_ALL=1` (debug) keeps every prim in the raw list (`hud_N.bin`).
 
 ## Cave test (item 28, 2026-12-28, agent/cave)
 
