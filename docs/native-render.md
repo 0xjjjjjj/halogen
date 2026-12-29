@@ -860,7 +860,8 @@ entries so engine draw's 0x3ff8 still fits): 0x240, 0x170, 0x80, 0x120, 0x70, 0x
 | gnome hub s12:0 | 24.41 / 24.47 (30 fps mode) | 13.34 / 13.18 (60 fps) |
 
   Laptop cave s04:1 (GPU_DRAW, FPS_MODE=30, 170 s, `halogen-windows-host.vu1rest.exe`, the same
-  env toggle): see results.tsv r6.vu1rest.
+  env toggle), t >= 90 without gs_wait >= 5: busy 54.39 / 55.81 -> 46.20 / 49.66 ms, efps 14.6 / 14.3 ->
+  16.9 / 16.2 (one more after run, overlapped by another agent's laptop job, dropped).
 - Hang seen while measuring (pre-existing, parked): in some faydark1 runs the engine stops in
   sceSifCallRpc called from the sound code (ra 0x24ae04 / 0x24a844); 3 of 8 runs with the new list,
   1 of 7 with the old one, all under heavy machine load; the same hang is in a 2026-12-27 cpuperf
