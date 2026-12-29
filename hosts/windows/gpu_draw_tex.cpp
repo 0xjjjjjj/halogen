@@ -7,7 +7,9 @@
 #include "image.hpp"
 #include "shader.hpp"
 
+#include <algorithm>
 #include <cstdlib>
+#include <vector>
 
 using namespace Vulkan;
 
@@ -32,6 +34,39 @@ namespace
         return on;
     }
     uint64_t bits(uint64_t v, int lo, int n) { return (v >> lo) & ((1ull << n) - 1ull); }
+
+    // Scale2x (EPX): each texel becomes 2x2, corners follow matching neighbours (diagonal edges)
+    std::vector<uint32_t> scale2x(const std::vector<uint32_t> &src, uint32_t w, uint32_t h)
+    {
+        std::vector<uint32_t> out(size_t(w) * h * 4u);
+        auto at = [&](int x, int y) {
+            x = std::min(std::max(x, 0), int(w) - 1);
+            y = std::min(std::max(y, 0), int(h) - 1);
+            return src[size_t(y) * w + x];
+        };
+        for (int y = 0; y < int(h); ++y)
+            for (int x = 0; x < int(w); ++x)
+            {
+                const uint32_t p = at(x, y), a = at(x, y - 1), b = at(x + 1, y), c = at(x - 1, y), d = at(x, y + 1);
+                uint32_t e0 = p, e1 = p, e2 = p, e3 = p;
+                if (c == a && c != d && a != b) e0 = a;
+                if (a == b && a != c && b != d) e1 = b;
+                if (d == c && d != b && c != a) e2 = c;
+                if (b == d && b != a && d != c) e3 = d;
+                const size_t o = size_t(y) * 2u * (w * 2u) + size_t(x) * 2u;
+                out[o] = e0;
+                out[o + 1] = e1;
+                out[o + w * 2u] = e2;
+                out[o + w * 2u + 1] = e3;
+            }
+        return out;
+    }
+
+    bool hudUpscale()
+    {
+        static const bool on = [] { const char *s = std::getenv("HALOGEN_HUD_UPSCALE"); return s && std::atoi(s) != 0; }();
+        return on;
+    }
 }
 
 void uploadTextures(Device &device, MeshCache &cache, const enginedraw::GpuFrame &frame)
@@ -50,6 +85,14 @@ void uploadTextures(Device &device, MeshCache &cache, const enginedraw::GpuFrame
         ImageInitialData init{t.rgba.data(), t.w, t.h};
         cache.textures[t.id] =
             device.create_image(ImageCreateInfo::immutable_2d_image(t.w, t.h, VK_FORMAT_R8G8B8A8_UNORM), &init);
+        if (!hudUpscale() || t.w > 512 || t.h > 512) continue;
+        bool hud = false;
+        for (const auto &p : frame.hud.prims) hud = hud || p.texId == t.id;
+        if (!hud) continue;
+        const std::vector<uint32_t> x4 = scale2x(scale2x(t.rgba, t.w, t.h), t.w * 2u, t.h * 2u);
+        ImageInitialData up{x4.data(), t.w * 4u, t.h * 4u};
+        cache.hudUp[t.id] = device.create_image(
+            ImageCreateInfo::immutable_2d_image(t.w * 4u, t.h * 4u, VK_FORMAT_R8G8B8A8_UNORM), &up);
     }
 }
 

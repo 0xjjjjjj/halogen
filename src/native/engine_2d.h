@@ -14,7 +14,7 @@ namespace engine2d
         uint8_t type = 0, tme = 0, abe = 0, fst = 0; // PRIM type and flags
         uint32_t fbp = 0, fbw = 0, fpsm = 0, fbmsk = 0;
         uint32_t tbp0 = 0, tbw = 0, psm = 0, tw = 0, th = 0, tcc = 0, tfx = 0, cbp = 0, cpsm = 0, csa = 0;
-        uint64_t alpha = 0, test = 0, clamp = 0;
+        uint64_t alpha = 0, test = 0, clamp = 0, tex1 = 0;
         float ofx = 0, ofy = 0;   // XYOFFSET in pixels
         uint16_t scissor[4] = {}; // x0, x1, y0, y1
         uint32_t nv = 0, seq = 0; // vertex count; order within the frame
@@ -40,7 +40,7 @@ namespace engine2d
         // z-tested prims the EE sent (PATH2: face sprites, lamp and fire glows), raw like distort
         std::vector<Prim> sprites3d;
     };
-    // With HALOGEN_GPU_DRAW (and HALOGEN_GPU_2D unset or not 0): watch every GS primitive
+    // With HALOGEN_GPU_DRAW (and HALOGEN_GPU_2D unset or not 0): watch every GIF transfer
     void install(PS2Runtime &runtime);
     bool enabled();
     // Engine frame end (drawWaitFinished): closes the frame's list; dumps it when dir is non-empty

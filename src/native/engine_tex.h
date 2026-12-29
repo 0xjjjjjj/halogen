@@ -23,7 +23,15 @@ namespace enginetex
     // HALOGEN_GPU_DRAW=1 and HALOGEN_GPU_DRAW_TEX not 0
     bool enabled();
     // Every GIF transfer (gsGifTransferObserve); returns at once when disabled
-    void feed(const uint8_t *data, uint32_t size, uint32_t frame = 0);
+    void feed(const uint8_t *data, uint32_t size, uint32_t frame = 0, int path = 0);
+    // `fn` sees every fed transfer (uncompacted) with its GIF path, on the thread that runs the tap
+    void setGifObserver(void (*fn)(const uint8_t *data, size_t size, int path));
+    // Runs fn(arg) on the tap's thread after everything fed so far (at once without the worker)
+    void post(void (*fn)(uint64_t), uint64_t arg);
+    // decodeTex0 for the tap's own thread (a gif observer): the id at once, never a ticket
+    uint64_t decodeHere(uint64_t tex0, uint32_t &w, uint32_t &h);
+    // EE: the host's GS draws nothing this engine frame (latched at frameDone)
+    bool forwardIdle();
     // With the worker: `fn` gets every fed transfer, in order, on the worker (the host's GS queue);
     // frameDone() then waits for the worker. False (fn unused) without the worker or with
     // HALOGEN_GPU_TEX_FWD=0
