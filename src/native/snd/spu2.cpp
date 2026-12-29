@@ -316,6 +316,8 @@ void Spu2::render(int16_t *out, size_t frames)
                 ++active;
                 const int32_t s = nextSample(v, c, i);
                 stepEnvelope(v);
+                if (v.phase == Phase::Off) // released: hardware decodes on to an end flag
+                    c.endx |= 1u << i;
                 const int32_t e = (s * v.env) >> 15;
                 cl += (e * fixedVolume(v.volL)) >> 15;
                 cr += (e * fixedVolume(v.volR)) >> 15;
