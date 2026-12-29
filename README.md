@@ -17,20 +17,19 @@ The game at any resolution and frame rate, with two renderers you can switch bet
 
 The PS2 version slows to a crawl in busy areas. Fixing that is the first priority.
 
-## Status (2026-12-27)
+## Status (2026-12-29)
 
 | | |
 |---|---|
-| **Gameplay** | Boots straight into saved games (`--load-save`); Kelethin, Faydark and Gnomehub tested, 1 and 2 players. |
-| **Speed** | Kelethin: about 2 engine fps at the start of round 5, now at the 60 fps cap on Linux with the CPU rasterizer off. The Windows host is about 5 fps; its GS feed is the next fix. |
-| **Picture** | Character creation and the tested levels match PCSX2 (charcreate score 0.93). |
-| **Enhanced renderer** | First steps: level geometry, objects and skinned characters draw on the GPU at any resolution and line up with the original to 0.000 px. No textures yet. F9 switches the live window (not yet tried by hand). |
-| **Native layers** | VU1 microprograms (13 programs, exact), IOP modules and engine-level drawing run natively by default; the interpreters stay one switch away. |
-| **Sound** | Not yet. |
-| **Readable code** | 351 game functions rewritten as readable C++, each replay-tested against the generated code. |
+| **Speed (desktop, Windows, enhanced mode)** | Kelethin and the orc cave hold **60 engine fps** (EE ~8 and ~12 ms per frame). Linux 60 in every loadable save. Laptop (i7-9750H) ~18-29 ms per frame in Kelethin, a steady 30. |
+| **Gameplay** | All 26 loadable save slots reach play mode (the disc's second layer is merged into the virtual disc). |
+| **Enhanced renderer (Vulkan)** | Textures, lighting, HUD, characters with skinning and env shine, fires and particles, water, heat shimmer done on the GPU, glow sprites, widescreen cull. Missing: character blob shadows. paraLLEl-GS ("original", F9) draws nothing while Vulkan is shown. |
+| **Sound** | Native SPU2-style mixer: music, ambience and sound effects (on by default on Windows). No movie audio or reverb yet. |
+| **Native layers** | VU1 (21 programs, exact), VU0 skinning, IOP services, engine draw lists, frame pacing and the engine's 30/60 mode switch, all checked against the interpreters. |
+| **Engine portability** | Hooks are resolved from instruction signatures (`profiles/<ELF>.json`); a first cross-game scan of the Demon Stone prototype matched ~9%, fuzzy matching is next. |
 
-Every native layer is gated on determinism: in deterministic mode its frames must be byte-identical to
-the interpreted path before it becomes the default.
+Every native layer is gated on determinism: deterministic frames must be byte-identical to the interpreted path
+(`tools/regress.sh` runs that, the replay tests, save-load smokes and a Windows smoke in one command).
 
 ## How it fits together
 
