@@ -12,6 +12,7 @@
 #include "../load_save.h"
 #include "../native/cave_prof.h"
 #include "../native/fps_mode.h"
+#include "../native/frame_stats.h"
 #include "../native/draw_distance.h"
 #include "../native/engine_draw.h"
 #include "../native/profile.h"
@@ -37,6 +38,8 @@ void installNativeIop(PS2Runtime &runtime); // src/native/native_iop.cpp
 // unit (the same way src/main_headless_render.cpp uses them) because they are
 // file-static; the table itself lives here so hosts and halogen-render share it.
 #include "../main_headless_stubs.cpp"
+
+extern std::atomic<uint64_t> g_eeVblankCount, g_eeVblankLateMaxNs, g_eePaceOverMaxNs;
 
 namespace {
 
@@ -103,15 +106,38 @@ std::string freshMcRoot()
 std::atomic<uint64_t> g_engineFrames{0};
 std::atomic<uint64_t> g_engineFrameNs{0}; // steady_clock stamp of the latest one (frame pacing)
 PS2Runtime::RecompiledFunction g_drawWaitFinished = nullptr;
+// FPLOG ftdist: one record per engine frame (EE thread); the probes are vendor EeScheduler's
+void recordEngineFrame(const uint8_t *rdram, uint64_t ns)
+{
+    static uint64_t lastNs = 0, lastIdle = 0, lastVb = 0;
+    const uint64_t idle = g_eeIdleNs.load(std::memory_order_relaxed);
+    const uint64_t vb = g_eeVblankCount.load(std::memory_order_relaxed);
+    ftstat::Rec r;
+    r.endNs = ns;
+    r.dtNs = lastNs ? ns - lastNs : 0;
+    r.idleNs = idle - lastIdle;
+    r.vblanks = uint32_t(vb - lastVb);
+    std::memcpy(&r.mode30, rdram + 0x4843e4u, 4); // fullFrameMode
+    std::memcpy(&r.lfvb, rdram + 0x486a38u, 4);   // lastFrameVBlankCount
+    r.vbLateMaxNs = g_eeVblankLateMaxNs.exchange(0, std::memory_order_relaxed);
+    r.paceOverMaxNs = g_eePaceOverMaxNs.exchange(0, std::memory_order_relaxed);
+    for (int i = 0; i < ftstat::Count; ++i)
+        r.slot[i] = ftstat::g_acc[i].exchange(0, std::memory_order_relaxed);
+    lastNs = ns;
+    lastIdle = idle;
+    lastVb = vb;
+    if (r.dtNs) ftstat::push(r);
+}
 uint32_t g_drawWaitPc = 0; // the address the counter hook was installed at (item 31f)
 void countDrawWaitFinished(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 {
     if (ctx->pc == g_drawWaitPc)
     {
         g_engineFrames.fetch_add(1, std::memory_order_relaxed);
-        g_engineFrameNs.store(uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                  std::chrono::steady_clock::now().time_since_epoch()).count()),
-                              std::memory_order_relaxed);
+        const uint64_t ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                         std::chrono::steady_clock::now().time_since_epoch()).count());
+        g_engineFrameNs.store(ns, std::memory_order_relaxed);
+        if (ftstat::on()) recordEngineFrame(rdram, ns);
     }
     g_drawWaitFinished(rdram, ctx, rt);
 }
@@ -166,6 +192,7 @@ void gsForwardFromWorker(const uint8_t *data, uint32_t size, uint32_t frame)
 }
 void gsGifTransferObserve(const uint8_t *data, uint32_t sizeBytes, uint32_t frame)
 {
+    frame -= uint32_t(g_vifLogBias); // the vendor stamps g_vifLogFrame
     if (g_gsForward)
     {
         static bool first = true; // one empty call on the EE thread (host sampler)
@@ -207,7 +234,8 @@ extern "C" halogen_core *halogen_core_create(const halogen_core_config *config,
         return nullptr;
     }
     g_observeCore = &st;
-    g_vifLogFrame = 0; // vendor's frame stamp for observed transfers
+    g_vifLogBias = config->load_save_card && *config->load_save_card ? -(1 << 30) : 0; // engine_draw.h
+    g_vifLogFrame = g_vifLogBias; // vendor's frame stamp for observed transfers
     if (st.ops.gs_transfer) // GPU host: queue fills on the tap worker
         g_gsForward = enginetex::setForward(gsForwardFromWorker);
 
@@ -361,7 +389,7 @@ extern "C" int halogen_core_step(halogen_core *core, const halogen_pad_state *pa
     if (halogen::display::extractFrame(st.runtime, pixels, w, h) && !pixels.empty())
     {
         const uint64_t frame = st.presents.fetch_add(1);
-        g_vifLogFrame = static_cast<int>(frame);
+        g_vifLogFrame = static_cast<int>(frame) + g_vifLogBias;
         if (st.ops.present)
             st.ops.present(st.user, pixels.data(), w, h, frame);
         if (core->cfg.max_frames && frame + 1 >= core->cfg.max_frames)

@@ -1,6 +1,7 @@
 // GS tap and texture decode for HALOGEN_GPU_DRAW (docs/native-render.md section 5, textures).
 #include "engine_tex.h"
 #include "gpu_prof.h"
+#include "frame_stats.h"
 
 #include "runtime/gs/ps2_gs_psmct16.h"
 #include "runtime/gs/ps2_gs_psmct32.h"
@@ -591,6 +592,7 @@ namespace
         img->id = (hashBytes(reinterpret_cast<const uint8_t *>(img->rgba.data()), img->rgba.size() * 4u) ^
                    (w * 131u + h)) | 1u;
         ++t.decodes;
+        ftstat::add(ftstat::Decodes, 1);
         ++t.stamp;
         t.byContent[ckey] = img->id;
         t.cache[key] = Tap::Entry{img->id, t.stamp, std::move(pages)};
@@ -745,7 +747,12 @@ namespace
     {
         if (w.cur.empty()) return;
         std::unique_lock<std::mutex> lk(w.mu);
-        if (w.queuedBytes > kMaxQueued) w.done.wait(lk, [&w] { return w.queuedBytes <= kMaxQueued; });
+        if (w.queuedBytes > kMaxQueued)
+        {
+            const auto t0 = std::chrono::steady_clock::now();
+            w.done.wait(lk, [&w] { return w.queuedBytes <= kMaxQueued; });
+            ftstat::add(ftstat::TexPubWaitNs, uint64_t((std::chrono::steady_clock::now() - t0).count()));
+        }
         w.queuedBytes += w.cur.size();
         w.full.push_back(std::move(w.cur));
         ++w.published;
@@ -846,7 +853,9 @@ void sync()
     if (w.processed == w.published) return;
     const auto t0 = std::chrono::steady_clock::now();
     w.done.wait(lk, [&w] { return w.processed == w.published; });
-    w.waitNs += uint64_t((std::chrono::steady_clock::now() - t0).count());
+    const uint64_t waited = uint64_t((std::chrono::steady_clock::now() - t0).count());
+    w.waitNs += waited;
+    ftstat::add(ftstat::TexSyncNs, waited);
     ++w.waits;
 }
 

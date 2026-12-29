@@ -4,6 +4,7 @@
 #include "profile.h"
 #include "gpu_frame_io.h"
 #include "gpu_prof.h"
+#include "frame_stats.h"
 
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
@@ -21,6 +22,7 @@
 #include <vector>
 
 extern int g_vifLogFrame; // present-frame counter (main_headless_render.cpp)
+static int presentNo() { return g_vifLogFrame - g_vifLogBias; }
 
 namespace enginedraw
 {
@@ -557,6 +559,11 @@ namespace
     void captureGpu(uint64_t frame)
     {
         gpuprof::Scope sc(gpuprof::Capture);
+        struct FtScope
+        {
+            uint64_t t0 = ftstat::on() ? gpuprof::now() : 0;
+            ~FtScope() { if (t0) ftstat::add(ftstat::CaptureNs, gpuprof::now() - t0); }
+        } ftScope;
         enginetex::sync(); // the tap worker has run this frame's uploads and draw states
         {
             std::lock_guard<std::mutex> lk(g_gpuMutex);
@@ -784,7 +791,7 @@ namespace
             std::fprintf(stderr, "[enginedraw] ef=%d present=%d draws=%zu meshes=%zu built=%llu hits=%llu tris=%llu "
                          "skipped=%llu replaced=%llu obj=%llu emitted=%llu lit=%llu culled=%llu variant=%llu "
                          "newkey=%llu changed=%llu\n",
-                         frame, g_vifLogFrame, g_items.size(), g_meshes.size(), static_cast<unsigned long long>(g_built),
+                         frame, presentNo(), g_items.size(), g_meshes.size(), static_cast<unsigned long long>(g_built),
                          static_cast<unsigned long long>(g_hits), static_cast<unsigned long long>(tris),
                          static_cast<unsigned long long>(skipped), static_cast<unsigned long long>(g_replaced),
                          static_cast<unsigned long long>(g_replacedObj),
@@ -808,7 +815,7 @@ namespace
             std::string line;
             char buf[32];
             for (auto &kv : g_callers) { std::snprintf(buf, sizeof(buf), " %u@%x", kv.second, kv.first); line += buf; }
-            std::fprintf(stderr, "[enginedraw] f=%d present=%d callers(count@ra):%s\n", frame, g_vifLogFrame,
+            std::fprintf(stderr, "[enginedraw] f=%d present=%d callers(count@ra):%s\n", frame, presentNo(),
                          line.c_str());
             line.clear();
             for (auto &kv : g_skipMscal) { std::snprintf(buf, sizeof(buf), " %u@%x", kv.second, kv.first); line += buf; }
@@ -819,7 +826,7 @@ namespace
         bool atDump = false;
         if (g_gdAt >= 0 && g_gdWindow.load() < 2)
         { // auto window: the scanouts of these presents are written too (gpuDumpWindow)
-            const bool level = g_items.size() >= 50u && (g_gdLevel || g_vifLogFrame >= g_gdMin);
+            const bool level = g_items.size() >= 50u && (g_gdLevel || presentNo() >= g_gdMin);
             g_gdLevel = level ? g_gdLevel + 1 : 0; // a streak must start at present _DUMP_MIN or later
             if (g_gdLevel > g_gdAt && g_gdDone < g_gdN)
             {
@@ -828,9 +835,9 @@ namespace
             }
         }
         if (g_gpu && !g_gpuDump.empty() &&
-            (atDump || (g_vifLogFrame >= g_gd0 && g_vifLogFrame <= g_gd1 && g_vifLogFrame != dumped)))
+            (atDump || (presentNo() >= g_gd0 && presentNo() <= g_gd1 && presentNo() != dumped)))
         { // HALOGEN_GPU_DRAW_DUMP: whole frames (every mesh) to DIR/gpu_PRESENT.gpf for ed_gpu
-            dumped = g_vifLogFrame;
+            dumped = presentNo();
             g_gpuSent.clear();
             captureGpu(static_cast<uint64_t>(frame));
             GpuFrame out;
@@ -851,11 +858,11 @@ namespace
                 if (e.tex.texId) enginetex::find(e.tex.texId, out.textures);
             char name[64];
             if (atDump) std::snprintf(name, sizeof(name), "/gpu_e%06d.gpf", frame);
-            else std::snprintf(name, sizeof(name), "/gpu_%06d.gpf", g_vifLogFrame);
+            else std::snprintf(name, sizeof(name), "/gpu_%06d.gpf", presentNo());
             gpf::write((g_gpuDump + name).c_str(), out);
-            std::fprintf(stderr, "[gpudump] ef=%d present=%d draws=%zu hud=%zu -> %s\n", frame, g_vifLogFrame,
+            std::fprintf(stderr, "[gpudump] ef=%d present=%d draws=%zu hud=%zu -> %s\n", frame, presentNo(),
                          out.draws.size(), out.hud.prims.size(), name + 1);
-            if (atDump && ++g_gdDone >= g_gdN) g_gdTail = g_vifLogFrame + 12;
+            if (atDump && ++g_gdDone >= g_gdN) g_gdTail = presentNo() + 12;
         }
         else if (g_gpu && (gpuWanted() || gpuprof::level() >= 2)) captureGpu(static_cast<uint64_t>(frame));
         else if (g_gpu)
@@ -889,7 +896,12 @@ namespace
     void waitFinishedHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
     {
         g_ram = rdram;
-        if (ctx->pc == g_waitFinishedAddr) endFrame();
+        if (ctx->pc == g_waitFinishedAddr)
+        {
+            const uint64_t t0 = ftstat::on() ? gpuprof::now() : 0;
+            endFrame();
+            if (t0) ftstat::add(ftstat::FrameEndNs, gpuprof::now() - t0);
+        }
         g_waitFinished(rdram, ctx, rt);
     }
 }
@@ -1266,7 +1278,7 @@ namespace enginedraw
 int gpuDumpWindow()
 {
     const int w = g_gdWindow.load();
-    if (w == 1 && g_gdDone >= g_gdN && g_gdTail && g_vifLogFrame > g_gdTail) g_gdWindow = 2;
+    if (w == 1 && g_gdDone >= g_gdN && g_gdTail && presentNo() > g_gdTail) g_gdWindow = 2;
     return g_gdWindow.load();
 }
 

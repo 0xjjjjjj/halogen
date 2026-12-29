@@ -10,6 +10,10 @@
 class PS2Runtime;
 struct VU1State;
 
+// g_vifLogFrame minus this is the present. --load-save runs make it negative: the vendor's [tmp]
+// probe windows (presents 4400-6200) belong to the boot timeline and slowed the EE there.
+inline int g_vifLogBias = 0;
+
 namespace enginedraw
 {
     // HALOGEN_ENGINE_DRAW=record: hook drawAddToList and drawWaitFinished; the game draws as before

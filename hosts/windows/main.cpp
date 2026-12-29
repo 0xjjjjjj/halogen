@@ -31,6 +31,7 @@
 #include "draw_distance.h"
 #include "ee_sampler.h"
 #include "frame_pacer.h"
+#include "frame_stats.h"
 #include "gpu_draw.h"
 #include "halogen_gs_dump.h"
 #include "halogen_padscript.h"
@@ -52,11 +53,19 @@
 #include <string>
 #include <thread>
 #include <vector>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
 
 using namespace Vulkan;
 using namespace ParallelGS;
 
 extern std::atomic<int64_t> g_eeHostVblankPeriodNs; // vendor EeScheduler: host-clock vblank period
+extern std::atomic<uint64_t> g_eeVblankLateNs, g_eeVblankCount, g_eePaceOverNs, g_eePaceWaits;
 
 namespace {
 
@@ -138,6 +147,8 @@ void onGsTransfer(void *user, uint8_t path, const uint8_t *data, uint32_t size,
             const auto t2 = clk::now();
             host->gsWaitNs.fetch_add(uint64_t((t1 - t0).count()), std::memory_order_relaxed);
             host->gsWorkNs.fetch_add(uint64_t((t2 - t1).count()), std::memory_order_relaxed);
+            ftstat::add(ftstat::GsQueueWaitNs, uint64_t((t1 - t0).count()));
+            ftstat::add(ftstat::GsBytes, size);
         }
     }
     else if (host->iface && host->profile)
@@ -675,6 +686,18 @@ void usage(const char *prog)
               << "HALOGEN_FPS_MODE=auto|60|30: the engine's frame mode (auto: the game's own logic).\n";
 }
 
+// 1 ms timers for the run: at the default 15.6 ms the EE's vblank waits overslept by up to 12 ms
+void requestFineTimers()
+{
+#ifdef _WIN32
+    using TimeFn = UINT(WINAPI *)(UINT); // winmm loaded late: raylib's PlaySound clashes at link
+    HMODULE wm = LoadLibraryA("winmm.dll");
+    auto tbp = wm ? reinterpret_cast<TimeFn>(GetProcAddress(wm, "timeBeginPeriod")) : nullptr;
+    const UINT rc = tbp ? tbp(1) : UINT(-1);
+    std::fprintf(stderr, "[windows-host] timer resolution 1 ms: %s\n", rc == 0 ? "ok" : "failed");
+#endif
+}
+
 bool parseRange(const std::string &r, uint64_t &lo, uint64_t &hi)
 {
     const auto dash = r.find('-');
@@ -682,6 +705,58 @@ bool parseRange(const std::string &r, uint64_t &lo, uint64_t &hi)
     lo = std::strtoull(r.substr(0, dash).c_str(), nullptr, 10);
     hi = std::strtoull(r.substr(dash + 1).c_str(), nullptr, 10);
     return lo <= hi;
+}
+
+// FPLOG ftdist: engine frame interval and EE busy distribution, then the slowest frames in full
+void printFtdist(const char *label, const std::vector<ftstat::Rec> &recs, size_t worst)
+{
+    if (recs.empty()) return;
+    std::vector<double> dt, busy;
+    uint32_t over16 = 0, over33 = 0, busy16 = 0, mode30 = 0, vb[4] = {};
+    for (const ftstat::Rec &r : recs)
+    {
+        const double d = double(r.dtNs) / 1e6, b = double(r.dtNs - std::min(r.idleNs, r.dtNs)) / 1e6;
+        dt.push_back(d);
+        busy.push_back(b);
+        over16 += d > 1000.0 / 60.0;
+        over33 += d > 2000.0 / 60.0;
+        busy16 += b > 1000.0 / 60.0;
+        mode30 += r.mode30 != 0;
+        ++vb[std::min<uint32_t>(r.vblanks, 3u)];
+    }
+    const auto pct = [](std::vector<double> v, double p)
+    {
+        std::sort(v.begin(), v.end());
+        return v[std::min(v.size() - 1, size_t(p * double(v.size() - 1) + 0.5))];
+    };
+    std::fprintf(stderr,
+                 "[windows-host] ftdist %s n=%zu dt p50/p95/p99/max=%.2f/%.2f/%.2f/%.2f busy=%.2f/%.2f/%.2f/%.2f"
+                 " dt>16.7=%u dt>33=%u busy>16.7=%u vb0/1/2/3+=%u/%u/%u/%u mode30=%u\n",
+                 label, recs.size(), pct(dt, 0.5), pct(dt, 0.95), pct(dt, 0.99), pct(dt, 1.0), pct(busy, 0.5),
+                 pct(busy, 0.95), pct(busy, 0.99), pct(busy, 1.0), over16, over33, busy16, vb[0], vb[1], vb[2],
+                 vb[3], mode30);
+    std::vector<size_t> idx(recs.size());
+    for (size_t i = 0; i < idx.size(); ++i) idx[i] = i;
+    worst = std::min(worst, idx.size());
+    std::partial_sort(idx.begin(), idx.begin() + worst, idx.end(),
+                      [&recs](size_t a, size_t b) { return recs[a].dtNs > recs[b].dtNs; });
+    for (size_t k = 0; k < worst; ++k)
+    {
+        const ftstat::Rec &r = recs[idx[k]];
+        std::string line;
+        char b[96];
+        for (int i = 0; i < ftstat::Count; ++i)
+        {
+            const bool ns = i != ftstat::GsBytes && i != ftstat::Decodes;
+            std::snprintf(b, sizeof(b), " %s=%.2f", ftstat::kNames[i],
+                          ns ? r.slot[i] / 1e6 : i == ftstat::GsBytes ? r.slot[i] / 1e6 : double(r.slot[i]));
+            line += b;
+        }
+        std::fprintf(stderr, "[windows-host] ftslow %s #%zu dt=%.2f busy=%.2f vb=%u lfvb=%u mode30=%u"
+                     " vblate=%.2f paceover=%.2f%s\n",
+                     label, idx[k], r.dtNs / 1e6, (r.dtNs - std::min(r.idleNs, r.dtNs)) / 1e6, r.vblanks, r.lfvb,
+                     r.mode30, r.vbLateMaxNs / 1e6, r.paceOverMaxNs / 1e6, line.c_str());
+    }
 }
 
 } // namespace
@@ -854,6 +929,8 @@ int main(int argc, char **argv)
         cfg.load_save_slot = loadSave[c + 1] - '0';
     }
     host.profile = std::getenv("HALOGEN_FPLOG") != nullptr;
+    if (!(host.profile && std::strstr(std::getenv("HALOGEN_FPLOG"), "coarsetimer")))
+        requestFineTimers(); // FPLOG token coarsetimer: the old default, for comparison
     const gpudraw::Options gpuOpt = gpudraw::optionsFromEnv(); // used with HALOGEN_GPU_DRAW=1 offscreen
     enginedraw::GpuFrame gf;
     gpudraw::MeshCache gpuMeshes;
@@ -901,6 +978,8 @@ int main(int argc, char **argv)
     halogen::host::FramePacer pacer;
     halogen::host::PaceStats naiveRun, pacedRun;
     std::vector<double> tickMs, flipMs, flipMsRun; // loop period; wall ms between paced flips
+    std::vector<double> passMs;                    // FPLOG ftdist: host loop pass work, sleep excluded
+    std::vector<ftstat::Rec> ftRun;
     const auto pctOf = [](std::vector<double> v, double p)
     {
         if (v.empty()) return 0.0;
@@ -959,6 +1038,31 @@ int main(int argc, char **argv)
                 lastWork = work;
                 lastIdle = idle;
                 logHostAudio("t");
+                if (ftstat::on())
+                { // per engine frame (EE side) and per host loop pass; the run line covers t >= 90 s
+                    std::vector<ftstat::Rec> recs;
+                    ftstat::take(recs);
+                    printFtdist("5s", recs, 3);
+                    const uint64_t from = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                                       (runStart + std::chrono::seconds(90)).time_since_epoch())
+                                                       .count());
+                    for (const ftstat::Rec &r : recs)
+                        if (r.endNs >= from) ftRun.push_back(r);
+                    static uint64_t lateL = 0, vbL = 0, overL = 0, waitsL = 0;
+                    const uint64_t late = g_eeVblankLateNs.load(), vbs = g_eeVblankCount.load();
+                    const uint64_t over = g_eePaceOverNs.load(), waits = g_eePaceWaits.load();
+                    uint64_t lateMax = 0, overMax = 0;
+                    for (const ftstat::Rec &r : recs)
+                        lateMax = std::max(lateMax, r.vbLateMaxNs), overMax = std::max(overMax, r.paceOverMaxNs);
+                    std::fprintf(stderr, "[windows-host] fthost vblanks=%llu late avg/max=%.3f/%.2fms pacewaits=%llu"
+                                 " over avg/max=%.3f/%.2fms pass p50/p99/max=%.2f/%.2f/%.2fms passes=%zu\n",
+                                 (unsigned long long)(vbs - vbL), vbs > vbL ? (late - lateL) / 1e6 / double(vbs - vbL) : 0.0,
+                                 lateMax / 1e6, (unsigned long long)(waits - waitsL),
+                                 waits > waitsL ? (over - overL) / 1e6 / double(waits - waitsL) : 0.0, overMax / 1e6,
+                                 pctOf(passMs, 0.5), pctOf(passMs, 0.99), pctOf(passMs, 1.0), passMs.size());
+                    lateL = late, vbL = vbs, overL = over, waitsL = waits;
+                    passMs.clear();
+                }
                 std::fprintf(stderr, "[windows-host] feed pkts=%llu MB=%.1f image=%llu image_ms=%.1f slow=%llu slow_ms=%.1f"
                              " idle=%d\n",
                              (unsigned long long)host.feedPackets, host.feedBytes / 1e6,
@@ -1277,6 +1381,8 @@ int main(int argc, char **argv)
             break;
         if (maxSeconds && clk::now() - runStart >= std::chrono::seconds(maxSeconds))
             break;
+        if (host.profile && ftstat::on())
+            passMs.push_back(std::chrono::duration<double, std::milli>(clk::now() - loopMark).count());
         if (frameNs)
         {
             frameStart += std::chrono::nanoseconds(frameNs);
@@ -1311,6 +1417,8 @@ int main(int argc, char **argv)
                      !pace ? "off" : windowed ? "vsync" : "sim", periodMs, nv, pc, windowed ? "wall" : "loop",
                      pctOf(flipMsRun, 0.5), pctOf(flipMsRun, 0.99));
     }
+    if (host.profile && ftstat::on())
+        printFtdist("run", ftRun, 12);
     eesamp::report();
     std::fprintf(stderr, "[gpudraw] totals frames=%llu shimmer copies=%llu resolved on the GPU=%llu 3d sprites=%llu\n",
                  static_cast<unsigned long long>(gpudraw::stats().frames),
