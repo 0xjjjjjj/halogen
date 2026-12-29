@@ -38,6 +38,7 @@ void classify(const std::vector<Prim> &all, Frame &out)
         if (p.fbp != target && p.tbw == fbw && p.type == 6u && p.tme && p.nv >= 2u && p.tfx != 1u && !out.post)
             out.post = rgb | 0xFF000000u;
     }
+    out.prims.reserve(all.size() - first3d); // grown from empty it copied every prim ~log n times
     for (size_t i = first3d; i < all.size(); ++i)
     {
         const Prim &p = all[i];
