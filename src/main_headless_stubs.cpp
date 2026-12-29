@@ -31,9 +31,10 @@ static void worldClipCubeToFrustum_internal_noop(uint8_t *rdram, R5900Context *c
 // ---------------------------------------------------------------------------
 // Stub: lgAudInit — audio initialization
 // ---------------------------------------------------------------------------
+// Stubs return to $ra: run by the scheduler (checkpoint at the jal), pc left at entry loops forever
 static void lgAudInit_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
-    (void)rdram; (void)ctx; (void)runtime;
+    (void)rdram; (void)runtime;
     // [tmp] r5s20: count calls to see when the game tries the LGAUD backend.
     static int n = 0;
     if (n < 8)
@@ -44,6 +45,7 @@ static void lgAudInit_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtim
     {
         ++n;
     }
+    ctx->pc = getRegU32(ctx, 31);
 }
 
 // ---------------------------------------------------------------------------
@@ -78,6 +80,7 @@ static void sceSdTransToIOP_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *
         }
     }
     ctx->r[2] = _mm_setzero_si128();
+    ctx->pc = getRegU32(ctx, 31);
 }
 
 // ---------------------------------------------------------------------------
@@ -85,7 +88,8 @@ static void sceSdTransToIOP_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *
 // ---------------------------------------------------------------------------
 static void _engineCheckStack_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
-    (void)rdram; (void)ctx; (void)runtime;
+    (void)rdram; (void)runtime;
+    ctx->pc = getRegU32(ctx, 31);
 }
 
 // ---------------------------------------------------------------------------
@@ -93,7 +97,8 @@ static void _engineCheckStack_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime
 // ---------------------------------------------------------------------------
 static void _listCheckAllIntegrity_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
-    (void)rdram; (void)ctx; (void)runtime;
+    (void)rdram; (void)runtime;
+    ctx->pc = getRegU32(ctx, 31);
 }
 
 // ---------------------------------------------------------------------------
@@ -112,6 +117,7 @@ static void ReferThreadStatus_alive(uint8_t *rdram, R5900Context *ctx, PS2Runtim
 {
     (void)rdram; (void)runtime;
     ctx->r[2] = _mm_set_epi64x(0, 0x10);
+    ctx->pc = getRegU32(ctx, 31);
 }
 
 // ---------------------------------------------------------------------------

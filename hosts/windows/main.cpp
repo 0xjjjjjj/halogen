@@ -390,7 +390,7 @@ void pollController(WinHost &host, halogen_pad_state &pad)
     pad.ry = stick(-ax(SDL_CONTROLLER_AXIS_RIGHTY, kry));
 }
 
-// HALOGEN_AUDIO=1 (or an "audio" token in HALOGEN_FPLOG): the core's 48 kHz mix into an SDL queue.
+// Sound (default on, HALOGEN_AUDIO=0 off): the core's 48 kHz mix into an SDL queue.
 struct HostAudio
 {
     SDL_AudioDeviceID dev = 0;
@@ -420,6 +420,8 @@ static bool openHostAudio()
     const char *fpl = std::getenv("HALOGEN_FPLOG");
     if (fpl && std::strstr(fpl, "audio"))
         _putenv_s("HALOGEN_AUDIO", "1"); // winbridge passes FPLOG only; the core reads HALOGEN_AUDIO
+    if (!std::getenv("HALOGEN_AUDIO") && !std::getenv("HALOGEN_DET"))
+        _putenv_s("HALOGEN_AUDIO", "1"); // on by default; =0 off; det runs stay silent
     const char *a = std::getenv("HALOGEN_AUDIO");
     if (!a || std::atoi(a) <= 0)
         return false;
