@@ -44,6 +44,7 @@
 // Globals for signal handler access
 // ---------------------------------------------------------------------------
 void installNativeIop(PS2Runtime &runtime);
+#include "native/snd/native_sound.h"
 static PS2Runtime* g_runtime = nullptr;
 static uint64_t g_callCount = 0;
 static uint64_t g_maxCalls = 0;
@@ -872,6 +873,8 @@ int main(int argc, char* argv[])
         std::cout << "[render] deterministic mode: one stamp per " << g_detEvery
                   << " vblank(s), EE-cycle clock only" << std::endl;
     }
+    // after the det hook: the sound clock chains onto it. HALOGEN_AUDIO / HALOGEN_AUDIO_WAV; off by default
+    nativesound::install(runtime, nullptr, nullptr);
     // HALOGEN_GS_ASYNC=1: rasterize on a GS thread (upstream queue); never in deterministic mode
     if (!g_det && std::getenv("HALOGEN_GS_ASYNC") != nullptr) {
         auto backend = std::make_unique<GSCpuBackend>();

@@ -15,6 +15,8 @@
 #include "../native/draw_distance.h"
 #include "../native/engine_draw.h"
 #include "../native/profile.h"
+#include "../native/snd/native_sound.h"
+void installNativeIop(PS2Runtime &runtime); // src/native/native_iop.cpp
 #include "ps2_runtime.h"
 #include "runtime/ee_scheduler.h"
 #include "runtime/gs/gs_cpu_backend.h"
@@ -111,6 +113,13 @@ void countDrawWaitFinished(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
                               std::memory_order_relaxed);
     }
     g_drawWaitFinished(rdram, ctx, rt);
+}
+
+void coreAudioSink(void *user, const int16_t *samples, uint32_t frames)
+{
+    auto *st = static_cast<CoreState *>(user);
+    if (st->ops.audio_samples)
+        st->ops.audio_samples(st->user, samples, frames);
 }
 
 void installStubTable(PS2Runtime &runtime, CoreState &st)
@@ -256,6 +265,11 @@ extern "C" halogen_core *halogen_core_create(const halogen_core_config *config,
     ctx.r[29] = _mm_set_epi64x(0, static_cast<int64_t>(PS2_RAM_SIZE - 0x10u));
 
     installStubTable(runtime, st);
+    if (nativesound::enabled())
+    {
+        installNativeIop(runtime); // sound RPCs need the native HELLO service
+        nativesound::install(runtime, coreAudioSink, &st);
+    }
     if (!st.loadSaveCopy.empty())
         halogen::load_save::install(runtime, config->load_save_slot);
     g_engineFrames = 0;

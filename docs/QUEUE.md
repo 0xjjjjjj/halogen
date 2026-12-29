@@ -259,3 +259,7 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
 - [ ] **33. Sound.** OWNER AGENTS. Native sound from the game's sound driver calls (HELLO ring, SDRDRV/libsd) into
   a small SPU2-style mixer on the host. **Gate:** Kelethin ambience and a spell sound audible on Windows.
+  - 2026-12-28 (agent/sound): native sound behind `HALOGEN_AUDIO=1` (protocol in docs/native-iop.md
+    "Native sound"). Kelethin s10:0 on Linux: music/loading track then forest ambience (bird chirps in the
+    spectrogram), 0 clicks; Windows SDL queue plays it (67 s, 5 underruns, efps unchanged). Not done: no
+    sound effect seen yet (Kelethin idle keys none; title run pending), reverb, PSS movie audio, default-on.
