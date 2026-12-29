@@ -262,4 +262,6 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   - 2026-12-28 (agent/sound): native sound behind `HALOGEN_AUDIO=1` (protocol in docs/native-iop.md
     "Native sound"). Kelethin s10:0 on Linux: music/loading track then forest ambience (bird chirps in the
     spectrogram), 0 clicks; Windows SDL queue plays it (67 s, 5 underruns, efps unchanged). Not done: no
-    sound effect seen yet (Kelethin idle keys none; title run pending), reverb, PSS movie audio, default-on.
+    sound effect confirmed (Kelethin idle keys none; title run keys 5 more voices, unverified), reverb, PSS
+    movie audio, default-on. Det charcreate with audio off: 102/102 identical to the branch base. Title music
+    (det run) is tonal, flatness 0.09, 0 clicks. Next: trace the KONs in a menu/combat run, then default on.
