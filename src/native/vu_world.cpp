@@ -1820,6 +1820,384 @@ namespace
         st.pc = 0x0BB0u;
         return kHandled;
     }
+    uint32_t macOf(const float *r, uint32_t dest) // MAC bits as setFlags builds them (Z, S, O per lane)
+    {
+        uint32_t mac = 0;
+        for (int c = 0; c < 4; ++c)
+        {
+            const uint32_t lane = 8u >> c;
+            if (!(dest & lane)) continue;
+            if (r[c] == 0.0f) mac |= lane;
+            if (std::signbit(r[c])) mac |= lane << 4;
+            if (std::fabs(r[c]) == std::numeric_limits<float>::max()) mac |= lane << 12;
+        }
+        return mac;
+    }
+    Fallback run170(VU1State &st, uint8_t *data)
+    { // 0x870 via 0x170: matrix vf20-23 (+vf14) from ITOP, the matrix repeated into qwords 0x100..0x1fb
+        Mem m{data};
+        int32_t vi4 = static_cast<int16_t>(st.itop & 0x3FFu);
+        const int regs[5] = {20, 21, 22, 23, 14};
+        for (int k = 0; k < 5; ++k) m.ld(static_cast<uint32_t>(vi4++), st.vf[regs[k]], 4);
+        for (uint32_t a = 0x100u; a < 0x1FCu; a += 4u)
+            for (uint32_t k = 0; k < 4; ++k) m.st(a + k, st.vf[20 + k]);
+        m.ld(static_cast<uint32_t>(vi4), st.vf[20], 4);
+        st.vi[1] = 0x40; st.vi[2] = 0x1FC; st.vi[3] = 0x1FB; st.vi[4] = 0x100;
+        st.vi[9] = static_cast<int16_t>(0x8000);
+        st.pc = 0x0900u;
+        return kHandled;
+    }
+    // 0x3100 via 0x240: the 0x230 loop (lit or not) plus UVs from rows vf14/vf17 and 0.07 * screen
+    // xy, 3 kicks (records, stored packet 0x3f6, records with the second tag). Literal transcription:
+    // in a pair both halves read the old registers, so the half that reads goes first.
+    Fallback run240(VU1State &st, uint8_t *data, std::vector<uint8_t> &gif)
+    {
+        Mem m{data};
+        float (*vf)[4] = st.vf;
+        float *acc = st.acc;
+        int32_t vi[16];
+        for (int k = 0; k < 16; ++k) vi[k] = st.vi[k];
+        auto w = [](int32_t v) { return static_cast<int32_t>(static_cast<int16_t>(v & 0xFFFF)); };
+        auto a = [](int32_t v) { return static_cast<uint32_t>(v); };
+        auto ld = [&](int32_t addr, float *d, uint32_t mask) {
+            const uint32_t *s = m.q(a(addr));
+            for (int c = 0; c < 4; ++c) if (mask & (8u >> c)) std::memcpy(&d[c], &s[c], 4);
+        };
+        auto sq = [&](const float *v, int32_t addr, uint32_t mask) {
+            uint32_t *d = m.q(a(addr));
+            for (int c = 0; c < 4; ++c) if (mask & (8u >> c)) std::memcpy(&d[c], &v[c], 4);
+        };
+        auto mfirw = [&](float *d, int32_t v) { d[3] = fromInt(w(v)); };
+        auto ftoi4 = [&](float *d, const float *s, int lanes) {
+            for (int c = 0; c < lanes; ++c) { const int32_t i = ftoiS(s[c], 16.0); std::memcpy(&d[c], &i, 4); }
+        };
+        const float kI65 = loiF(0x60000000u), kCeil = loiF(0x4b0000ffu), k255 = loiF(0x437f0000u);
+        const float kBias = loiF(0x49008000u), kUv = loiF(0x3d8f5c29u);
+        float iReg = st.i, q = st.q;
+        const int32_t top = static_cast<int32_t>(st.top & 0x3FFu), n = static_cast<int32_t>(st.itop & 0x3FFu);
+        // prologue 0x3100-0x3198
+        vi[1] = top; vi[3] = top == 0x27B ? 0x181 : 0x2FC; vi[2] = n;
+        float t5[4];
+        for (int c = 0; c < 4; ++c) t5[c] = add(vf[5][c], vf[5][c]);
+        vi[4] = 0xF;
+        vf[26][2] = sub(0.0f, 0.0f); vi[5] = w(vi[1] + vi[2]);
+        for (int c = 0; c < 4; ++c) vf[25][c] = sub(vf[0][c], vf[0][c]);
+        iReg = kI65;
+        for (int c = 0; c < 4; ++c) vf[24][c] = sub(vf[0][c], vf[0][c]);
+        vi[7] = w(vi[1] + vi[2]);
+        for (int c = 0; c < 4; ++c) vf[23][c] = sub(vf[0][c], vf[0][c]);
+        vi[8] = static_cast<int32_t>(macOf(t5, 0xFu) & 0xFu); // FMAND: ADD's MAC, 4 cycles on
+        for (int c = 0; c < 3; ++c) vf[22][c] = sub(0.0f, 0.0f);
+        q = divq(1.0f, 1.0f);
+        for (int c = 0; c < 4; ++c) vf[21][c] = sub(vf[0][c], vf[0][c]);
+        ld(1020, vf[18], 0xF);
+        for (int c = 0; c < 3; ++c) vf[20][c] = sub(0.0f, 0.0f);
+        vi[6] = w(vi[5] - 1);
+        for (int c = 0; c < 4; ++c) vf[19][c] = sub(vf[0][c], vf[0][c]);
+        vi[5] = w(vi[5] + vi[2]);
+        vf[16][2] = add(0.0f, iReg); iReg = kCeil;
+        vf[13][1] = add(0.0f, iReg); iReg = k255;
+        vf[13][0] = add(0.0f, iReg); iReg = kBias;
+        for (int c = 0; c < 2; ++c) vf[16][c] = add(0.0f, iReg);
+        const bool lit = vi[8] != vi[4];
+        for (int c = 0; c < 4; ++c) acc[c] = add(vf[0][c], vf[0][c]); // ADDA ACC, vf0, vf0 (delay slot)
+        vi[4] = w(vi[7] + 2);
+        float *v13 = vf[13], *v14 = vf[14], *v16 = vf[16], *v17 = vf[17], *v18 = vf[18], *v19 = vf[19];
+        float *v20 = vf[20], *v21 = vf[21], *v22 = vf[22], *v23 = vf[23], *v24 = vf[24], *v25 = vf[25];
+        float *v26 = vf[26], *v27 = vf[27], *v28 = vf[28], *v29 = vf[29], *v30 = vf[30], *v31 = vf[31];
+        const float *v1 = vf[1], *v2 = vf[2], *v3 = vf[3], *v4 = vf[4], *v5 = vf[5];
+        const float *v6 = vf[6], *v7 = vf[7], *v8 = vf[8], *v9 = vf[9], *v10 = vf[10], *v11 = vf[11];
+        const float *v12 = vf[12], *v15 = vf[15];
+        float flagRes[4] = {0, 0, 0, 0}; // the last flag-setting result: MULq.xyz vf20 (before the stitch)
+        const float *lastFlags = flagRes;
+        if (lit)
+        {
+            do
+            {
+                for (int c = 0; c < 3; ++c) v22[c] = itof(v22[c], 16.0f);       // 31a0
+                v29[1] = v14[2]; v29[2] = v14[3];
+                for (int c = 0; c < 4; ++c) v27[c] = sub(v19[c], v5[c]);        // 31a8
+                const uint32_t mac27 = macOf(v27, 0xFu);
+                iReg = kUv;
+                for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], v3[c], v26[2]); // 31b0
+                vi[8] = m.iw(a(vi[5]), 2);
+                for (int c = 0; c < 2; ++c) v30[c] = mul(v20[c], iReg);         // 31b8
+                vi[9] = m.iw(a(vi[5]), 0);
+                for (int c = 0; c < 3; ++c) v28[c] = add(v20[c], v16[c]);       // 31c0
+                v26[0] = v29[1]; v26[1] = v29[2];
+                vi[2] = static_cast<int32_t>(mac27) & vi[13];                   // 31c8
+                for (int c = 0; c < 4; ++c) v29[c] = mul(v27[c], v15[c]);
+                for (int c = 0; c < 4; ++c) v27[c] = madd(acc[c], v4[c], 1.0f); // 31d0
+                vi[7] = m.iw(a(vi[5]), 1);
+                acc[0] = add(0.0f, v17[2]);                                     // 31d8
+                ld(vi[1], v20, 0xE); vi[1] = w(vi[1] + 1);
+                acc[1] = add(0.0f, v17[3]); vi[5] = w(vi[5] + 1);               // 31e0
+                for (int c = 0; c < 2; ++c) acc[c] = madd(acc[c], v14[c], v22[0]); // 31e8
+                vi[9] = w(vi[9] + vi[3]);
+                for (int c = 0; c < 2; ++c) acc[c] = madd(acc[c], v17[c], v22[2]); // 31f0
+                vi[8] = w(vi[8] + vi[3]);
+                for (int c = 0; c < 2; ++c) v26[c] = madd(acc[c], v26[c], v22[1]); // 31f8
+                vi[7] = w(vi[7] + vi[3]);
+                for (int c = 0; c < 4; ++c) acc[c] = mul(v9[c], v21[0]);        // 3200
+                ld(vi[6], v22, 0xE); vi[6] = w(vi[6] + 1);
+                for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], v10[c], v21[1]); // 3208
+                for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], v11[c], v21[2]); // 3210
+                for (int c = 0; c < 2; ++c) v21[c] = add(v26[c], v30[c]);       // 3218
+                for (int c = 0; c < 4; ++c) v30[c] = maxf(v29[c], 0.0f);        // 3220
+                for (int c = 0; c < 4; ++c) v29[c] = madd(acc[c], v12[c], v21[3]); // 3228
+                for (int c = 0; c < 3; ++c) v26[c] = itof(v20[c], 16.0f);       // 3230
+                ftoi4(v31, v21, 2);                                             // 3238 (delay slot)
+                if (vi[2] != 0)
+                { // 0x3560: lights in range: scale the light vectors by 255/|d| lane by lane, then N.L
+                    vi[10] = 0x80;
+                    int lane = 0;
+                    while (true)
+                    {
+                        const float qOld = q;
+                        v24[lane] = mul(v24[lane], qOld);
+                        v23[lane] = mul(v23[lane], qOld);
+                        if (lane < 3) q = rsqrtq(v13[0], v19[lane + 1]);
+                        if (lane == 0)
+                            for (int c = 0; c < 3; ++c) v20[c] = itof(v22[c], 32768.0f);
+                        v25[lane] = mul(v25[lane], qOld);
+                        bool more;
+                        if (lane == 0) more = vi[2] != vi[10];
+                        else if (lane == 1) more = vi[10] != 0;
+                        else if (lane == 2) more = vi[10] != 0;
+                        else more = false;
+                        if (!more) break;
+                        ++lane;
+                        if (lane == 1) { vi[10] = 0x30; vi[10] &= vi[2]; }
+                        else if (lane == 2) { vi[2] = 0x10; vi[10] &= vi[2]; }
+                    }
+                    for (int c = 0; c < 4; ++c) acc[c] = mul(v23[c], v20[0]);   // 3590
+                    for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], v24[c], v20[1]);
+                    for (int c = 0; c < 4; ++c) v25[c] = madd(acc[c], v25[c], v20[2]);
+                    ld(1015, v24, 0xF);
+                    for (int c = 0; c < 4; ++c) v25[c] = maxf(v25[c], v24[c]); // 35c0
+                    for (int c = 0; c < 4; ++c) v25[c] = minf(v25[c], 1.0f);   // 35e0
+                    for (int c = 0; c < 4; ++c) v30[c] = mul(v30[c], v25[c]);  // 3600 (delay slot)
+                }
+                mfirw(v28, vi[9]);                                              // 3240
+                ld(vi[7] + 2, v20, 0xE);                                        // 3248 (lower first)
+                for (int c = 0; c < 4; ++c) v21[c] = add(v29[c], v18[c]);
+                for (int c = 0; c < 4; ++c) v23[c] = sub(v6[c], v26[0]);        // 3250
+                ld(vi[7] + 1, v29, 0xF);
+                for (int c = 0; c < 4; ++c) v24[c] = sub(v7[c], v26[1]);        // 3258
+                ld(vi[7], v19, 0xF);
+                for (int c = 0; c < 4; ++c) v25[c] = sub(v8[c], v26[2]);        // 3260
+                q = divq(1.0f, v27[3]);
+                for (int c = 0; c < 4; ++c) v21[c] = minf(v21[c], v13[1]);      // 3268
+                mfirw(v20, vi[8]);
+                for (int c = 0; c < 4; ++c) acc[c] = mul(v23[c], v23[c]);       // 3270
+                sq(v29, vi[8] + 1, 0xF);
+                for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], v24[c], v24[c]); // 3278
+                sq(v19, vi[8], 0xF);
+                for (int c = 0; c < 4; ++c) v19[c] = madd(acc[c], v25[c], v25[c]); // 3280
+                sq(v28, vi[9] + 2, 0xF);
+                for (int c = 0; c < 4; ++c) acc[c] = mul(v1[c], v26[0]);        // 3288
+                sq(v21, vi[9] + 1, 0xF);
+                for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], v2[c], v26[1]); // 3290
+                sq(v20, vi[8] + 2, 0xF);
+                sq(v31, vi[9], 0xC);                                            // 3298 (lower first)
+                for (int c = 0; c < 3; ++c) v20[c] = mul(v27[c], q);
+                std::memcpy(flagRes, v20, 16);
+                for (int c = 0; c < 4; ++c) v21[c] = minf(v30[c], 1.0f);        // 32a0
+                q = rsqrtq(v13[0], v19[0]);                                     // 32a8 (delay slot)
+            } while (vi[1] != vi[4]);
+            vi[1] = m.iw(a(vi[5]), 0);                                          // 32b0
+            vi[2] = w(vi[5] + 1);
+            if (vi[1] != 0)
+            {
+                vi[4] = w(vi[2] + vi[1]);
+                do
+                { // 0x32e8: stitch, copy processed vertices (UV, colour, XYZ) to extra slots
+                    vi[6] = w(m.iw(a(vi[2]), 0) + vi[3]);
+                    vi[7] = w(m.iw(a(vi[2]), 2) + vi[3]);
+                    vi[5] = w(m.iw(a(vi[2]), 1) + vi[3]);
+                    vi[1] = w(m.iw(a(vi[2]), 3) + vi[3]);
+                    mfirw(v16, vi[5]);
+                    ld(vi[7] + 2, v13, 0xE); ld(vi[7] + 1, v21, 0xF); ld(vi[7], v20, 0xF);
+                    ld(vi[6] + 2, v16, 0xE); ld(vi[6] + 1, v19, 0xF); ld(vi[6], v18, 0xF);
+                    mfirw(v13, vi[1]);
+                    vi[2] = w(vi[2] + 1);
+                    sq(v21, vi[1] + 1, 0xF); sq(v20, vi[1], 0xF); sq(v16, vi[5] + 2, 0xF);
+                    sq(v19, vi[5] + 1, 0xF); sq(v18, vi[5], 0xF); sq(v13, vi[1] + 2, 0xF);
+                } while (vi[2] != vi[4]);
+            }
+        }
+        else
+        {
+            do
+            {
+                for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], v3[c], v26[2]); // 3720 (upper first)
+                ld(vi[1], v26, 0xE); vi[1] = w(vi[1] + 1);
+                for (int c = 0; c < 4; ++c) v13[c] = madd(acc[c], v4[c], 1.0f); // 3728
+                vi[8] = m.iw(a(vi[5]), 1);
+                acc[0] = add(0.0f, v17[2]);                                     // 3730
+                v19[1] = v14[2]; v19[2] = v14[3];
+                for (int c = 0; c < 3; ++c) v22[c] = itof(v22[c], 16.0f);       // 3738
+                vi[2] = m.iw(a(vi[5]), 0);
+                for (int c = 0; c < 3; ++c) v26[c] = itof(v26[c], 16.0f);       // 3740
+                vi[7] = m.iw(a(vi[5]), 2);
+                acc[1] = add(0.0f, v17[3]); vi[8] = w(vi[8] + vi[3]);           // 3748
+                v23[0] = v19[1]; v23[1] = v19[2];                               // 3750 (lower first)
+                for (int c = 0; c < 3; ++c) v19[c] = add(v20[c], v16[c]);
+                for (int c = 0; c < 2; ++c) acc[c] = madd(acc[c], v14[c], v22[0]); // 3758
+                vi[2] = w(vi[2] + vi[3]);
+                for (int c = 0; c < 2; ++c) acc[c] = madd(acc[c], v17[c], v22[2]); // 3760
+                vi[7] = w(vi[7] + vi[3]);
+                iReg = kUv;                                                     // 3768
+                for (int c = 0; c < 2; ++c) v21[c] = madd(acc[c], v23[c], v22[1]); // 3770
+                vi[5] = w(vi[5] + 1);
+                for (int c = 0; c < 2; ++c) v24[c] = mul(v20[c], iReg);         // 3778
+                ld(vi[6], v22, 0xE); vi[6] = w(vi[6] + 1);
+                for (int c = 0; c < 4; ++c) acc[c] = mul(v1[c], v26[0]);        // 3780
+                q = divq(1.0f, v13[3]);
+                for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], v2[c], v26[1]); // 3788
+                ld(vi[8], v23, 0xF);
+                ld(vi[8] + 2, v20, 0xE);                                        // 3790
+                for (int c = 0; c < 2; ++c) v26[c] = add(v21[c], v24[c]);       // 3798
+                mfirw(v19, vi[2]);
+                mfirw(v20, vi[7]);                                              // 37a0
+                sq(v23, vi[7], 0xF);                                            // 37a8
+                sq(v18, vi[7] + 1, 0xF);                                        // 37b0
+                sq(v19, vi[2] + 2, 0xF);                                        // 37b8 (lower first)
+                ftoi4(v19, v26, 2);
+                sq(v20, vi[7] + 2, 0xF);                                        // 37c0 (lower first)
+                for (int c = 0; c < 3; ++c) v20[c] = mul(v13[c], q);
+                std::memcpy(flagRes, v20, 16);
+                sq(v18, vi[2] + 1, 0xF);                                        // 37c8
+                sq(v19, vi[2], 0xC);                                            // 37d8 (delay slot)
+            } while (vi[1] != vi[4]);
+            vi[1] = m.iw(a(vi[5]), 0);                                          // 37e0
+            vi[2] = w(vi[5] + 1);
+            if (vi[1] != 0)
+            {
+                vi[4] = w(vi[2] + vi[1]);
+                do
+                { // 0x3818: stitch, constant colour vf18
+                    vi[6] = w(m.iw(a(vi[2]), 0) + vi[3]);
+                    vi[7] = w(m.iw(a(vi[2]), 2) + vi[3]);
+                    vi[1] = w(m.iw(a(vi[2]), 3) + vi[3]);
+                    vi[5] = w(m.iw(a(vi[2]), 1) + vi[3]);
+                    mfirw(v16, vi[5]);
+                    ld(vi[7] + 2, v13, 0xE); ld(vi[7], v20, 0xF); ld(vi[6] + 2, v16, 0xE); ld(vi[6], v19, 0xF);
+                    mfirw(v13, vi[1]);
+                    sq(v20, vi[1], 0xF); sq(v16, vi[5] + 2, 0xF); sq(v19, vi[5], 0xF); sq(v13, vi[1] + 2, 0xF);
+                    vi[2] = w(vi[2] + 1);
+                    sq(v18, vi[5] + 1, 0xF); sq(v18, vi[1] + 1, 0xF);
+                } while (vi[2] != vi[4]);
+            }
+        }
+        if (vi[11] != 0)
+        { // 0x3608 / 0x3948: CLIP pass over the 4-qword records, XYZ at out+3
+            CullOut o{};
+            if (!cullCore(m, a(vi[3] + 3), 4u, m.iw(a(vi[2]), 0) & 0x1FF, o)) return kCull;
+            for (int c = 0; c < 4; ++c) v13[c] = o.consts[c];
+            std::memcpy(v16, o.last, 16);
+            vi[4] = 0; vi[5] = w(static_cast<int32_t>(o.ptr)); vi[6] = w(o.w16); vi[1] = o.isw;
+            st.clip = o.clip;
+            iReg = loiF(0x447a0000u);
+            lastFlags = v16;
+        }
+        // 0x33b8 / 0x38d8: records with the first tag, the stored packet at 0x3f6, records with the second
+        ld(vi[2] + 1, v13, 0xF);
+        ld(1015, v18, 0xF);
+        vi[1] = w(vi[3] - 1);
+        sq(v13, vi[1], 0xF);
+        gifBytes(m, a(vi[1]), gif);
+        vi[3] = 0x3F6;
+        ld(vi[2], v13, 0xF);
+        gifBytes(m, 0x3F6u, gif);
+        sq(v13, vi[1], 0xF);
+        gifBytes(m, a(vi[1]), gif);
+        st.q = q;
+        st.i = iReg;
+        for (int k = 1; k < 16; ++k) st.vi[k] = static_cast<int16_t>(vi[k] & 0xFFFF);
+        setFlags(st, lastFlags, 0xEu);
+        st.pc = lit ? 0x3428u : 0x3948u;
+        return kHandled;
+    }
+    int32_t mtir32(float v) { int32_t i; std::memcpy(&i, &v, 4); return i; }
+    Fallback run080(VU1State &st, uint8_t *data)
+    { // 0x1198 via 0x80: three light rows from TOP scaled by qword 1022 x/y/z
+        Mem m{data};
+        g_sticky = 0u; // no SUB in this prologue
+        const int32_t top = static_cast<int16_t>(st.top & 0x3FFu);
+        float s[4];
+        m.ld(1022u, s, 4);
+        std::memcpy(st.vf[31], s, 16);
+        for (int r = 0; r < 3; ++r) m.ld(static_cast<uint32_t>(top + r), st.vf[6 + r], 4);
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 4; ++c) st.vf[6 + r][c] = mul(st.vf[6 + r][c], s[r]);
+        st.vi[1] = static_cast<int16_t>(top + 3);
+        setFlags(st, st.vf[8], 0xFu);
+        st.pc = 0x11E0u;
+        return kHandled;
+    }
+    Fallback run120(VU1State &st, uint8_t *data)
+    { // 0x10f8 via 0x120: four int rows to vf9-12, qword 1021 plus the int qword TOP+4 into vf5
+        Mem m{data};
+        g_sticky = 0u;
+        const int32_t top = static_cast<int16_t>(st.top & 0x3FFu);
+        float t31[4];
+        m.ld(static_cast<uint32_t>(top + 4), t31, 4);
+        for (int r = 0; r < 4; ++r) m.ld(static_cast<uint32_t>(top + r), st.vf[9 + r], 4);
+        m.ld(1021u, st.vf[5], 4);
+        for (int c = 0; c < 4; ++c) st.vf[31][c] = static_cast<float>(static_cast<int32_t>(mtir32(t31[c])));
+        for (int r = 0; r < 4; ++r)
+            for (int c = 0; c < 4; ++c) st.vf[9 + r][c] = static_cast<float>(mtir32(st.vf[9 + r][c]));
+        for (int c = 0; c < 4; ++c) st.vf[5][c] = add(st.vf[5][c], st.vf[31][c]);
+        st.vi[1] = static_cast<int16_t>(top + 4);
+        setFlags(st, st.vf[5], 0xFu);
+        st.pc = 0x1150u;
+        return kHandled;
+    }
+    Fallback run070(VU1State &st, uint8_t *data)
+    { // 0x10b8 via 0x70: four int rows from TOP to floats in vf9-12
+        Mem m{data};
+        const int32_t top = static_cast<int16_t>(st.top & 0x3FFu);
+        for (int r = 0; r < 4; ++r)
+        {
+            m.ld(static_cast<uint32_t>(top + r), st.vf[9 + r], 4);
+            for (int c = 0; c < 4; ++c) st.vf[9 + r][c] = static_cast<float>(mtir32(st.vf[9 + r][c]));
+        }
+        st.vi[1] = static_cast<int16_t>(top + 4);
+        st.pc = 0x10F8u;
+        return kHandled;
+    }
+    Fallback run0b0(VU1State &st, uint8_t *data)
+    { // 0x1058 via 0xb0: matrix vf1-4 and rows vf14/vf17 from TOP, vf27 = XYZ bias, CLIP cleared
+        Mem m{data};
+        const int32_t top = static_cast<int16_t>(st.top & 0x3FFu);
+        st.vi[1] = static_cast<int16_t>(top);
+        st.vi[11] = static_cast<int16_t>(st.itop & 0x3FFu);
+        const int regs[6] = {1, 2, 3, 4, 14, 17};
+        for (int k = 0; k < 6; ++k) m.ld(static_cast<uint32_t>(top + k), st.vf[regs[k]], 4);
+        float *v = st.vf[27];
+        for (int c = 0; c < 4; ++c) v[c] = sub(st.vf[0][c], st.vf[0][c]);
+        const float kBias = loiF(0x49008000u), kBig = loiF(0x60000000u);
+        for (int c = 0; c < 2; ++c) v[c] = add(v[c], kBias);
+        v[2] = add(v[2], kBig);
+        st.i = kBig;
+        st.clip = 0u;
+        setFlags(st, v, 0x2u);
+        st.pc = 0x10B8u;
+        return kHandled;
+    }
+    Fallback run1a0(VU1State &st, uint8_t *data)
+    { // 0x12a0 via 0x1a0: qword 1016.x = ITOP, or the saved count at 1018.z when ITOP is 0
+        Mem m{data};
+        const int32_t itop = static_cast<int16_t>(st.itop & 0x3FFu);
+        const int32_t vi2 = m.iw(1018u, 2);
+        st.vi[1] = static_cast<int16_t>(itop);
+        st.vi[2] = static_cast<int16_t>(vi2);
+        const uint32_t val = static_cast<uint16_t>((itop != 0 ? itop : vi2) & 0xFFFF);
+        std::memcpy(m.q(1016u), &val, 4);
+        st.pc = itop != 0 ? 0x12C8u : 0x12D8u;
+        return kHandled;
+    }
     uint64_t fnv(const uint8_t *p, size_t n, uint64_t h = 0xcbf29ce484222325ull)
     {
         for (size_t i = 0; i < n; ++i) h = (h ^ p[i]) * 0x100000001b3ull;
@@ -1837,6 +2215,10 @@ namespace
         {0x160u, 0x0720u, 0x0870u, 0x6d1b1175e78ccf96ull},
         {0xC0u, 0x0420u, 0x0720u, 0xa69854a7baa72e3full}, {0xB8u, 0x0420u, 0x0720u, 0x1e27538eee8e0e65ull},
         {0x1C0u, 0x0A88u, 0x0CB8u, 0x5861ad358c08dfdeull},
+        {0x240u, 0x3100u, 0x3A60u, 0x371ed6ba09c8d79bull}, {0x170u, 0x0870u, 0x0900u, 0x64a4e032f8fef765ull},
+        {0x80u, 0x1198u, 0x11E0u, 0x38b6c01f00072b02ull}, {0x120u, 0x10F8u, 0x1150u, 0x077237169515b275ull},
+        {0x70u, 0x10B8u, 0x10F8u, 0x5a82247fa03862b0ull},
+        {0xB0u, 0x1058u, 0x10B8u, 0xc413521e6108bf75ull}, {0x1A0u, 0x12A0u, 0x12D8u, 0x77698e07aca319baull},
     };
     uint64_t g_lastHash = 0; // hash of the program that codeKnown accepted
     bool codeKnown(uint32_t pc)
@@ -1882,6 +2264,27 @@ Fallback run(uint32_t startPC, VU1State &st, uint8_t *data, uint32_t dataSize, s
         r = run0c0(st, data, gif);
     else if (startPC == 0x1C0u)
         r = run1c0(st, data, gif);
+    else if (startPC == 0x170u)
+        r = run170(st, data);
+    else if (startPC == 0x80u)
+        r = run080(st, data);
+    else if (startPC == 0x120u)
+        r = run120(st, data);
+    else if (startPC == 0x70u)
+        r = run070(st, data);
+    else if (startPC == 0xB0u)
+        r = run0b0(st, data);
+    else if (startPC == 0x1A0u)
+        r = run1a0(st, data);
+    else if (startPC == 0x240u)
+    { // scratch copy: a malformed cull tag falls back after memory writes
+        static std::vector<uint8_t> scratch4;
+        scratch4.assign(data, data + kQwords * 16u);
+        VU1State tmp = st;
+        r = run240(tmp, scratch4.data(), gif);
+        if (r == kHandled) { std::memcpy(data, scratch4.data(), kQwords * 16u); st = tmp; }
+        else gif.clear();
+    }
     else if (startPC == 0x3CE0u)
     {
         static thread_local std::vector<uint8_t> scratch3;
