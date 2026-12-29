@@ -68,7 +68,7 @@ Non-goals: a readable decompilation of the whole game (item 13b is stopped), onl
 other projects. Why the games slow down (research 2026-12-28): on PS2 the engine drops to a 30/25 fps mode when a
 frame does not fit (big battles, particles); under PCSX2 it is far worse in caves, near fires and chasms because
 the game reads the render target back to the CPU (PCSX2 Q2 2016 report) and thrashes textures.
-Lanes: the owner's agents do items 28-33; Codex does items 31a-31f.
+Lanes: the owner's agents do items 28-33; Codex does items 31a-31f and 36.
 - **Oracles:** PCSX2 pictures (`docs/reference/`), save states and GS dumps in the gitignored `oracle/` and
   `output/`; our emulated path for vertex-exact checks.
 
@@ -272,6 +272,13 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     - A4 2026-12-28: boot-check -> clean, `[profile] ok 23/23` (first run printed ok 2/2: report loop took sizeof through a pointer; fixed)
     - A6 2026-12-28: --load-save s10:0 -> title menu via profile menuNm/menu, slot0 picked via browserSlot/sortedDir, kelethin f=745, frame 2250 viewed (/tmp/31f_ls_2250.png)
     - Checkpoint: 13 data entries (11 decoded + _gp/_end symbols) in profiles/SLUS_205.65.json; `profile::addrOr(name, fallback)` in src/native/profile.cpp keeps the constant when no profile is loaded; fps_mode (5), draw_distance (frustumPlanes), load_save (5) and start_skip_init (_gp/_end) resolve at install; fplog/core pc counters compare against the installed address. Constants kept with reasons and the full per-file inventory: docs/engine-signatures.md "Guest data addresses in the profile". Evidence: results.tsv r6.31f A1-A6; boot logs build-render/runs/20261228-1945*.log.
+- [ ] **36. One-command regression suite (Codex).** Write `tools/regress.sh` that builds halogen-render and
+  runs, in parallel where safe, and prints one PASS/FAIL table: det charcreate (overrides vs generated, as
+  `tools/grind_det_check.sh`); `halogen-grind-replay --all oracle/traces`; `--load-save` smoke for s10:0, s04:1,
+  s10:3 and s12:0 in fast config (60 s each, pass = engine fps > 0 at the end, no freeze longer than 10 s in the
+  fplog lines, `[profile] ok` present); `tools/sigdb.py selftest`; and a wall-clock budget (target < 20 min).
+  Log each run's numbers (efps, busy ms) as one results.tsv row. **Gate:** two consecutive runs on current main
+  both PASS, and a deliberately broken build (e.g. HALOGEN_PROFILE pointing at a bad profile) FAILs the right row.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
 - [ ] **33. Sound.** OWNER AGENTS. Native sound from the game's sound driver calls (HELLO ring, SDRDRV/libsd) into
