@@ -25,6 +25,9 @@ constexpr uint32_t kAttemptLoadGame = 0x486af0;  // attemptLoadGame (byte)
 constexpr uint32_t kBrowserSlot = 0x486c48;      // browserSlot: index into sortedDir
 constexpr uint32_t kSortedDir = 0x7f7d40;        // sortedDir: 10 sceMcTblGetDir (64 bytes)
 constexpr uint32_t kDirEntries = 10, kDirEntrySize = 64, kDirName = 0x20;
+// slotInfoHeaders: per sortedDir entry, 0x70 bytes, the save's level name first. runBrowser
+// (0x254668) ignores CROSS on a "gameComplete" save (an end-of-game save, not loadable here).
+constexpr uint32_t kSlotInfoHeaders = 0x8d0c08, kSlotInfoSize = 0x70;
 constexpr uint32_t kTitleMenuNm = 0, kTitleMenu = 0x4286e0;  // the title main menu (Start New Game...)
 // Item 31f: the data addresses above are resolved from the profile at install
 // time (anchor instructions in runFrontEnd/runBrowser); constants stay as
@@ -104,6 +107,15 @@ void runBrowser(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
     for (uint32_t i = 0; i < kDirEntries; ++i) {
         const char *name = reinterpret_cast<const char *>(rdram + g_sortedDir + i * kDirEntrySize + kDirName);
         if (strncmp(name, g_slotName.c_str(), 32) != 0) continue;
+        const char *level = reinterpret_cast<const char *>(rdram + kSlotInfoHeaders + i * kSlotInfoSize);
+        static int waitHeader = 0; // headers fill after the list; pick anyway after 300 calls
+        if (level[0] == 0 && ++waitHeader < 300) return;
+        if (strncmp(level, "gameComplete", 13) == 0) {
+            std::cerr << "[load-save] v=" << tick(rt) << " " << g_slotName << " is a gameComplete save: the game's"
+                      << " browser does not load these (runBrowser 0x254668); not picked" << std::endl;
+            g_state = State::Done;
+            return;
+        }
         std::cerr << "[load-save] v=" << tick(rt) << " browser lists " << g_slotName << " at " << i << ": picked" << std::endl;
         std::memcpy(rdram + g_browserSlot, &i, 4);
         SET_GPR_S32(ctx, 2, 1);
