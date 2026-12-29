@@ -109,6 +109,11 @@ void onGsTransfer(void *user, uint8_t path, const uint8_t *data, uint32_t size,
                   uint64_t frame)
 {
     auto *host = static_cast<WinHost *>(user);
+    if (!data || !size)
+    { // the core's EE thread announces itself before its transfers move to the tap worker
+        eesamp::attach();
+        return;
+    }
     if (host->transfers.fetch_add(1, std::memory_order_relaxed) == 0) eesamp::attach();
     if (host->iface && !host->directGs)
     {
@@ -383,6 +388,71 @@ void pollController(WinHost &host, halogen_pad_state &pad)
     pad.ly = stick(-ax(SDL_CONTROLLER_AXIS_LEFTY, kly));
     pad.rx = stick(ax(SDL_CONTROLLER_AXIS_RIGHTX, krx));
     pad.ry = stick(-ax(SDL_CONTROLLER_AXIS_RIGHTY, kry));
+}
+
+// HALOGEN_AUDIO=1 (or an "audio" token in HALOGEN_FPLOG): the core's 48 kHz mix into an SDL queue.
+struct HostAudio
+{
+    SDL_AudioDeviceID dev = 0;
+    std::atomic<uint64_t> frames{0}, underruns{0}, dropped{0}, calls{0};
+};
+static HostAudio g_audio;
+
+static void onAudio(void *, const int16_t *samples, uint32_t frames)
+{
+    if (!g_audio.dev)
+        return;
+    const Uint32 queued = SDL_GetQueuedAudioSize(g_audio.dev);
+    if (queued == 0 && g_audio.calls.load() > 0)
+        g_audio.underruns.fetch_add(1);
+    g_audio.calls.fetch_add(1);
+    if (queued > 48000u * 4u / 4u) // over 250 ms queued: the game runs ahead, drop to keep sync
+    {
+        g_audio.dropped.fetch_add(frames);
+        return;
+    }
+    SDL_QueueAudio(g_audio.dev, samples, frames * 4u);
+    g_audio.frames.fetch_add(frames);
+}
+
+static bool openHostAudio()
+{
+    const char *fpl = std::getenv("HALOGEN_FPLOG");
+    if (fpl && std::strstr(fpl, "audio"))
+        _putenv_s("HALOGEN_AUDIO", "1"); // winbridge passes FPLOG only; the core reads HALOGEN_AUDIO
+    const char *a = std::getenv("HALOGEN_AUDIO");
+    if (!a || std::atoi(a) <= 0)
+        return false;
+    if (SDL_InitSubSystem(SDL_INIT_AUDIO) < 0)
+    {
+        std::cerr << "[windows-host] audio: SDL_INIT_AUDIO failed: " << SDL_GetError() << std::endl;
+        return false;
+    }
+    SDL_AudioSpec want{}, have{};
+    want.freq = 48000;
+    want.format = AUDIO_S16LSB;
+    want.channels = 2;
+    want.samples = 1024;
+    g_audio.dev = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
+    if (!g_audio.dev)
+    {
+        std::cerr << "[windows-host] audio: open failed: " << SDL_GetError() << std::endl;
+        return false;
+    }
+    SDL_PauseAudioDevice(g_audio.dev, 0);
+    std::cerr << "[windows-host] audio: " << have.freq << " Hz " << int(have.channels) << " ch, device "
+              << (SDL_GetAudioDeviceName(0, 0) ? SDL_GetAudioDeviceName(0, 0) : "?") << std::endl;
+    return true;
+}
+
+static void logHostAudio(const char *when)
+{
+    if (!g_audio.dev)
+        return;
+    std::fprintf(stderr, "[windows-host] audio %s frames=%llu (%.1f s) queued_ms=%.0f underruns=%llu dropped=%llu\n",
+                 when, (unsigned long long)g_audio.frames.load(), g_audio.frames.load() / 48000.0,
+                 SDL_GetQueuedAudioSize(g_audio.dev) / 192.0, (unsigned long long)g_audio.underruns.load(),
+                 (unsigned long long)g_audio.dropped.load());
 }
 
 // Live window: with HALOGEN_GPU_DRAW=1 the Vulkan image by default; F9 / HALOGEN_GPU_PRESENT=0: scanout
@@ -787,6 +857,8 @@ int main(int argc, char **argv)
     halogen_host_ops ops{};
     ops.gs_transfer = &onGsTransfer;
     ops.present = &onPresent;
+    if (openHostAudio())
+        ops.audio_samples = &onAudio;
     halogen_core *core = halogen_core_create(&cfg, &ops, &host);
     if (!core)
     {
@@ -862,6 +934,7 @@ int main(int argc, char **argv)
                 lastWait = wait;
                 lastWork = work;
                 lastIdle = idle;
+                logHostAudio("t");
                 std::fprintf(stderr, "[windows-host] feed pkts=%llu MB=%.1f image=%llu image_ms=%.1f slow=%llu slow_ms=%.1f\n",
                              (unsigned long long)host.feedPackets, host.feedBytes / 1e6,
                              (unsigned long long)host.feedImage, host.feedImageNs / 1e6,
@@ -1203,6 +1276,7 @@ int main(int argc, char **argv)
     // leave without static destructors (they also race an EE thread that ignored requestStop).
     g_host = nullptr;
     std::atomic<bool> stopped{false};
+    logHostAudio("end");
     std::thread([core, &stopped] { halogen_core_destroy(core); stopped = true; }).detach();
     for (int i = 0; i < 50 && !stopped; ++i)
         std::this_thread::sleep_for(std::chrono::milliseconds(100));

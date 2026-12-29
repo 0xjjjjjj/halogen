@@ -539,6 +539,7 @@ namespace
     void captureGpu(uint64_t frame)
     {
         gpuprof::Scope sc(gpuprof::Capture);
+        enginetex::sync(); // the tap worker has run this frame's uploads and draw states
         {
             std::lock_guard<std::mutex> lk(g_gpuMutex);
             for (uint64_t k : g_gpuForget) g_gpuSent.erase(k);
@@ -601,6 +602,7 @@ namespace
             d.flags = it.flags;
             const auto ti = g_polyTex.find(key);
             if (ti != g_polyTex.end()) d.tex = ti->second.tex;
+            enginetex::resolve(d.tex);
             colours(m, ti != g_polyTex.end() ? &ti->second.col : nullptr, d);
             f.draws.push_back(d);
         }
@@ -644,12 +646,19 @@ namespace
             d.palBase = static_cast<int32_t>(f.palette.size() / 4u) - k.lo;
             d.palScale = k.scale;
             d.tex = k.tex;
+            enginetex::resolve(d.tex);
             colours(m, &k.col, d);
             f.palette.insert(f.palette.end(), k.rows.begin(), k.rows.end());
             f.draws.push_back(d);
         }
         engine2d::take(f.hud);
-        enginetex::takeNew(f.textures);
+        {
+            static std::vector<uint64_t> used; // EE thread only
+            used.clear();
+            for (const GpuFrame::Draw &d : f.draws) used.push_back(d.tex.texId);
+            for (const engine2d::Prim &p : f.hud.prims) used.push_back(p.texId);
+            enginetex::takeNew(used, f.textures);
+        }
         std::lock_guard<std::mutex> lk(g_gpuMutex);
         g_gpuOut = std::move(f);
         g_gpuReady = true;
@@ -776,6 +785,7 @@ namespace
             gpuFxTake(nullptr);
         }
         g_polyTex.clear();
+        enginetex::frameDone();
         gpuprof::frameEnd();
         g_callers.clear();
         g_items.clear();

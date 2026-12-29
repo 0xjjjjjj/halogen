@@ -655,6 +655,65 @@ widescreen; (3) program 0x240 chunks and the frame lag check (objects vs polyset
   22.5 efps while the det run shared the CPU). Det charcreate, features off: 102 frames 4800-4850
   byte-identical to /tmp/vkwin_det_a.
 
+### Windows-host work off the EE thread (item 35, 2026-12-28, agent/offthread)
+
+- **Tap worker** (`src/native/engine_tex.cpp`, `HALOGEN_GPU_TEX_ASYNC=0` turns it off): the EE thread
+  only appends ops to 64 KB batches (feed = the GIF bytes; draw state = ticket + direct bytes + tag;
+  HUD decode = ticket + TEX0; frame reset); one worker runs them in order (shadow VRAM writes, CLUT,
+  page hashes, decodes). `drawState`/`decodeTex0` return an even ticket in `texId` (decoded ids are
+  odd); `captureGpu` calls `sync()` and `resolve()`s each draw and HUD prim; `frameDone()` drops the
+  frame's results. One ordered stream on one thread, so the A3 runaway (observer on the GS thread
+  racing drawState on the EE) cannot happen; the shadow VRAM is touched only by the worker and,
+  after `sync()`, by the capture (takeNew/find).
+- **Host GS queue on the worker** (`HALOGEN_GPU_TEX_FWD=0` turns it off): the core passes every
+  transfer to `ops.gs_transfer` from the worker after the tap (one copy instead of two on the EE),
+  and `frameDone()` waits for the worker at drawWaitFinished so paraLLEl has the whole frame before
+  the game flips. The EE thread announces itself with one empty `gs_transfer` (EE sampler attach).
+  Wait at frame end: 0.06-0.3 ms per engine frame in the level (5 ms while loading).
+- **takeNew moves texels** to the host frame (kept in the map only with HALOGEN_GPU_DRAW_DUMP or
+  verify mode): the laptop sampler had takeNew's copies at 2.9% of EE busy.
+- **CPU GS with the raster off** (vendor `gs_cpu_backend.cpp`, `HALOGEN_GS_SKIP_VRAM=0` keeps it):
+  host-to-local uploads only advance the transfer cursor and CLUT loads return, since only the
+  rasterizer reads that VRAM. Local-to-host (dir 1) and local-to-local (dir 2) transfers still run
+  and are logged: Kelethin shows dir 2 copies (8 logged lines), never dir 1, so nothing the game
+  reads back changes. With the raster off, prims whose context the HUD tap drops (z-tested 3D
+  after the first per target width, `g_gsSubmitTapWants`) build no batch; sprites always do (the
+  display-source pick reads them).
+- **Smaller cuts**: EE I/O registers 0x10000000-0x1000FFFF in a flat table with the unordered_map's
+  semantics (vendor `ps2_memory.cpp`; the hash lookups were ~6% of the laptop's EE busy);
+  mingw `thread_local` is emulated TLS (`__emutls_get_address` -> `pthread_getspecific` and a spin
+  lock, ~6% on the laptop), so vu_world's flag accumulators and the dispatch history (Windows)
+  are plain statics.
+- Through winbridge (env whitelist) the switches also work as HALOGEN_FPLOG tokens: `noasync`,
+  `nofwd`, `noskip`.
+- **GifArbiter in place** (vendor): a packet submitted with drainImmediately and nothing queued is
+  processed from the caller's buffer (drain's sort is a no-op for one packet); nested submits keep
+  the queue. The per-packet copy was ~3% of the laptop's EE busy.
+- **Textures per host frame**: only the ids the frame's draws and HUD prims use, each once. The first
+  offscreen capture used to carry every image since boot (~1700 at the faster engine rate) and filled
+  the laptop's 8 GB of VRAM (Granite "failed to allocate", the run exited at present ~2843).
+
+Numbers (Kelethin s10:0, HOSTCLOCK replace GPU_DRAW=1 FPS_MODE=30 DRAW_DISTANCE=ps2, offscreen,
+EE busy ms per engine frame, fplog lines t >= 90 s of 170 s without the PNG-capture window):
+
+| build | laptop (i7-9750H) | desktop Windows |
+|---|---|---|
+| base 8e2abda | 45.9 (17.0 efps); 44.1 with the sampler | 16.0 / 16.4 |
+| worker + GS queue on it + skip VRAM | 34.6 | 14.0 |
+| + I/O table + no unread batches | 31.9 / 33.6 | 12.0 / 13.5 |
+| + no emulated TLS | 31.6 | 12.1-12.3 (t 60-90) |
+| + textures per frame | 34.4 / 33.9 | 12.5 / 13.1 |
+| + arbiter in place | **31.1 / 31.9** (23.3 / 22.8 efps) | **12.1** (11.6 / 12.3 at t 60-90) |
+
+Laptop toggles on the third row's build: HALOGEN_GPU_TEX_ASYNC=0 45.5, HALOGEN_GPU_TEX_FWD=0 34.1,
+HALOGEN_GS_SKIP_VRAM=0 40.0 (the worker and the skip are the big steps; the forwarding about 1 ms).
+Desktop runs from row 4 on had the local LLM resident (23 GB, GPU 50-80%), so paraLLEl stalled
+the host in parts of them; lines with gs_wait >= 5% or pps < 29 are left out. Laptop run-to-run
+noise is about 2 ms. Checks: det charcreate 102/102 byte-identical; vertex check x max 0 in every
+run; p2900 G/H differ from a base run by 0.6-0.9% / 0.8-1.8% of pixels (base vs base 0.6% / 1.2%:
+orb, pose, lamps, the HUD bars' liquid); Linux HALOGEN_GPU_TEX_VERIFY=16 with the worker: 601170
+textures checked, 0 differ, shadow VRAM identical.
+
 ## Cave test (item 28, 2026-12-28, agent/cave)
 
 Profile of a cave with fires, Kelethin and a bigger fight, measured in our port with the new

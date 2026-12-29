@@ -12,6 +12,8 @@
 #include <atomic>
 #include <mutex>
 
+extern bool (*g_gsSubmitTapWants)(const GSContext &ctx); // vendor gs_frontend.cpp
+
 namespace engine2d
 {
 namespace
@@ -89,6 +91,16 @@ namespace
     }
 }
 
+namespace
+{
+    // The tap's 3D early-out without building a batch (vendor gs_frontend.cpp, CPU raster off)
+    bool wants(const GSContext &c)
+    {
+        const bool zte = (c.test >> 16) & 1u, always = ((c.test >> 17) & 3u) == 1u;
+        return !(zte && !always) || c.frame.fbw > g_fbw3d.load(std::memory_order_relaxed);
+    }
+}
+
 void install(PS2Runtime &)
 {
     const char *gpu = std::getenv("HALOGEN_GPU_DRAW");
@@ -96,6 +108,7 @@ void install(PS2Runtime &)
     g_on = gpu && std::atoi(gpu) != 0 && !(off && std::atoi(off) == 0);
     if (!g_on) return;
     g_gsSubmitTap = tap;
+    g_gsSubmitTapWants = wants;
     std::fprintf(stderr, "[engine2d] HUD capture on (GS submit tap)\n");
 }
 
@@ -113,6 +126,8 @@ void frameEnd(uint64_t frame, const std::string &dumpDir)
     }
     if (!dumpDir.empty())
     {
+        enginetex::sync();
+        for (Prim &p : all) enginetex::resolveTex(p.texId, p.texW, p.texH);
         char name[64];
         std::snprintf(name, sizeof(name), "/hud_%06llu.bin", static_cast<unsigned long long>(frame));
         if (FILE *f = std::fopen((dumpDir + name).c_str(), "wb"))
@@ -143,6 +158,7 @@ bool take(Frame &out)
     }
     gpuprof::Scope sc(gpuprof::Take2d);
     classify(all, out);
+    for (Prim &p : out.prims) enginetex::resolveTex(p.texId, p.texW, p.texH); // after sync()
     out.frame = frame;
     return true;
 }

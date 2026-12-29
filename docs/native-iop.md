@@ -100,3 +100,33 @@ listen-check pass.
    (not 0x40); copy them into IOP RAM, find the ring layout and rate (disassemble HELLO.IRX's
    timer), then answer 0x50 with advancing read/played so the game keeps streaming.
 3. A 48-voice SPU2 mixer (ADPCM, ADSR) rendering into the platform audio output; WAV sink first.
+
+## Native sound (item 33, 2026-12-28, agent/sound)
+
+`HALOGEN_AUDIO=1` (Windows: also an `audio` token in `HALOGEN_FPLOG`; halogen-render:
+`HALOGEN_AUDIO_WAV=path`) turns it on; off by default, and off installs nothing.
+Code: `src/native/snd/` (SPU2 mixer `spu2.cpp`, sdremote + HELLO + clock `native_sound.cpp`),
+vendor hook `ps2x/iop/hello_hook.h`.
+
+What the game sends (read from the recompiled EE code and HELLO.IRX, which has symbols):
+- Sound effects use the EE `sdremote` library directly, not an RPC we answer: `sceSdRemote`
+  (0x2e0478, a runtime stub) with libsd commands 0x8010 SetParam, 0x8030 SetSwitch, 0x8040
+  GetSwitch (ENDX every 8 frames, soundFrame), 0x8050 SetAddr, 0x80B0 ProcBatch (the per-frame
+  command buffer at EE 0x7dc280: 8-byte {u16 func, u16 entry, u32 value}, KON/KOFF masks;
+  soundFlushCommandBuffer), 0x80D0/0x80F0 VoiceTrans (transferVAG: bank data staged in IOP RAM at
+  0xd1640 with `sceSdTransToIOP`, then copied to SPU2 RAM in 0x1000-byte pieces). PSS movie audio
+  uses 0x80E0 BlockTrans (not mixed yet).
+- Streams: HELLO.IRX owns core 1 voices 19-23 (stream 0 = 19+20, 1 = 21, 2 = 22+23), each with a
+  4 KB SPU2 buffer at 0x5010 + s*0x1000 played as two 0x800 halves. Pitch 0x1000 (48 kHz) for
+  stream 0, 0x7fe for 1 and 2. Its alarm (10 ms first, then 6 ms) refills one half per tick from
+  the IOP ring when the voice's NAX has moved on. Stereo streams: each 0x800 ring chunk is 0x400 L
+  blocks then 0x400 R blocks; a mono source on a stereo stream is duplicated (0x400 per tick).
+- The EE fills the rings itself: `runScreaming` (0x24b090) reads the .VAT file with
+  `cdLoadAsyncIOP` (sceCdReadIOPm straight into IOP RAM), then HELLO 0x40 {stream, bytes, rate
+  (0xbb80 = 48000), u16 stereo | u16 reset-played}. Status 0x50 = per stream {write, read, volume,
+  played}. Kelethin: stream 0 ring at IOP 0xd2e40 size 0x4b000, true stereo at 48 kHz.
+- Why there was never a 0x40 before: the rings are sized from `sceSifQueryMaxFreeMemSize`
+  (0x2dc420, a sysmem RPC that is dropped), which answered 0, so "made 0 allocations". With sound
+  on it is answered from the IOP heap (largest block that allocates, ~1.1 MB).
+
+The mixer runs on the EE thread, 800.8 frames per guest vblank (NTSC), so a capture is guest time.

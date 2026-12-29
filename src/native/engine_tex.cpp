@@ -13,6 +13,12 @@
 #include <cstring>
 #include <memory>
 #include <unordered_map>
+#include <unordered_set>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
+#include <thread>
+#include <chrono>
 
 namespace enginetex
 {
@@ -45,7 +51,7 @@ namespace
         std::unordered_map<uint64_t, Entry> cache; // (tex0 bits, texa, clut) -> decoded id
         std::unordered_map<uint64_t, uint64_t> byContent; // cache key + its pages' content -> id
         std::unordered_map<uint64_t, std::shared_ptr<TexImage>> images;
-        std::vector<uint64_t> fresh;
+        std::unordered_set<uint64_t> handed; // ids already in a host frame
         uint64_t decodes = 0, hits = 0, contentHits = 0;
         uint64_t memoTex0 = 0, memoKey = 0, memoStamp = 0, memoId = 0; // last page-checked hit
     };
@@ -590,13 +596,174 @@ namespace
         if (!t.images.count(img->id))
         {
             t.images[img->id] = img;
-            t.fresh.push_back(img->id);
         }
         if ((t.decodes & 0x3FFu) == 1u)
             std::fprintf(stderr, "[enginetex] decodes=%llu hits=%llu content=%llu images=%zu\n",
                          static_cast<unsigned long long>(t.decodes), static_cast<unsigned long long>(t.hits),
                          static_cast<unsigned long long>(t.contentHits), t.images.size());
         return img->id;
+    }
+}
+
+// HALOGEN_GPU_TEX_ASYNC (default 1): the tap runs on one worker fed in order by the EE thread
+namespace
+{
+    struct Worker
+    {
+        std::thread th;
+        std::mutex mu;
+        std::condition_variable wake, done;
+        std::deque<std::vector<uint8_t>> full;  // published batches, in order
+        std::vector<std::vector<uint8_t>> spare; // recycled buffers
+        std::vector<uint8_t> cur;                 // EE side: not published yet
+        uint64_t published = 0, processed = 0, queuedBytes = 0;
+        uint32_t ticket = 1;         // EE side: next ticket (0 is never handed out)
+        uint32_t base = 1;           // worker side: ticket of results[0]
+        std::vector<DrawState> results;
+        uint64_t waits = 0, waitNs = 0, frames = 0;
+    };
+    Worker *g_w = nullptr;
+    void (*g_fwd)(const uint8_t *, uint32_t, uint32_t) = nullptr; // on the worker, after each feed
+    constexpr size_t kBatch = 64u << 10; // small: short frame-end wait
+    constexpr uint64_t kMaxQueued = 96ull << 20; // backpressure: the EE waits past this
+
+    enum Op : uint8_t { OpFeed = 1, OpDraw = 2, OpTex0 = 3, OpReset = 4 };
+
+    DrawState drawStateNow(Tap &t, const uint8_t *direct, size_t n, const uint8_t *tag)
+    {
+        DrawState s;
+        if (direct && n) parse(t, direct, n);
+        if (tag)
+        {
+            uint64_t lo;
+            std::memcpy(&lo, tag, 8);
+            if (bits(lo, 46, 1)) s.prim = uint32_t(bits(lo, 47, 11));
+        }
+        const Ctx &c = t.ctx[(s.prim >> 9) & 1u];
+        s.tex0 = c.tex0;
+        s.tex1 = c.tex1;
+        s.clamp = c.clamp;
+        s.alpha = c.alpha;
+        s.test = c.test;
+        s.texa = t.texa;
+        if ((s.prim & 0x10u) && c.tex0) s.texId = decode(t, c.tex0, s.w, s.h);
+        return s;
+    }
+
+    void put(Worker &w, uint32_t ticket, const DrawState &s)
+    {
+        const size_t i = ticket - w.base;
+        if (w.results.size() <= i) w.results.resize(i + 1u);
+        w.results[i] = s;
+    }
+
+    void run(Worker &w, const std::vector<uint8_t> &b)
+    {
+        Tap &t = *g_tap;
+        size_t o = 0;
+        while (o + 8 <= b.size())
+        {
+            uint32_t hdr[2];
+            std::memcpy(hdr, b.data() + o, 8);
+            const uint8_t op = uint8_t(hdr[0] & 0xFFu);
+            const uint32_t n = hdr[1];
+            const uint8_t *p = b.data() + o + 8;
+            o += 8 + n;
+            switch (op)
+            {
+            case OpFeed:
+            { // [frame][GIF bytes]
+                uint32_t frame;
+                std::memcpy(&frame, p, 4);
+                {
+                    gpuprof::Scope sc(gpuprof::Feed);
+                    parse(t, p + 4, n - 4u);
+                }
+                if (g_fwd) g_fwd(p + 4, n - 4u, frame);
+                break;
+            }
+            case OpDraw:
+            { // [ticket][has tag][tag 16][direct]
+                uint32_t tk, has;
+                std::memcpy(&tk, p, 4);
+                std::memcpy(&has, p + 4, 4);
+                gpuprof::Scope sc(gpuprof::DrawState);
+                put(w, tk, drawStateNow(t, p + 24, n - 24u, has ? p + 8 : nullptr));
+                break;
+            }
+            case OpTex0:
+            {
+                uint32_t tk;
+                uint64_t tex0;
+                std::memcpy(&tk, p, 4);
+                std::memcpy(&tex0, p + 4, 8);
+                DrawState s;
+                s.texId = decode(t, tex0, s.w, s.h);
+                put(w, tk, s);
+                break;
+            }
+            case OpReset:
+            {
+                uint32_t nb;
+                std::memcpy(&nb, p, 4);
+                w.results.clear();
+                w.base = nb;
+                break;
+            }
+            default: break;
+            }
+        }
+    }
+
+    void loop(Worker &w)
+    {
+        std::unique_lock<std::mutex> lk(w.mu);
+        for (;;)
+        {
+            w.wake.wait(lk, [&w] { return !w.full.empty(); });
+            std::vector<uint8_t> b = std::move(w.full.front());
+            w.full.pop_front();
+            lk.unlock();
+            run(w, b);
+            const size_t sz = b.size();
+            b.clear();
+            lk.lock();
+            w.queuedBytes -= sz;
+            if (w.spare.size() < 8) w.spare.push_back(std::move(b));
+            ++w.processed;
+            w.done.notify_all();
+        }
+    }
+
+    void publish(Worker &w)
+    {
+        if (w.cur.empty()) return;
+        std::unique_lock<std::mutex> lk(w.mu);
+        if (w.queuedBytes > kMaxQueued) w.done.wait(lk, [&w] { return w.queuedBytes <= kMaxQueued; });
+        w.queuedBytes += w.cur.size();
+        w.full.push_back(std::move(w.cur));
+        ++w.published;
+        if (!w.spare.empty())
+        {
+            w.cur = std::move(w.spare.back());
+            w.spare.pop_back();
+        }
+        else w.cur = std::vector<uint8_t>();
+        if (w.cur.capacity() < kBatch + 4096u) w.cur.reserve(kBatch + 4096u);
+        w.wake.notify_one();
+    }
+
+    // Appends one op; `a`/`b` are copied back to back as its payload
+    void append(Worker &w, Op op, const void *a, size_t na, const void *b = nullptr, size_t nb = 0)
+    {
+        const uint32_t hdr[2] = {op, uint32_t(na + nb)};
+        const size_t at = w.cur.size();
+        w.cur.resize(at + 8u + na + nb);
+        uint8_t *d = w.cur.data() + at;
+        std::memcpy(d, hdr, 8);
+        if (na) std::memcpy(d + 8, a, na);
+        if (nb) std::memcpy(d + 8 + na, b, nb);
+        if (w.cur.size() >= kBatch) publish(w);
     }
 }
 
@@ -612,44 +779,107 @@ bool enabled()
             g_tap->vramRef.reset(new uint8_t[kVram]());
             g_tap->vevery = uint64_t(std::atoi(std::getenv("HALOGEN_GPU_TEX_VERIFY")));
         }
+        const char *as = std::getenv("HALOGEN_GPU_TEX_ASYNC"), *fl = std::getenv("HALOGEN_FPLOG");
+        // FPLOG token too: winbridge passes few env names
+        const bool off = (as && std::atoi(as) == 0) || (fl && std::strstr(fl, "noasync"));
+        if (g_on && !off)
+        {
+            g_w = new Worker();
+            g_w->cur.reserve(kBatch + 4096u);
+            g_w->th = std::thread([] { loop(*g_w); });
+            g_w->th.detach();
+            std::fprintf(stderr, "[enginetex] tap on a worker thread (HALOGEN_GPU_TEX_ASYNC=0: EE thread)\n");
+        }
     }
     return g_on != 0;
 }
 
-void feed(const uint8_t *data, uint32_t size)
+void feed(const uint8_t *data, uint32_t size, uint32_t frame)
 {
     if (!enabled() || !data) return;
+    if (g_w) { append(*g_w, OpFeed, &frame, 4, data, size); return; }
     gpuprof::Scope sc(gpuprof::Feed);
     parse(*g_tap, data, size);
 }
 
 DrawState drawState(const uint8_t *direct, size_t n, const uint8_t *tag)
 {
-    DrawState s;
-    if (!enabled()) return s;
-    gpuprof::Scope sc(gpuprof::DrawState);
-    Tap &t = *g_tap;
-    if (direct && n) parse(t, direct, n);
-    if (tag)
+    if (!enabled()) return DrawState{};
+    if (g_w)
     {
-        uint64_t lo;
-        std::memcpy(&lo, tag, 8);
-        if (bits(lo, 46, 1)) s.prim = uint32_t(bits(lo, 47, 11));
+        uint8_t head[24] = {};
+        const uint32_t tk = g_w->ticket++, has = tag ? 1u : 0u;
+        std::memcpy(head, &tk, 4);
+        std::memcpy(head + 4, &has, 4);
+        if (tag) std::memcpy(head + 8, tag, 16);
+        append(*g_w, OpDraw, head, sizeof(head), direct, direct ? n : 0u);
+        DrawState s;
+        s.texId = uint64_t(tk) << 1; // even: pending (decoded ids are odd), resolve() fills it in
+        return s;
     }
-    const Ctx &c = t.ctx[(s.prim >> 9) & 1u];
-    s.tex0 = c.tex0;
-    s.tex1 = c.tex1;
-    s.clamp = c.clamp;
-    s.alpha = c.alpha;
-    s.test = c.test;
-    s.texa = t.texa;
-    if ((s.prim & 0x10u) && c.tex0) s.texId = decode(t, c.tex0, s.w, s.h);
-    return s;
+    gpuprof::Scope sc(gpuprof::DrawState);
+    return drawStateNow(*g_tap, direct, n, tag);
 }
 
-void takeNew(std::vector<TexImage> &out)
+void sync()
+{
+    if (!g_w) return;
+    gpuprof::Scope sc(gpuprof::TexWait);
+    Worker &w = *g_w;
+    publish(w);
+    std::unique_lock<std::mutex> lk(w.mu);
+    if (w.processed == w.published) return;
+    const auto t0 = std::chrono::steady_clock::now();
+    w.done.wait(lk, [&w] { return w.processed == w.published; });
+    w.waitNs += uint64_t((std::chrono::steady_clock::now() - t0).count());
+    ++w.waits;
+}
+
+void resolve(DrawState &s)
+{
+    if (!g_w || !s.texId || (s.texId & 1u)) return;
+    const size_t i = size_t(s.texId >> 1) - g_w->base;
+    s = i < g_w->results.size() ? g_w->results[i] : DrawState{};
+}
+
+void resolveTex(uint64_t &texId, uint32_t &w, uint32_t &h)
+{
+    if (!g_w || !texId || (texId & 1u)) return;
+    const size_t i = size_t(texId >> 1) - g_w->base;
+    const DrawState s = i < g_w->results.size() ? g_w->results[i] : DrawState{};
+    texId = s.texId;
+    w = s.w;
+    h = s.h;
+}
+
+void frameDone()
+{
+    if (!g_w) return;
+    const uint32_t nb = g_w->ticket;
+    append(*g_w, OpReset, &nb, 4);
+    if (g_fwd) sync(); // the host's GS gets the whole frame before the game flips to it
+    else publish(*g_w); // the worker starts on this frame's tail while the EE runs the next frame
+    if (++g_w->frames % 600u == 0u)
+    {
+        std::fprintf(stderr, "[enginetex] worker: EE waited %.3f ms per engine frame (%llu waits / 600)\n",
+                     double(g_w->waitNs) / 600e6, (unsigned long long)g_w->waits);
+        g_w->waitNs = g_w->waits = 0;
+    }
+}
+
+bool setForward(void (*fn)(const uint8_t *data, uint32_t size, uint32_t frame))
+{
+    const char *f = std::getenv("HALOGEN_GPU_TEX_FWD"), *fl = std::getenv("HALOGEN_FPLOG");
+    if (!enabled() || !g_w || (f && std::atoi(f) == 0) || (fl && std::strstr(fl, "nofwd"))) return false;
+    g_fwd = fn;
+    std::fprintf(stderr, "[enginetex] GS transfers reach the host from the tap worker (HALOGEN_GPU_TEX_FWD=0: EE)\n");
+    return true;
+}
+
+void takeNew(const std::vector<uint64_t> &used, std::vector<TexImage> &out)
 {
     if (!enabled()) return;
+    sync();
     if (Tap &t = *g_tap; t.vramRef)
     {
         if (t.vframe % t.vevery == 0 && std::memcmp(t.vram.get(), t.vramRef.get(), kVram)) ++t.badVram;
@@ -657,23 +887,45 @@ void takeNew(std::vector<TexImage> &out)
             std::fprintf(stderr, "[enginetex] verify: %llu textures checked, %llu differ; vram differs %llu times\n",
                          (unsigned long long)t.verified, (unsigned long long)t.badTex, (unsigned long long)t.badVram);
     }
-    for (uint64_t id : g_tap->fresh)
+    // Only what this frame draws, each id once: decoded-but-unused images stay here (the first
+    // capture used to carry every image since boot, ~1700, past the laptop's 8 GB of VRAM).
+    // Texels move to the host unless a whole-frame dump (find) or verify mode reads them again.
+    static const bool keep = std::getenv("HALOGEN_GPU_DRAW_DUMP") || g_tap->vramRef;
+    for (uint64_t id : used)
     {
+        if (!id || !g_tap->handed.insert(id).second) continue;
         auto it = g_tap->images.find(id);
-        if (it != g_tap->images.end()) out.push_back(*it->second);
+        if (it == g_tap->images.end()) continue;
+        if (keep) out.push_back(*it->second);
+        else
+        {
+            out.push_back(std::move(*it->second));
+            it->second->id = out.back().id; // the id stays: the map still dedupes re-decodes
+            std::vector<uint32_t>().swap(it->second->rgba);
+        }
     }
-    g_tap->fresh.clear();
 }
 
 uint64_t decodeTex0(uint64_t tex0, uint32_t &w, uint32_t &h)
 {
     if (!enabled()) return 0;
+    if (g_w)
+    {
+        uint8_t head[12];
+        const uint32_t tk = g_w->ticket++;
+        std::memcpy(head, &tk, 4);
+        std::memcpy(head + 4, &tex0, 8);
+        append(*g_w, OpTex0, head, sizeof(head));
+        w = h = 0;
+        return uint64_t(tk) << 1;
+    }
     return decode(*g_tap, tex0, w, h);
 }
 
 bool find(uint64_t id, std::vector<TexImage> &out)
 {
     if (!enabled()) return false;
+    sync();
     for (const TexImage &t : out)
         if (t.id == id) return true;
     auto it = g_tap->images.find(id);

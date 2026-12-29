@@ -202,6 +202,26 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   A2 12-28: rounding w/o CPUID + no XGKICK clear + reused buffers -> desktop 2+2 runs -> busy minus GPU wait
     16.70/17.66 -> 14.44/14.60 ms (-15%) [keep]; det 102/102 identical; p2900 G/H unchanged; laptop busy (owner)
   A3 12-28: CPU GS async (its VRAM work on the GS thread) -> desktop 1 run -> tap decode runaway, 0.2-1 efps [discard]
+  A4 12-28 (agent/offthread): tap worker + host GS queue filled on it + takeNew moves texels + CPU GS
+    skips VRAM uploads/CLUT with the raster off -> laptop 1 run, desktop 1 run -> laptop busy 45.9 -> 34.6 ms,
+    desktop 16.0/16.4 -> 14.0 ms [keep]
+  A5 12-28: + flat EE I/O registers + no batch for prims the HUD tap drops -> 2 runs each -> laptop 31.9/33.6,
+    desktop 12.0/13.5 [keep]; toggles on the laptop (C build): noasync 45.5, nofwd 34.1, noskip 40.0
+  A6 12-28: + no mingw emulated TLS in vu_world flags / dispatch history -> laptop 31.6 (sampler 33.0),
+    desktop 12.1-12.3 (t 60-90, LLM on the GPU) [keep]; one laptop run exited at present 2843: VRAM full
+  A7 12-28: host frames carry only the textures their draws use -> laptop 34.4/33.9, no VRAM warnings
+    (the first capture carried ~1700 images since boot) [keep]
+  A8 12-28: GifArbiter processes a lone packet in place (no copy) -> laptop 31.1/31.9 efps 23.3/22.8,
+    desktop 12.1 (t>=90) / 11.6-12.3 (t 60-90) [keep]
+  Checks: det charcreate 102/102 byte-identical (builds B, D, F); vertex check x max 0 in every run;
+    p2900 G/H pixel diffs vs base 0.6-0.9% / 0.8-1.8% (base vs base 0.6% / 1.2%: orb, pose, lamps, HUD
+    liquid); Linux HALOGEN_GPU_TEX_VERIFY=16 with the worker: 601170 textures checked, 0 differ, VRAM same.
+  Laptop gate (< 33 ms busy) met: 31.1/31.9 ms; efps 23 in FPS_MODE=30 because 3-vblank frames remain.
+  LEFT on the laptop EE (F sampler, % of busy samples): VU0 bone programs in the interpreter 18 (other
+    agent); CPU GS GIF parse 22 incl (writeRegisterPacked 4, vertexKick 10 incl, HUD tap 4, tap append 4);
+    native VU1 8 + emit 10; msvcrt 9 (copies: emit's GIF 2, arbiter 1.6), ntdll 5; EE timers 2.7, SPU2 1.
+  NEXT LEAD: VU0 bone programs in the interpreter (other agent); CPU GS register/vertex path with the raster
+    off (writeRegisterPacked + vertexKick + processGIFPacket); emit's GIF building copies; malloc.
   A4 12-28: native VU0 bone micro (VCALLMS 0x10 identity root, 0x20 quat->rows x parent, both from
     evaluateAnimation 0x161df0; Kelethin 116+6 calls/engine frame, cave 126+2) in vu_world.cpp, default on,
     HALOGEN_NATIVE_VU0=0 off, HALOGEN_NATIVE_VU0_CHECK=1 compare -> 786k Kelethin + 393k cave calls 0 mismatch;
@@ -256,3 +276,9 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
 - [ ] **33. Sound.** OWNER AGENTS. Native sound from the game's sound driver calls (HELLO ring, SDRDRV/libsd) into
   a small SPU2-style mixer on the host. **Gate:** Kelethin ambience and a spell sound audible on Windows.
+  - 2026-12-28 (agent/sound): native sound behind `HALOGEN_AUDIO=1` (protocol in docs/native-iop.md
+    "Native sound"). Kelethin s10:0 on Linux: music/loading track then forest ambience (bird chirps in the
+    spectrogram), 0 clicks; Windows SDL queue plays it (67 s, 5 underruns, efps unchanged). Not done: no
+    sound effect confirmed (Kelethin idle keys none; title run keys 5 more voices, unverified), reverb, PSS
+    movie audio, default-on. Det charcreate with audio off: 102/102 identical to the branch base. Title music
+    (det run) is tonal, flatness 0.09, 0 clicks. Next: trace the KONs in a menu/combat run, then default on.

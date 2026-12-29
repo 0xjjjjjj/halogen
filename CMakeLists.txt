@@ -200,6 +200,8 @@ add_executable(halogen-render
     src/native/engine_2d_classify.cpp
     src/native/native_iop.cpp  # HALOGEN_NATIVE_IOP / HALOGEN_IOPSTAT (item 26)
     src/native/profile.cpp  # HALOGEN_PROFILE hook comparison (item 31d)
+    src/native/snd/spu2.cpp  # native SPU2 mixer (item 33)
+    src/native/snd/native_sound.cpp  # HALOGEN_AUDIO: sdremote + HELLO on the mixer
     # Game-specific memory layout override for SLUS_205.65 (game_overrides):
     # compiled into the executable directly so its static AutoRegister runs;
     # a static-library member would be dropped at link time (no exported
@@ -255,6 +257,9 @@ add_library(halogen_core STATIC
     src/core/halogen_display.cpp
     src/load_save.cpp  # config load_save_card / load_save_slot
     src/native/profile.cpp  # hook profile lookup (items 31d/31e)
+    src/native/native_iop.cpp  # sound RPC routing, installed only with HALOGEN_AUDIO
+    src/native/snd/spu2.cpp  # native SPU2 mixer (item 33)
+    src/native/snd/native_sound.cpp
 )
 target_include_directories(halogen_core PUBLIC
     ${CMAKE_SOURCE_DIR}/include

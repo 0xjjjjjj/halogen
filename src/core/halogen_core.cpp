@@ -15,6 +15,8 @@
 #include "../native/draw_distance.h"
 #include "../native/engine_draw.h"
 #include "../native/profile.h"
+#include "../native/snd/native_sound.h"
+void installNativeIop(PS2Runtime &runtime); // src/native/native_iop.cpp
 #include "ps2_runtime.h"
 #include "runtime/ee_scheduler.h"
 #include "runtime/gs/gs_cpu_backend.h"
@@ -114,6 +116,13 @@ void countDrawWaitFinished(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
     g_drawWaitFinished(rdram, ctx, rt);
 }
 
+void coreAudioSink(void *user, const int16_t *samples, uint32_t frames)
+{
+    auto *st = static_cast<CoreState *>(user);
+    if (st->ops.audio_samples)
+        st->ops.audio_samples(st->user, samples, frames);
+}
+
 void installStubTable(PS2Runtime &runtime, CoreState &st)
 {
     auto replace = [&](uint32_t start, uint32_t end, PS2Runtime::RecompiledFunction fn,
@@ -148,8 +157,24 @@ void installStubTable(PS2Runtime &runtime, CoreState &st)
 CoreState *g_observeCore = nullptr;
 // The vendor GS frontend stamps observed transfers with this global.
 int g_vifLogFrame = 0;
+bool g_gsForward = false; // transfers reach ops.gs_transfer from the tap worker
+void gsForwardFromWorker(const uint8_t *data, uint32_t size, uint32_t frame)
+{
+    CoreState *st = g_observeCore;
+    if (st && st->ops.gs_transfer)
+        st->ops.gs_transfer(st->user, 0, data, size, frame);
+}
 void gsGifTransferObserve(const uint8_t *data, uint32_t sizeBytes, uint32_t frame)
 {
+    if (g_gsForward)
+    {
+        static bool first = true; // one empty call on the EE thread (host sampler)
+        if (first && g_observeCore && g_observeCore->ops.gs_transfer)
+            g_observeCore->ops.gs_transfer(g_observeCore->user, 0, nullptr, 0, frame);
+        first = false;
+        enginetex::feed(data, sizeBytes, frame); // the worker forwards it after the tap
+        return;
+    }
     enginetex::feed(data, sizeBytes); // HALOGEN_GPU_DRAW textures; no-op otherwise
     CoreState *st = g_observeCore;
     if (!st || !st->ops.gs_transfer)
@@ -183,6 +208,8 @@ extern "C" halogen_core *halogen_core_create(const halogen_core_config *config,
     }
     g_observeCore = &st;
     g_vifLogFrame = 0; // vendor's frame stamp for observed transfers
+    if (st.ops.gs_transfer) // GPU host: queue fills on the tap worker
+        g_gsForward = enginetex::setForward(gsForwardFromWorker);
 
     if (!runtime.loadELF(config->elf_path))
     {
@@ -239,6 +266,11 @@ extern "C" halogen_core *halogen_core_create(const halogen_core_config *config,
     ctx.r[29] = _mm_set_epi64x(0, static_cast<int64_t>(PS2_RAM_SIZE - 0x10u));
 
     installStubTable(runtime, st);
+    if (nativesound::enabled())
+    {
+        installNativeIop(runtime); // sound RPCs need the native HELLO service
+        nativesound::install(runtime, coreAudioSink, &st);
+    }
     if (!st.loadSaveCopy.empty())
         halogen::load_save::install(runtime, config->load_save_slot);
     g_engineFrames = 0;
