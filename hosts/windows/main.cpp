@@ -66,6 +66,7 @@ using namespace ParallelGS;
 
 extern std::atomic<int64_t> g_eeHostVblankPeriodNs; // vendor EeScheduler: host-clock vblank period
 extern std::atomic<uint64_t> g_eeVblankLateNs, g_eeVblankCount, g_eePaceOverNs, g_eePaceWaits;
+extern std::atomic<uint64_t> g_ipuMacroblocks; // vendor ps2_ipu.cpp: PSS movie macroblocks decoded
 
 namespace {
 
@@ -476,6 +477,38 @@ static void logHostAudio(const char *when)
 
 // Live window: with HALOGEN_GPU_DRAW=1 the Vulkan image by default; F9 / HALOGEN_GPU_PRESENT=0: scanout
 static bool g_enhanced = false;
+static std::atomic<bool> g_toggleReq{false}; // F9 or a held SELECT: switch pictures at the next step
+
+// CoN reads SELECT in play (map): holding it holdMs switches pictures, a tap reaches the game on release
+struct SelectGate
+{
+    bool down = false, fired = false;
+    std::chrono::steady_clock::time_point t0, pulseEnd;
+};
+void gateSelect(SelectGate &g, halogen_pad_state &pad, uint32_t scripted, int holdMs)
+{
+    if (holdMs <= 0) return;
+    const auto now = std::chrono::steady_clock::now();
+    const bool live = (pad.buttons & ~scripted & HALOGEN_PAD_SELECT) != 0;
+    if (!(scripted & HALOGEN_PAD_SELECT)) pad.buttons &= ~uint32_t(HALOGEN_PAD_SELECT);
+    if (live && !g.down)
+    {
+        g.down = true;
+        g.fired = false;
+        g.t0 = now;
+    }
+    else if (live && !g.fired && now - g.t0 >= std::chrono::milliseconds(holdMs))
+    {
+        g.fired = true;
+        g_toggleReq = true;
+    }
+    else if (!live && g.down)
+    {
+        g.down = false;
+        if (!g.fired) g.pulseEnd = now + std::chrono::milliseconds(150);
+    }
+    if (now < g.pulseEnd) pad.buttons |= HALOGEN_PAD_SELECT;
+}
 
 void showMode(SDL_Window *window)
 {
@@ -524,10 +557,7 @@ public:
             if (ev.type == SDL_QUIT)
                 running = false;
             else if (ev.type == SDL_KEYDOWN && !ev.key.repeat && ev.key.keysym.sym == SDLK_F9)
-            {
-                g_enhanced = !g_enhanced; // F9: original (paraLLEl-GS) / enhanced (HALOGEN_GPU_DRAW)
-                showMode(window);
-            }
+                g_toggleReq = true; // F9: original (paraLLEl-GS) / enhanced (HALOGEN_GPU_DRAW)
         }
     }
     void poll_input_async(Granite::InputTrackerHandler *) override {}
@@ -567,6 +597,52 @@ void blit(CommandBuffer &cmd, const Image &dst, const Image &src, uint32_t srcW,
                       VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
                       VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                       VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
+}
+
+// Crossfade on target (null: swapchain): both stretched as blit() does, `mix` of the original on top
+void composite(Device &device, CommandBuffer &cmd, const Image &vk, const Image &scan, float mix,
+               ImageHandle (&tmp)[2], const Image *target = nullptr)
+{
+    const Image &sw = target ? *target : device.get_swapchain_view().get_image();
+    const uint32_t w = sw.get_width(), h = sw.get_height();
+    const Image *src[2] = {&vk, &scan};
+    cmd.full_barrier();
+    for (int i = 0; i < 2; ++i)
+    {
+        if (!tmp[i] || tmp[i]->get_width() != w || tmp[i]->get_height() != h)
+        {
+            ImageCreateInfo ci = ImageCreateInfo::render_target(w, h, VK_FORMAT_R8G8B8A8_UNORM);
+            ci.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+            ci.initial_layout = VK_IMAGE_LAYOUT_UNDEFINED;
+            tmp[i] = device.create_image(ci);
+        }
+        cmd.image_barrier(*tmp[i], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                          VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                          VK_ACCESS_TRANSFER_WRITE_BIT);
+        const auto &sc = src[i]->get_create_info();
+        VkImageBlit region = {};
+        region.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        region.srcSubresource.layerCount = 1;
+        region.srcOffsets[1] = {int32_t(sc.width), int32_t(sc.height), 1};
+        region.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        region.dstSubresource.layerCount = 1;
+        region.dstOffsets[1] = {int32_t(w), int32_t(h), 1};
+        vkCmdBlitImage(cmd.get_command_buffer(), src[i]->get_image(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                       tmp[i]->get_image(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region, VK_FILTER_LINEAR);
+        cmd.image_barrier(*tmp[i], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                          VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                          VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+    }
+    RenderPassInfo rp = target ? RenderPassInfo{} : device.get_swapchain_render_pass(SwapchainRenderPass::ColorOnly);
+    if (target)
+    {
+        rp.num_color_attachments = 1;
+        rp.color_attachments[0] = &target->get_view();
+        rp.store_attachments = 1;
+    }
+    cmd.begin_render_pass(rp);
+    gpudraw::drawFade(device, cmd, tmp[0]->get_view(), tmp[1]->get_view(), mix);
+    cmd.end_render_pass();
 }
 
 // Uncompressed PNG (stored deflate blocks): no zlib on the mingw build, frames are few.
@@ -934,11 +1010,11 @@ int main(int argc, char **argv)
     const gpudraw::Options gpuOpt = gpudraw::optionsFromEnv(); // used with HALOGEN_GPU_DRAW=1 offscreen
     enginedraw::GpuFrame gf;
     gpudraw::MeshCache gpuMeshes;
-    // HALOGEN_WINHOST_GSLOCK=1: EE thread feeds paraLLEl directly; =3: feed thread (opt-in, see PARKING);
-    // unset or 2: the host thread feeds each step
+    // HALOGEN_WINHOST_GSLOCK=1: EE thread feeds paraLLEl directly; =3: feed thread (default when warm);
+    // 2 (default otherwise): the host thread feeds each step
     const int gsLockMode = std::getenv("HALOGEN_WINHOST_GSLOCK") ? std::atoi(std::getenv("HALOGEN_WINHOST_GSLOCK")) : 2;
     host.directGs = gsLockMode == 1;
-    const bool feedThread = host.iface && gsLockMode == 3;
+    bool feedThread = host.iface && gsLockMode == 3;
     if (const char *e = std::getenv("HALOGEN_GPU_DRAW")) g_enhanced = std::atoi(e) != 0; // Vulkan picture default
     if (const char *e = std::getenv("HALOGEN_GPU_PRESENT")) g_enhanced = std::atoi(e) != 0;
     // paraLLEl idles while the Vulkan picture is shown (HALOGEN_WINHOST_PGS_IDLE=0 or FPLOG token pgsfull:
@@ -951,6 +1027,26 @@ int main(int argc, char **argv)
     uint64_t pgsOrigAt = pngLo > 30 ? pngLo - 30 : 0;
     if (const char *t = fplTok ? std::strstr(fplTok, "pgsorig") : nullptr)
         pgsOrigAt = std::strtoull(t + 7, nullptr, 10);
+    // HALOGEN_CLASSIC_WARM=1: paraLLEl draws while hidden (instant switch); unset: 0 on laptop GPUs
+    bool classicWarm = true;
+    if (const char *w = std::getenv("HALOGEN_CLASSIC_WARM"))
+        classicWarm = std::atoi(w) != 0;
+    else if (device)
+    {
+        const VkPhysicalDeviceProperties &gp = device->get_gpu_properties();
+        const std::string n = gp.deviceName;
+        classicWarm = gp.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU && n.find("Laptop") == std::string::npos &&
+                      n.find("Max-Q") == std::string::npos && n.find("Mobile") == std::string::npos;
+    }
+    const bool gpuDrawEnv = std::getenv("HALOGEN_GPU_DRAW") && std::atoi(std::getenv("HALOGEN_GPU_DRAW"));
+    if (classicWarm && gpuDrawEnv && host.iface && !std::getenv("HALOGEN_WINHOST_GSLOCK"))
+        feedThread = true; // a warm paraLLEl takes the whole stream: a host-step drain falls behind
+    const char *fadeEnv = std::getenv("HALOGEN_CLASSIC_FADE_MS"), *holdEnv = std::getenv("HALOGEN_CLASSIC_HOLD_MS");
+    const double fadeMs = fadeEnv ? std::max(0.0, std::atof(fadeEnv)) : 200.0;
+    const int selectHoldMs = holdEnv ? std::atoi(holdEnv) : 500; // 0: SELECT always reaches the game
+    if (host.iface && gpuDrawEnv)
+        std::fprintf(stderr, "[windows-host] classic switch: warm=%d feed thread=%d fade=%.0f ms select hold=%d ms\n",
+                     int(classicWarm), int(feedThread), fadeMs, selectHoldMs);
 
     halogen_host_ops ops{};
     ops.gs_transfer = &onGsTransfer;
@@ -998,7 +1094,14 @@ int main(int argc, char **argv)
     // F9 from an idle paraLLEl (window): the Vulkan frame stays up to this engine frame. The frame in
     // flight was fed without draws and the first full one lacks its previous frame (bloom): ~3 frames
     uint64_t pgsWarmEf = 0;
+    bool pgsHidden = false;
     bool shownEnh = false;
+    double mix = g_enhanced ? 0.0 : 1.0; // share of the original picture on screen (window)
+    auto mixT = std::chrono::steady_clock::now();
+    ImageHandle fadeTmp[2];
+    SelectGate selGate;
+    uint64_t ipuSeen = 0;
+    auto ipuAt = std::chrono::steady_clock::now() - std::chrono::seconds(10);
     auto frameStart = std::chrono::steady_clock::now();
     halogen_pad_state pad{};
     uint64_t steps = 0, written = 0;
@@ -1131,6 +1234,19 @@ int main(int argc, char **argv)
             host.padHeld = halogen::host::padScriptAdvance(host.padScript, halogen_core_engine_frames(core));
         pad.buttons = host.padHeld.buttons;
         pollController(host, pad); // keyboard always, plus the first controller if any
+        if (windowed) gateSelect(selGate, pad, host.padHeld.buttons, selectHoldMs);
+        if (const uint64_t mb = g_ipuMacroblocks.load(std::memory_order_relaxed); mb != ipuSeen)
+            ipuSeen = mb, ipuAt = clk::now(); // a PSS movie decoded a frame
+        if (g_toggleReq.exchange(false))
+        {
+            if (clk::now() - ipuAt < std::chrono::seconds(1))
+                std::fprintf(stderr, "[windows-host] picture switch ignored: movie playing\n");
+            else
+            {
+                g_enhanced = !g_enhanced;
+                if (window) showMode(window);
+            }
+        }
         // A scripted stick axis wins where the live input is centred (the core reads 0 as centre).
         uint8_t *axes[4] = {&pad.lx, &pad.ly, &pad.rx, &pad.ry};
         for (int i = 0; i < 4; ++i)
@@ -1152,8 +1268,8 @@ int main(int argc, char **argv)
         if (pgsIdleOn)
         { // offscreen: lastPresent is the newest present, so the stream after present N is drawn
             const uint64_t f = host.lastPresent;
-            const bool idle = enginedraw::gpuEnabled() && g_enhanced &&
-                              (windowed ? bool(shownImg) : !(f != ~0ull && f >= pgsOrigAt && f <= pngHi));
+            const bool idle = enginedraw::gpuEnabled() && g_enhanced && !classicWarm &&
+                              (windowed ? bool(shownImg) && mix <= 0.0 : !(f != ~0ull && f >= pgsOrigAt && f <= pngHi));
             if (idle != host.pgsIdle.load(std::memory_order_relaxed))
             {
                 std::fprintf(stderr, "[windows-host] paraLLEl %s at present %llu\n", idle ? "idle" : "draws",
@@ -1161,6 +1277,13 @@ int main(int argc, char **argv)
                 host.pgsIdle.store(idle, std::memory_order_relaxed);
                 if (!idle) pgsWarmEf = halogen_core_engine_frames(core) + 4;
                 enginetex::setForwardIdle(idle); // from the next engine frame end
+            }
+            const bool hidden = enginedraw::gpuEnabled() && g_enhanced && classicWarm && feedThread &&
+                                (windowed ? bool(shownImg) && mix <= 0.0 : !(f != ~0ull && f >= pgsOrigAt && f <= pngHi));
+            if (hidden != pgsHidden)
+            { // warm and not shown: the EE does not wait each frame for paraLLEl to have the whole frame
+                pgsHidden = hidden;
+                enginetex::setForwardHidden(hidden);
             }
         }
         if (host.iface && !host.directGs && (!feedThread || presented))
@@ -1218,12 +1341,14 @@ int main(int argc, char **argv)
             const uint64_t efNow = halogen_core_engine_frames(core);
             const uint32_t newEf = uint32_t(efNow - paceEf);
             paceEf = efNow;
-            const bool enh = windowed && g_enhanced && enginedraw::gpuEnabled();
+            const bool gpuOn = windowed && enginedraw::gpuEnabled();
+            const bool enh = gpuOn && g_enhanced; // the picture switched to; mix follows it
             bool arrived = newEf > 0;
-            if (enh)
+            if (gpuOn && (enh || classicWarm || mix < 1.0)) // warm: Vulkan frames stay current while hidden
             {
-                arrived = enginedraw::gpuTake(gf);
-                if (arrived)
+                const bool took = enginedraw::gpuTake(gf);
+                if (enh) arrived = took;
+                if (took)
                 {
                     gpuMeshes.upload(*device, gf);
                     enginedraw::gpuForget(gpuMeshes.evict(gpuOpt.evictAge));
@@ -1305,6 +1430,22 @@ int main(int argc, char **argv)
                     const gpudraw::Options &opt = gpuOpt;
                     auto img = gpudraw::render(*device, gpuMeshes, gf, opt);
                     const bool ok = img && saveScanout(*device, *img, (std::filesystem::path(pngDir) / name).string());
+                    if (img && local.image && fplTok && std::strstr(fplTok, "fadetest"))
+                    { // the window's crossfade at its midpoint, offscreen (frame_N_X.png)
+                        static ImageHandle tmp[2];
+                        auto x = device->create_image(ImageCreateInfo::render_target(opt.width, opt.height,
+                                                                                     VK_FORMAT_R8G8B8A8_UNORM));
+                        auto cmd = device->request_command_buffer();
+                        composite(*device, *cmd, *img, *local.image, 0.5f, tmp, x.get());
+                        cmd->image_barrier(*x, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                           VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                           VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                           VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                           VK_ACCESS_TRANSFER_READ_BIT);
+                        device->submit(cmd);
+                        std::snprintf(name, sizeof(name), "frame_%06llu_X.png", static_cast<unsigned long long>(f));
+                        saveScanout(*device, *x, (std::filesystem::path(pngDir) / name).string());
+                    }
                     std::fprintf(stderr,
                                  "[gpudraw] present=%llu ef=%llu draws=%zu meshes=%zu uploads=%llu evicted=%llu %ux%u %s"
                                  " xyoff=%.1f,%.1f scissor=%u-%u,%u-%u fbp=%u fbw=%u smode2=%llx dispfb2=%llx display2=%llx"
@@ -1332,12 +1473,21 @@ int main(int argc, char **argv)
                     drawdist::setViewAspect(!enh ? 0.0f : gpuOpt.aspect > 0.0f ? gpuOpt.aspect : sa);
                 }
                 ImageHandle gpuImg;
-                if (enh)
-                { // enhanced: the newest engine frame drawn at the window size, held while paced
+                { // mix moves toward the picture switched to once it can be shown: paraLLEl warm, a Vulkan frame
+                    const auto now = clk::now();
+                    const double step = fadeMs > 0.0 ? std::chrono::duration<double, std::milli>(now - mixT).count() / fadeMs
+                                                     : 1.0;
+                    mixT = now;
+                    if (!gpuOn) mix = 1.0;
+                    else if (!enh && mix < 1.0 && efNow >= pgsWarmEf && local.image) mix = std::min(1.0, mix + step);
+                    else if (enh && mix > 0.0 && !gf.draws.empty()) mix = std::max(0.0, mix - step);
+                }
+                if (gpuOn && mix < 1.0)
+                { // the newest engine frame drawn at the window size, held while paced
                     const uint32_t w = device->get_swapchain_view().get_image().get_width();
                     const uint32_t h = device->get_swapchain_view().get_image().get_height();
                     const bool resized = !shownImg || shownImg->get_width() != w || shownImg->get_height() != h;
-                    if ((show || resized) && !gf.draws.empty())
+                    if ((show || resized || mix > 0.0) && !gf.draws.empty())
                     {
                         gpudraw::Options opt = gpuOpt;
                         opt.width = w;
@@ -1346,22 +1496,25 @@ int main(int argc, char **argv)
                     }
                     gpuImg = shownImg;
                 }
-                else if (efNow < pgsWarmEf)
-                    gpuImg = shownImg; // paraLLEl has not drawn a whole frame since it idled
-                if (enh || show || !shownScan)
+                if (enh || show || !shownScan || (mix > 0.0 && mix < 1.0))
                     shownScan = local.image; // enhanced: the fallback until the first engine frame
                 auto cmd = device->request_command_buffer();
-                auto rp = device->get_swapchain_render_pass(SwapchainRenderPass::ColorOnly);
-                rp.clear_color[0].float32[0] = 0.0f;
-                rp.clear_color[0].float32[1] = 0.0f;
-                rp.clear_color[0].float32[2] = 0.0f;
-                rp.clear_color[0].float32[3] = 1.0f;
-                cmd->begin_render_pass(rp);
-                cmd->end_render_pass();
-                if (gpuImg)
-                    blit(*cmd, device->get_swapchain_view().get_image(), *gpuImg, 0, 0);
-                else if (shownScan)
-                    blit(*cmd, device->get_swapchain_view().get_image(), *shownScan, 0, 0);
+                if (gpuImg && shownScan && mix > 0.0 && mix < 1.0)
+                    composite(*device, *cmd, *gpuImg, *shownScan, float(mix), fadeTmp);
+                else
+                {
+                    auto rp = device->get_swapchain_render_pass(SwapchainRenderPass::ColorOnly);
+                    rp.clear_color[0].float32[0] = 0.0f;
+                    rp.clear_color[0].float32[1] = 0.0f;
+                    rp.clear_color[0].float32[2] = 0.0f;
+                    rp.clear_color[0].float32[3] = 1.0f;
+                    cmd->begin_render_pass(rp);
+                    cmd->end_render_pass();
+                    if (gpuImg && mix < 1.0)
+                        blit(*cmd, device->get_swapchain_view().get_image(), *gpuImg, 0, 0);
+                    else if (shownScan)
+                        blit(*cmd, device->get_swapchain_view().get_image(), *shownScan, 0, 0);
+                }
                 device->submit(cmd);
                 wsi.end_frame();
             }

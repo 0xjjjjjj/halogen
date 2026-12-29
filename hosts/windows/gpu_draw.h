@@ -28,6 +28,7 @@ namespace gpudraw
         std::unordered_map<uint64_t, Entry> entries;
         uint64_t uploads = 0, evicted = 0, taken = 0;
         std::unordered_map<uint64_t, Vulkan::ImageHandle> textures; // TexImage::id; 0 = white
+        std::unordered_map<uint64_t, Vulkan::ImageHandle> hudUp;    // HALOGEN_HUD_UPSCALE: 4x HUD textures
         // Every handed-over frame must pass through here, rendered or not
         void upload(Vulkan::Device &device, const enginedraw::GpuFrame &frame);
         // Keys of meshes not drawn in maxAge handed-over frames, removed (tell the engine to resend them)
@@ -58,6 +59,9 @@ namespace gpudraw
     // The game's display copy brightness (engine2d::Frame::post) over the finished picture
     void drawPost(Vulkan::Device &device, Vulkan::CommandBuffer &cmd, const MeshCache &cache,
                   const engine2d::Frame &hud);
+    // Inside a render pass: `under` opaque, then `over` blended at `alpha` (classic switch crossfade)
+    void drawFade(Vulkan::Device &device, Vulkan::CommandBuffer &cmd, const Vulkan::ImageView &under,
+                  const Vulkan::ImageView &over, float alpha);
     void drawHud(Vulkan::Device &device, Vulkan::CommandBuffer &cmd, const MeshCache &cache,
                  const engine2d::Frame &hud, const Options &opt);
     // Totals over the run (printed at exit): heat-shimmer copies resolved on the GPU, 3D sprites drawn

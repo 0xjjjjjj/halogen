@@ -628,13 +628,18 @@ namespace
     Worker *g_w = nullptr;
     void (*g_fwd)(const uint8_t *, uint32_t, uint32_t) = nullptr; // on the worker, after each feed
     std::atomic<bool> g_idleReq{false}; // host: its GS draws nothing (setForwardIdle)
+    std::atomic<bool> g_hidden{false};  // host: its GS draws but is not shown (setForwardHidden)
     bool g_idle = false;                 // EE: latched at frameDone, when no transfer is half done
-    size_t g_idlePass = 0;               // EE: qwords continued from the last transfer
-    uint64_t g_idleIn = 0, g_idleOut = 0;
+    bool g_wIdle = false;                // worker: the last fed transfer was for an idle host GS
+    size_t g_idlePass = 0;               // worker: qwords continued from the last transfer
+    std::vector<uint8_t> g_idleBuf;      // worker: compacted transfer
+    std::atomic<uint64_t> g_idleIn{0}, g_idleOut{0};
+    void (*g_gif)(const uint8_t *, size_t, int) = nullptr; // setGifObserver
     constexpr size_t kBatch = 64u << 10; // small: short frame-end wait
     constexpr uint64_t kMaxQueued = 96ull << 20; // backpressure: the EE waits past this
 
-    enum Op : uint8_t { OpFeed = 1, OpDraw = 2, OpTex0 = 3, OpReset = 4 };
+    // OpFeedIdle: OpFeed for an idle host GS (the worker compacts what it forwards)
+    enum Op : uint8_t { OpFeed = 1, OpDraw = 2, OpTex0 = 3, OpReset = 4, OpFeedIdle = 5, OpCall = 6 };
 
     DrawState drawStateNow(Tap &t, const uint8_t *direct, size_t n, const uint8_t *tag)
     {
@@ -679,14 +684,39 @@ namespace
             switch (op)
             {
             case OpFeed:
-            { // [frame][GIF bytes]
-                uint32_t frame;
+            case OpFeedIdle:
+            { // [frame][path][GIF bytes]
+                uint32_t frame, path;
                 std::memcpy(&frame, p, 4);
+                std::memcpy(&path, p + 4, 4);
+                const uint8_t *g = p + 8;
+                const size_t gn = n - 8u;
                 {
                     gpuprof::Scope sc(gpuprof::Feed);
-                    parse(t, p + 4, n - 4u);
+                    parse(t, g, gn);
                 }
-                if (g_fwd) g_fwd(p + 4, n - 4u, frame);
+                if (g_gif) g_gif(g, gn, int(path));
+                if (!g_fwd) break;
+                if (op == OpFeedIdle)
+                { // engine frame end comes first: no transfer is half done, compaction starts at a tag
+                    if (!g_wIdle) g_idlePass = 0;
+                    g_idleBuf.clear();
+                    forwardCompact(g, gn, g_idleBuf, g_idlePass);
+                    g_idleIn.fetch_add(gn, std::memory_order_relaxed);
+                    g_idleOut.fetch_add(g_idleBuf.size(), std::memory_order_relaxed);
+                    g_fwd(g_idleBuf.data(), uint32_t(g_idleBuf.size()), frame);
+                }
+                else g_fwd(g, uint32_t(gn), frame);
+                g_wIdle = op == OpFeedIdle;
+                break;
+            }
+            case OpCall:
+            { // [fn][arg]
+                void (*fn)(uint64_t);
+                uint64_t arg;
+                std::memcpy(&fn, p, sizeof(fn));
+                std::memcpy(&arg, p + sizeof(fn), 8);
+                fn(arg);
                 break;
             }
             case OpDraw:
@@ -806,28 +836,39 @@ bool enabled()
     return g_on != 0;
 }
 
-void feed(const uint8_t *data, uint32_t size, uint32_t frame)
+void feed(const uint8_t *data, uint32_t size, uint32_t frame, int path)
 {
     if (!enabled() || !data) return;
-    if (g_w && g_idle)
-    { // host GS idle: its copy (the forward) and the tap need no geometry loops
-        Worker &w = *g_w; // compacted straight into the batch (output <= input): one copy, no temp
-        if (!w.cur.empty() && w.cur.size() + 12u + size > w.cur.capacity()) publish(w);
-        const size_t at = w.cur.size();
-        const uint32_t hdr[3] = {OpFeed, 0u, frame};
-        w.cur.insert(w.cur.end(), reinterpret_cast<const uint8_t *>(hdr), reinterpret_cast<const uint8_t *>(hdr) + 12);
-        forwardCompact(data, size, w.cur, g_idlePass);
-        const uint32_t len = uint32_t(w.cur.size() - at - 8u);
-        std::memcpy(w.cur.data() + at + 4u, &len, 4);
-        g_idleIn += size;
-        g_idleOut += len - 4u;
-        if (w.cur.size() >= kBatch) publish(w);
+    if (g_w)
+    { // host GS idle: the worker compacts its copy (the forward); the tap and the HUD see it whole
+        const uint32_t head[2] = {frame, uint32_t(path)};
+        append(*g_w, g_idle ? OpFeedIdle : OpFeed, head, 8, data, size);
         return;
     }
-    if (g_w) { append(*g_w, OpFeed, &frame, 4, data, size); return; }
-    gpuprof::Scope sc(gpuprof::Feed);
-    parse(*g_tap, data, size);
+    {
+        gpuprof::Scope sc(gpuprof::Feed);
+        parse(*g_tap, data, size);
+    }
+    if (g_gif) g_gif(data, size, path);
 }
+
+void setGifObserver(void (*fn)(const uint8_t *data, size_t size, int path)) { g_gif = fn; }
+
+void post(void (*fn)(uint64_t), uint64_t arg)
+{
+    if (!g_w) { fn(arg); return; }
+    uint8_t b[sizeof(fn) + 8];
+    std::memcpy(b, &fn, sizeof(fn));
+    std::memcpy(b + sizeof(fn), &arg, 8);
+    append(*g_w, OpCall, b, sizeof(b));
+}
+
+uint64_t decodeHere(uint64_t tex0, uint32_t &w, uint32_t &h)
+{
+    return enabled() ? decode(*g_tap, tex0, w, h) : 0;
+}
+
+bool forwardIdle() { return g_w && g_fwd && g_idle; }
 
 DrawState drawState(const uint8_t *direct, size_t n, const uint8_t *tag)
 {
@@ -886,26 +927,21 @@ void frameDone()
     if (!g_w) return;
     const uint32_t nb = g_w->ticket;
     append(*g_w, OpReset, &nb, 4);
-    if (g_fwd && !g_idle)
+    if (g_fwd && !g_idle && !g_hidden.load(std::memory_order_relaxed))
         sync(); // the host's GS gets the whole frame before the game flips to it
     else publish(*g_w); // the worker starts on this frame's tail while the EE runs the next frame
-    if (g_fwd)
-    { // engine frame end: no transfer is half done, so compaction can start parsing at a tag
-        const bool was = g_idle;
-        g_idle = g_idleReq.load(std::memory_order_relaxed);
-        if (g_idle && !was) g_idlePass = 0;
-    }
+    if (g_fwd) g_idle = g_idleReq.load(std::memory_order_relaxed); // engine frame end: no half transfer
     if (++g_w->frames % 600u == 0u)
     {
         std::fprintf(stderr, "[enginetex] worker: EE waited %.3f ms per engine frame (%llu waits / 600)"
                      " idle=%d fed MB %.1f -> %.1f\n", double(g_w->waitNs) / 600e6, (unsigned long long)g_w->waits,
-                     int(g_idle), g_idleIn / 1e6, g_idleOut / 1e6);
+                     int(g_idle), g_idleIn.exchange(0) / 1e6, g_idleOut.exchange(0) / 1e6);
         g_w->waitNs = g_w->waits = 0;
-        g_idleIn = g_idleOut = 0;
     }
 }
 
 void setForwardIdle(bool idle) { g_idleReq.store(idle, std::memory_order_relaxed); }
+void setForwardHidden(bool hidden) { g_hidden.store(hidden, std::memory_order_relaxed); }
 
 void forwardCompact(const uint8_t *p, size_t n, std::vector<uint8_t> &out, size_t &pass)
 {

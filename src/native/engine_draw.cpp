@@ -1133,11 +1133,9 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
         ts = enginetex::drawState(b0.direct.data(), b0.direct.size(), b0.tag);
         if (model && b0.prog == 0x220u && envPass()) envTs = enginetex::drawState(nullptr, 0, b0.tag + 16);
     }
-    for (size_t i = 0; i < npos && !model; ++i)
-    {
-        float p[3];
-        for (int c = 0; c < 3; ++c)
-            p[c] = static_cast<float>(static_cast<int32_t>(m.pos[i * 3 + c]) + (m.offsetMode == 1 ? s.row[c] : 0)) / 16.0f;
+    // Host GS idle (the Vulkan picture is shown): only the last 4 records per kick reach the GIF
+    const bool trim = g_gpu && enginetex::forwardIdle();
+    auto project = [&](size_t i, const float *p) {
         float clip[4];
         for (int c = 0; c < 4; ++c)
         {
@@ -1146,6 +1144,19 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
             acc = acc + m3[c] * p[2];
             clip[c] = acc + m4[c];
         }
+        const float q = clip[3] != 0.0f ? 1.0f / clip[3] : 3.4e38f;
+        scr[i * 3] = clip[0] * q + bxy;
+        scr[i * 3 + 1] = clip[1] * q + bxy;
+        scr[i * 3 + 2] = clip[2] * q + bz;
+    };
+    auto local = [&](size_t i, float *p) {
+        for (int c = 0; c < 3; ++c)
+            p[c] = static_cast<float>(static_cast<int32_t>(m.pos[i * 3 + c]) + (m.offsetMode == 1 ? s.row[c] : 0)) / 16.0f;
+    };
+    for (size_t i = 0; i < npos && !model && (lit || !trim); ++i)
+    {
+        float p[3];
+        local(i, p);
         if (lit)
         { // 4 point lights (SoA vf6-8), colours vf9-12, falloff (d^2 - vf5) * vf15, N.L for vi13 lanes
             float att[4];
@@ -1170,10 +1181,7 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
                 rgba[i * 4 + c] = std::min(std::max(v, 8388608.0f), 8388863.0f);
             }
         }
-        const float q = clip[3] != 0.0f ? 1.0f / clip[3] : 3.4e38f;
-        scr[i * 3] = clip[0] * q + bxy;
-        scr[i * 3 + 1] = clip[1] * q + bxy;
-        scr[i * 3 + 2] = clip[2] * q + bz;
+        if (!trim) project(i, p);
     }
     if (g_gpu)
     { // GPU copy: RGBAQ bytes per stored vertex as the GS reads them (low byte of each lane)
@@ -1215,16 +1223,31 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
     {
         const bool two = b.prog == 0x220u; // records: UV, env UV, RGBAQ, XYZF2; kicked twice
         const uint32_t rq = two ? 4u : 3u;
+        const uint32_t r0 = trim && b.nloop > 4u ? b.nloop - 4u : 0u;
         gif.insert(gif.end(), b.direct.begin(), b.direct.end());
         gif.insert(gif.end(), b.tag + (two ? 16 : 0), b.tag + (two ? 32 : 16));
+        auto trimTag = [&]() { // NLOOP 4: the GS state and queue the whole tag would leave (idleLoops)
+            if (!r0) return;
+            uint8_t *t = gif.data() + gif.size() - 16u;
+            const uint16_t lo = static_cast<uint16_t>(((t[0] | t[1] << 8) & 0x8000u) | 4u);
+            t[0] = static_cast<uint8_t>(lo);
+            t[1] = static_cast<uint8_t>(lo >> 8);
+        };
+        trimTag();
         const size_t at = gif.size();
-        gif.resize(at + b.nloop * rq * 16u);
+        gif.resize(at + (b.nloop - r0) * rq * 16u);
         uint8_t *o = gif.data() + at;
         uint32_t prevFlags = 0, prev2Flags = 0;
         const uint32_t cnt = b.nloop & 0x1FFu;
-        for (uint32_t r = 0; r < b.nloop; ++r, o += rq * 16u)
+        for (uint32_t r = r0; r < b.nloop; ++r, o += rq * 16u)
         {
             const Mesh::Rec &rc = m.recs[b.rec0 + r];
+            if (trim && !model && rc.pos >= 0)
+            {
+                float p[3];
+                local(static_cast<size_t>(rc.pos), p);
+                project(static_cast<size_t>(rc.pos), p);
+            }
             const uint32_t uv[4] = {rc.u, rc.v, 0u, 0u};
             std::memcpy(o, uv, 16);
             uint8_t *c16 = o + (two ? 32 : 16), *x16 = o + (two ? 48 : 32);
@@ -1271,6 +1294,7 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
             if ((tag >> 15) & 1u) break;
         }
         gif.insert(gif.end(), b.tag, b.tag + 16);
+        trimTag();
         gif.insert(gif.end(), twoRecs.begin(), twoRecs.end());
     }
     return true;
