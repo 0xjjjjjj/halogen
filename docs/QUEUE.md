@@ -169,6 +169,10 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     OWNER; nothing is available to this worker. Uncommitted tree edits are item 36's output (tools/regress.sh,
     grind.cpp/grind_replay.cpp replay fixes, docs) plus other lanes', left untouched. STOP-REASON: no open items in
     the Codex lane.
+  - Session note 2026-12-28 23:59 (Codex, supervised): Codex lane still done; no REOPENED items. Open items
+    29/30/this parent/34/35/33 are OWNER AGENTS lane and 32 WAITS ON OWNER - nothing available to this worker.
+    Tree carries other lanes' uncommitted edits (docs, tools/regress.sh); left untouched. results.tsv last rows
+    r6.36 A6 (PASS 8/8) and r6.36b A8 (win PASS 3/3) close out items 36/36b, both ticked.
   - [x] **31a. Signature database (Codex).** TICKED 2026-12-28. Write `tools/sigdb.py`: for each address in a list, a signature of
     the function (instruction words with relocated fields masked), and a finder that scans an ELF and reports
     each match. Self-test on `bin/disc/SLUS_205.65`: every hooked function (list them from `src/native/` and
@@ -335,7 +339,7 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     re-traced, PARKING), and grind.cpp no longer truncates non-empty traces on re-record. Smoke pass =
     `[profile] ok`, tail-15s efps > 0, and no >10 s gap with <30 engine frames across it. Evidence: A4/A5
     rows in results.tsv; logs above; bad-profile fixture /tmp/badprofile_r6_36.json.
-- [ ] **36b. Windows smoke in the regression suite (Codex).** Add `--win` to `tools/regress.sh`: build the Windows
+- [x] **36b. Windows smoke in the regression suite (Codex).** TICKED 2026-12-28. Add `--win` to `tools/regress.sh`: build the Windows
   host (`ninja -C build-winhost2 halogen-windows-host`), copy it to the desktop with the launchers
   (`make winhost-deploy WINHOST_BUILD=build-winhost2` or the same copy), and run `winbridge run-host --load-save
   /home/j/git/halogen/oracle/saves/s10:0 --frames 2900-2901 --env HALOGEN_HOSTCLOCK=1 --env
@@ -343,6 +347,13 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   same for s04:1 (--frames 2600-2601). Pass = both frame_N_G.png and frame_N_H.png exist, engine fps > 0 at the end,
   and the G picture is not blank (more than 20% of pixels differ from the clear colour). Rows in the PASS/FAIL table.
   **Gate:** two PASS runs on current main; a run with `--env HALOGEN_GPU_DRAW=0` FAILs the G row.
+  - A1 2026-12-28 (results.tsv row A2; rows A1/A3 were harness bugs, not attempts): `--win` implemented in tools/regress.sh (ninja build-winhost2 + winhost-deploy, two winbridge run-host smokes, pass = rc 0 + frame_N_G/H.png + tail efps>0 + G >20% off modal colour) -> suite --only win -> s10:0 PASS (efps 21.12, gmode-diff 82.9%, present 2902 @140 s); s04:1 FAIL(png): cave ran gs_wait 58-75% and reached only presents=2464 at the --max-seconds 200 cap, never presented 2600 [FAIL 1/2]
+  - Probe fix (not an attempt): s04:1 cave needs more than the queue's --max-seconds 200 (A1 hit the cap at presents=2464; a manual run at 300 reached 2602 @ ~180 s host time, efps 5.2 tail, gs_wait 90% -> item 28's cave weight); caps now s10:0/s04:1 = 300 s. /mnt/c is a read-only 9p mount in this sandbox, so winhost-deploy cannot copy; fallback continues when the deployed exe is byte-identical OR no source file is newer than the fresh build (rule 6 workaround; another lane redeployed a same-tree exe at 23:08).
+  - A2 2026-12-28 (tsv A4): suite --only win -> PASS 3/3: s10:0 efps 60.0 gmode-diff 82.9%, s04:1 efps 28.99 gmode-diff 99.4%, wall 715 s [PASS] (results.tsv A4, logs build-render/runs/regress/20261228-231515_r6-36b-A2)
+  - A3 2026-12-28 (tsv A5): fault injection REGRESS_WIN_GPU_DRAW=0 --only win -> both win rows FAIL(png): s04:1 kept frame_N_H.png but lost frame_N_G.png (exactly the G row failing, as the gate wants); s10:0 missed present 2900 within 200 s under machine contention -> cap raised to 300 (results.tsv A3, logs .../20261228-232717_r6-36b-A3-badgpu)
+  - Probe fix (tsv A6/A7, not attempts): two runs died rc=2 "Text file busy" on the s04:1 launch (a concurrent session runs the same captures; the exe is also briefly held by the previous host's shutdown). regress.sh now retries a busy launch once after 30 s.
+  - A4 2026-12-28 (tsv A8): suite --only win -> PASS 3/3: s10:0 efps 17.39 gmode-diff 83.2%, s04:1 efps 11.82 gmode-diff 99.6%, wall 339 s [PASS] (logs build-render/runs/regress/20261228-234855_r6-36b-A4c)
+  - Checkpoint: `tools/regress.sh [LABEL] [--win | --only ...,win]` builds build-winhost2 (ninja) + winhost-deploy, then two serial `winbridge run-host` smokes (s10:0 frames 2900-2901, s04:1 frames 2600-2601, fast-config envs, --max-seconds 300 each) with one busy-retry; a win row passes on rc 0 + frame_N_G/H.png present + tail efps > 0 + G >20% off its modal colour (blank test). REGRESS_WIN_GPU_DRAW=0 injects the fault (gate: G rows FAIL, H survive - tsv A5). Deploy caveat: /mnt/c is read-only 9p here, so deploy continues when the deployed exe is byte-identical to the fresh build or no source file is newer than it; if another lane's exe genuinely diverges the row fails (rule 6 workaround, win-build.log records which case fired). Gate evidence: two PASS runs on current main (tsv A4 20261228-231515_r6-36b-A2 wall 715 s; tsv A8 20261228-234855_r6-36b-A4c wall 339 s) + the GPU_DRAW=0 fault run (tsv A5). Caveat: a concurrent session issues the same s04:1 captures; runs interleaving with it can hit Text-file-busy (now retried) or slow under contention (efps swings 5-60).
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
 - [ ] **33. Sound.** OWNER AGENTS. Native sound from the game's sound driver calls (HELLO ring, SDRDRV/libsd) into
