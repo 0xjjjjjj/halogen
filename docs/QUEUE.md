@@ -193,9 +193,26 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   A2 12-28: rounding w/o CPUID + no XGKICK clear + reused buffers -> desktop 2+2 runs -> busy minus GPU wait
     16.70/17.66 -> 14.44/14.60 ms (-15%) [keep]; det 102/102 identical; p2900 G/H unchanged; laptop busy (owner)
   A3 12-28: CPU GS async (its VRAM work on the GS thread) -> desktop 1 run -> tap decode runaway, 0.2-1 efps [discard]
-  WAITS ON LAPTOP: run tools/laptop_run.sh NAME EXE FPLOG (exe staged as C:\halogen-winhost\halogen-windows-host.laptop.exe,
-    baseline .laptop0.exe) twice each; FPLOG=1,samp gives the laptop's own busy breakdown.
-  NEXT LEAD: enginetex feed + paraLLEl queue copy on one worker (fence at drawState); VU0 bone micro 10%.
+  A4 12-28 (agent/offthread): tap worker + host GS queue filled on it + takeNew moves texels + CPU GS
+    skips VRAM uploads/CLUT with the raster off -> laptop 1 run, desktop 1 run -> laptop busy 45.9 -> 34.6 ms,
+    desktop 16.0/16.4 -> 14.0 ms [keep]
+  A5 12-28: + flat EE I/O registers + no batch for prims the HUD tap drops -> 2 runs each -> laptop 31.9/33.6,
+    desktop 12.0/13.5 [keep]; toggles on the laptop (C build): noasync 45.5, nofwd 34.1, noskip 40.0
+  A6 12-28: + no mingw emulated TLS in vu_world flags / dispatch history -> laptop 31.6 (sampler 33.0),
+    desktop 12.1-12.3 (t 60-90, LLM on the GPU) [keep]; one laptop run exited at present 2843: VRAM full
+  A7 12-28: host frames carry only the textures their draws use -> laptop 34.4/33.9, no VRAM warnings
+    (the first capture carried ~1700 images since boot) [keep]
+  A8 12-28: GifArbiter processes a lone packet in place (no copy) -> laptop 31.1/31.9 efps 23.3/22.8,
+    desktop 12.1 (t>=90) / 11.6-12.3 (t 60-90) [keep]
+  Checks: det charcreate 102/102 byte-identical (builds B, D, F); vertex check x max 0 in every run;
+    p2900 G/H pixel diffs vs base 0.6-0.9% / 0.8-1.8% (base vs base 0.6% / 1.2%: orb, pose, lamps, HUD
+    liquid); Linux HALOGEN_GPU_TEX_VERIFY=16 with the worker: 601170 textures checked, 0 differ, VRAM same.
+  Laptop gate (< 33 ms busy) met: 31.1/31.9 ms; efps 23 in FPS_MODE=30 because 3-vblank frames remain.
+  LEFT on the laptop EE (F sampler, % of busy samples): VU0 bone programs in the interpreter 18 (other
+    agent); CPU GS GIF parse 22 incl (writeRegisterPacked 4, vertexKick 10 incl, HUD tap 4, tap append 4);
+    native VU1 8 + emit 10; msvcrt 9 (copies: emit's GIF 2, arbiter 1.6), ntdll 5; EE timers 2.7, SPU2 1.
+  NEXT LEAD: VU0 bone programs in the interpreter (other agent); CPU GS register/vertex path with the raster
+    off (writeRegisterPacked + vertexKick + processGIFPacket); emit's GIF building copies; malloc.
   - [x] **31d. Hook profile from signatures (Codex).** TICKED 2026-12-28. Make `tools/sigdb.py profile ELF` write
     `profiles/<ELF name>.json` (hook name -> address, resolved by the 31b signatures; game data rule: names and
     addresses only). Add a C++ loader (`src/native/profile.cpp`, off unless `HALOGEN_PROFILE=path`) that reads it at
