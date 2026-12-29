@@ -23,23 +23,13 @@ struct RefHost
   std::filesystem::path outDir;
   // Optional inclusive present-number window to write (PNGs are ~200 KB each).
   uint64_t frameLo = 0, frameHi = ~0ull;
-  std::vector<std::pair<uint64_t, uint32_t>> padScript;
-  uint32_t heldButtons = 0;
+  std::vector<halogen::host::PadScriptEntry> padScript;
+  halogen::host::PadScriptState padHeld;
   uint64_t presented = 0;
   uint64_t written = 0;
 
-  // Hold each scripted press for 40 presents, first visible at its frame.
-  void applyPad(uint64_t frame)
-  {
-    const uint64_t next = frame + 1;
-    for (const auto &e : padScript)
-    {
-      if (e.first == next)
-        heldButtons |= e.second;
-      else if (e.first + 40 == next)
-        heldButtons &= ~e.second;
-    }
-  }
+  // Hold each scripted entry for its hold (default 40 presents), first visible at its frame.
+  void applyPad(uint64_t frame) { padHeld = halogen::host::padScriptAdvance(padScript, frame + 1); }
 };
 
 void onPresent(void *user, const uint8_t *rgba, uint32_t w, uint32_t h, uint64_t frame)
@@ -165,7 +155,11 @@ int main(int argc, char **argv)
   uint64_t lastEf = 0, lastPresents = 0;
   while (halogen_core_step(core, &pad, steps * frameNs) == 0)
   {
-    pad.buttons = host.heldButtons;
+    pad.buttons = host.padHeld.buttons;
+    pad.lx = host.padHeld.axis[0] ? host.padHeld.axis[0] : 1; // the core reads 0 as centre
+    pad.ly = host.padHeld.axis[1] ? host.padHeld.axis[1] : 1;
+    pad.rx = host.padHeld.axis[2] ? host.padHeld.axis[2] : 1;
+    pad.ry = host.padHeld.axis[3] ? host.padHeld.axis[3] : 1;
     ++steps;
     if (fplog && std::chrono::steady_clock::now() - lastLog >= std::chrono::seconds(5))
     {

@@ -66,8 +66,9 @@ struct WinHost
     halogen::host::GsDumpWriter dump;  // used in --gs-dump mode
     std::string dumpPath;
     uint32_t dumpLo = 4900, dumpHi = 5600;
-    std::vector<std::pair<uint64_t, uint32_t>> padScript;
-    uint32_t heldButtons = 0;
+    std::vector<halogen::host::PadScriptEntry> padScript;
+    bool padScriptEngine = false;              // key the script to engine frames, not presents
+    halogen::host::PadScriptState padHeld;     // what the script holds now
     std::atomic<uint64_t> vsyncs{0};
     std::mutex scanoutMutex;
     ScanoutResult latestScanout;
@@ -647,12 +648,8 @@ void onPresent(void *user, const uint8_t *, uint32_t, uint32_t, uint64_t frame)
 {
     // Pad timing follows the reference host: a press is first visible at its present.
     auto *host = static_cast<WinHost *>(user);
-    const uint64_t next = frame + 1;
-    for (const auto &e : host->padScript)
-    {
-        if (e.first == next) host->heldButtons |= e.second;
-        else if (e.first + 40 == next) host->heldButtons &= ~e.second;
-    }
+    if (!host->padScriptEngine && !host->padScript.empty())
+        host->padHeld = halogen::host::padScriptAdvance(host->padScript, frame + 1);
     host->lastPresent = frame;
     host->newPresent = true;
 }
@@ -663,6 +660,8 @@ void usage(const char *prog)
               << "           [--max-frames N] [--max-seconds S] [--fps N] [--pad-script SPEC]\n"
               << "           [--png-dir DIR [--png-frames A-B]] [--gs-dump PATH] [--dump-range A-B]\n"
               << "           [--load-save CARD:SLOT]  boot into slot 0-3 of folder card CARD (holds mc0/)\n"
+              << "--pad-script: FRAME:TOKENS[/HOLD],... e.g. 900:START,1000:LY=0/120 (sticks LX LY RX RY\n"
+              << "  0-255, 0x80 centre; hold default 40); --pad-script-engine keys FRAME to engine frames.\n"
               << "HALOGEN_FPLOG=1: every 5 s, engine fps and where the host and EE threads spent it.\n"
               << "Window mode (default): a live SDL game controller drives the pad (first\n"
               << "controller wins); --fps sets present pacing (default 60).\n"
@@ -685,6 +684,7 @@ bool parseRange(const std::string &r, uint64_t &lo, uint64_t &hi)
 int main(int argc, char **argv)
 {
     std::string elf, cdRoot, mcRoot, padSpec;
+    bool padEngine = false;
     std::string dumpPath, pngDir, loadSave;
     uint64_t maxFrames = 0;
     uint64_t pngLo = 0, pngHi = ~0ull;
@@ -699,6 +699,7 @@ int main(int argc, char **argv)
         if (a == "--cd-root") cdRoot = next();
         else if (a == "--mc-root") mcRoot = next();
         else if (a == "--pad-script") padSpec = next();
+        else if (a == "--pad-script-engine") padEngine = true;
         else if (a == "--gs-dump") dumpPath = next();
         else if (a == "--png-dir") pngDir = next();
         else if (a == "--load-save") loadSave = next();
@@ -730,11 +731,14 @@ int main(int argc, char **argv)
     host.dumpPath = dumpPath;
     host.dumpLo = uint32_t(dumpLo);
     host.dumpHi = uint32_t(dumpHi);
-    if (!padSpec.empty() && !halogen::host::parsePadScript(padSpec, host.padScript))
+    std::string padWhy;
+    if (!padSpec.empty() &&
+        !halogen::host::parsePadScript(padSpec, host.padScript, halogen::host::parsePadButton, &padWhy))
     {
-        std::cerr << "bad --pad-script" << std::endl;
+        std::cerr << "bad --pad-script: " << padWhy << std::endl;
         return 1;
     }
+    host.padScriptEngine = padEngine;
     g_host = &host;
 
     // Window mode: SDL + swapchain. Offscreen: bare Vulkan device. Dump: no GPU.
@@ -1000,9 +1004,15 @@ int main(int argc, char **argv)
             }
         }
         // Scripted input first, then the live controller ORs onto it.
-        pad.buttons = host.heldButtons;
-        pad.lx = pad.ly = pad.rx = pad.ry = 0x80;
+        if (host.padScriptEngine && !host.padScript.empty())
+            host.padHeld = halogen::host::padScriptAdvance(host.padScript, halogen_core_engine_frames(core));
+        pad.buttons = host.padHeld.buttons;
         pollController(host, pad); // keyboard always, plus the first controller if any
+        // A scripted stick axis wins where the live input is centred (the core reads 0 as centre).
+        uint8_t *axes[4] = {&pad.lx, &pad.ly, &pad.rx, &pad.ry};
+        for (int i = 0; i < 4; ++i)
+            if (*axes[i] == 0x80 && host.padHeld.axis[i] != 0x80)
+                *axes[i] = host.padHeld.axis[i] ? host.padHeld.axis[i] : 1;
         halogen_gs_regs regs{};
         halogen_core_gs_regs(core, &regs);
         host.dump.setRegs(&regs);

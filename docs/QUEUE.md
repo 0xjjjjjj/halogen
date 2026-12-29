@@ -90,6 +90,13 @@ References:
 - **HARD RULE (owner 2026-12-26): never write new menu or front-end pad scripts.** Existing fixed commands are
   allowed as they are: the det character-creation command and `tools/grind_trace.sh`. Reach a scene with
   `--load-save CARD:SLOT` (merged; see `docs/load-saved-game.md`) or a recording; pad input only for the feature under test (walk, attack).
+- **Pad scripts (item 38, 2026-12-29):** `--pad-script "F:TOKEN[+TOKEN...][/HOLD],..."`, one parser
+  (`hosts/shared/halogen_padscript.h`) for halogen-render, the reference host and the Windows host. TOKEN is a
+  button (CROSS, START, L1, ...), a stick axis `LX=v` `LY=v` `RX=v` `RY=v` (0-255 or 0x hex, 0x80 centre, PS2
+  bytes: LY=0 walks north/up the screen, LX=0 west) or `SUP` `SDOWN` `SLEFT` `SRIGHT` (left stick full tilt).
+  `/HOLD` = frames held (default 40); first visible at F. Overlapping entries OR their buttons, the later entry
+  wins an axis, a released axis returns to 0x80. `--pad-script-engine` keys F to GS vsyncTick (halogen-render)
+  or engine frames (Windows host) instead of presents. E.g. `4000:LY=0+LX=0xa0/120,4130:CROSS/15`.
 - **Defaults (2026-12-26):** native VU1 (exact program list) and native IOP are ON by default; det frames are
   byte-identical to the interpreters (`HALOGEN_NATIVE_VU=0`, `HALOGEN_NATIVE_IOP=0` turn them off).
 - **Fast configuration (2026-12-26):** `HALOGEN_HOSTCLOCK=1 HALOGEN_NATIVE_IOP=1 HALOGEN_ENGINE_DRAW=replace
@@ -396,6 +403,25 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     DWARF names (docs/demon-stone-types.json, tools/parse-dwarf1-types.py) to score precision: a match is correct
     when the Demon Stone symbol is the `Cl*`/`VI*` counterpart. **Gate:** precision >= 90% on the scored subset,
     and the CoN self-scan still exact.
+  - 2026-12-29 (agent/crowd): PARTIAL. Stick grammar done (References "Pad scripts"). HALOGEN_FPLOG now prints
+    `creatures=avg/max`: Creature::draw (0x109808) calls per engine frame; corpses count too. Crowd command:
+    ```
+    cd build-render && HALOGEN_HOSTCLOCK=1 HALOGEN_ENGINE_DRAW=replace HALOGEN_GS_NORASTER=1 HALOGEN_FPLOG=1 \
+      HALOGEN_FPS_MODE=60 timeout 150 ./halogen-render ../bin/disc/SLUS_205.65 --max-calls 8000000000 \
+      --load-save ../oracle/saves/s10:3
+    ```
+    From vb ~2700: 11-13 creature draws per frame at the faydark1 save point (8 runs, all 11+). They are goblin
+    corpses from the saved fight plus camp NPCs (raster run picture /tmp/vk_out/crowd_s103_3200.png); nothing
+    attacks, so this is a crowd, not a fight. Walking N/E/S/W/SW with the stick (+CROSS taps) leaves the corpses:
+    1-8. s11:0: 9-11, corpses too; s12:2: 7; battle1 (s04:1, `--warp 5000:battle1`, 70 s walking north): 1.
+    Cost (2 runs): busy 6.5-7.4 ms per engine frame, 60 efps, FPS_MODE=60 or auto: fits 16.7 ms twice over.
+    EE perf, 40 s: enginedraw::emit 15.5%, memmove 5.3%, skinning boneXform 4.7%, GS vertexKick/packed 5%,
+    HUD 0x3ce0 3.4%, scheduler 2.8%, VIF1 1.7%; game code small (modelDrawShadow 1.3%). With the CPU GS
+    rasteriser (no NORASTER) the same view costs 120-140 ms per frame and 50 ms once the corpses leave view.
+    Tried once: `--poke '2500:*40db70+10=00409c45000016c40000dcc2'` (x 5000, y -600, z -110, beside MSpawn
+    245-254, goblins vs wood elves): the player moves (count 1, sometimes 0: maybe below the ground), no spawn.
+    NEXT LEAD: live enemies: --poke the player (game-knowledge.md 4) next to an unvisited faydark1 MSpawn group
+    (`gob_reader.py objects FAYDARK1.GOB --type MSpawn`), or a card saved before a fight.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
   Partial run 2026-12-29 on the Demon Stone prototype already in `bin/` (SLUS_208.04, Stormfront's licensed

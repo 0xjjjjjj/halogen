@@ -210,6 +210,7 @@ add_executable(halogen-render
 )
 target_include_directories(halogen-render PRIVATE
     ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/hosts/shared
     ${CMAKE_SOURCE_DIR}/src/game
     ${CMAKE_SOURCE_DIR}/vendor/PS2Recomp/ps2xRuntime/include
     ${CMAKE_SOURCE_DIR}/vendor/PS2Recomp/ps2xRuntime/src/lib/Kernel

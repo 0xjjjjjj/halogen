@@ -13,6 +13,7 @@
 #include "main_headless_stubs.cpp"  // non-render stubs (audio, CD, IOP, engine)
 #include "platform.h"
 #include "Stubs/Pad.h"  // ps2_stubs::setPadOverrideState for --pad-script
+#include "halogen_padscript.h"
 #include "runtime/gs/ps2_gs_psmct32.h"  // block-interleaved display-buffer decode (Method 2)
 #include "runtime/gs/ps2_gs_psmct16.h"
 #include "runtime/gs/gs_cpu_backend.h"
@@ -56,10 +57,27 @@ static int g_frameCount = 0;
 static std::atomic<uint64_t> g_engineFrames{0};
 static PS2Runtime::RecompiledFunction g_drawWaitFinishedGen = nullptr;
 static uint32_t g_fplogPc = 0; // drawWaitFinished address the hook was installed at (item 31f)
+// Item 38: creature model draws per engine frame (Creature::draw calls), avg and max per log.
+static std::atomic<uint32_t> g_creatureDraws{0};
+static std::atomic<uint32_t> g_creatureMax{0};
+static std::atomic<uint64_t> g_creatureSum{0};
+static PS2Runtime::RecompiledFunction g_creatureDrawGen = nullptr;
+static constexpr uint32_t kCreatureDraw = 0x109808u; // draw__8CreatureP12_modelHeaderP8_textureT1
+static void fplogCreatureDraw(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
+{
+    if (ctx->pc == kCreatureDraw)
+        g_creatureDraws.fetch_add(1, std::memory_order_relaxed);
+    g_creatureDrawGen(rdram, ctx, rt);
+}
 static void fplogDrawWaitFinished(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 {
-    if (ctx->pc == g_fplogPc)
+    if (ctx->pc == g_fplogPc) {
         g_engineFrames.fetch_add(1, std::memory_order_relaxed);
+        const uint32_t n = g_creatureDraws.exchange(0, std::memory_order_relaxed);
+        g_creatureSum.fetch_add(n, std::memory_order_relaxed);
+        if (n > g_creatureMax.load(std::memory_order_relaxed))
+            g_creatureMax.store(n, std::memory_order_relaxed);
+    }
     g_drawWaitFinishedGen(rdram, ctx, rt);
 }
 
@@ -271,23 +289,12 @@ void Rcc2Dump(const char *tag);
 void Rcc2ArgDump(const char *tag); // [tmp]
 
 
-// Scripted pad input (--pad-script "FRAME:BUTTONS,..."). Button masks use the
-// padman bit convention (bit set = pressed). A press is held for
-// kPadScriptHoldFrames frames, first visible at its frame number.
-struct PadScriptEntry
-{
-    int frame;
-    uint16_t mask;
-    uint8_t lx = 0x80;     // left-stick axis while held (0x80 = centered)
-    uint8_t ly = 0x80;
-    bool fired = false;    // engine mode: press applied once vsyncTick reaches frame
-    bool released = false; // engine mode: hold expired
-};
-static std::vector<PadScriptEntry> g_padScript;
+// Scripted pad input (--pad-script, grammar in hosts/shared/halogen_padscript.h). Button masks
+// use the padman bit convention (bit set = pressed). An entry is held for its hold (default
+// 40 frames), first visible at its frame number.
+static std::vector<halogen::host::PadScriptEntry> g_padScript;
 static uint16_t g_padHeld = 0;
-static uint8_t g_padLx = 0x80;
-static uint8_t g_padLy = 0x80;
-static const int kPadScriptHoldFrames = 40;
+static uint8_t g_padAxis[4] = {0x80, 0x80, 0x80, 0x80};
 
 // --warp mirrors newLevel__FPc: levelName = zone, levelName[0x50] = entry (-1 default).
 struct PokeEntry
@@ -470,11 +477,12 @@ static void printUsage(const char* prog)
               << "  --max-calls N    Stop after N function dispatches\n"
               << "  --cd-root DIR    Set CD filesystem root directory\n"
               << "  --mc-root DIR    Directory holding mc0/ and mc1/ memory-card folders\n"
-              << "  --pad-script STR Scripted pad presses: FRAME:BUTTONS[,FRAME:BUTTONS...];\n"
-              << "                         buttons joined with '+', e.g. 600:CROSS,900:START.\n"
+              << "  --pad-script STR Scripted pad input: FRAME:TOKENS[/HOLD][,...]; tokens\n"
+              << "                         joined with '+', e.g. 600:CROSS,900:START,1000:LY=0/120.\n"
               << "                         Buttons: UP DOWN LEFT RIGHT START SELECT L1 L2 R1 R2\n"
-              << "                         L3 R3 SQUARE CROSS CIRCLE TRIANGLE. Each press is\n"
-              << "                         held 10 frames, first visible at its frame number.\n"
+              << "                         L3 R3 SQUARE CROSS CIRCLE TRIANGLE. Sticks: LX=v LY=v\n"
+              << "                         RX=v RY=v (0-255, 0x80 centre), SUP SDOWN SLEFT SRIGHT.\n"
+              << "                         Held HOLD frames (default 40), first visible at FRAME.\n"
               << "  --pad-script-engine Key --pad-script numbers to engine frames\n"
               << "                         (GS vsyncTick) instead of present-loop stamps.\n"
               << "  --landmark-vblank A,B,C Log wall time when vsyncTick reaches each A.\n"
@@ -513,65 +521,21 @@ static bool parsePadButton(const std::string &name, uint16_t &mask)
     return false;
 }
 
-// "600:CROSS,900:START" — comma-separated FRAME:BUTTONS entries; BUTTONS may
-// combine several names with '+'. Each press is held for kPadScriptHoldFrames
-// frames and is first visible at its frame number (the PPM frame_NNNNNN.ppm
-// of the same number shows it).
+static bool lookupPadmanButton(const std::string &name, uint32_t &mask)
+{
+    uint16_t m = 0;
+    if (!parsePadButton(name, m)) return false;
+    mask = m;
+    return true;
+}
+
+// FRAME:TOKEN[+TOKEN...][/HOLD] entries, comma-separated (hosts/shared/halogen_padscript.h).
 static bool parsePadScript(const std::string &spec)
 {
-    size_t pos = 0;
-    bool any = false;
-    while (pos < spec.size()) {
-        size_t comma = spec.find(',', pos);
-        std::string entry = spec.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
-        pos = comma == std::string::npos ? spec.size() : comma + 1;
-        // trim surrounding spaces
-        while (!entry.empty() && entry.front() == ' ') entry.erase(entry.begin());
-        while (!entry.empty() && entry.back() == ' ') entry.pop_back();
-        if (entry.empty()) continue;
-        const size_t colon = entry.find(':');
-        if (colon == std::string::npos) {
-            std::cerr << "pad-script: missing ':' in entry " << entry << "\n";
-            return false;
-        }
-        const int frame = static_cast<int>(std::strtol(entry.substr(0, colon).c_str(), nullptr, 10));
-        if (frame < 0) {
-            std::cerr << "pad-script: negative frame in entry " << entry << "\n";
-            return false;
-        }
-        uint16_t mask = 0;
-        uint8_t lx = 0x80, ly = 0x80;
-        // [tmp] r5.9 stick tokens: left-stick directions while the entry is held
-        static const std::pair<std::string, std::pair<uint8_t, uint8_t>> kStickDirs[] = {
-            {"SLEFT", {0x00, 0x80}}, {"SRIGHT", {0xFF, 0x80}},
-            {"SUP", {0x80, 0x00}},   {"SDOWN", {0x80, 0xFF}},
-        };
-        size_t bpos = colon + 1;
-        while (bpos <= entry.size()) {
-            size_t plus = entry.find('+', bpos);
-            std::string btn = entry.substr(bpos, plus == std::string::npos ? std::string::npos : plus - bpos);
-            bpos = plus == std::string::npos ? entry.size() + 1 : plus + 1;
-            if (btn.empty()) continue;
-            bool isStick = false;
-            for (const auto &sd : kStickDirs) {
-                if (btn == sd.first) { lx = sd.second.first; ly = sd.second.second; isStick = true; break; }
-            }
-            if (isStick) continue;
-            uint16_t bit = 0;
-            if (!parsePadButton(btn, bit)) {
-                std::cerr << "pad-script: unknown button " << btn << "\n";
-                return false;
-            }
-            mask |= bit;
-        }
-        if (mask == 0 && lx == 0x80 && ly == 0x80) {
-            std::cerr << "pad-script: no buttons in entry " << entry << "\n";
-            return false;
-        }
-        g_padScript.push_back({frame, mask, lx, ly});
-        any = true;
-    }
-    return any;
+    std::string why;
+    if (halogen::host::parsePadScript(spec, g_padScript, lookupPadmanButton, &why)) return true;
+    std::cerr << "pad-script: " << (why.empty() ? "empty script" : why) << "\n";
+    return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -594,7 +558,8 @@ int main(int argc, char* argv[])
                 return 1;
             }
             std::cout << "[render] pad-script: " << g_padScript.size()
-                      << " entry(ies), presses held " << kPadScriptHoldFrames << " frames"
+                      << " entry(ies), presses held " << halogen::host::kPadScriptDefaultHold
+                      << " frames unless /HOLD is given"
                       << std::endl;
         } else if (arg == "--deterministic") {
             g_det = true;
@@ -716,6 +681,10 @@ int main(int argc, char* argv[])
             g_drawWaitFinishedGen = runtime.lookupFunction(wfAddr);
             g_fplogPc = wfAddr;
             runtime.registerFunction(wfAddr, fplogDrawWaitFinished);
+        }
+        if (runtime.hasFunction(kCreatureDraw)) {
+            g_creatureDrawGen = runtime.lookupFunction(kCreatureDraw);
+            runtime.registerFunction(kCreatureDraw, fplogCreatureDraw);
         }
     }
     enginedraw::install(runtime); // HALOGEN_ENGINE_DRAW=record; after fplog so both hooks chain
@@ -973,7 +942,13 @@ int main(int argc, char* argv[])
                     const double busyMs = ef > lastEf ? (dt * 1e3 - (idle - lastIdle) / 1e6) / double(ef - lastEf) : 0.0;
                     std::cerr << std::dec << "[render] fplog t=" << std::chrono::duration<double>(nowT - startTime).count()
                               << " vb=" << vb << " ef=" << ef << " efps=" << (ef - lastEf) / dt
-                              << " vbps=" << (vb - lastVb) / dt << " busy_ms=" << busyMs << std::endl;
+                              << " vbps=" << (vb - lastVb) / dt << " busy_ms=" << busyMs;
+                    if (g_creatureDrawGen) {
+                        const uint64_t cs = g_creatureSum.exchange(0, std::memory_order_relaxed);
+                        std::cerr << " creatures=" << (ef > lastEf ? double(cs) / double(ef - lastEf) : 0.0)
+                                  << "/" << g_creatureMax.exchange(0, std::memory_order_relaxed);
+                    }
+                    std::cerr << std::endl;
                     lastT = nowT; lastEf = ef; lastVb = vb; lastIdle = idle;
                 }
             }
@@ -1274,6 +1249,10 @@ int main(int argc, char* argv[])
                                 std::fwrite(&pixels[i], 1, 3, ppm);
                             std::fclose(ppm);
                         }
+                        if (g_padScriptEngine) // map present stamps to the script's vsyncTick
+                            std::cerr << "[render] dump f=" << frameNum << " vb="
+                                      << runtime.memory().gs().vsyncTick.load(std::memory_order_acquire)
+                                      << " ef=" << g_engineFrames.load(std::memory_order_relaxed) << std::endl;
                         // [tmp] round-2 item 7 A12: the FBP columns right of the
                         // 640 clamp, same frame; does the village live out there?
                         // CopyFrameToHostRgba fills full 640x512 rows; use the first rh.
@@ -1320,54 +1299,31 @@ int main(int argc, char* argv[])
                                   << dst << std::dec << " n=" << p.bytes.size() << std::endl;
                     }
 
-                    // Apply scripted pad input for the next frame: entry F is
-                    // held for kPadScriptHoldFrames frames, first visible at F.
+                    // Apply scripted pad input for the next frame: an entry is first visible at
+                    // its frame and held for its hold. Engine-frame mode keys to vsyncTick and
+                    // survives ef jumps between pump iterations (turbo pacing).
                     if (!g_padScript.empty()) {
-                        if (g_padScriptEngine) {
-                            // Engine-frame mode: fire when vsyncTick reaches the entry,
-                            // release kPadScriptHoldFrames engine frames later. Survives
-                            // ef jumps between pump iterations (turbo pacing).
-                            const uint64_t efNow =
-                                runtime.memory().gs().vsyncTick.load(std::memory_order_acquire);
-                            for (PadScriptEntry &e : g_padScript) {
-                                if (!e.fired && efNow >= static_cast<uint64_t>(e.frame)) {
-                                    e.fired = true;
-                                    g_padHeld |= e.mask;
-                                    g_padLx = e.lx;
-                                    g_padLy = e.ly;
-                                    std::cerr << "[render] pad-script(ef): vblank " << e.frame
-                                              << " press mask=0x" << std::hex << std::setw(4)
-                                              << std::setfill('0') << e.mask << std::dec
-                                              << " ef=" << efNow << " (held "
-                                              << kPadScriptHoldFrames << " engine frames)" << std::endl;
-                                } else if (e.fired && !e.released &&
-                                           efNow >= static_cast<uint64_t>(e.frame) + kPadScriptHoldFrames) {
-                                    e.released = true;
-                                    g_padHeld &= ~e.mask;
-                                    g_padLx = 0x80;
-                                    g_padLy = 0x80;
+                        const uint64_t now = g_padScriptEngine
+                            ? runtime.memory().gs().vsyncTick.load(std::memory_order_acquire)
+                            : static_cast<uint64_t>(frameNum) + 1;
+                        const char *tag = g_padScriptEngine ? "pad-script(ef): vblank " : "pad-script: frame ";
+                        const halogen::host::PadScriptState st = halogen::host::padScriptAdvance(
+                            g_padScript, now, [&](const halogen::host::PadScriptEntry &e, bool pressed) {
+                                if (!pressed) return;
+                                std::cerr << "[render] " << tag << e.frame << " press mask=0x" << std::hex
+                                          << std::setw(4) << std::setfill('0') << e.mask << std::dec;
+                                if (e.axisSet) {
+                                    static const char *kAx[] = {"LX", "LY", "RX", "RY"};
+                                    for (int i = 0; i < 4; ++i)
+                                        if (e.axisSet & (1u << i)) std::cerr << " " << kAx[i] << "=" << int(e.axis[i]);
                                 }
-                            }
-                        } else {
-                        const int nextFrame = frameNum + 1;
-                        for (const PadScriptEntry &e : g_padScript) {
-                            if (e.frame == nextFrame) {
-                                g_padHeld |= e.mask;
-                                g_padLx = e.lx;
-                                g_padLy = e.ly;
-                                std::cerr << "[render] pad-script: frame " << e.frame
-                                          << " press mask=0x" << std::hex << e.mask << std::dec
-                                          << " (held " << kPadScriptHoldFrames << " frames)" << std::endl;
-                            } else if (e.frame + kPadScriptHoldFrames == nextFrame) {
-                                g_padHeld &= ~e.mask;
-                                g_padLx = 0x80;
-                                g_padLy = 0x80;
-                            }
-                        }
-                        }
-                        // Active-low mask: pressed bits are cleared; sticks centered.
-                        ps2_stubs::setPadOverrideState(
-                            static_cast<uint16_t>(0xFFFFu & ~g_padHeld), g_padLx, g_padLy, 0x80, 0x80);
+                                std::cerr << " now=" << now << " (held " << e.hold << ")" << std::endl;
+                            });
+                        g_padHeld = static_cast<uint16_t>(st.buttons);
+                        for (int i = 0; i < 4; ++i) g_padAxis[i] = st.axis[i];
+                        // Active-low mask: pressed bits are cleared.
+                        ps2_stubs::setPadOverrideState(static_cast<uint16_t>(0xFFFFu & ~g_padHeld),
+                                                       g_padAxis[0], g_padAxis[1], g_padAxis[2], g_padAxis[3]);
                     }
                 }
             } else {
