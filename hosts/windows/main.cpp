@@ -912,7 +912,9 @@ int main(int argc, char **argv)
     uint64_t simT = 0;
     std::deque<std::pair<uint64_t, uint32_t>> simArrivals; // (engine frame stamp ns, frames)
     ImageHandle shownImg, shownScan;
-    uint32_t pgsWarm = 4; // presents paraLLEl has drawn since it last idled (window, F9)
+    // F9 from an idle paraLLEl (window): the Vulkan frame stays up to this engine frame. The frame in
+    // flight was fed without draws and the first full one lacks its previous frame (bloom): ~3 frames
+    uint64_t pgsWarmEf = 0;
     bool shownEnh = false;
     auto frameStart = std::chrono::steady_clock::now();
     halogen_pad_state pad{};
@@ -1043,7 +1045,7 @@ int main(int argc, char **argv)
                 std::fprintf(stderr, "[windows-host] paraLLEl %s at present %llu\n", idle ? "idle" : "draws",
                              (unsigned long long)f);
                 host.pgsIdle.store(idle, std::memory_order_relaxed);
-                pgsWarm = idle ? 0 : pgsWarm;
+                if (!idle) pgsWarmEf = halogen_core_engine_frames(core) + 4;
                 enginetex::setForwardIdle(idle); // from the next engine frame end
             }
         }
@@ -1230,10 +1232,8 @@ int main(int argc, char **argv)
                     }
                     gpuImg = shownImg;
                 }
-                else if (pgsWarm < 4)
-                    gpuImg = shownImg; // F9 from an idle paraLLEl: the last Vulkan frame for 4 presents
-                if (!host.pgsIdle.load(std::memory_order_relaxed) && pgsWarm < 4)
-                    ++pgsWarm;
+                else if (efNow < pgsWarmEf)
+                    gpuImg = shownImg; // paraLLEl has not drawn a whole frame since it idled
                 if (enh || show || !shownScan)
                     shownScan = local.image; // enhanced: the fallback until the first engine frame
                 auto cmd = device->request_command_buffer();
