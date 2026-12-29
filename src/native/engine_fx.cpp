@@ -4,6 +4,7 @@
 #include "engine_tex.h"
 #include "ps2_runtime.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -54,6 +55,9 @@ void gpuFx(uint32_t kind, const uint8_t *gif, size_t bytes)
     GpuFrame::FxVertex q[3]; // kicks since PRIM: list/sprite in order; strip the last 3; fan the first + last 2
     size_t qn = 0;
     const size_t base = v.size(), b0 = b.size();
+    if (const size_t need = base + bytes / 16u * 3u; need > v.capacity()) // <= 3 vertices per GIF qword
+        v.reserve(std::max(need, v.capacity() * 2u));
+    auto put = [&v](const GpuFrame::FxVertex *p, size_t n) { for (size_t i = 0; i < n; ++i) v.push_back(p[i]); };
     size_t pos = 0, start = base;
     uint64_t &lastTex0 = g_memoTex0;
     GpuFrame::FxTex &lastTex = g_memo;
@@ -85,7 +89,7 @@ void gpuFx(uint32_t kind, const uint8_t *gif, size_t bytes)
         if (type == 3u)
         {
             q[qn++] = cur;
-            if (qn == 3u) { v.insert(v.end(), q, q + 3); qn = 0; }
+            if (qn == 3u) { put(q, 3); qn = 0; }
         }
         else if (type == 4u || type == 5u)
         {
@@ -96,7 +100,7 @@ void gpuFx(uint32_t kind, const uint8_t *gif, size_t bytes)
                 q[1] = q[2];
                 q[2] = cur;
             }
-            if (++qn >= 3u && !adc) v.insert(v.end(), q, q + 3);
+            if (++qn >= 3u && !adc) put(q, 3);
         }
         else if (type == 6u)
         {
@@ -108,7 +112,7 @@ void gpuFx(uint32_t kind, const uint8_t *gif, size_t bytes)
                 c.x = q[0].x; c.u = q[0].u;
                 d.y = q[0].y; d.v = q[0].v;
                 const GpuFrame::FxVertex t[6] = {a, d, c, d, e, c};
-                v.insert(v.end(), t, t + 6);
+                put(t, 6);
                 qn = 0;
             }
         }
@@ -126,6 +130,23 @@ void gpuFx(uint32_t kind, const uint8_t *gif, size_t bytes)
         pos += 16u;
         if (pos + qw * 16u > bytes) break;
         if ((lo >> 46) & 1u) setPrim((lo >> 47) & 0x7FFu);
+        if (flg == 0u && nreg == 2u && (hi & 0xFFu) == 0x43u)
+        { // UV then XYZF2 per vertex (the water strips): the loop below without the register dispatch
+            const uint8_t *g = gif + pos;
+            for (uint32_t i = 0; i < nloop; ++i, g += 32)
+            {
+                uint32_t w[8];
+                std::memcpy(w, g, 32);
+                cur.u = (w[0] & 0x3FFFu) / 16.0f;
+                cur.v = (w[1] & 0x3FFFu) / 16.0f;
+                cur.x = (w[4] & 0xFFFFu) / 16.0f - 2048.0f;
+                cur.y = (w[5] & 0xFFFFu) / 16.0f - 2048.0f;
+                cur.z = static_cast<float>((w[6] >> 4) & 0xFFFFFFu);
+                kick(((w[7] >> 15) & 1u) != 0u);
+            }
+            pos += qw * 16u;
+            continue;
+        }
         if (flg == 0u)
             for (uint32_t i = 0; i < nloop; ++i)
                 for (uint32_t r = 0; r < nreg; ++r)

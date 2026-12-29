@@ -1855,8 +1855,241 @@ namespace
                                 _mm_castps_si128(_mm_cmpge_ps(x, _mm_set1_ps(2147483648.0f))));
             put<LM>(d, _mm_castsi128_ps(i));
         }
+        // Register forms: sticky to sk; NA/NB/NC false skips norm4 of an FMAC/ITOF result (identity)
+        template <int Op> __attribute__((noinline)) __m128 slowR(__m128 old, __m128 a, __m128 b, __m128 c, int lm)
+        {
+            alignas(16) float d[4];
+            _mm_store_ps(d, old);
+            slow<Op>(d, a, b, c, lm);
+            return _mm_load_ps(d);
+        }
+        template <int LM> __attribute__((always_inline)) inline __m128 keep(__m128 old, __m128 r)
+        {
+            if constexpr (LM == 0xF) return r;
+            else return _mm_blend_ps(old, r, LM);
+        }
+        template <bool N> __attribute__((always_inline)) inline __m128 nz(__m128 v)
+        {
+            if constexpr (N) return norm4(v);
+            else return v;
+        }
+        template <int LM, bool NA = true, bool NB = true>
+        __attribute__((always_inline)) inline __m128 addR(uint32_t &sk, __m128 old, __m128 a, __m128 b)
+        {
+            const __m128 na = nz<NA>(a), nb = nz<NB>(b);
+            const __m128 r = _mm_add_ps(na, nb);
+            const int z = _mm_movemask_ps(_mm_cmpeq_ps(na, _mm_xor_ps(nb, _mm_set1_ps(-0.0f))));
+            if (__builtin_expect(((normal4(r) | z) & LM) != LM, 0)) return slowR<0>(old, a, b, b, LM);
+            sk |= ((_mm_movemask_ps(r) & LM) ? 2u : 0u) | ((z & LM) ? 1u : 0u);
+            return keep<LM>(old, r);
+        }
+        template <int LM, bool NA = true, bool NB = true>
+        __attribute__((always_inline)) inline __m128 mulR(uint32_t &sk, __m128 old, __m128 a, __m128 b)
+        {
+            const __m128 na = nz<NA>(a), nb = nz<NB>(b);
+            const __m128 r = _mm_mul_ps(na, nb);
+            const __m128 zero = _mm_setzero_ps();
+            const int z = _mm_movemask_ps(_mm_or_ps(_mm_cmpeq_ps(na, zero), _mm_cmpeq_ps(nb, zero)));
+            if (__builtin_expect(((normal4(r) | z) & LM) != LM, 0)) return slowR<2>(old, a, b, b, LM);
+            sk |= ((_mm_movemask_ps(r) & LM) ? 2u : 0u) | ((z & LM) ? 1u : 0u);
+            return keep<LM>(old, r);
+        }
+        template <int LM, bool NC = true, bool NA = true, bool NB = true>
+        __attribute__((always_inline)) inline __m128 maddR(uint32_t &sk, __m128 old, __m128 acc, __m128 a, __m128 b)
+        {
+            const __m128 nc = nz<NC>(acc), na = nz<NA>(a), nb = nz<NB>(b);
+            const __m128 zero = _mm_setzero_ps();
+            const __m128 p = _mm_mul_ps(na, nb), r = _mm_add_ps(nc, p);
+            const __m128 zp = _mm_or_ps(_mm_cmpeq_ps(na, zero), _mm_cmpeq_ps(nb, zero));
+            const __m128 kp = _mm_andnot_ps(_mm_cmpeq_ps(nc, zero), zp); // zero product, acc != 0
+            const int k = _mm_movemask_ps(kp);
+            if (__builtin_expect((((normal4(p) & normal4(r)) | k) & LM) != LM, 0)) return slowR<3>(old, a, b, acc, LM);
+            const __m128 res = _mm_blendv_ps(r, nc, kp);
+            sk |= ((_mm_movemask_ps(_mm_or_ps(p, res)) & LM) ? 2u : 0u) | ((k & LM) ? 1u : 0u);
+            return keep<LM>(old, res);
+        }
+        // Step forms: bad = lanes the fast rules miss (caller reruns the step), sg/zr = sticky S/Z
+        struct Acc { __m128 bad, sg, zr; };
+        template <int LM> __attribute__((always_inline)) inline __m128 lm()
+        {
+            return _mm_castsi128_ps(_mm_setr_epi32(LM & 1 ? -1 : 0, LM & 2 ? -1 : 0, LM & 4 ? -1 : 0, LM & 8 ? -1 : 0));
+        }
+        __attribute__((always_inline)) inline __m128 normalM(__m128 v) // lanes as normal()
+        {
+            const __m128i a = _mm_and_si128(_mm_castps_si128(v), _mm_set1_epi32(0x7FFFFFFF));
+            return _mm_castsi128_ps(_mm_and_si128(_mm_cmpgt_epi32(a, _mm_set1_epi32(0x007FFFFF)),
+                                                  _mm_cmplt_epi32(a, _mm_set1_epi32(0x7F7FFFFF))));
+        }
+        template <int LM> __attribute__((always_inline)) inline void note(Acc &x, __m128 ok, __m128 s, __m128 z)
+        {
+            if constexpr (LM == 0xF)
+            {
+                x.bad = _mm_or_ps(x.bad, _mm_xor_ps(ok, lm<0xF>()));
+                x.sg = _mm_or_ps(x.sg, s);
+                x.zr = _mm_or_ps(x.zr, z);
+            }
+            else
+            {
+                x.bad = _mm_or_ps(x.bad, _mm_andnot_ps(ok, lm<LM>()));
+                x.sg = _mm_or_ps(x.sg, _mm_and_ps(s, lm<LM>()));
+                x.zr = _mm_or_ps(x.zr, _mm_and_ps(z, lm<LM>()));
+            }
+        }
+        template <int LM> __attribute__((always_inline)) inline __m128 addF(Acc &x, __m128 old, __m128 a, __m128 b)
+        {
+            const __m128 r = _mm_add_ps(a, b);
+            const __m128 z = _mm_cmpeq_ps(a, _mm_xor_ps(b, _mm_set1_ps(-0.0f)));
+            note<LM>(x, _mm_or_ps(normalM(r), z), r, z);
+            return keep<LM>(old, r);
+        }
+        template <int LM> __attribute__((always_inline)) inline __m128 mulF(Acc &x, __m128 old, __m128 a, __m128 b)
+        {
+            const __m128 r = _mm_mul_ps(a, b);
+            const __m128 zero = _mm_setzero_ps();
+            const __m128 z = _mm_or_ps(_mm_cmpeq_ps(a, zero), _mm_cmpeq_ps(b, zero));
+            note<LM>(x, _mm_or_ps(normalM(r), z), r, z);
+            return keep<LM>(old, r);
+        }
+        template <int LM>
+        __attribute__((always_inline)) inline __m128 maddF(Acc &x, __m128 old, __m128 c, __m128 a, __m128 b)
+        {
+            const __m128 zero = _mm_setzero_ps();
+            const __m128 p = _mm_mul_ps(a, b), r = _mm_add_ps(c, p);
+            const __m128 zp = _mm_or_ps(_mm_cmpeq_ps(a, zero), _mm_cmpeq_ps(b, zero));
+            const __m128 kp = _mm_andnot_ps(_mm_cmpeq_ps(c, zero), zp);
+            const __m128 res = _mm_blendv_ps(r, c, kp);
+            note<LM>(x, _mm_or_ps(_mm_and_ps(normalM(p), normalM(r)), kp), _mm_or_ps(p, res), kp);
+            return keep<LM>(old, res);
+        }
+        template <bool N> __attribute__((always_inline)) inline __m128 ftoi4R(__m128 v)
+        {
+            const __m128 x = _mm_mul_ps(nz<N>(v), _mm_set1_ps(16.0f));
+            __m128i i = _mm_cvttps_epi32(x);
+            i = _mm_blendv_epi8(i, _mm_set1_epi32(0x7FFFFFFF),
+                                _mm_castps_si128(_mm_cmpge_ps(x, _mm_set1_ps(2147483648.0f))));
+            return _mm_castsi128_ps(i);
+        }
+        template <int C> __attribute__((always_inline)) inline float ln(__m128 v)
+        {
+            return _mm_cvtss_f32(_mm_shuffle_ps(v, v, _MM_SHUFFLE(C, C, C, C)));
+        }
     }
     float loiF(uint32_t bits) { float f; std::memcpy(&f, &bits, 4); return f; }
+    // Scalar FMAC forms with the sticky bits in sk (the rare cases go through add/sub: g_sticky)
+    __attribute__((always_inline)) inline float addL(uint32_t &sk, float a, float b)
+    {
+        const float na = norm(a), nb = norm(b), r = na + nb;
+        if (__builtin_expect(normal(r), 1)) { sk |= std::signbit(r) ? 2u : 0u; return r; }
+        if (na == -nb) { sk |= std::signbit(r) ? 3u : 1u; return r; }
+        return add(a, b);
+    }
+    __attribute__((always_inline)) inline float subL(uint32_t &sk, float a, float b)
+    {
+        const float na = norm(a), nb = norm(b), r = na - nb;
+        if (__builtin_expect(normal(r), 1)) { sk |= std::signbit(r) ? 2u : 0u; return r; }
+        if (na == nb) { sk |= std::signbit(r) ? 3u : 1u; return r; }
+        return sub(a, b);
+    }
+    __attribute__((always_inline)) inline float divq1L(uint32_t &di, uint32_t &dis, float den) // divq(1, den)
+    {
+        den = norm(den);
+        if (__builtin_expect(den == 0.0f, 0))
+        {
+            di = 0x20u; dis |= 0x20u;
+            return std::signbit(den) ? -std::numeric_limits<float>::max() : std::numeric_limits<float>::max();
+        }
+        di = 0u;
+        return norm(1.0f / den);
+    }
+    __attribute__((always_inline)) inline float itof16(float raw) // ITOF4: exact, so * 1/16 == / 16
+    {
+        int32_t iv;
+        std::memcpy(&iv, &raw, 4);
+        return static_cast<float>(iv) * 0.0625f;
+    }
+    // 0x1c0 row loop in SSE with the VF registers in locals; run1c0T<false> is the reference order
+    struct Water1c0
+    {
+        Mem m;
+        __m128 n1, n2, n3, n4, v15, v21, v22, v24, v25, v26, v28, v29, acc;
+        float v14w, v14wn, v27x, v30x, v31x, v31y, v31zn, v23x, v23y, q, kTex, kHalf;
+        int32_t vi2, vi3, vi5, vi6;
+        uint32_t sk = 0, di = 0, dis = 0;
+        __m128 ld(int32_t a) { return _mm_loadu_ps(reinterpret_cast<const float *>(m.q(static_cast<uint32_t>(a)))); }
+        void st(int32_t a, __m128 v) { _mm_storeu_ps(reinterpret_cast<float *>(m.q(static_cast<uint32_t>(a))), v); }
+        template <bool F> __attribute__((always_inline)) inline void step() // F: first step, operands raw
+        {
+            v24 = sv::addR<7, F, false>(sk, v24, v24, v15);
+            std::memcpy(&v30x, m.q(static_cast<uint32_t>(vi2++)), 4);
+            const float s26x = subL(sk, sv::ln<0>(v22), v31x);
+            const float qn = divq1L(di, dis, sv::ln<3>(v28));
+            v31y = addL(sk, v31y, v14w);
+            v22 = ld(vi5++);
+            const float s26y = addL(sk, 0.0f, v27x);
+            v23x = v31x; v23y = v31y;
+            v31x = itof16(v30x);
+            v21 = ld(vi6);
+            v29 = sv::ftoi4R<F>(v29);
+            v25 = _mm_blend_ps(v25, ld(vi6 + 1), 7);
+            vi6 += 4;
+            v22 = _mm_move_ss(v22, _mm_set_ss(itof16(sv::ln<0>(v22))));
+            const __m128 in26 = _mm_blend_ps(v26, _mm_unpacklo_ps(_mm_set_ss(s26x), _mm_set_ss(s26y)), 3);
+            v26 = sv::mulR<0xF, F, false>(sk, in26, in26, _mm_set1_ps(kTex));
+            acc = sv::mulR<0xF, false, false>(sk, acc, n1, _mm_set1_ps(v31x));
+            acc = sv::maddR<0xF, false, false, false>(sk, acc, acc, n2, _mm_set1_ps(v31y));
+            st(vi3++, v29);
+            acc = sv::maddR<0xF, false, false, false>(sk, acc, acc, n3, _mm_set1_ps(v31zn));
+            st(vi3++, v24);
+            q = qn;
+            v24 = sv::mulR<7, F, false>(sk, v24, v28, _mm_set1_ps(q));
+            v28 = sv::maddR<0xF, false, false, false>(sk, v28, acc, n4, _mm_set1_ps(1.0f));
+            st(vi3++, v21);
+            v27x = subL(sk, v23x, v31x);
+            v29 = sv::addR<0xF, false, false>(sk, v29, v26, _mm_set1_ps(kHalf));
+            st(vi3++, v25);
+        }
+        sv::Acc ax{_mm_setzero_ps(), _mm_setzero_ps(), _mm_setzero_ps()};
+        // step<false> with the FMAC checks merged; any uncovered lane reruns step<false> from n's input
+        __attribute__((always_inline)) inline void fastStep()
+        {
+            Water1c0 n = *this;
+            sv::Acc &x = n.ax;
+            x.bad = _mm_setzero_ps();
+            n.v24 = sv::addF<7>(x, n.v24, n.v24, n.v15);
+            std::memcpy(&n.v30x, m.q(static_cast<uint32_t>(n.vi2++)), 4);
+            // SUB vf26x, ADD vf31y, ADD vf26y in one: a - b is a + (-b), bits and flags
+            const __m128 sa = _mm_setr_ps(sv::ln<0>(n.v22), n.v31y, 0.0f, 0.0f);
+            const __m128 sr = sv::addF<7>(x, sa, sa, _mm_setr_ps(-n.v31x, n.v14wn, n.v27x, 0.0f));
+            const __m128 qv = _mm_div_ss(_mm_set_ss(1.0f), _mm_set_ss(sv::ln<3>(n.v28))); // DIV: den normal
+            x.bad = _mm_or_ps(x.bad, _mm_andnot_ps(sv::normalM(qv), sv::lm<1>()));
+            const float qn = _mm_cvtss_f32(qv);
+            n.di = 0u;
+            n.v31y = sv::ln<1>(sr);
+            n.v22 = ld(n.vi5++);
+            n.v23x = n.v31x; n.v23y = n.v31y;
+            n.v31x = itof16(n.v30x);
+            n.v21 = ld(n.vi6);
+            const __m128 o29 = sv::ftoi4R<false>(n.v29);
+            n.v25 = _mm_blend_ps(n.v25, ld(n.vi6 + 1), 7);
+            n.vi6 += 4;
+            n.v22 = _mm_move_ss(n.v22, _mm_set_ss(itof16(sv::ln<0>(n.v22))));
+            const __m128 in26 = _mm_blend_ps(n.v26, _mm_shuffle_ps(sr, sr, _MM_SHUFFLE(0, 0, 2, 0)), 3);
+            n.v26 = sv::mulF<0xF>(x, in26, in26, _mm_set1_ps(n.kTex));
+            n.acc = sv::mulF<0xF>(x, n.acc, n.n1, _mm_set1_ps(n.v31x));
+            n.acc = sv::maddF<0xF>(x, n.acc, n.acc, n.n2, _mm_set1_ps(n.v31y));
+            n.acc = sv::maddF<0xF>(x, n.acc, n.acc, n.n3, _mm_set1_ps(n.v31zn));
+            const __m128 o24 = n.v24;
+            n.q = qn;
+            n.v24 = sv::mulF<7>(x, n.v24, n.v28, _mm_set1_ps(n.q));
+            n.v28 = sv::maddF<0xF>(x, n.v28, n.acc, n.n4, _mm_set1_ps(1.0f));
+            n.v27x = _mm_cvtss_f32(sv::addF<1>(x, sa, _mm_set_ss(n.v23x), _mm_set_ss(-n.v31x)));
+            n.v29 = sv::addF<0xF>(x, n.v29, n.v26, _mm_set1_ps(n.kHalf));
+            if (__builtin_expect(!_mm_testz_si128(_mm_castps_si128(x.bad), _mm_castps_si128(x.bad)), 0))
+                return step<false>();
+            *this = n;
+            st(vi3++, o29); st(vi3++, o24); st(vi3++, v21); st(vi3++, v25);
+        }
+    };
     template <bool Simd> Fallback run1c0T(VU1State &st, uint8_t *data, std::vector<uint8_t> &gif)
     { // 0xa88 via 0x1c0 (drawWater): 33-step pipelined row loop, 2 vertices each; cull pass if vi13
         Mem m{data};
@@ -1878,36 +2111,28 @@ namespace
         ++vi5;
         vf[31][1] = sub(vf[31][1], vf[14][3]);
         if constexpr (Simd)
-            do
-            { // the scalar loop below, FMAC ops 4 lanes at a time
-                sv::addV<7>(vf[24], sv::ld(vf[24]), sv::ld(vf[15]));
-                m.ld(static_cast<uint32_t>(vi2++), vf[30], 1);
-                vf[26][0] = sub(vf[22][0], vf[31][0]);
-                const float qn = divq(1.0f, vf[28][3]);
-                vf[31][1] = add(vf[31][1], vf[14][3]);
-                m.ld(static_cast<uint32_t>(vi5++), vf[22], 4);
-                vf[26][1] = add(0.0f, vf[27][0]);
-                std::memcpy(vf[23], vf[31], 16);
-                vf[31][0] = itof(vf[30][0], 16.0f);
-                m.ld(static_cast<uint32_t>(vi6++), vf[21], 4);
-                sv::ftoi4V<0xF>(vf[29], sv::ld(vf[29]));
-                m.ld(static_cast<uint32_t>(vi6++), vf[25], 3);
-                vf[22][0] = itof(vf[22][0], 16.0f);
-                sv::mulV<0xF>(vf[26], sv::ld(vf[26]), sv::bc(kTex));
-                sv::mulV<0xF>(acc, sv::ld(vf[1]), sv::bc(vf[31][0]));
-                vi6 += 2;
-                sv::maddV<0xF>(acc, sv::ld(acc), sv::ld(vf[2]), sv::bc(vf[31][1]));
-                m.st(static_cast<uint32_t>(vi3++), vf[29]);
-                sv::maddV<0xF>(acc, sv::ld(acc), sv::ld(vf[3]), sv::bc(vf[31][2]));
-                m.st(static_cast<uint32_t>(vi3++), vf[24]);
-                q = qn;
-                sv::mulV<7>(vf[24], sv::ld(vf[28]), sv::bc(q));
-                sv::maddV<0xF>(vf[28], sv::ld(acc), sv::ld(vf[4]), sv::bc(1.0f));
-                m.st(static_cast<uint32_t>(vi3++), vf[21]);
-                vf[27][0] = sub(vf[23][0], vf[31][0]);
-                sv::addV<0xF>(vf[29], sv::ld(vf[26]), sv::bc(kHalf));
-                m.st(static_cast<uint32_t>(vi3++), vf[25]);
-            } while ((vi2 & 0xFFFF) != (vi8 & 0xFFFF));
+        {
+            Water1c0 w{m};
+            auto L = [&](int r) { return _mm_loadu_ps(vf[r]); };
+            w.n1 = sv::norm4(L(1)); w.n2 = sv::norm4(L(2)); w.n3 = sv::norm4(L(3)); w.n4 = sv::norm4(L(4));
+            w.v15 = L(15); w.v21 = L(21); w.v22 = L(22); w.v24 = L(24); w.v25 = L(25); w.v26 = L(26);
+            w.v28 = L(28); w.v29 = L(29); w.acc = _mm_loadu_ps(acc);
+            w.v14w = vf[14][3]; w.v14wn = norm(vf[14][3]); w.v27x = vf[27][0]; w.v30x = vf[30][0];
+            w.v31x = vf[31][0]; w.v31y = vf[31][1];
+            w.v31zn = norm(vf[31][2]); w.v23x = vf[23][0]; w.v23y = vf[23][1]; w.q = q; w.kTex = kTex; w.kHalf = kHalf;
+            w.vi2 = vi2; w.vi3 = vi3; w.vi5 = vi5; w.vi6 = vi6;
+            w.step<true>();
+            while ((w.vi2 & 0xFFFF) != (vi8 & 0xFFFF)) w.fastStep();
+            auto S = [&](int r, __m128 v) { _mm_storeu_ps(vf[r], v); };
+            S(21, w.v21); S(22, w.v22); S(24, w.v24); S(25, w.v25); S(26, w.v26); S(28, w.v28); S(29, w.v29);
+            _mm_storeu_ps(acc, w.acc);
+            vf[27][0] = w.v27x; vf[30][0] = w.v30x; vf[31][0] = w.v31x; vf[31][1] = w.v31y;
+            vf[23][0] = w.v23x; vf[23][1] = w.v23y; vf[23][2] = vf[31][2]; vf[23][3] = vf[31][3];
+            q = w.q;
+            vi2 = w.vi2; vi3 = w.vi3; vi5 = w.vi5; vi6 = w.vi6;
+            g_sticky |= w.sk | (_mm_movemask_ps(w.ax.sg) ? 2u : 0u) | (_mm_movemask_ps(w.ax.zr) ? 1u : 0u);
+            g_di = w.di; g_diSticky |= w.dis;
+        }
         else
         do
         {
@@ -2376,6 +2601,22 @@ namespace
         st.pc = itop != 0 ? 0x12C8u : 0x12D8u;
         return kHandled;
     }
+    // prog in place, data and st restored on a fallback (one 16 KB copy, not scratch and back)
+    Fallback inPlaceOrUndo(VU1State &st, uint8_t *data, std::vector<uint8_t> &gif,
+                           Fallback (*prog)(VU1State &, uint8_t *, std::vector<uint8_t> &))
+    {
+        static uint8_t undo[kQwords * 16u]; // EE thread only (mingw thread_local is emulated TLS)
+        std::memcpy(undo, data, sizeof(undo));
+        const VU1State keep = st;
+        const Fallback r = prog(st, data, gif);
+        if (r != kHandled)
+        {
+            std::memcpy(data, undo, sizeof(undo));
+            st = keep;
+            gif.clear();
+        }
+        return r;
+    }
     uint64_t fnv(const uint8_t *p, size_t n, uint64_t h = 0xcbf29ce484222325ull)
     {
         for (size_t i = 0; i < n; ++i) h = (h ^ p[i]) * 0x100000001b3ull;
@@ -2472,41 +2713,15 @@ Fallback run(uint32_t startPC, VU1State &st, uint8_t *data, uint32_t dataSize, s
     else if (startPC == 0x1A0u)
         r = run1a0(st, data);
     else if (startPC == 0x240u)
-    { // scratch copy: a malformed cull tag falls back after memory writes
-        static std::vector<uint8_t> scratch4;
-        scratch4.assign(data, data + kQwords * 16u);
-        VU1State tmp = st;
-        r = run240(tmp, scratch4.data(), gif);
-        if (r == kHandled) { std::memcpy(data, scratch4.data(), kQwords * 16u); st = tmp; }
-        else gif.clear();
-    }
+        r = inPlaceOrUndo(st, data, gif, run240); // a malformed cull tag falls back after memory writes
     else if (startPC == 0x3CE0u && g_lastHash == 0x724f98dcc7e3c989ull)
         r = run3ce0Hud(st, data, gif); // never falls back: no scratch copy (32 KB moved per kick)
     else if (startPC == 0x3CE0u)
-    {
-        static thread_local std::vector<uint8_t> scratch3;
-        scratch3.assign(data, data + kQwords * 16u);
-        VU1State tmp = st;
-        r = run3ce0Kel(tmp, scratch3.data(), gif);
-        if (r == kHandled) { std::memcpy(data, scratch3.data(), kQwords * 16u); st = tmp; }
-        else gif.clear();
-    }
+        r = inPlaceOrUndo(st, data, gif, run3ce0Kel);
     else if (startPC == 0x230u)
         r = run230(st, data, gif);
-    else if (startPC == 0x220u || startPC == 0x210u)
-    { // run on a scratch copy so an unverified path can still fall back to the interpreter
-        static thread_local std::vector<uint8_t> scratch;
-        scratch.assign(data, data + kQwords * 16u);
-        VU1State tmp = st;
-        r = startPC == 0x220u ? run220(tmp, scratch.data(), gif) : run210(tmp, scratch.data(), gif);
-        if (r == kHandled)
-        {
-            std::memcpy(data, scratch.data(), kQwords * 16u);
-            st = tmp;
-        }
-        else
-            gif.clear();
-    }
+    else if (startPC == 0x220u || startPC == 0x210u) // an unverified path can still fall back
+        r = inPlaceOrUndo(st, data, gif, startPC == 0x220u ? run220 : run210);
     ps2round::set(mode);
     return r;
 }
