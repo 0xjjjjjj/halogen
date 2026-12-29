@@ -1,8 +1,9 @@
 #version 450
-// mode: bit0 textured, bit1 TCC, bits2-3 TFX, bit4 sharp; texels keep the GS alpha scale (0x80 = 1.0)
+// mode: bit0 textured, bit1 TCC, bits2-3 TFX, bit4 sharp, bit5 clamp to vRect; texels keep the GS alpha scale (0x80 = 1.0)
 layout(location = 0) in vec4 vColor;
 layout(location = 1) in vec2 vUv;
 layout(location = 2) flat in int vMode;
+layout(location = 3) flat in vec4 vRect;
 layout(location = 0) out vec4 outColor;
 layout(set = 0, binding = 0) uniform sampler2D uTex;
 
@@ -23,7 +24,13 @@ void main()
     vec4 c = vColor;
     if ((vMode & 1) != 0)
     {
-        vec4 t = texture(uTex, (vMode & 16) != 0 ? sharpUv(vUv) : vUv);
+        vec2 uv = (vMode & 16) != 0 ? sharpUv(vUv) : vUv;
+        if ((vMode & 32) != 0)
+        { // filtering stays inside the texels the GS reads for this prim (atlas neighbours, borders)
+            vec2 size = vec2(textureSize(uTex, 0)), lo = vRect.xy * size + 0.5, hi = vRect.zw * size - 0.5;
+            uv = clamp(uv * size, lo, max(lo, hi)) / size;
+        }
+        vec4 t = texture(uTex, uv);
         float ta = t.a * 255.0 / 128.0;
         int tfx = (vMode >> 2) & 3;
         bool tcc = (vMode & 2) != 0;
