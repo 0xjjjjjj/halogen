@@ -101,9 +101,10 @@ std::string freshMcRoot()
 std::atomic<uint64_t> g_engineFrames{0};
 std::atomic<uint64_t> g_engineFrameNs{0}; // steady_clock stamp of the latest one (frame pacing)
 PS2Runtime::RecompiledFunction g_drawWaitFinished = nullptr;
+uint32_t g_drawWaitPc = 0; // the address the counter hook was installed at (item 31f)
 void countDrawWaitFinished(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 {
-    if (ctx->pc == 0x15faa0u)
+    if (ctx->pc == g_drawWaitPc)
     {
         g_engineFrames.fetch_add(1, std::memory_order_relaxed);
         g_engineFrameNs.store(uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -245,6 +246,7 @@ extern "C" halogen_core *halogen_core_create(const halogen_core_config *config,
     if (wfAddr && runtime.hasFunction(wfAddr))
     {
         g_drawWaitFinished = runtime.lookupFunction(wfAddr);
+        g_drawWaitPc = wfAddr;
         runtime.registerFunction(wfAddr, countDrawWaitFinished);
     }
     enginedraw::install(runtime); // HALOGEN_ENGINE_DRAW / HALOGEN_GPU_DRAW; nothing without them

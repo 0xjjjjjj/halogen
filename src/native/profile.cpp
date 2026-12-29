@@ -40,6 +40,26 @@ constexpr Entry kEntries[] = {
     {"vuWaterProgram", 0x1c0u},           // vendor ps2_vu1_core.cpp native-list default (water)
 };
 
+// Item 31f: guest DATA addresses, resolved by sigdb.py from the instruction
+// each anchor function materialises (gp-relative offsets or absolute lui pairs;
+// _gp/_end come from the ELF symtab). Must stay in sync with sigdb.py's
+// PROFILE_DATA + SYMBOL_DATA; read through addrOr() at install time.
+constexpr Entry kDataEntries[] = {
+    {"engineDisable30fps", 0x48441cu},    // fps_mode.cpp kDisable30
+    {"fullFrameMode", 0x4843e4u},         // fps_mode.cpp kFullFrameMode
+    {"trippleBufferMode", 0x4843e0u},     // fps_mode.cpp kTripleBuffer
+    {"videoModeMirror", 0x484474u},       // fps_mode.cpp kModeMirror
+    {"switchToHalfCounter", 0x48446cu},   // fps_mode.cpp kSwitchToHalf
+    {"menuNm", 0x484ba0u},                // load_save.cpp kMenuNm
+    {"menu", 0x484ba4u},                  // load_save.cpp kMenu
+    {"attemptLoadGame", 0x486af0u},       // load_save.cpp kAttemptLoadGame
+    {"browserSlot", 0x486c48u},           // load_save.cpp kBrowserSlot
+    {"sortedDir", 0x7f7d40u},             // load_save.cpp kSortedDir
+    {"frustumPlanes", 0x6eb9b0u},         // draw_distance.cpp kPlanes
+    {"_gp", 0x4879f0u},                   // main_headless_stubs.cpp $gp
+    {"_end", 0x8ec91cu},                  // main_headless_stubs.cpp SetupHeap base
+};
+
 // The vendor's default list this file may rewrite (must match the fallback in
 // vendor/PS2Recomp/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp).
 constexpr const char *kDefaultNativeVu =
@@ -174,27 +194,40 @@ void loadAndReport(const char *elfName)
     g_active = true;
     applyWaterSlot();
 
-    constexpr int count = static_cast<int>(sizeof kEntries / sizeof kEntries[0]);
     int ok = 0, problems = 0;
-    for (const Entry &e : kEntries)
+    // Two flat arrays: hooks, then data (31f); sizes taken from the arrays
+    // themselves, not through pointers.
+    const int counts[] = {static_cast<int>(sizeof kEntries / sizeof kEntries[0]),
+                          static_cast<int>(sizeof kDataEntries / sizeof kDataEntries[0])};
+    const Entry *const tables[] = {kEntries, kDataEntries};
+    int count = 0;
+    for (int c : counts)
+        count += c;
+    for (int ti = 0; ti < 2; ++ti)
     {
-        uint64_t v = 0;
-        if (!lookup(g_json, e.name, v))
+        const Entry *t = tables[ti];
+        const int n = counts[ti];
+        for (int i = 0; i < n; ++i)
         {
-            std::fprintf(stderr, "[profile] missing %s\n", e.name);
-            ++problems;
-        }
-        else if (v > 0xFFFFFFFFull || static_cast<uint32_t>(v) != e.constant)
-        {
-            // A mismatch is not an error any more: with a profile loaded the
-            // hooks use the profile's address (item 31e).
-            std::fprintf(stderr, "[profile] mismatch %s: profile=0x%llx hard-coded=0x%x (using profile)\n",
-                         e.name, static_cast<unsigned long long>(v), e.constant);
-            ++problems;
-        }
-        else
-        {
-            ++ok;
+            const Entry &e = t[i];
+            uint64_t v = 0;
+            if (!lookup(g_json, e.name, v))
+            {
+                std::fprintf(stderr, "[profile] missing %s\n", e.name);
+                ++problems;
+            }
+            else if (v > 0xFFFFFFFFull || static_cast<uint32_t>(v) != e.constant)
+            {
+                // A mismatch is not an error any more: with a profile loaded the
+                // hooks use the profile's address (item 31e; data in 31f).
+                std::fprintf(stderr, "[profile] mismatch %s: profile=0x%llx hard-coded=0x%x (using profile)\n",
+                             e.name, static_cast<unsigned long long>(v), e.constant);
+                ++problems;
+            }
+            else
+            {
+                ++ok;
+            }
         }
     }
     std::fprintf(stderr, "[profile] using %s: ", path.c_str());
@@ -213,6 +246,19 @@ uint32_t addr(const char *name, uint32_t fallback)
     {
         std::fprintf(stderr, "[profile] %s not found in profile; hook stays off\n", name);
         return 0;
+    }
+    return static_cast<uint32_t>(v);
+}
+
+uint32_t addrOr(const char *name, uint32_t fallback)
+{
+    if (!g_active)
+        return fallback;
+    uint64_t v = 0;
+    if (!lookup(g_json, name, v) || v == 0 || v > 0xFFFFFFFFull)
+    {
+        std::fprintf(stderr, "[profile] %s not found in profile; using hard-coded 0x%x\n", name, fallback);
+        return fallback;
     }
     return static_cast<uint32_t>(v);
 }

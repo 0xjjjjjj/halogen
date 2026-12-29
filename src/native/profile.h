@@ -20,5 +20,11 @@ void loadAndReport(const char *elfName = nullptr);
 // then keep that hook off instead of installing at 0.
 uint32_t addr(const char *name, uint32_t fallback);
 
+// Like addr(), but for guest DATA addresses (item 31f): a profile loaded but
+// the entry missing or unusable logs and keeps the hard-coded fallback instead
+// of disabling the feature (the constant is right for CoN; only a foreign
+// profile would differ, and it carries its own value).
+uint32_t addrOr(const char *name, uint32_t fallback);
+
 bool active();
 } // namespace profile

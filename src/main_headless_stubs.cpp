@@ -4,6 +4,7 @@
 
 #include "ps2_runtime.h"
 #include "runtime/ps2_memory.h"
+#include "native/profile.h" // item 31f: _gp/_end from the signature profile
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -218,7 +219,9 @@ static void start_skip_init(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runti
     // gp-relative globals against _gp = 0x4879f0 (see `nm | grep " _gp$"`),
     // not against the ELF header value. $sp is set by the real SetupThread
     // syscall below (matching `_start`), not by the EE scheduler.
-    ctx->r[28] = _mm_set_epi64x(0, static_cast<int64_t>(0x4879f0u)); // $gp
+    // Item 31f: _gp comes from the profile (ELF symtab); constant is the fallback.
+    const uint32_t gpVal = profile::addrOr("_gp", 0x4879f0u);
+    ctx->r[28] = _mm_set_epi64x(0, static_cast<int64_t>(gpVal)); // $gp
 
     if (ctx->pc == 0x1001ecu)
     {
@@ -286,7 +289,7 @@ static void start_skip_init(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runti
     //   excludeAsyncCallbackStackRange(0x1FC0000, 0x2000000), which keeps the
     //   async callback pool out of the game's main stack -- something the EE
     //   scheduler's bare `$sp` setup never did.
-    ctx->r[4] = _mm_set_epi64x(0, static_cast<int64_t>(0x4879f0u));     // a0 = gp
+    ctx->r[4] = _mm_set_epi64x(0, static_cast<int64_t>(gpVal));         // a0 = gp
     ctx->r[5] = _mm_set_epi64x(0, static_cast<int64_t>(0x1fc0000u));    // a1 = stack
     ctx->r[6] = _mm_set_epi64x(0, static_cast<int64_t>(0x40000u));      // a2 = stack_size
     ctx->r[7] = _mm_set_epi64x(0, static_cast<int64_t>(0x5192c0u));     // a3 = args
@@ -299,7 +302,8 @@ static void start_skip_init(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runti
     //   a0 = 0x8EC91C (_end), a1 = -1 ("rest of RAM"), v1 = 0x3D, syscall.
     // Configures the runtime's guest heap (the newlib sbrk region); the
     // returned heap base is not consumed by the real _start either.
-    ctx->r[4] = _mm_set_epi64x(0, static_cast<int64_t>(0x8ec91cu));     // a0
+    // Item 31f: _end from the profile (ELF symtab); constant is the fallback.
+    ctx->r[4] = _mm_set_epi64x(0, static_cast<int64_t>(profile::addrOr("_end", 0x8ec91cu))); // a0
     ctx->r[5] = _mm_set_epi64x(0, static_cast<int64_t>(0xffffffffu));   // a1
     ctx->r[3] = _mm_set_epi64x(0, static_cast<int64_t>(0x3du));         // v1 = 0x3D
     runtime->handleSyscall(rdram, ctx, 0x0u);

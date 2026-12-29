@@ -54,9 +54,10 @@ static int g_frameCount = 0;
 // HALOGEN_FPLOG=1: engine frames counted at drawWaitFinished entry (0x15faa0), logged every 5 s
 static std::atomic<uint64_t> g_engineFrames{0};
 static PS2Runtime::RecompiledFunction g_drawWaitFinishedGen = nullptr;
+static uint32_t g_fplogPc = 0; // drawWaitFinished address the hook was installed at (item 31f)
 static void fplogDrawWaitFinished(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 {
-    if (ctx->pc == 0x15faa0u)
+    if (ctx->pc == g_fplogPc)
         g_engineFrames.fetch_add(1, std::memory_order_relaxed);
     g_drawWaitFinishedGen(rdram, ctx, rt);
 }
@@ -712,6 +713,7 @@ int main(int argc, char* argv[])
         if (wfAddr && runtime.hasFunction(wfAddr))
         {
             g_drawWaitFinishedGen = runtime.lookupFunction(wfAddr);
+            g_fplogPc = wfAddr;
             runtime.registerFunction(wfAddr, fplogDrawWaitFinished);
         }
     }

@@ -26,6 +26,15 @@ constexpr uint32_t kBrowserSlot = 0x486c48;      // browserSlot: index into sort
 constexpr uint32_t kSortedDir = 0x7f7d40;        // sortedDir: 10 sceMcTblGetDir (64 bytes)
 constexpr uint32_t kDirEntries = 10, kDirEntrySize = 64, kDirName = 0x20;
 constexpr uint32_t kTitleMenuNm = 0, kTitleMenu = 0x4286e0;  // the title main menu (Start New Game...)
+// Item 31f: the data addresses above are resolved from the profile at install
+// time (anchor instructions in runFrontEnd/runBrowser); constants stay as
+// fallback. kTitleMenu is a data-table value with no code reference and stays
+// a constant (docs/engine-signatures.md).
+uint32_t g_menuNm = kMenuNm;
+uint32_t g_menu = kMenu;
+uint32_t g_attemptLoadGame = kAttemptLoadGame;
+uint32_t g_browserSlot = kBrowserSlot;
+uint32_t g_sortedDir = kSortedDir;
 
 PS2Runtime::RecompiledFunction g_runFrontEnd = nullptr;
 PS2Runtime::RecompiledFunction g_runBrowser = nullptr;
@@ -65,7 +74,7 @@ void runFrontEnd(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 {
     g_runFrontEnd(rdram, ctx, rt);
     if (g_state != State::WaitTitle) return;
-    const uint32_t nm = rd32(rdram, kMenuNm), menu = rd32(rdram, kMenu);
+    const uint32_t nm = rd32(rdram, g_menuNm), menu = rd32(rdram, g_menu);
     if (nm != g_lastNm || menu != g_lastMenu) {
         std::cerr << "[load-save] v=" << tick(rt) << " menuNm=" << nm << " menu=0x" << std::hex << menu << std::dec << std::endl;
         g_lastNm = nm;
@@ -76,7 +85,7 @@ void runFrontEnd(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
     if (++g_stableCalls < 30) return;  // let the title menu settle in before leaving it
     std::cerr << "[load-save] v=" << tick(rt) << " title menu up: MC_LoadGameBrowser(0, 1)" << std::endl;
     callGuest(g_loadGameBrowser, rdram, ctx, rt, 0, 1);
-    rdram[kAttemptLoadGame] = 1;
+    rdram[g_attemptLoadGame] = 1;
     g_state = State::WaitBrowser;
 }
 
@@ -85,10 +94,10 @@ void runBrowser(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
     g_runBrowser(rdram, ctx, rt);
     if (g_state != State::WaitBrowser) return;
     for (uint32_t i = 0; i < kDirEntries; ++i) {
-        const char *name = reinterpret_cast<const char *>(rdram + kSortedDir + i * kDirEntrySize + kDirName);
+        const char *name = reinterpret_cast<const char *>(rdram + g_sortedDir + i * kDirEntrySize + kDirName);
         if (strncmp(name, g_slotName.c_str(), 32) != 0) continue;
         std::cerr << "[load-save] v=" << tick(rt) << " browser lists " << g_slotName << " at " << i << ": picked" << std::endl;
-        std::memcpy(rdram + kBrowserSlot, &i, 4);
+        std::memcpy(rdram + g_browserSlot, &i, 4);
         SET_GPR_S32(ctx, 2, 1);
         g_state = State::Done;
         return;
@@ -119,6 +128,11 @@ void install(PS2Runtime &runtime, int slot)
         std::fprintf(stderr, "[load-save] 0x%x/0x%x/0x%x not found in ELF; load-save stays off\n", fe, rb, gb);
         return;
     }
+    g_menuNm = profile::addrOr("menuNm", kMenuNm);
+    g_menu = profile::addrOr("menu", kMenu);
+    g_attemptLoadGame = profile::addrOr("attemptLoadGame", kAttemptLoadGame);
+    g_browserSlot = profile::addrOr("browserSlot", kBrowserSlot);
+    g_sortedDir = profile::addrOr("sortedDir", kSortedDir);
     g_runFrontEnd = runtime.lookupFunction(fe);
     g_runBrowser = runtime.lookupFunction(rb);
     g_loadGameBrowser = runtime.lookupFunction(gb);

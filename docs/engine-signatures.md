@@ -75,3 +75,101 @@ image (row 1's source window), not separate blobs.
 - First-kick caveat: a PC first kicked before a level load dumps the pre-overlay image (page-7
   tail zero). Observed 0x3cd0/0x3ce0 dumps are all post-load; pages 0-6 do not change, so the
   mapping is unaffected.
+
+# Guest data addresses in the profile (item 31f, round 6)
+
+`tools/sigdb.py profile ELF` now writes guest DATA addresses next to the hook
+addresses: for each one it decodes the instruction inside an anchor function
+(also resolved by signature) that materialises the address in the target ELF.
+Two forms:
+
+- `gp`: a `$gp`-relative load/store; address = the target ELF's `_gp` symbol +
+  the decoded sign-extended immediate.
+- `abs`: `lui rt,hi` at the anchor offset with `addiu/addi/ori rt,lo` at +4;
+  the pair is the absolute address (survives any re-layout, no `_gp` needed).
+
+When generating from CoN itself every decoded value must equal the hard-coded
+constant it replaces (built-in self-check; a failure marks the entry UNRESOLVED).
+C++ reads them through `profile::addrOr(name, fallback)` (src/native/profile.cpp),
+which keeps the constant when no profile is loaded or the entry is missing.
+
+## Derived entries (profiles/SLUS_205.65.json)
+
+| name | CoN address | anchor + offset | form | user |
+|---|---|---|---|---|
+| engineDisable30fps | 0x48441c | engineSetVideoMode+0x00 (lw) | gp | fps_mode.cpp |
+| fullFrameMode | 0x4843e4 | engineFrameEnd+0x98 (lw) | gp | fps_mode.cpp |
+| trippleBufferMode | 0x4843e0 | engineSetVideoMode+0x28 (sw) | gp | fps_mode.cpp |
+| videoModeMirror | 0x484474 | engineSetVideoMode+0x20 (sw) | gp | fps_mode.cpp |
+| switchToHalfCounter | 0x48446c | engineFrameEnd+0xb0 (sw) | gp | fps_mode.cpp |
+| menuNm | 0x484ba0 | runFrontEnd+0x120 (lw) | gp | load_save.cpp |
+| menu | 0x484ba4 | runFrontEnd+0x604 (lw) | gp | load_save.cpp |
+| attemptLoadGame | 0x486af0 | runFrontEnd+0xe50 (sb) | gp | load_save.cpp |
+| browserSlot | 0x486c48 | runBrowser+0x394 (lw) | gp | load_save.cpp |
+| sortedDir | 0x7f7d40 | runBrowser+0x1740 (lui/addiu) | abs | load_save.cpp |
+| frustumPlanes | 0x6eb9b0 | worldSetFrustum+0x88 (lui/addiu) | abs | draw_distance.cpp |
+| _gp | 0x4879f0 | ELF symtab symbol | - | main_headless_stubs.cpp ($gp, SetupThread a0) |
+| _end | 0x8ec91c | ELF symtab symbol | - | main_headless_stubs.cpp (SetupHeap a0) |
+
+Anchors resolved by signature like hooks (12 words, unique in CoN): the nine
+PROFILE_HOOKS plus `engineSetVideoMode` 0x1913a0 and `worldSetFrustum` 0x177810
+(PROFILE_ANCHORS; resolution anchors only, installed by nothing). The water VU
+slot 0x1c0 stays a constant (31b: 13 slots share one page-0 blob).
+
+## Inventory of every remaining guest address constant in src/native/ and src/*.cpp
+
+Gate grep: `rg -o '0x[0-9a-fA-F]{6,7}' src/native/*.cpp src/load_save.cpp
+src/main_gui.cpp src/main_headless*.cpp src/missing_stubs.cpp
+src/native_raster.cpp src/platform_*.cpp src/raylib_stubs_headless.cpp`
+(plus the two generated files below). Every hit falls in one of these groups:
+
+- **profile.cpp kEntries/kDataEntries** - the fallback constants of the 23
+  profile entries above; `profile::addrOr`/`addr` replace them at runtime.
+- **fps_mode.cpp kSwitchTo30 0x484470** - kept: no code reference in CoN (no
+  gp-relative -0x3580 access and no lui 0x43 materialisation anywhere in the
+  executable segments; scan /tmp/r6_31f_refs2.txt). The HALOGEN_FPS_MODE hook
+  only clears it; a foreign profile without a derivable address keeps this.
+- **load_save.cpp kTitleMenu 0x4286e0** - kept: no code reference; the value
+  occurs only as a data word (file offset 0x808678, a menu-definition table),
+  so there is no instruction to decode. Title-menu detection compares against
+  it after runFrontEnd's own reads of menuNm/menu (profiled).
+- **main_headless_render.cpp kLevelNameAddr 0x34b660** - kept: the level-name
+  string address is built by the game at runtime (no materialisation); halogen
+  only reads it for a log line.
+- **main_headless_render.cpp 0x486a5c/0x486a60/0x486a64** - kept: [tmp] debug
+  probe reads of the vendor vblank gate semaphores; not part of any hook.
+- **main_headless.cpp 0x17FA04** - kept: HALOGEN_DEBUG_MENU patch target, a
+  halogen-invented write, not game data with a code reference.
+- **main_headless_stubs.cpp boot constants** - kept: the whole `_start`
+  emulation stub is CoN-specific by nature (it replicates one function's
+  instruction sequence): `_args/_argv` 0x5192c0/0x5192c4, argv0 string 0x5192d0,
+  root_func 0x100250, _InitSys 0x2dd8e8, main 0x2d0818, pc checkpoints
+  0x1001ec/0x10023c, and the hardware scratchpad stack 0x1fc0000 + size
+  0x40000 (PS2 constants, not game data). Only `_gp`/`_end` are profiled.
+- **replace_range stub tables** (main_headless_stubs.cpp ~29 ranges,
+  main_headless_render.cpp stub list) - CoN *code* addresses for PS2Recomp
+  stubs; item 31 covers hooks, not the stub table. Out of scope, listed here.
+- **cave_prof.cpp hook address table** (25 code addresses incl. 0x190a48,
+  0x15faa0) - HALOGEN_CAVELOG instrumentation targets; counters only. The two
+  that are profile entries resolve through the profile elsewhere.
+- **engine_draw.cpp kRetWorldPolyset 0x17a5f4 / kRetWorldObject 0x179b14** -
+  mid-function return addresses compared against `$ra` (31a: no signature of
+  their own); code, kept.
+- **main_gui.cpp 0x2d8270/0x2e9098** - `replaceFunction` stubs (sceSifCallRpc
+  returns 0, lgAudInit gone) for the GUI front-end build; code addresses. The
+  first is a profile entry name but the GUI never runs the game's EE loop.
+- **native_iop.cpp 0x2d80a0/0x2d8270** - profiled hooks (sceSifBindRpc/
+  sceSifCallRpc). 0x000163a5/0x80000701 are SIF service ids, not addresses.
+- **Generated files** (`register_functions_gen.cpp`, `linker_stubs_gen.cpp`,
+  `missing_stubs.cpp` - the last two marked auto-generated): tables of CoN code
+  addresses written by the recompiler flow; never hand-edited, out of scope.
+- **Non-address constants** (the large majority of hits): RAM/VRAM masks
+  (0x1ffffff, 0xffffff, 0x7fffff...), float bit patterns and VU microcode
+  immediates in vu_world.cpp, FNV/hash constants in engine_tex.cpp, ASCII tag
+  words ("EDM1"/"EDF1"/"HUD1" 0x314d4445/0x31464445/0x31445548) in
+  engine_draw.cpp/engine_2d.cpp, CRC tables in native_raster.cpp. Verified by
+  reading each hit's context; none is a guest address.
+
+Evidence: /tmp/r6_31f_refs.txt and /tmp/r6_31f_refs2.txt (reference scans),
+`python3 tools/sigdb.py profile bin/disc/SLUS_205.65` (9/9 hooks, 11/11 data,
+2/2 symbols, 2/2 anchors; self-check passes), results.tsv r6.31f.

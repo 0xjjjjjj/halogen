@@ -154,6 +154,13 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   - Session note 2026-12-28 18:45 (Codex, supervised): Codex lane done. 31e TICKED (profile-applied hooks; all gate clauses: boot ok 10/10 via default discovery, det charcreate 102/102 identical x3 incl. the final binary, --load-save s10:0 kelethin HUD viewed, bad-profile logs "not found"/stays off). See 31e checkpoint and results.tsv r6.31e A1-A5. Remaining open items 29, 30, this parent, 34, 35, 33 are OWNER AGENTS lane and 32 WAITS ON OWNER; nothing for this worker. Note: tests/test_gen_recomp_stubs.py TestRealData fails 2/97 on a pinned stub count (PARKING) - not from this lane.
   - Session note 2026-12-28 18:52 (Codex, supervised): Codex lane done; `sigdb.py selftest` 7/7 at 18:47 local. Item 35's WAITS ON LAPTOP verified actionable-but-blocked: ssh sleeperblade OK, both exes staged (`halogen-windows-host.laptop.exe` / `.laptop0.exe`, 12-28 17:14), but the owner's `halogen-windows-host.exe` was running (PID 11140, checked 18:46) so `tools/laptop_run.sh` would skip; the gate requires measuring while the owner is not playing. Tree carries active uncommitted edits from other lanes (profile.cpp 18:13, draw_distance.cpp 18:30, QUEUE/results 18:44): do not build or edit over them.
   - Session note 2026-12-28 18:06 (Codex, supervised): re-verified; Codex lane still done. `sigdb.py selftest` 7/7 at 18:05 local, `[tmp] r6.31c` vendor dump now committed (`0cbbb6f`, merged via `agent/laptop`), 31d code committed at `ea0e412` (uncommitted tree edits are other lanes', left untouched). No REOPENED items; open items 29, 30, this parent, 34, 35, 33 are OWNER AGENTS and 32 WAITS ON OWNER.
+  - Session note 2026-12-28 20:16 (Codex, supervised): 31f TICKED - the last Codex-lane item; all of 31a-31f are done. `sigdb.py profile` now writes 23 entries (9 hooks + 11 decoded data addresses + _gp/_end + water constant), runtime `[profile] ok 23/23`, det charcreate 102/102 x2 == /tmp/vkperf_det4, load-save s10:0 kelethin frame viewed. Parent gate ("CoN runs with every hook resolved by signature; det byte-identical") is met by that evidence but the parent stays for the owner (OWNER lane). No open item left in the Codex lane; 29/30/34/35/33 are OWNER AGENTS, 32 WAITS ON OWNER.
+  - Session note 2026-12-28 20:35 (Codex, supervised): Codex lane still done (31a-31f ticked; `sigdb.py selftest`
+    7/7 at 20:19 local). Cleared item 35's WAITS ON LAPTOP action: laptop idle from 20:20, ran .laptop0/.laptop
+    twice each with FPLOG=1,samp (results.tsv r6.35 A2-lap{,-base}); A2 busy-gswait lower on both pairs, gate <33
+    still unmet. The uncommitted tree edits are 31f's own output (mtimes 19:42-20:16), left in place; the .offthread/
+    .combo exes staged on the laptop at 19:59/20:08 belong to another lane and were not touched. No open item is
+    available to this worker: 29/30/31/34/35/33 are OWNER AGENTS, 32 WAITS ON OWNER.
   - [x] **31a. Signature database (Codex).** TICKED 2026-12-28. Write `tools/sigdb.py`: for each address in a list, a signature of
     the function (instruction words with relocated fields masked), and a finder that scans an ELF and reports
     each match. Self-test on `bin/disc/SLUS_205.65`: every hooked function (list them from `src/native/` and
@@ -202,6 +209,10 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   WAITS ON LAPTOP: run tools/laptop_run.sh NAME EXE FPLOG (exe staged as C:\halogen-winhost\halogen-windows-host.laptop.exe,
     baseline .laptop0.exe) twice each; FPLOG=1,samp gives the laptop's own busy breakdown.
     Status 2026-12-28 18:52 (Codex): ssh OK and both exes staged (17:14); runs blocked while the owner's halogen-windows-host.exe is up (PID 11140 at 18:46) - retry when idle.
+    Status 2026-12-28 20:30 (Codex): DONE - laptop idle from 20:20; ran the staged pair twice each interleaved
+    (base/new/base/new) with FPLOG=1,samp: efps 15.7/17.2 -> 18.5/17.9, busy-gswait 61.8/48.1 -> 43.5/44.0 ms
+    (A2 lower on both pairs), but absolute busy drifted above the 19:14 vu0bones batch (36-41 ms) so the <33 ms
+    gate is still unmet; results.tsv r6.35 A2-lap{,-base}, logs /tmp/lap/lap_runs/.
   NEXT LEAD: enginetex feed + paraLLEl queue copy on one worker (fence at drawState); VU0 bone micro 10%.
   NEXT LEAD: enginetex feed + paraLLEl queue copy on one worker (fence at drawState).
   - [x] **31d. Hook profile from signatures (Codex).** TICKED 2026-12-28. Make `tools/sigdb.py profile ELF` write
@@ -226,7 +237,7 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   - A4 2026-12-28: --load-save ../oracle/saves/s10:0 with the profile -> title menu driven, slot0 picked, levelName 'kelethin' f=751, HUD frame 2250 viewed (/tmp/31e_ls_2250.png) [keep]
   - A5 2026-12-28: det charcreate run 3 on the final binary (after the hasFunction change) -> 102/102 identical to baseline and runs 1-2 [det]
   - Checkpoint: `profile::addr(name, fallback)` in src/native/profile.cpp is the one lookup helper; HALOGEN_PROFILE unset searches profiles/<ELF name>.json from the cwd upward (build-render reaches the repo root), "off"/"0" disables. engine_draw, load_save, native_iop, fps_mode, draw_distance and both drawWaitFinished counters (render fplog, halogen_core) take their addresses from it; a missing entry or an address with no function (`runtime.hasFunction`, since lookupFunction returns a stub for unknown PCs) logs "not found" and keeps that hook off. A vuWaterProgram differing from 0x1c0 rewrites HALOGEN_NATIVE_VU before the first XGKICK (never fires on CoN). halogen_core now loads the profile by default for the Windows host; profile.cpp added to the halogen_core library. Evidence: boot-check build-render/runs/20261228-181453_r6-31e-profile-hooks.log (`ok 10/10`, 0 exceptions); det /tmp/frames_det_cc_31e{,_b,_c} == /tmp/vkperf_det4; load-save /tmp/run_31e_ls.log + /tmp/31e_ls_2250.png; bad profile /tmp/run_31e_bad2.log; results.tsv r6.31e.
-  - [ ] **31f. Data addresses in the profile (Codex).** The native layers also use fixed guest DATA addresses
+  - [x] **31f. Data addresses in the profile (Codex).** TICKED 2026-12-28. The native layers also use fixed guest DATA addresses
     (e.g. fps_mode: fullFrameMode 0x4843e4, engineDisable30fps 0x48441c, switch counters; draw_distance: the frustum
     planes; load_save: browserSlot 0x486c48, sortedDir 0x7f7d40; the `$gp` value 0x4879f0). Signatures cannot find
     data, so derive each from code: for every such address, record an anchor function (already in the profile) and
@@ -235,6 +246,12 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     remaining hard-coded guest address in `src/native/` and `src/*.cpp` in `docs/engine-signatures.md` with its
     status. **Gate:** profile `ok` for all entries on CoN; det charcreate identical; Kelethin save loads; a grep
     shows no unlisted guest address constants left in those files.
+    - A1 2026-12-28: reference scan of CoN -> every data address except switchTo30Counter/titleMenu/levelName/debugByte is a gp-relative lw/sw or an absolute lui/addiu pair inside an anchor function (/tmp/r6_31f_refs*.txt) [offline]
+    - A2 2026-12-28: sigdb.py profile decodes the anchor instruction (gp form: target _gp + sx16(imm); abs form: lui+addiu/ori) + symtab _gp/_end; new anchors engineSetVideoMode/worldSetFrustum (unique); CoN self-check: 9/9 hooks, 11/11 data, 2/2 symbols [offline]
+    - A3/A5 2026-12-28: det charcreate x2 with the profile in use -> 102/102 byte-identical each to the other and to the pre-change baseline /tmp/vkperf_det4 [det]
+    - A4 2026-12-28: boot-check -> clean, `[profile] ok 23/23` (first run printed ok 2/2: report loop took sizeof through a pointer; fixed)
+    - A6 2026-12-28: --load-save s10:0 -> title menu via profile menuNm/menu, slot0 picked via browserSlot/sortedDir, kelethin f=745, frame 2250 viewed (/tmp/31f_ls_2250.png)
+    - Checkpoint: 13 data entries (11 decoded + _gp/_end symbols) in profiles/SLUS_205.65.json; `profile::addrOr(name, fallback)` in src/native/profile.cpp keeps the constant when no profile is loaded; fps_mode (5), draw_distance (frustumPlanes), load_save (5) and start_skip_init (_gp/_end) resolve at install; fplog/core pc counters compare against the installed address. Constants kept with reasons and the full per-file inventory: docs/engine-signatures.md "Guest data addresses in the profile". Evidence: results.tsv r6.31f A1-A6; boot logs build-render/runs/20261228-1945*.log.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
 - [ ] **33. Sound.** OWNER AGENTS. Native sound from the game's sound driver calls (HELLO ring, SDRDRV/libsd) into

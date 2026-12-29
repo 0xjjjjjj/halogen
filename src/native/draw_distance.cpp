@@ -19,6 +19,7 @@ constexpr uint32_t kPlanes = 0x6eb9b0u;    // worldSetFrustum's camera-space pla
 
 PS2Runtime::RecompiledFunction g_orig = nullptr;
 uint32_t g_transformAddr = kTransform; // item 31e: profile-resolved
+uint32_t g_planes = kPlanes;           // item 31f: profile-resolved (worldSetFrustum+0x88)
 std::atomic<float> g_aspect{0.0f};
 bool g_wide = false;
 
@@ -31,7 +32,7 @@ void transform(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
         return;
     }
     float saved[6], p[6];
-    std::memcpy(saved, rdram + kPlanes, sizeof(saved));
+    std::memcpy(saved, rdram + g_planes, sizeof(saved));
     for (int i = 0; i < 2; ++i)
     {
         float *n = p + 3 * i;
@@ -42,9 +43,9 @@ void transform(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
         if (len > 0.0f)
             for (int k = 0; k < 3; ++k) n[k] /= len;
     }
-    std::memcpy(rdram + kPlanes, p, sizeof(p));
+    std::memcpy(rdram + g_planes, p, sizeof(p));
     g_orig(rdram, ctx, rt);
-    std::memcpy(rdram + kPlanes, saved, sizeof(saved)); // the game's own planes stay the base
+    std::memcpy(rdram + g_planes, saved, sizeof(saved)); // the game's own planes stay the base
 }
 
 float aspectFromEnv()
@@ -92,6 +93,7 @@ void install(PS2Runtime &runtime)
     }
     g_transformAddr = transformAddr;
     g_orig = runtime.lookupFunction(transformAddr);
+    g_planes = profile::addrOr("frustumPlanes", kPlanes);
     g_aspect.store(aspectFromEnv());
     runtime.registerFunction(transformAddr, transform);
     g_wide = true;

@@ -73,6 +73,94 @@ PROFILE_HOOKS = (
 WATER_SLOT = 0x1C0
 WATER_BLOB_ADDR = 0x31B7A0  # vu_blob1_vuoff0 source (.vutext), docs/engine-signatures.md
 
+# Item 31f: extra signature anchors, resolved exactly like hooks but installed
+# by no C++ module. They exist only so PROFILE_DATA can name an anchor whose
+# instruction materialises a guest DATA address. Both are unique in CoN.
+PROFILE_ANCHORS = (
+    ("engineSetVideoMode", 0x1913A0),  # sole writer of the fps mode words
+    ("worldSetFrustum", 0x177810),     # materialises the frustum planes buffer
+)
+
+# Item 31f: guest DATA addresses halogen uses, derived from code instead of
+# hard-coded. Each row: (JSON name, anchor name, byte offset of the instruction
+# inside the anchor, form, expected CoN address). The profile decodes the
+# instruction in the TARGET ELF at that anchor+offset:
+#   "gp"  : a $gp-relative load/store/addi(u); address = target _gp + sx16(imm)
+#   "abs" : lui rt,hi at offset, addiu/addi/ori rt,lo at offset+4; the pair is
+#           the absolute address itself (survives any re-layout).
+# When the resolved anchor sits at its CoN address (generating from CoN itself)
+# the decoded value must equal the expected constant - a built-in self-check.
+PROFILE_DATA = (
+    ("engineDisable30fps",  "engineSetVideoMode", 0x00,  "gp",  0x48441C),
+    ("fullFrameMode",       "engineFrameEnd",     0x98,  "gp",  0x4843E4),
+    ("trippleBufferMode",   "engineSetVideoMode", 0x28,  "gp",  0x4843E0),
+    ("videoModeMirror",     "engineSetVideoMode", 0x20,  "gp",  0x484474),
+    ("switchToHalfCounter", "engineFrameEnd",     0xB0,  "gp",  0x48446C),
+    ("menuNm",              "runFrontEnd",        0x120, "gp",  0x484BA0),
+    ("menu",                "runFrontEnd",        0x604, "gp",  0x484BA4),
+    ("attemptLoadGame",     "runFrontEnd",        0xE50, "gp",  0x486AF0),
+    ("browserSlot",         "runBrowser",         0x394, "gp",  0x486C48),
+    ("sortedDir",           "runBrowser",         0x1740, "abs", 0x7F7D40),
+    ("frustumPlanes",       "worldSetFrustum",    0x88,  "abs", 0x6EB9B0),
+)
+
+# Item 31f: ELF-linker symbols that are addresses too (both ABS in CoN's
+# symtab; `nm` shows them). Read straight from the target's symbol table.
+SYMBOL_DATA = (
+    ("_gp", 0x4879F0),   # $gp value start_skip_init installs
+    ("_end", 0x8EC91C),  # SetupHeap base
+)
+
+PROFILE_GP_CON = 0x4879F0  # CoN's _gp, only used to decode "gp" forms on CoN
+
+
+def sx16(i):
+    return i - 0x10000 if i & 0x8000 else i
+
+
+def read_symbol(blob, name):
+    """Value of a named symbol from SHT_SYMTAB (any type), or None."""
+    secs = read_sections(blob)
+    sym = next((s for s in secs if s["type"] == 2), None)
+    if sym is None:
+        return None
+    strtab = secs[sym["link"]]
+    for i in range(sym["size"] // 16):
+        name_off, value, _size, _info, _o, _shndx = \
+            struct.unpack_from("<IIIBBH", blob, sym["off"] + i * 16)
+        end = blob.index(b"\0", strtab["off"] + name_off)
+        if blob[strtab["off"] + name_off:end].decode("latin1") == name:
+            return value
+    return None
+
+
+def read_words(segs, addr, n):
+    """n instruction words at a code address."""
+    for vaddr, data in segs:
+        off = addr - vaddr
+        if 0 <= off and off + 4 * n <= len(data):
+            return list(struct.unpack_from("<%dI" % n, data, off))
+    raise SystemExit("address 0x%x not in an executable segment" % addr)
+
+
+def decode_data(w1, w2, form, gp_val):
+    """(address, None) or (None, why) for one instruction / a lui pair."""
+    op = w1 >> 26
+    if form == "gp":
+        if (w1 >> 21) & 0x1F != 28:
+            return None, "not $gp-based (%08x)" % w1
+        if op not in (0x20, 0x21, 0x23, 0x24, 0x25, 0x28, 0x29, 0x2b):
+            return None, "not a load/store/addi-family op (%08x)" % w1
+        return (gp_val + sx16(w1 & 0xFFFF)) & 0xFFFFFFFF, None
+    if op != 0x0F or ((w1 >> 21) & 0x1F) != 0:
+        return None, "not a lui (%08x)" % w1
+    rt = (w1 >> 16) & 0x1F
+    op2 = w2 >> 26
+    if op2 == 0x0D and ((w2 >> 21) & 0x1F) == rt:  # ori
+        return (((w1 & 0xFFFF) << 16) | (w2 & 0xFFFF)) & 0xFFFFFFFF, None
+    if op2 in (0x08, 0x09) and ((w2 >> 21) & 0x1F) == rt:  # addi/addiu
+        return (((w1 & 0xFFFF) << 16) + sx16(w2 & 0xFFFF)) & 0xFFFFFFFF, None
+    return None, "lui not followed by addiu/ori (%08x)" % w2
 
 def mask_word(word):
     """Zero out fields that encode absolute addresses."""
@@ -518,6 +606,9 @@ def cmd_profile(args):
     segs = parse_elf(elf)
     searcher = Searcher(segs)
     entries, unresolved = {}, []
+    resolved_addr = {}   # name -> address in this ELF (hooks and anchors)
+    con_addr = dict(PROFILE_HOOKS)
+    con_addr.update(PROFILE_ANCHORS)
     for name, addr in PROFILE_HOOKS:
         if not _in_segment(segs, addr):
             unresolved.append((name, "address 0x%x not in this ELF" % addr))
@@ -525,10 +616,56 @@ def cmd_profile(args):
         hits = searcher.matches(signature(segs, addr, 12))
         if len(hits) == 1:
             entries[name] = hits[0]
+            resolved_addr[name] = hits[0]
         else:
             unresolved.append((name, "%d signature hit(s)%s"
                                % (len(hits), ": " + ", ".join("0x%x" % h for h in hits[:6])
                                   if hits else "")))
+    # Item 31f anchors: resolved the same way, but kept out of the hook count
+    # (they are resolution anchors, not install points).
+    anchors = {}
+    for name, addr in PROFILE_ANCHORS:
+        if not _in_segment(segs, addr):
+            unresolved.append((name + " (anchor)", "address 0x%x not in this ELF" % addr))
+            continue
+        hits = searcher.matches(signature(segs, addr, 12))
+        if len(hits) == 1:
+            anchors[name] = hits[0]
+            resolved_addr[name] = hits[0]
+        else:
+            unresolved.append((name + " (anchor)", "%d signature hit(s)%s"
+                               % (len(hits), ": " + ", ".join("0x%x" % h for h in hits[:6])
+                                  if hits else "")))
+    # Item 31f data addresses: decode the instruction each anchor materialises.
+    gp_val = read_symbol(blob, "_gp")
+    data_ok = 0
+    for name, anchor, off, form, expect in PROFILE_DATA:
+        if anchor not in resolved_addr:
+            unresolved.append((name, "anchor %s unresolved" % anchor))
+            continue
+        aaddr = resolved_addr[anchor]
+        words = read_words(segs, aaddr + off, 2)
+        val, why = decode_data(words[0], words[1], form,
+                               gp_val if gp_val is not None else PROFILE_GP_CON)
+        if val is None:
+            unresolved.append((name, "%s at %s+0x%x: %s" % (form, anchor, off, why)))
+            continue
+        if aaddr == con_addr[anchor] and val != expect:
+            # generating from CoN itself: the decode must reproduce the constant
+            unresolved.append((name, "SELF-CHECK FAILED: decoded 0x%x at %s(0x%x)+0x%x, expected 0x%x"
+                               % (val, anchor, aaddr, off, expect)))
+            continue
+        entries[name] = val
+        data_ok += 1
+    # Item 31f linker symbols (_gp, _end): read from the target's symtab.
+    sym_ok = 0
+    for name, _expect in SYMBOL_DATA:
+        v = read_symbol(blob, name)
+        if v is None or v == 0 or v > 0xFFFFFFFF:
+            unresolved.append((name, "symbol not found in symtab"))
+            continue
+        entries[name] = v
+        sym_ok += 1
     # Water family check: the page-0 blob (vu_blob1_vuoff0) signature.
     water_hits = searcher.matches(signature(segs, WATER_BLOB_ADDR, 12)) \
         if _in_segment(segs, WATER_BLOB_ADDR) else []
@@ -542,7 +679,10 @@ def cmd_profile(args):
                               ' (names and addresses only)",'] + kv).rstrip(",") + "\n}\n"
     with open(out, "w") as fh:
         fh.write(doc)
-    print("%s -> %s: %d/%d hooks resolved" % (elf, out, len(entries) - 1, len(PROFILE_HOOKS)))
+    n_hook_ok = sum(1 for name, _a in PROFILE_HOOKS if name in entries)
+    print("%s -> %s: %d/%d hooks, %d/%d data addresses, %d/%d symbols, %d/%d anchors"
+          % (elf, out, n_hook_ok, len(PROFILE_HOOKS), data_ok, len(PROFILE_DATA),
+             sym_ok, len(SYMBOL_DATA), len(anchors), len(PROFILE_ANCHORS)))
     for name, why in unresolved:
         print("  UNRESOLVED %-22s %s" % (name, why))
     print("  vuWaterProgram = 0x%x (constant); page-0 blob vu_blob1_vuoff0: %d hit(s)%s"

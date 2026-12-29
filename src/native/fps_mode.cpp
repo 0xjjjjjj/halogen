@@ -27,6 +27,14 @@ constexpr uint32_t kSwitchTo30 = 0x484470u;    // switchTo30Counter (missed flip
 
 PS2Runtime::RecompiledFunction g_orig = nullptr;
 uint32_t g_frameEndAddr = kFrameEnd; // item 31e: profile-resolved
+// Item 31f: data addresses resolved from the profile (anchor instructions in
+// engineFrameEnd / engineSetVideoMode); constants kept as fallback. kSwitchTo30
+// has no code reference in CoN and stays a constant (docs/engine-signatures.md).
+uint32_t g_disable30 = kDisable30;
+uint32_t g_fullFrameMode = kFullFrameMode;
+uint32_t g_tripleBuffer = kTripleBuffer;
+uint32_t g_modeMirror = kModeMirror;
+uint32_t g_switchToHalf = kSwitchToHalf;
 const uint8_t *g_ram = nullptr;
 uint32_t g_mode = 0; // fullFrameMode to hold
 
@@ -36,11 +44,11 @@ void frameEnd(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 {
     if (ctx->pc == g_frameEndAddr)
     {
-        st32(rdram, kDisable30, 1u);
-        st32(rdram, kFullFrameMode, g_mode);
-        st32(rdram, kTripleBuffer, g_mode ^ 1u);
-        st32(rdram, kModeMirror, g_mode);
-        st32(rdram, kSwitchToHalf, 0u);
+        st32(rdram, g_disable30, 1u);
+        st32(rdram, g_fullFrameMode, g_mode);
+        st32(rdram, g_tripleBuffer, g_mode ^ 1u);
+        st32(rdram, g_modeMirror, g_mode);
+        st32(rdram, g_switchToHalf, 0u);
         st32(rdram, kSwitchTo30, 0u);
     }
     g_orig(rdram, ctx, rt);
@@ -63,13 +71,18 @@ int vblanksPerFrame()
 {
     if (!g_ram) return 2;
     uint32_t v;
-    std::memcpy(&v, g_ram + kFullFrameMode, 4);
+    std::memcpy(&v, g_ram + g_fullFrameMode, 4);
     return v ? 2 : 1;
 }
 
 void install(PS2Runtime &runtime)
 {
     g_ram = runtime.memory().getRDRAM();
+    g_disable30 = profile::addrOr("engineDisable30fps", kDisable30);
+    g_fullFrameMode = profile::addrOr("fullFrameMode", kFullFrameMode);
+    g_tripleBuffer = profile::addrOr("trippleBufferMode", kTripleBuffer);
+    g_modeMirror = profile::addrOr("videoModeMirror", kModeMirror);
+    g_switchToHalf = profile::addrOr("switchToHalfCounter", kSwitchToHalf);
     // T0 is reset every frame (0x190ca0); a 113+ ms frame must not wrap to "slack" and pick 60 fps
     g_eeHostTimerSaturate.store(true);
     const int want = requested();
