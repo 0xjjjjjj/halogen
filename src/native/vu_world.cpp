@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <smmintrin.h>
 
 extern const uint8_t *g_halogenVu1Code; // set by the vendor VU1 before each native call
 
@@ -1766,8 +1767,97 @@ namespace
         st.pc = 0x0538u;
         return kHandled;
     }
+    // SIMD FMAC ops: one SSE op for the lanes in LM (bit c = lane c) with the scalar ops' results and
+    // sticky bits; a lane the fast rules do not cover (under/overflow, zero sum of a zero product) runs
+    // the whole op through the scalar functions instead. Same IEEE op, same MXCSR: same bits per lane.
+    namespace sv
+    {
+        __attribute__((always_inline)) inline __m128 norm4(__m128 v)
+        {
+            const __m128i b = _mm_castps_si128(v);
+            const __m128i e = _mm_and_si128(b, _mm_set1_epi32(0x7F800000));
+            const __m128i s = _mm_and_si128(b, _mm_set1_epi32(static_cast<int>(0x80000000u)));
+            const __m128i z = _mm_cmpeq_epi32(e, _mm_setzero_si128());
+            const __m128i x = _mm_cmpeq_epi32(e, _mm_set1_epi32(0x7F800000));
+            __m128i r = _mm_blendv_epi8(b, s, z);
+            r = _mm_blendv_epi8(r, _mm_or_si128(s, _mm_set1_epi32(0x7F7FFFFF)), x);
+            return _mm_castsi128_ps(r);
+        }
+        __attribute__((always_inline)) inline int normal4(__m128 v) // bit c: lane c as normal()
+        {
+            const __m128i a = _mm_and_si128(_mm_castps_si128(v), _mm_set1_epi32(0x7FFFFFFF));
+            const __m128i ok = _mm_and_si128(_mm_cmpgt_epi32(a, _mm_set1_epi32(0x007FFFFF)),
+                                             _mm_cmplt_epi32(a, _mm_set1_epi32(0x7F7FFFFF)));
+            return _mm_movemask_ps(_mm_castsi128_ps(ok));
+        }
+        template <int LM> __attribute__((always_inline)) inline void put(float *d, __m128 r)
+        {
+            if constexpr (LM == 0xF) _mm_storeu_ps(d, r);
+            else _mm_storeu_ps(d, _mm_blend_ps(_mm_loadu_ps(d), r, LM));
+        }
+        __attribute__((always_inline)) inline __m128 ld(const float *p) { return _mm_loadu_ps(p); }
+        __attribute__((always_inline)) inline __m128 bc(float f) { return _mm_set1_ps(f); }
+        template <int Op> __attribute__((noinline)) void slow(float *d, __m128 a, __m128 b, __m128 c, int lm)
+        { // Op 0 add, 1 sub, 2 mul, 3 madd (c = acc)
+            alignas(16) float as[4], bs[4], cs[4];
+            _mm_store_ps(as, a); _mm_store_ps(bs, b); _mm_store_ps(cs, c);
+            for (int k = 0; k < 4; ++k)
+                if (lm & (1 << k))
+                    d[k] = Op == 0 ? add(as[k], bs[k]) : Op == 1 ? sub(as[k], bs[k])
+                         : Op == 2 ? mul(as[k], bs[k]) : madd(cs[k], as[k], bs[k]);
+        }
+        template <int LM> __attribute__((always_inline)) inline void addV(float *d, __m128 a, __m128 b)
+        {
+            const __m128 na = norm4(a), nb = norm4(b);
+            const __m128 r = _mm_add_ps(na, nb);
+            const int z = _mm_movemask_ps(_mm_cmpeq_ps(na, _mm_xor_ps(nb, _mm_set1_ps(-0.0f))));
+            if (((normal4(r) | z) & LM) != LM) return slow<0>(d, a, b, b, LM);
+            g_sticky |= ((_mm_movemask_ps(r) & LM) ? 2u : 0u) | ((z & LM) ? 1u : 0u);
+            put<LM>(d, r);
+        }
+        template <int LM> __attribute__((always_inline)) inline void subV(float *d, __m128 a, __m128 b)
+        {
+            const __m128 na = norm4(a), nb = norm4(b);
+            const __m128 r = _mm_sub_ps(na, nb);
+            const int z = _mm_movemask_ps(_mm_cmpeq_ps(na, nb));
+            if (((normal4(r) | z) & LM) != LM) return slow<1>(d, a, b, b, LM);
+            g_sticky |= ((_mm_movemask_ps(r) & LM) ? 2u : 0u) | ((z & LM) ? 1u : 0u);
+            put<LM>(d, r);
+        }
+        template <int LM> __attribute__((always_inline)) inline void mulV(float *d, __m128 a, __m128 b)
+        {
+            const __m128 na = norm4(a), nb = norm4(b);
+            const __m128 r = _mm_mul_ps(na, nb); // a zero factor gives the signed zero fin would
+            const __m128 zero = _mm_setzero_ps();
+            const int z = _mm_movemask_ps(_mm_or_ps(_mm_cmpeq_ps(na, zero), _mm_cmpeq_ps(nb, zero)));
+            if (((normal4(r) | z) & LM) != LM) return slow<2>(d, a, b, b, LM);
+            g_sticky |= ((_mm_movemask_ps(r) & LM) ? 2u : 0u) | ((z & LM) ? 1u : 0u);
+            put<LM>(d, r);
+        }
+        template <int LM> __attribute__((always_inline)) inline void maddV(float *d, __m128 acc, __m128 a, __m128 b)
+        {
+            const __m128 nc = norm4(acc), na = norm4(a), nb = norm4(b);
+            const __m128 zero = _mm_setzero_ps();
+            const __m128 p = _mm_mul_ps(na, nb), r = _mm_add_ps(nc, p);
+            const __m128 zp = _mm_or_ps(_mm_cmpeq_ps(na, zero), _mm_cmpeq_ps(nb, zero));
+            const __m128 keep = _mm_andnot_ps(_mm_cmpeq_ps(nc, zero), zp); // zero product, acc != 0
+            const int k = _mm_movemask_ps(keep);
+            if ((((normal4(p) & normal4(r)) | k) & LM) != LM) return slow<3>(d, a, b, acc, LM);
+            const __m128 res = _mm_blendv_ps(r, nc, keep);
+            g_sticky |= ((_mm_movemask_ps(_mm_or_ps(p, res)) & LM) ? 2u : 0u) | ((k & LM) ? 1u : 0u);
+            put<LM>(d, res);
+        }
+        template <int LM> __attribute__((always_inline)) inline void ftoi4V(float *d, __m128 v)
+        { // FTOI4: v * 16 is exact in float (or inf), so truncation and saturation match ftoiS
+            const __m128 x = _mm_mul_ps(norm4(v), _mm_set1_ps(16.0f));
+            __m128i i = _mm_cvttps_epi32(x);
+            i = _mm_blendv_epi8(i, _mm_set1_epi32(0x7FFFFFFF),
+                                _mm_castps_si128(_mm_cmpge_ps(x, _mm_set1_ps(2147483648.0f))));
+            put<LM>(d, _mm_castsi128_ps(i));
+        }
+    }
     float loiF(uint32_t bits) { float f; std::memcpy(&f, &bits, 4); return f; }
-    Fallback run1c0(VU1State &st, uint8_t *data, std::vector<uint8_t> &gif)
+    template <bool Simd> Fallback run1c0T(VU1State &st, uint8_t *data, std::vector<uint8_t> &gif)
     { // 0xa88 via 0x1c0 (drawWater): 33-step pipelined row loop, 2 vertices each; cull pass if vi13
         Mem m{data};
         float (*vf)[4] = st.vf;
@@ -1787,6 +1877,38 @@ namespace
         vf[31][0] = itof(vf[31][0], 16.0f);
         ++vi5;
         vf[31][1] = sub(vf[31][1], vf[14][3]);
+        if constexpr (Simd)
+            do
+            { // the scalar loop below, FMAC ops 4 lanes at a time
+                sv::addV<7>(vf[24], sv::ld(vf[24]), sv::ld(vf[15]));
+                m.ld(static_cast<uint32_t>(vi2++), vf[30], 1);
+                vf[26][0] = sub(vf[22][0], vf[31][0]);
+                const float qn = divq(1.0f, vf[28][3]);
+                vf[31][1] = add(vf[31][1], vf[14][3]);
+                m.ld(static_cast<uint32_t>(vi5++), vf[22], 4);
+                vf[26][1] = add(0.0f, vf[27][0]);
+                std::memcpy(vf[23], vf[31], 16);
+                vf[31][0] = itof(vf[30][0], 16.0f);
+                m.ld(static_cast<uint32_t>(vi6++), vf[21], 4);
+                sv::ftoi4V<0xF>(vf[29], sv::ld(vf[29]));
+                m.ld(static_cast<uint32_t>(vi6++), vf[25], 3);
+                vf[22][0] = itof(vf[22][0], 16.0f);
+                sv::mulV<0xF>(vf[26], sv::ld(vf[26]), sv::bc(kTex));
+                sv::mulV<0xF>(acc, sv::ld(vf[1]), sv::bc(vf[31][0]));
+                vi6 += 2;
+                sv::maddV<0xF>(acc, sv::ld(acc), sv::ld(vf[2]), sv::bc(vf[31][1]));
+                m.st(static_cast<uint32_t>(vi3++), vf[29]);
+                sv::maddV<0xF>(acc, sv::ld(acc), sv::ld(vf[3]), sv::bc(vf[31][2]));
+                m.st(static_cast<uint32_t>(vi3++), vf[24]);
+                q = qn;
+                sv::mulV<7>(vf[24], sv::ld(vf[28]), sv::bc(q));
+                sv::maddV<0xF>(vf[28], sv::ld(acc), sv::ld(vf[4]), sv::bc(1.0f));
+                m.st(static_cast<uint32_t>(vi3++), vf[21]);
+                vf[27][0] = sub(vf[23][0], vf[31][0]);
+                sv::addV<0xF>(vf[29], sv::ld(vf[26]), sv::bc(kHalf));
+                m.st(static_cast<uint32_t>(vi3++), vf[25]);
+            } while ((vi2 & 0xFFFF) != (vi8 & 0xFFFF));
+        else
         do
         {
             for (int c = 0; c < 3; ++c) vf[24][c] = add(vf[24][c], vf[15][c]);
@@ -1849,6 +1971,32 @@ namespace
         setFlags(st, vf[31], 0x2u);
         st.pc = 0x0BB0u;
         return kHandled;
+    }
+    // HALOGEN_VU_SIMD=0: scalar 0x1c0; =2: both from the same state, compared (memory, GIF, registers)
+    Fallback run1c0(VU1State &st, uint8_t *data, std::vector<uint8_t> &gif)
+    {
+        static const int mode = [] { const char *e = std::getenv("HALOGEN_VU_SIMD"); return e ? std::atoi(e) : 1; }();
+        if (mode == 0) return run1c0T<false>(st, data, gif);
+        if (mode == 1) return run1c0T<true>(st, data, gif);
+        static std::vector<uint8_t> refData;
+        static std::vector<uint8_t> refGif;
+        static uint64_t kicks = 0, bad = 0;
+        refData.assign(data, data + kQwords * 16u);
+        refGif.assign(gif.begin(), gif.end());
+        VU1State ref = st;
+        const uint32_t s0 = g_sticky, d0 = g_di, ds0 = g_diSticky;
+        const Fallback rr = run1c0T<false>(ref, refData.data(), refGif);
+        const uint32_t s1 = g_sticky, d1 = g_di, ds1 = g_diSticky;
+        g_sticky = s0; g_di = d0; g_diSticky = ds0;
+        const Fallback r = run1c0T<true>(st, data, gif);
+        ++kicks;
+        const bool same = r == rr && s1 == g_sticky && d1 == g_di && ds1 == g_diSticky && refGif == gif &&
+                          std::memcmp(refData.data(), data, kQwords * 16u) == 0 &&
+                          std::memcmp(&ref, &st, offsetof(VU1State, cycles)) == 0;
+        if (!same && ++bad <= 8) std::fprintf(stderr, "[vusimd] 0x1c0 kick %llu differs\n", (unsigned long long)kicks);
+        if ((kicks & 0xFFFFu) == 0u) std::fprintf(stderr, "[vusimd] 0x1c0 kicks %llu differ %llu\n",
+                                                 (unsigned long long)kicks, (unsigned long long)bad);
+        return r;
     }
     uint32_t macOf(const float *r, uint32_t dest) // MAC bits as setFlags builds them (Z, S, O per lane)
     {
