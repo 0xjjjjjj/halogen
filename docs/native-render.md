@@ -309,6 +309,18 @@ Det charcreate with replace unset (9a7e5e6): 4800-4850 byte-identical to /tmp/fr
 ## 4. Next
 
 - GPU backend: section 5, "Next".
+- Fire heat-shimmer on the GPU (item 29, agent/vkfx2 ran out of time): drawDistortionParticles
+  (0x181758) queues 19-20 TRXDIR=2 copies per frame of small world-target rects (FBP 0) into a
+  buffer, draws them into a 128x128 scratch target (FRAME page 475) and samples that back over the
+  fire. The GPU version needs the three steps in GS order from the submit tap: (1) the copies
+  (BITBLTBUF/TRXPOS/TRXREG at TRXDIR=2) as `vkCmdCopyImage`/blit of our colour target's matching
+  rect (GS pixels mapped through the same 4:3 window as the HUD) into a scratch image, after the
+  3D and particles are drawn (so render() must split its pass there); (2) the sprites drawn into
+  FBP 475 (classify drops them now: other FBP) rendered into a 128x128 Vulkan target sampling (1);
+  (3) the sprites into the world target whose TEX0 points at page 475, drawn sampling (2) instead
+  of the shadow VRAM (which never holds rendered pixels). Count the copies resolved on the GPU as
+  the gate (TRXDIR=1 is already 0).
+- Cave black edge gaps (item c of the same round): not reproduced at presents 2600/2601.
 
 - Characters: modelDraw (0x16ae78; Bozos hook 0x16b21c after the pose is built). The 0x210/0x220
   layouts are known byte-exact in vu_world.cpp; record the pose palette and the model's packet,
@@ -783,6 +795,57 @@ incl (vertexKick 8.3 incl: HUD tap 5.5, buildDrawBatch 1.4; tap append copy 2.5)
 native VU1 programs 11.7 incl (3ce0 HUD 4.1), interpreted VU1 ~20 incl (commitReadyPipelines 3.1),
 EE timers 5.9 incl before the deferral (IPU 1.8 of it stays), pthread mutex 2.3, SPU2 1.6, DMA chain
 gather copy ~1.5, GifArbiter queue copy 1.5.
+### Effects round 2 (2026-12-28, agent/vkfx2): particles on, braziers, water
+
+Cave s04:1 and Kelethin s10:0, Windows offscreen, same present G (centre 4:3 crop of 1920x1080) | H.
+
+- **(a) Particles, now on by default** (`HALOGEN_GPU_DRAW_FX=0` turns them off). Wrong before: the fx
+  pass was untextured (sprites PRIM 0x156: TME, ABE, FST), so each flame drew as a flat white/orange
+  quad stack, and it had no depth test. Now: per fx batch the kick's TEX0_1 / TEX1_1 / CLAMP_1 (GS
+  snapshot, then the packet's A+D) decode through `enginetex::decodeTex0` (`GpuFrame::fxTex`, one
+  ticket per TEX0 per engine frame); `gpu_draw_fx.frag` applies TFX/TCC, the GS alpha test only for
+  AFAIL KEEP/ZB_ONLY (the particles' TEST 0x71001 is ATST NEVER + FB_ONLY = colour, no Z), blend as before.
+  Depth: GS Z (XYZF2) is the mantissa of clip.z / w + 2^65 shifted right 4, i.e. clip.z / (w 2^46);
+  the clip rows give clip.z = A w + B (z column = A * w column + B in the translation row), so
+  1/w = (Z - A') / B' with A' = A / 2^46, B' = B / 2^46 taken from the frame's first polyset
+  (`GpuFrame::zA/zB`; cave and Kelethin: -645.8 / 1191254.5) and depth = near / w as for meshes, ZTST
+  GEQUAL/GREATER from TEST. A batch whose texture did not decode is skipped. Vertex positions come
+  from the VU's GIF output, so they are exact by construction; mesh vertex check: x 0.000 / y 0.000
+  (4:3) in every run. Pictures: `/tmp/vk_out/fx2_a_before_linux_nofx_fx.png` (old untextured pass,
+  right half), `fx2_ab_after_p2600_G_H.png`; Kelethin with the pass on: `fx2_kel_p2600_G_H.png`.
+- **(b) "White smoke blobs" at the braziers** were the braziers themselves: a 0x240 polyset (flags
+  0x11, 9 batches) that replace mode leaves to the VU (native 0x240), so the GPU draw had no kick
+  state and drew untextured white. The setup DIRECT writes TEX0_1 = 0 (filled in later), so the
+  state cannot come from the record. Now each native 0x240 kick queues `drawState` for its base tag
+  (PRE, TME, context 1; `gpuKick240`) and `captureGpu` hands those states to the frame's 0x240
+  polysets in list order when the kick count equals their batch count. Picture before:
+  `fx2_b_before_p2600_G_H.png`; after: `fx2_ab_after_p2600_G_H.png` (bowl with coals, legs).
+- **(c) Black gaps at the cave's screen edges: not reproduced.** At presents 2600/2601 (FX on and off,
+  1920x1080) no pixel is black in G where H is lit apart from HUD text; the edges are drawn to the
+  1920 border. Needs the owner's view (camera position) or a walk; candidates are the same as for
+  the Kelethin arc (far plane 1800 on tree AABBs, the 3000-qword DMA budget).
+- **(d) Water** (native 0x1c0 kicks, kind 2 in `gpuFx`): UV + XYZF2 strips, ADC-culled triangles
+  dropped, the kick's TEX0 decoded as for particles, vertex colour from the RGBAQ the EE left in the
+  GS (vendor: `GSDebugSnapshot::rgba/q`, not used by recompiled code, so the prebuilt library
+  stays valid), ALPHA 0x1e00000064 (FIX 30/128 lerp), ZTST GREATER through the Z mapping above. Cave
+  frame: 1303 water batches, 26 particle batches. The floor gets the bluish water film H shows:
+  `fx2_d_before_p2600_G_H.png` (no water) vs `fx2_d_water_p2600_G_H.png`.
+- **(e) Fire heat-shimmer: not done** (time). Plan: section 4.
+- **(f) 0x220 env pass: plumbed, unverified, off** (`HALOGEN_GPU_DRAW_ENV=1`). emit keeps the env UV
+  it already computes (texels = value - 524288.0, 10.4 through the 524480 bias) and a drawState for
+  the second tag (context 2); `GpuFrame::envDraws/envUv` (GPF tail); the host draws it before the
+  base pass with the env UV bound as attribute 2, no Z write. Kelethin s10:0: 7 env draws per frame,
+  but the rendered frame does not change (0 pixels differ), so the base pass covers it; the base's
+  ALPHA 1 ((Cd - Cs) As + Cs) should let the env show where the texel alpha is high: check the
+  blend mapping and the base texel alpha before turning it on.
+- Not in the picture yet (seen in G vs H): the warm floor halo around each brazier
+  (`drawWorldDynamicLight`) and the Kelethin lamp/orb glow sprites.
+- Gates: det charcreate (GPU draw off, this branch with the vendor change) 102 frames 4800-4850
+  byte-identical to /tmp/vkwin_det_a. Windows cave s04:1, fast config + GPU_DRAW, fplog lines t >= 40 s
+  with gs_wait < 5%: main b5ef64ad (fx off) 28.65 ms busy / 24.4 efps (7 lines); this branch with
+  particles + water on (326a679's code) 27.24 ms / 25.4 efps (7 lines), so no added cost seen. Two
+  more runs of the final exe were stalled by the shared GPU (pps 5-8, gs_wait 60%) and are left out.
+- GPF files gain fxTex, zA/zB, envDraws, envUv at the end (older files still read).
 
 ## Cave test (item 28, 2026-12-28, agent/cave)
 

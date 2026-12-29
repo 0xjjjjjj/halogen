@@ -1,12 +1,32 @@
 #version 450
-// Untextured effects: vertex colour; GS alpha 0x80 = 1.0, FIX replaces As when C = 2.
+// Effects: GS TFX (MODULATE, DECAL, HIGHLIGHT(2)) and TCC on the vertex colour, 0x80 = 1.0; alpha test.
 layout(location = 0) in vec4 vCol;
 layout(location = 1) in vec2 vUv;
-layout(push_constant) uniform PC { vec4 a; vec4 b; } pc;
+layout(set = 0, binding = 0) uniform sampler2D uTex;
+layout(push_constant) uniform PC { vec4 a; vec4 b; vec4 c; ivec4 m; } pc;
 layout(location = 0) out vec4 oColor;
 void main()
 {
-    float as = vCol.a * (255.0 / 128.0);
-    if (pc.b.w >= 0.0 && as < pc.b.w) discard;
-    oColor = vec4(min(vCol.rgb * 2.0, vec3(1.0)), pc.b.z >= 0.0 ? pc.b.z : min(as, 1.0));
+    vec4 f = vCol * (255.0 / 128.0); // GS colour scale: 1.0 = 0x80
+    vec3 rgb = f.rgb;
+    float as = f.a;
+    if ((pc.m.x & 1) != 0)
+    {
+        vec4 t = texture(uTex, vUv);
+        float ta = t.a * (255.0 / 128.0), tc = t.r; // texels keep the GS alpha scale
+        int tfx = (pc.m.x >> 2) & 3;
+        bool tcc = (pc.m.x & 2) != 0;
+        if (tfx == 0) { rgb = t.rgb * f.rgb; as = tcc ? ta * f.a : f.a; }
+        else if (tfx == 1) { rgb = t.rgb; as = tcc ? ta : f.a; }
+        else { rgb = t.rgb * f.rgb + (tfx == 2 ? vec3(f.a) : vec3(f.a)); as = tcc ? (tfx == 2 ? ta + f.a : ta) : f.a; }
+    }
+    int atst = pc.m.y; // 0 never .. 7 notequal; FB_ONLY failures still draw, so only reject when it keeps nothing
+    if (pc.c.w >= 0.0)
+    {
+        float r = pc.c.w;
+        bool pass = atst == 1 || (atst == 2 && as < r) || (atst == 3 && as <= r) || (atst == 4 && abs(as - r) < 0.004)
+                    || (atst == 5 && as >= r) || (atst == 6 && as > r) || (atst == 7 && abs(as - r) >= 0.004);
+        if (!pass) discard;
+    }
+    oColor = vec4(min(rgb, vec3(1.0)), pc.c.z >= 0.0 ? pc.c.z : min(as, 1.0));
 }
