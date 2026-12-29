@@ -173,3 +173,59 @@ src/native_raster.cpp src/platform_*.cpp src/raylib_stubs_headless.cpp`
 Evidence: /tmp/r6_31f_refs.txt and /tmp/r6_31f_refs2.txt (reference scans),
 `python3 tools/sigdb.py profile bin/disc/SLUS_205.65` (9/9 hooks, 11/11 data,
 2/2 symbols, 2/2 anchors; self-check passes), results.tsv r6.31f.
+
+# Fuzzy matching across engine forks (item 31g, round 6)
+
+## Mask fix (2026-12-29)
+
+`mask_word` claimed to mask `lui rt, imm` but tested the rs field for 0x1F; a
+`lui` encoding has rs == 0, so **lui immediates were never masked** (and the
+`addiu/addi/ori` low half of an address pair was never masked either). That is
+harmless for same-ELF relayout checks - data addresses do not move there - but
+every absolute-address materialisation leaked into cross-game signatures.
+Fixed, plus `mask_window` masks the pair low half when it immediately follows
+the lui writing the same register. The table was regenerated: uniqueness over
+>16-instruction functions at 12 words moved 83.4% -> 81.7% (the old number was
+measured with a mask that kept data). `scan --self` on the new table: 10603/
+10603 unique rows match only their own address, 0 false claims; `selftest`
+still 7/7; `profile bin/disc/SLUS_205.65` output byte-identical to before.
+
+## The `fuzzy` command
+
+    python3 tools/sigdb.py fuzzy TARGET.ELF [--con CON.ELF] [--table TSV]
+                                            [--words 8] [--min-size 16] [--out F.tsv]
+
+Stage 1: the full 12-word signature, unique hit (functions under --min-size are
+skipped in both stages: an 8-byte stub's "signature" is two words and collides
+everywhere - measured 5% precision below 16 bytes). Stage 2: a short window
+(default 8 words) restricted to candidate *function entries* whose size is
+within 25% of the CoN function, ranked by anchors that survive recompilation:
+string literals the body materialises (lui/addiu pairs into printable data) and
+call-graph neighbours already matched (direct j/jal edges). A match is kept
+when one candidate remains or the top strictly beats the rest on anchors.
+Precision is scored against the target's own symbol names: a match is correct
+when the method name is equal and the class is equal or the VI*/Cl* prefix is
+swapped with an equal remainder (`mangle_parts`/`counterpart`; loose scoring,
+any VI*<->Cl* pair, reported alongside).
+
+## Measurement on the Demon Stone prototype (bin/SLUS_208.04)
+
+    matched 475: 405 exact-12, 28 anchor, 42 window-only
+    precision (572 -> 475 scored after the size floor): strict 95.2%, loose 95.2%
+
+Per subsystem the matches are Sony SDK/kernel 252, newlib libc 70, Other 69,
+DMA/GIF 44, C++ Runtime 25 - stable vendor/runtime code. Engine and game
+subsystems are ~0 (Engine VI* 3): the prototype's engine code shares **no
+instruction sequence with CoN, not even a masked 4-word window** (checked for
+drawAddToList, drawWaitFinished, engineFrameEnd, worldTransformFrustum), and
+none of the nine hook names appears in its symtab. The earlier "3 hits" for
+drawAddToList were an artifact: `profile` used to build signatures from the
+*target's* code at the CoN addresses; it now reads them from --con (default
+CoN) and reports 0/9 hooks on the prototype honestly. Consequence for item 32:
+signature-based hook resolution needs a genuinely close fork (Return to Arms /
+Justice League Heroes); instruction-level matching cannot cross to this
+preview build's engine at all.
+
+Attempt history and numbers: results.tsv rows r6.31g A1-A3; queue notes under
+item 31g. Matches list of the kept configuration: regenerate with the command
+above (--out /tmp/fuzzy_ds_final.tsv at measurement time).

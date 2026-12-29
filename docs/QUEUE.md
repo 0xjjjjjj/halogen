@@ -211,6 +211,16 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     29/30/this parent/34/35/33 are OWNER AGENTS lane and 32 WAITS ON OWNER - nothing available to this worker.
     Tree carries other lanes' uncommitted edits (docs, tools/regress.sh); left untouched. results.tsv last rows
     r6.36 A6 (PASS 8/8) and r6.36b A8 (win PASS 3/3) close out items 36/36b, both ticked.
+  - Session note 2026-12-29 04:23 (Codex, supervised): Codex lane still done (31a-31g, 36, 36b all ticked); no
+    REOPENED items. Re-verified at 04:22 local: `sigdb.py selftest` 7/7 hooks exactly once on the current tree
+    (which carries 31g's uncommitted fuzzy-matcher edits in tools/sigdb.py + docs; left untouched), vendor diff
+    clean. Open items 29/30/this parent/34/35/37/38/33 are OWNER AGENTS lane and 32 WAITS ON OWNER; nothing is
+    available to this worker. STOP-REASON: no open items in the Codex lane.
+  - Session note 2026-12-29 09:35 (Codex, supervised): Codex lane still done (31a-31g, 36, 36b all ticked); no
+    REOPENED items. Re-verified at 09:35 local: `sigdb.py selftest` 7/7 hooks exactly once on the current
+    tree (uncommitted edits are 31g's fuzzy-matcher output in tools/sigdb.py + docs; left untouched),
+    vendor diff clean. Open items 29/30/this parent/34/35/37/38/33 are OWNER AGENTS lane and 32 WAITS ON
+    OWNER; nothing is available to this worker.
   - [x] **31a. Signature database (Codex).** TICKED 2026-12-28. Write `tools/sigdb.py`: for each address in a list, a signature of
     the function (instruction words with relocated fields masked), and a finder that scans an ELF and reports
     each match. Self-test on `bin/disc/SLUS_205.65`: every hooked function (list them from `src/native/` and
@@ -414,7 +424,7 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   0x80 centre) to the pad-script grammar in halogen-render and the Windows host, docs in docs/QUEUE.md References.
   Then find a crowd: walk from a loaded save into enemies (s10:3 faydark1 or a battle1 warp) and record the
   route as a fixed command. **Gate:** a documented command that reaches a fight with 8+ creatures drawn.
-  - [ ] **31g. Fuzzy signatures across engine forks (Codex).** Exact 12-word signatures match only ~9% of CoN in
+  - [x] **31g. Fuzzy signatures across engine forks (Codex).** Exact 12-word signatures match only ~9% of CoN in
     the Demon Stone prototype (bin/SLUS_208.04). Add to `tools/sigdb.py` a second matcher: shorter windows (6-8
     words) combined with anchors that survive forks: the referenced string literals (`lui/addiu` pairs into
     .rodata strings), call-graph neighbours (callers/callees already matched), and function size within 25%.
@@ -423,6 +433,22 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     DWARF names (docs/demon-stone-types.json, tools/parse-dwarf1-types.py) to score precision: a match is correct
     when the Demon Stone symbol is the `Cl*`/`VI*` counterpart. **Gate:** precision >= 90% on the scored subset,
     and the CoN self-scan still exact.
+  - A1 2026-12-29: fork diffs are mostly address immediates -> fixed mask_word (lui immediates were NEVER masked:
+    rs==0x1F test, should be rs==0) + pair low-half masking; table regenerated (12w unique 83.4->81.7%); fuzzy W6 on
+    DS -> 673 matches strict 71.5% [gate FAIL]; also found `profile` searched the target's own bytes at CoN addrs
+  - A2 2026-12-29: noise = sub-16B stubs (5% precise) + bare single-candidate window matches -> W8 default, min-size
+    16 in both stages -> 475 unique matches strict 95.2% [gate PASS]; scan --self 10603/10603 rc=0; selftest 7/7;
+    CoN profile JSON byte-identical (tsv r6.31g A1-A2)
+  - A3 2026-12-29: hooks resolvable on DS with anchors -> profile 0/9 hooks with honest CoN sigs; engine hooks have
+    0 hits even at 4 words; 0 hook names in the DS symtab -> negative result: this prototype's engine shares no
+    instruction sequence with CoN; resolution needs a real sibling game (item 32)
+  - Checkpoint: `tools/sigdb.py fuzzy TARGET [--words 8] [--min-size 16] [--out F.tsv]`: stage 1 exact-12, stage 2
+    8-word windows restricted to function entries within 25% size, anchors = referenced string literals + matched
+    call-graph neighbours; precision scored against the target's mangled names (VI*/Cl* counterpart rule). DS:
+    475 matches (405 exact / 28 anchor / 42 window), strict 95.2%; Sony SDK 252, newlib 70, DMA/GIF 44, C++ Runtime
+    25; engine/game subsystems ~0 (see A3). Method + numbers: docs/engine-signatures.md "Fuzzy matching" section.
+    TICKED 2026-12-29. Suggested owner follow-up: rerun on a Return to Arms / Justice League Heroes disc (item 32),
+    where the engine fork should be far closer than this licensed preview build.
   - 2026-12-29 (agent/crowd): PARTIAL. Stick grammar done (References "Pad scripts"). HALOGEN_FPLOG now prints
     `creatures=avg/max`: Creature::draw (0x109808) calls per engine frame; corpses count too. Crowd command:
     ```

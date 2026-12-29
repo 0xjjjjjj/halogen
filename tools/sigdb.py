@@ -21,6 +21,11 @@ Commands
                                  the table match this ELF; --self also checks
                                  that every unique row still matches its own
                                  address (item 31b's third gate).
+  fuzzy ELF [--con E] [--table TSV] [--words N] [--out F.tsv]
+                                 item 31g: unique-match coverage of the CoN
+                                 table in another fork, short windows plus
+                                 size/string/call-graph anchors, precision
+                                 scored against the target's symbol names.
   profile ELF [--out DIR]        write profiles/<ELF name>.json: hook name ->
                                  address resolved by signature (item 31d).
                                  Names and addresses only (game-data rule).
@@ -163,13 +168,45 @@ def decode_data(w1, w2, form, gp_val):
     return None, "lui not followed by addiu/ori (%08x)" % w2
 
 def mask_word(word):
-    """Zero out fields that encode absolute addresses."""
+    """Zero out fields that encode absolute addresses.
+
+    Item 31g fix: the lui test used to require the rs field to be 0x1F, but a
+    `lui rt, imm` encoding has rs == 0, so lui immediates were never masked
+    (harmless for same-ELF relayout tests, where data addresses do not move,
+    fatal across engine forks). Op 0x0F is lui alone; rs is always 0.
+    """
     op = word >> 26
     if op in (0x02, 0x03):            # j / jal: absolute target
         return word & ~0x03FFFFFF
-    if op == 0x0F and (word >> 21) & 0x1F == 0x1F:  # lui rt, imm
+    if op == 0x0F and (word >> 21) & 0x1F == 0:  # lui rt, imm
         return word & 0xFFC0FFFF      # keep op/rs/rt, zero the immediate
     return word
+
+
+def mask_window(words):
+    """mask_word over a window, plus the low halves of absolute-address pairs.
+
+    The `addiu/addi/ori` that completes a `lui rt,hi; addiu rt,rt,lo` pair
+    carries the low half of an absolute address, which changes with the data
+    layout of another game build; mask it when it immediately follows the lui
+    writing the same register (the adjacency decode_data accepts).
+    """
+    out = []
+    prev_lui_rt = None
+    for w in words:
+        op = w >> 26
+        if op == 0x0F and ((w >> 21) & 0x1F) == 0:      # lui rt, imm
+            out.append(w & 0xFFC0FFFF)
+            prev_lui_rt = (w >> 16) & 0x1F
+            continue
+        if op in (0x08, 0x09, 0x0D) and prev_lui_rt is not None \
+                and ((w >> 21) & 0x1F) == prev_lui_rt:  # low half of the pair
+            out.append(w & 0xFFFF0000)
+            prev_lui_rt = None
+            continue
+        prev_lui_rt = None
+        out.append(mask_word(w))
+    return out
 
 
 def parse_elf(path):
@@ -194,7 +231,7 @@ def signature(segs, addr, nwords=DEFAULT_WORDS):
         off = addr - vaddr
         if 0 <= off and off + 4 * nwords <= len(data):
             words = struct.unpack_from("<%dI" % nwords, data, off)
-            return [mask_word(w) for w in words]
+            return mask_window(words)
     raise SystemExit("address 0x%x not in an executable segment" % addr)
 
 
@@ -292,35 +329,43 @@ class Searcher:
     """
 
     def __init__(self, segs):
-        self.segs = []          # [(base addr, array of masked words)]
+        # Raw words are kept so verification can apply the window-context mask
+        # (item 31g: a lui/addiu pair's low half is only absolute relative to
+        # the words around it); the index key is the context-free first word.
+        self.segs = []          # [(base addr, array of raw words)]
         self.by_first = {}
         for vaddr, data in segs:
             n = len(data) // 4
             if not n:
                 continue
-            words = array("I", (mask_word(w) for w in struct.unpack_from("<%dI" % n, data, 0)))
+            words = array("I", struct.unpack_from("<%dI" % n, data, 0))
             self.segs.append((vaddr, words))
             add, base = self.by_first, vaddr
             for i, w in enumerate(words):
-                add.setdefault(w, []).append(base + 4 * i)
+                add.setdefault(mask_word(w), []).append(base + 4 * i)
 
     def word(self, addr):
         """Masked word at addr, or None when the address is outside the code."""
         for base, words in self.segs:
             off = (addr - base) // 4
             if 0 <= off < len(words):
-                return words[off]
+                return mask_word(words[off])
         return None
 
     def matches(self, sig):
-        """Addresses whose first len(sig) masked words equal sig."""
+        """Addresses whose first len(sig) window-masked words equal sig.
+
+        sig comes from signature() and is already window-masked; masking again
+        is a no-op, so hand-written sigfiles keep working.
+        """
         hits = []
-        rest = [mask_word(w) for w in sig[1:]]
+        want = mask_window(list(sig))
+        n = len(want)
         for addr in self.by_first.get(mask_word(sig[0]), ()):
             for base, words in self.segs:
                 off = (addr - base) // 4
-                if 0 <= off and off + len(rest) < len(words):
-                    if all(words[off + 1 + i] == w for i, w in enumerate(rest)):
+                if 0 <= off and off + n <= len(words):
+                    if mask_window(list(words[off:off + n])) == want:
                         hits.append(addr)
                     break
         return hits
@@ -589,6 +634,310 @@ def cmd_selftest(args):
     return 1 if bad else 0
 
 
+# ---------- item 31g: fuzzy matching across engine forks ----------
+
+import bisect
+
+
+def read_data_ranges(blob):
+    """[(lo, hi, data)] for file-backed non-debug sections (string lookup)."""
+    out = []
+    for sec in read_sections(blob):
+        if sec["type"] != 8 and sec["addr"] and sec["size"] > 0 \
+                and not sec["name"].startswith(".debug"):
+            data = blob[sec["off"]:sec["off"] + sec["size"]]
+            out.append((sec["addr"], sec["addr"] + len(data), data))
+    return out
+
+
+def string_at(ranges, addr, max_len=96):
+    """The NUL-terminated printable string at addr, or None."""
+    for lo, hi, data in ranges:
+        if lo <= addr < hi:
+            off = addr - lo
+            end = data.find(b"\0", off)
+            if end < 0 or end - off > max_len:
+                return None
+            s = data[off:end]
+            if len(s) >= 3 and all(32 <= c < 127 for c in s):
+                return s.decode("latin1")
+    return None
+
+
+def func_string_refs(segs, ranges, addr, size):
+    """Strings a function body materialises via lui/addiu absolute pairs."""
+    refs = set()
+    try:
+        words = read_words(segs, addr, min(max(1, size // 4), 16384))
+    except SystemExit:
+        return refs
+    for i in range(len(words) - 1):
+        val, _why = decode_data(words[i], words[i + 1], "abs", 0)
+        if val is None:
+            continue
+        st = string_at(ranges, val)
+        if st:
+            refs.add(st)
+    return refs
+
+
+def build_call_graph(segs, syms):
+    """(callees, callers, containing) from direct j/jal targets.
+
+    syms: read_func_symbols output. Edges only when the target lands inside a
+    symbol; $-labels are not call targets. jalr (virtual/switch calls) is not
+    captured - anchors here are a bonus, not the definition of a match.
+    """
+    starts = sorted({a for a, _s, n in syms if not n.startswith("$")})
+
+    def containing(addr):
+        i = bisect.bisect_right(starts, addr) - 1
+        return starts[i] if i >= 0 else None
+
+    callees = {}
+    for addr, size, name in syms:
+        if size <= 0 or name.startswith("$"):
+            continue
+        try:
+            words = read_words(segs, addr, min(max(1, size // 4), 16384))
+        except SystemExit:
+            continue
+        out = set()
+        for w in words:
+            if (w >> 26) in (2, 3):                    # j / jal
+                f = containing((w & 0x03FFFFFF) << 2)
+                if f is not None and f != addr:
+                    out.add(f)
+        callees[addr] = out
+    callers = {}
+    for f, cs in callees.items():
+        for c in cs:
+            callers.setdefault(c, set()).add(f)
+    return callees, callers, containing
+
+
+def symbol_index(syms):
+    """addr -> (size, name) preferring a real name over $-labels/aliases."""
+    by_addr = {}
+    for addr, size, name in syms:
+        cur = by_addr.get(addr)
+        if cur is None or (name[0] not in "$." and cur[0][0] in "$."):
+            by_addr[addr] = (size, name)
+    return by_addr
+
+
+def mangle_parts(name):
+    """(method, class-or-None) from an ARM-style mangled C++ name.
+
+    `AddChild__5VIWndP5VIWnd` -> ("AddChild", "VIWnd");
+    `drawAddToList__FPviP8_texture...` -> ("drawAddToList", None).
+    """
+    if "__" not in name:
+        return name, None
+    head, rest = name.split("__", 1)
+    m = re.match(r"^(\d+)((?:VI|Cl)[A-Za-z0-9_]*)", rest)
+    return head, (m.group(2) if m else None)
+
+
+def counterpart(con_name, ds_name):
+    """(strict, loose) correctness of a CoN name vs a Demon Stone name.
+
+    strict: same method and the same class, allowing only the VI*/Cl* prefix
+    swap with an equal remainder (VIWnd <-> ClWnd); free functions compare by
+    method alone. loose: any VI* <-> Cl* class pair with the same method -
+    reported alongside, since a fork may have renamed the class stem.
+    """
+    cm, cc = mangle_parts(con_name)
+    dm, dc = mangle_parts(ds_name)
+    if cm != dm:
+        return False, False
+    if cc == dc:
+        return True, True
+    if cc and dc:
+        a, b = (cc, dc) if cc.startswith(("VI", "Cl")) else (dc, cc)
+        if a.startswith("VI") and b.startswith("Cl"):
+            loose = True
+            return a[2:] == b[2:], loose
+    return False, False
+
+
+def cmd_fuzzy(args):
+    """How many CoN functions get a unique match in another fork's ELF.
+
+    Stages: (1) the full 12-word signature; (2) a short window (--words,
+    default 8) restricted to candidate function entries whose size is within
+    25% of the CoN function; candidates are ranked by anchors that survive
+    recompilation: string literals the body references and matched
+    call-graph neighbours. A match is kept when one candidate remains, or the
+    top candidate strictly beats the rest on anchors. Precision is scored
+    against the target's own symbol names (mangle_parts/counterpart).
+
+    Usage: fuzzy TARGET.ELF [--con CON.ELF] [--table TSV] [--words N]
+           [--out MATCHES.tsv] [--min-size BYTES]
+    """
+    pos, opt = parse_opts(args)
+    elf = pos[0] if pos else "bin/SLUS_208.04"
+    con = opt.get("con") or "bin/disc/SLUS_205.65"
+    table = opt.get("table") or "docs/engine-signatures.tsv"
+    # Defaults from the 2026-12-29 measurement on the Demon Stone prototype:
+    # an 8-word window with a 16-byte floor scores 95.1% strict (465 matches);
+    # 6-word windows and sub-16-byte stubs were the noisy combinations.
+    W = int(opt.get("words") or 8)
+    out_path = opt.get("out") if isinstance(opt.get("out"), str) else None
+    min_size = int(opt.get("min-size") or 16)
+
+    with open(con, "rb") as fh:
+        con_blob = fh.read()
+    with open(elf, "rb") as fh:
+        ds_blob = fh.read()
+    con_segs, ds_segs = parse_elf(con), parse_elf(elf)
+    con_s, ds_s = Searcher(con_segs), Searcher(ds_segs)
+    rows = read_table(table)
+    con_syms = read_func_symbols(con_blob)
+    ds_by_start = symbol_index(read_func_symbols(ds_blob))
+    con_ranges = read_data_ranges(con_blob)
+    ds_ranges = read_data_ranges(ds_blob)
+    con_callees, con_callers, _c = build_call_graph(con_segs, con_syms)
+    ds_callees, ds_callers, _d = build_call_graph(
+        ds_segs, [(a, s, n) for a, (s, n) in ds_by_start.items()])
+
+    matched = {}                       # con addr -> dict(ds, how, str, call)
+
+    def record(caddr, daddr, how, ssc=0, csc=0):
+        matched[caddr] = dict(ds=daddr, how=how, str=ssc, call=csc)
+
+    # Stage 1: full-length exact signature, unique hit. The size floor also
+    # applies here: an 8-byte stub's "signature" is two words and collides
+    # everywhere (measured: 5% precision below 16 bytes).
+    for r in rows:
+        if r["size"] < min_size:
+            continue
+        n = min(12, max(1, r["size"] // 4))
+        hits = ds_s.matches(signature(con_segs, r["addr"], n))
+        if len(hits) == 1:
+            record(r["addr"], hits[0], "exact")
+
+    # Stage 2: short window, function-entry candidates, size within 25%.
+    pending = []
+    for r in rows:
+        if r["addr"] in matched or r["size"] < min_size:
+            continue
+        n = min(W, max(1, r["size"] // 4))
+        cands = [h for h in ds_s.matches(signature(con_segs, r["addr"], n))
+                 if h in ds_by_start]
+        cands = [h for h in cands
+                 if 0.75 <= r["size"] / ds_by_start[h][0] <= 1.3334]
+        if cands:
+            pending.append((r, cands))
+
+    str_cache = {}
+
+    def con_refs(r):
+        if r["addr"] not in str_cache:
+            str_cache[r["addr"]] = func_string_refs(con_segs, con_ranges,
+                                                    r["addr"], r["size"])
+        return str_cache[r["addr"]]
+
+    ds_ref_cache = {}
+
+    def ds_refs(daddr):
+        if daddr not in ds_ref_cache:
+            size, _n = ds_by_start[daddr]
+            ds_ref_cache[daddr] = func_string_refs(ds_segs, ds_ranges, daddr, size)
+        return ds_ref_cache[daddr]
+
+    def call_score(r, daddr):
+        """Matched-neighbour anchor: do con and ds neighbours agree?"""
+        sc = 0
+        for n in con_callees.get(r["addr"], ()):
+            m = matched.get(n)
+            if m and m["ds"] in ds_callees.get(daddr, ()):
+                sc += 1
+        for n in con_callers.get(r["addr"], ()):
+            m = matched.get(n)
+            if m and m["ds"] in ds_callers.get(daddr, ()):
+                sc += 1
+        return sc
+
+    # Rank and accept; two passes so the second can use call anchors formed
+    # by the first pass's matches.
+    carry = []
+    for round_no in (1, 2):
+        still = []
+        for r, cands in pending:
+            if r["addr"] in matched:
+                continue
+            scored = []
+            for h in cands:
+                ssc = len(con_refs(r) & ds_refs(h)) if round_no == 1 else 0
+                csc = call_score(r, h) if round_no == 2 else 0
+                scored.append((ssc + csc, ssc, csc, h))
+            scored.sort(key=lambda t: (-t[0], t[3]))
+            best = scored[0]
+            uniq = len(scored) == 1
+            top = best[0] > 0 and (uniq or best[0] > scored[1][0])
+            if uniq or top:
+                how = "anchor" if best[0] > 0 else "window"
+                record(r["addr"], best[3], how, best[1], best[2])
+            else:
+                still.append((r, cands))
+        pending = still
+        carry = pending
+
+    # ---- report ----------------------------------------------------------
+    by_sub = {}
+    n_exact = n_anchor = n_window = 0
+    strict_ok = loose_ok = scored_n = 0
+    out_rows = []
+    for r in rows:
+        sub = r["subsystem"] or "(unclassified)"
+        cell = by_sub.setdefault(sub, [0, 0, 0, 0])
+        cell[0] += 1
+        m = matched.get(r["addr"])
+        if not m:
+            continue
+        cell[1] += 1
+        cell[2] += m["how"] == "exact"
+        cell[3] += m["how"] != "exact"
+        if m["how"] == "exact":
+            n_exact += 1
+        elif m["how"] == "anchor":
+            n_anchor += 1
+        else:
+            n_window += 1
+        dinfo = ds_by_start.get(m["ds"])
+        line = "0x%08x\t%s\t0x%08x\t%s\t%s\t%d\t%d" % (
+            r["addr"], r["name"], m["ds"],
+            dinfo[1] if dinfo else "?", m["how"], m["str"], m["call"])
+        if dinfo and not dinfo[1].startswith(("$", ".")):
+            scored_n += 1
+            strict, loose = counterpart(r["name"], dinfo[1])
+            strict_ok += strict
+            loose_ok += loose
+            line += "\t%s/%s" % ("T" if strict else "F", "T" if loose else "F")
+        out_rows.append(line)
+
+    print("fuzzy: %s vs CoN table %s (%d rows, window %d words)"
+          % (elf, table, len(rows), W))
+    print("  matched %d: %d exact-12, %d anchor, %d window-only"
+          % (len(matched), n_exact, n_anchor, n_window))
+    if scored_n:
+        print("  precision on the %d scored matches (DS symbol name present):"
+              " strict %.1f%% (%d), loose %.1f%% (%d)"
+              % (scored_n, 100.0 * strict_ok / scored_n, strict_ok,
+                 100.0 * loose_ok / scored_n, loose_ok))
+    print("  %-34s %6s %6s %6s %6s" % ("subsystem", "rows", "match", "exact", "fuzzy"))
+    for sub, (tot, mt, ex, fz) in sorted(by_sub.items(), key=lambda kv: -kv[1][0])[:25]:
+        print("  %-34s %6d %6d %6d %6d" % (sub[:34], tot, mt, ex, fz))
+    if out_path:
+        with open(out_path, "w") as fh:
+            fh.write("# con_addr\tcon_name\tds_addr\tds_name\thow\tstr\tcall"
+                     "\tstrict/loose\n")
+            fh.write("\n".join(out_rows) + "\n")
+        print("  matches -> %s" % out_path)
+    return 0
+
+
 def cmd_profile(args):
     """Write profiles/<ELF name>.json: hook name -> address (item 31d).
 
@@ -601,9 +950,15 @@ def cmd_profile(args):
     pos, opt = parse_opts(args)
     elf = pos[0] if pos else "bin/disc/SLUS_205.65"
     outdir = opt.get("out") if isinstance(opt.get("out"), str) else "profiles"
+    # Item 31g fix: hook signatures are read from the CoN ELF (--con), not from
+    # the target's code at the CoN addresses. The old behaviour only worked
+    # when profiling CoN itself; on another fork it searched for the target's
+    # own bytes at those addresses and "resolved" duplicates of them.
+    con = opt.get("con") or "bin/disc/SLUS_205.65"
     with open(elf, "rb") as fh:
         blob = fh.read()
     segs = parse_elf(elf)
+    con_segs = parse_elf(con) if con != elf else segs
     searcher = Searcher(segs)
     entries, unresolved = {}, []
     resolved_addr = {}   # name -> address in this ELF (hooks and anchors)
@@ -613,7 +968,7 @@ def cmd_profile(args):
         if not _in_segment(segs, addr):
             unresolved.append((name, "address 0x%x not in this ELF" % addr))
             continue
-        hits = searcher.matches(signature(segs, addr, 12))
+        hits = searcher.matches(signature(con_segs, addr, 12))
         if len(hits) == 1:
             entries[name] = hits[0]
             resolved_addr[name] = hits[0]
@@ -628,7 +983,7 @@ def cmd_profile(args):
         if not _in_segment(segs, addr):
             unresolved.append((name + " (anchor)", "address 0x%x not in this ELF" % addr))
             continue
-        hits = searcher.matches(signature(segs, addr, 12))
+        hits = searcher.matches(signature(con_segs, addr, 12))
         if len(hits) == 1:
             anchors[name] = hits[0]
             resolved_addr[name] = hits[0]
@@ -667,8 +1022,8 @@ def cmd_profile(args):
         entries[name] = v
         sym_ok += 1
     # Water family check: the page-0 blob (vu_blob1_vuoff0) signature.
-    water_hits = searcher.matches(signature(segs, WATER_BLOB_ADDR, 12)) \
-        if _in_segment(segs, WATER_BLOB_ADDR) else []
+    water_hits = searcher.matches(signature(con_segs, WATER_BLOB_ADDR, 12)) \
+        if _in_segment(con_segs, WATER_BLOB_ADDR) else []
     entries["vuWaterProgram"] = WATER_SLOT
     import os
     os.makedirs(outdir, exist_ok=True)
@@ -681,8 +1036,9 @@ def cmd_profile(args):
         fh.write(doc)
     n_hook_ok = sum(1 for name, _a in PROFILE_HOOKS if name in entries)
     print("%s -> %s: %d/%d hooks, %d/%d data addresses, %d/%d symbols, %d/%d anchors"
+          " (signatures from %s)"
           % (elf, out, n_hook_ok, len(PROFILE_HOOKS), data_ok, len(PROFILE_DATA),
-             sym_ok, len(SYMBOL_DATA), len(anchors), len(PROFILE_ANCHORS)))
+             sym_ok, len(SYMBOL_DATA), len(anchors), len(PROFILE_ANCHORS), con))
     for name, why in unresolved:
         print("  UNRESOLVED %-22s %s" % (name, why))
     print("  vuWaterProgram = 0x%x (constant); page-0 blob vu_blob1_vuoff0: %d hit(s)%s"
@@ -692,14 +1048,14 @@ def cmd_profile(args):
 
 
 def main():
-    names = {"sigs", "find", "selftest", "funcs", "gensigs", "scan", "profile"}
+    names = {"sigs", "find", "selftest", "funcs", "gensigs", "scan", "profile", "fuzzy"}
     if len(sys.argv) < 2 or sys.argv[1] not in names:
         print(__doc__)
         return 2
     cmd = sys.argv[1]
     fn = {"sigs": cmd_sigs, "find": cmd_find, "selftest": cmd_selftest,
           "funcs": cmd_funcs, "gensigs": cmd_gensigs, "scan": cmd_scan,
-          "profile": cmd_profile}[cmd]
+          "profile": cmd_profile, "fuzzy": cmd_fuzzy}[cmd]
     sys.exit(fn(sys.argv[2:]) or 0)
 
 
