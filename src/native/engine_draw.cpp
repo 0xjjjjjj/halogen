@@ -580,7 +580,8 @@ namespace
         };
         if (g_rt)
         {
-            const GSContext &c = g_rt->gs().getDebugSnapshot().ctx[0]; // world draws use context 1
+            const GSDebugSnapshot snap = g_rt->gs().getDebugSnapshot(); // a reference into a temporary dangled
+            const GSContext &c = snap.ctx[0]; // world draws use context 1
             f.ofx = c.xyoffset.ofx / 16.0f;
             f.ofy = c.xyoffset.ofy / 16.0f;
             const uint16_t sc[4] = {c.scissor.x0, c.scissor.x1, c.scissor.y0, c.scissor.y1};
