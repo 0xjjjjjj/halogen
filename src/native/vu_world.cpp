@@ -67,13 +67,27 @@ namespace
     {
         a = norm(a); b = norm(b);
         const float r = a + b; // a normal host result needs no exact check
-        return normal(r) ? mark(r) : fin(r, static_cast<long double>(a) + b);
+        if (normal(r)) return mark(r);
+        if (a == -b) // exact zero: fin's result without the call (sign from the same long double sum)
+        {
+            const bool neg = std::signbit(static_cast<long double>(a) + b);
+            g_sticky |= neg ? 3u : 1u;
+            return neg ? -0.0f : 0.0f;
+        }
+        return fin(r, static_cast<long double>(a) + b);
     }
     __attribute__((always_inline)) inline float mul(float a, float b)
     {
         a = norm(a); b = norm(b);
         const float r = a * b;
-        return normal(r) ? mark(r) : fin(r, static_cast<long double>(a) * b);
+        if (normal(r)) return mark(r);
+        if (a == 0.0f || b == 0.0f) // exact zero (operands finite after norm): fin's result inline
+        {
+            const bool neg = std::signbit(a) != std::signbit(b);
+            g_sticky |= neg ? 3u : 1u;
+            return neg ? -0.0f : 0.0f;
+        }
+        return fin(r, static_cast<long double>(a) * b);
     }
     __attribute__((noinline)) void prodStickySlow(float a, float b) // product Z/S/U/O go to sticky
     {
@@ -95,6 +109,11 @@ namespace
     __attribute__((always_inline)) inline float madd(float acc, float a, float b)
     {
         acc = norm(acc); a = norm(a); b = norm(b);
+        if ((a == 0.0f || b == 0.0f) && acc != 0.0f) // exact zero product: sticky Z (+S), sum = acc
+        {
+            g_sticky |= std::signbit(a) != std::signbit(b) ? 3u : 1u;
+            return mark(acc);
+        }
         const float p = a * b, r = acc + p;
         prodSticky(p, a, b);
         // a product at FLT_MAX may be a clamped overflow: then the exact sum decides (clamp to max)
@@ -168,11 +187,17 @@ namespace
             uint32_t nreg = (lo >> 60) & 0xFu;
             if (nreg == 0u) nreg = 16u;
             uint32_t n = flg == 0u ? nloop * nreg : flg == 1u ? (nloop * nreg + 1u) / 2u : nloop;
-            for (uint32_t k = 0; k <= n; ++k)
+            if ((a & (kQwords - 1u)) + n + 1u <= kQwords) // no wrap: one insert for the tag and its data
             {
-                const uint8_t *p = reinterpret_cast<const uint8_t *>(m.q(a + k));
-                gif.insert(gif.end(), p, p + 16);
+                const uint8_t *p = reinterpret_cast<const uint8_t *>(m.q(a));
+                gif.insert(gif.end(), p, p + (n + 1u) * 16u);
             }
+            else
+                for (uint32_t k = 0; k <= n; ++k)
+                {
+                    const uint8_t *p = reinterpret_cast<const uint8_t *>(m.q(a + k));
+                    gif.insert(gif.end(), p, p + 16);
+                }
             a += n + 1u;
             total += n + 1u;
             if ((lo >> 15) & 1u) break;
@@ -213,7 +238,14 @@ namespace
     {
         a = norm(a); b = norm(b);
         const float r = a - b;
-        return normal(r) ? mark(r) : fin(r, static_cast<long double>(a) - b);
+        if (normal(r)) return mark(r);
+        if (a == b) // exact zero (SUB vf, vf0, vf0 and friends): fin's result inline
+        {
+            const bool neg = std::signbit(static_cast<long double>(a) - b);
+            g_sticky |= neg ? 3u : 1u;
+            return neg ? -0.0f : 0.0f;
+        }
+        return fin(r, static_cast<long double>(a) - b);
     }
     float itof(float raw, float scale)
     {
