@@ -399,3 +399,4 @@ date	item	attempt	run	median	p90	status	description
 2026-12-29	r6.31g	A1	fuzzy	FAIL	21s	discard	fuzzy W6 on DS after mask fixes: 673 matches strict 71.5% (gate 90%); found lui-never-masked bug + profile searched target bytes at CoN addrs
 2026-12-29	r6.31g	A2	fuzzy	PASS	18s	keep	fuzzy W8 min-size16 on DS: 475 unique matches strict 95.2% loose 95.2%; scan --self 10603/10603 rc=0; selftest 7/7; CoN profile JSON unchanged
 2026-12-29	r6.31g	A3	fuzzy	FAIL	2s	discard	hook resolution impossible on DS: 0/9 hooks with honest CoN sigs; engine hooks 0 hits at 4 words; 0 hook names in DS symtab (negative result, feeds item 32)
+2026-12-29	r6.36	A17	regress	PASS	876s	regress	suite PASS (10/10, --only det,replay,sigdb,smoke,win): efps s10:0:6.67s04:1:6.07s10:3:8.57s12:0:7.56 busy ms s10:0:143.54s04:1:152.12s10:3:112.55s12:0:123.19; win: s10:0 PASS efps 59.94 gmode-diff 83.4% s04:1 PASS efps 52.8 gmode-diff 99.6%; logs build-render/runs/regress/20261229-130951_gspath1
