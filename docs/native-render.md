@@ -809,6 +809,63 @@ Done 2026-12-28 (agent/water): `run1c0` in `src/native/vu_world.cpp`, code finge
   draw as flat quads. Needs: TEX0_1 (+CLUT) at the kick through `enginetex::decodeTex0` per fx batch,
   RGBAQ in the GS debug snapshot (vendor), and a textured fx shader.
 
+### The remaining VU1 programs (agent/vu1rest, 2026-12-28)
+
+Interpreted kicks per engine frame (`HALOGEN_VUSTAT=600`, fast config + NORASTER, t 30-90 s; host ms
+from four runs in parallel, so inflated):
+
+| program | Kelethin s10:0 | cave s04:1 | faydark1 s10:3 | gnome hub s12:0 | what it is |
+|---|---|---|---|---|---|
+| 0x240 (B 0x3100) | - | 18 / 3.8 ms | 7 / 1.25 ms | 39 / 8.7 ms | terrain / model chunks |
+| 0x170 (0x870) | - | 8 / 0.24 ms | - | - | matrix repeated into 0x100.. |
+| 0x80, 0x120 | 158 + 158 / 0.44 ms | 9 + 9 | 44 + 44 / 0.19 ms | 3 + 3 | light rows, int rows |
+| 0x70, 0xb0, 0x1a0 | 36 each / 0.12 ms | 46 each / 0.18 ms | 54 each / 0.19 ms | 66 each / 0.25 ms | setup: rows, bias, count |
+| 0x3cd0 (overlay 0x3cf0) | 3 / 0.14 ms | 3 / 0.13 ms | 4 / 0.18 ms | 3 / 0.13 ms | HUD tiles, overlay code |
+| 0x130, 0x140 | - | - | - | 1 + 1 / 0.25 ms | not looked at |
+| 0x1b0, 0xa0, 0xd0, 0x110, 0x250 | <= 0.04 ms each | 0x1b0 40 / 0.09 ms | small | small | not looked at |
+
+faydark1 alt slot s11:0 also runs 0x220 with fallback reason 3 (4 kicks per frame; an 0x220 variant run220
+does not cover; pre-existing).
+
+Native now (`src/native/vu_world.cpp`, all in the default list, vendor `ps2_vu1_core.cpp` list grown to 31
+entries so engine draw's 0x3ff8 still fits): 0x240, 0x170, 0x80, 0x120, 0x70, 0xb0, 0x1a0.
+
+- `run240` is a literal transcription of 0x3100-0x3a58 (380 pairs): prologue, lit loop 0x31a0 (with the
+  0x3560 light lanes, same scheme as 0x230's 0x2c90) or unlit loop 0x3720, stitch, the CLIP pass over
+  4-qword records (cullCore with stride 4 from out+3), then three XGKICKs: records with the tag at
+  idx+1, the stored packet at 0x3f6, records with the tag at idx+0. UV = rows vf14/vf17 times the
+  normal-stream vector (ITOF4) plus 0.07 * the previous vertex's screen xy. In a pair both halves read
+  the old registers (the half that reads goes first). Timing: the FMAND reads the SUB vf27 4 cycles
+  earlier, MULq.xyz reads the DIV 7 cycles earlier (ready), the lane RSQRTs are 13 apart (as 0x230).
+  The MAC/status left at the end come from the last MULq.xyz vf20 result, saved before the stitch
+  loop overwrites vf20 (first cut used vf20 itself: 668 of 1200 cave kicks had MAC/status wrong).
+- Exactness: offline `tools/dl_verify.cpp` (link stubs) on `HALOGEN_DL_REC` records from frame 1500:
+  0x240 1200 cave kicks (all lit) + 1200 gnome kicks (766 lit + cull, 434 unlit): packets, memory,
+  every register (incl. I, P, Q, MAC, status, clip, PC) equal; 0x170/0x80/0x120/0x70/0xb0/0x1a0
+  1200 kicks each in Kelethin and the cave, equal. In game, `HALOGEN_NATIVE_VU_CHECK` +
+  `HALOGEN_NATIVE_VU_CHECK_SKIP=0x3ff8`, 200 s per scene with the full new list: Kelethin 2.88M+,
+  cave 1.31M+, faydark1 s10:3 1.57M+, s11:0 1.31M+ (5890 fallbacks: the 0x220 variant), gnome 1.31M+
+  kicks compared, 0 mismatches. Host time per 0x240 kick 16-18 us native vs 200-216 us interpreted.
+- Not done: replace mode still sends meshes holding a 0x240 batch through the VIF (now to native 0x240,
+  not the interpreter). Doing them in `enginedraw::emit` needs the per-vertex UV (rows + 0.07 * screen
+  xy, view dependent, so not cacheable), the two tags and the 0x3f6 packet kick.
+- Busy ms per engine frame, fast config + NORASTER, same binary, `HALOGEN_NATIVE_VU` = old list vs
+  default, runs in parallel pairs, t >= 90 of 150 s:
+
+| scene | before | after |
+|---|---|---|
+| Kelethin s10:0 | 9.64 / 9.47 | 8.93 / 8.89 |
+| cave s04:1 (30 fps mode) | 26.43 / 26.46 | 22.06 / 22.10 |
+| faydark1 s10:3 | 14.12 / 14.16, 11.95 / 11.85 | 12.23, 10.52 / 10.43 |
+| gnome hub s12:0 | 24.41 / 24.47 (30 fps mode) | 13.34 / 13.18 (60 fps) |
+
+  Laptop cave s04:1 (GPU_DRAW, FPS_MODE=30, 170 s, `halogen-windows-host.vu1rest.exe`, the same
+  env toggle): see results.tsv r6.vu1rest.
+- Hang seen while measuring (pre-existing, parked): in some faydark1 runs the engine stops in
+  sceSifCallRpc called from the sound code (ra 0x24ae04 / 0x24a844); 3 of 8 runs with the new list,
+  1 of 7 with the old one, all under heavy machine load; the same hang is in a 2026-12-27 cpuperf
+  Kelethin run (`/tmp/cpuperf/run_o7.log`).
+
 ### Cause 2 (engine): the 30 fps mode latches once a frame is over budget
 
 The decision is in `engineFrameEnd__Fb` (0x190a48), every engine frame:

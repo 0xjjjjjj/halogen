@@ -93,7 +93,7 @@ References:
 - **Defaults (2026-12-26):** native VU1 (exact program list) and native IOP are ON by default; det frames are
   byte-identical to the interpreters (`HALOGEN_NATIVE_VU=0`, `HALOGEN_NATIVE_IOP=0` turn them off).
 - **Fast configuration (2026-12-26):** `HALOGEN_HOSTCLOCK=1 HALOGEN_NATIVE_IOP=1 HALOGEN_ENGINE_DRAW=replace
-  HALOGEN_NATIVE_VU=0x230,0x220,0x210,0x3ce0,0xf0,0x20,0x10,0x180,0x1d0,0x60,0x3ff8,0x160,0xc0,0xb8,0x1c0` (+ `HALOGEN_GS_NORASTER=1`
+  HALOGEN_NATIVE_VU=0x230,0x220,0x210,0x3ce0,0xf0,0x20,0x10,0x180,0x1d0,0x60,0x3ff8,0x160,0xc0,0xb8,0x1c0,0x240,0x170,0x80,0x120,0x70,0xb0,0x1a0` (+ `HALOGEN_GS_NORASTER=1`
   headless, or paraLLEl-GS in the Windows host). 0x3ff8 is the engine-draw program: leave it out and the
   interpreter runs stale microcode there. `HALOGEN_FPLOG=1` prints engine fps.
 - **CPU speed (2026-12-27):** generated code now builds at `-O1 -fwrapv -fno-strict-aliasing` (was `-O0`;
@@ -136,6 +136,9 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   - Cause (1) fixed 2026-12-28 (agent/water): native 0x1c0, exact (0 mismatches), default list. Cave Linux
     8.2 -> 29.8 efps (busy 120 -> 27 ms), Windows 6.5 -> 17.7 efps (139 -> 45 ms); rows r6.28w. Water in
     the GPU draw list not done (needs textured fx; native-render.md "Cave test").
+  - 2026-12-28 (agent/vu1rest): native 0x240 (chunks), 0x170, 0x80, 0x120, 0x70, 0xb0, 0x1a0, exact (check 0
+    mismatches in 5 scenes), default list. Linux busy cave 26.4 -> 22.1, gnome hub 24.4 -> 13.3 (back to 60),
+    Kelethin 9.6 -> 8.9 ms; left interpreted: 0x3cd0 overlay, 0x130/0x140, 0x1b0 (native-render.md).
 - [ ] **29. Lighting without readbacks.** OWNER AGENTS. Do the engine's light / colour-buffer passes that read the
   render target natively (in the engine draw list and the Vulkan renderer) so no readback is needed. **Gate:** in
   item 28's cave, readbacks per frame go to 0 in enhanced mode, the picture matches original mode (halogen-score
