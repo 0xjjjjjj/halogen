@@ -292,3 +292,7 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     sound effect confirmed (Kelethin idle keys none; title run keys 5 more voices, unverified), reverb, PSS
     movie audio, default-on. Det charcreate with audio off: 102/102 identical to the branch base. Title music
     (det run) is tonal, flatness 0.09, 0 clicks. Next: trace the KONs in a menu/combat run, then default on.
+  - 2026-12-28 (agent/sndfix): sound RPC freeze fixed (replaced sceSifCallRpc left pc at entry; squeezed
+    stress 8/24 -> 0/24 frozen). Effects: ENDX was never set, so channels leaked and nothing keyed on;
+    now footsteps and attacks key on, WAV onsets 12-88 ms after each attack key-on. Windows host: sound
+    default on (=0 off). Not done: PSS movie audio (0x80E0), reverb. Details: native-iop.md.
