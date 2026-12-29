@@ -457,8 +457,10 @@ namespace
     struct GpuKick { uint64_t key; uint32_t gen; int32_t lo; float scale; std::vector<float> rows;
                      enginetex::DrawState tex; std::vector<uint8_t> col;
                      enginetex::DrawState envTex; std::vector<float> env; }; // 0x220 env pass, texels
-    struct PolyKick { enginetex::DrawState tex; std::vector<uint8_t> col; }; // col: RGBA per stored vertex
-    std::unordered_map<uint64_t, PolyKick> g_polyTex; // polyset key -> state and colours at its kick
+    // col: RGBA per stored vertex; m: the kick's clip rows vf1-vf4 (which draw of the key it was)
+    struct PolyKick { enginetex::DrawState tex; std::vector<uint8_t> col; float m[4][4]; bool used; };
+    // polyset key -> state and colours of each kick this frame (instances lit by different lights)
+    std::unordered_map<uint64_t, std::vector<PolyKick>> g_polyTex;
     std::mutex g_gpuKickMutex;
     std::vector<GpuKick> g_gpuKicks; // since the last engine frame end
     std::vector<enginetex::DrawState> g_kick240; // GS state at native 0x240 kicks (meshes not replaced)
@@ -630,8 +632,15 @@ namespace
             d.mesh = key;
             d.gen = m.gen;
             d.flags = it.flags;
-            const auto ti = g_polyTex.find(key);
-            if (ti != g_polyTex.end()) d.tex = ti->second.tex;
+            auto ti = g_polyTex.find(key);
+            const PolyKick *pk = nullptr;
+            if (ti != g_polyTex.end() && !ti->second.empty())
+            { // the kick with this draw's clip rows, else the last one
+                for (PolyKick &k : ti->second)
+                    if (!k.used && std::memcmp(k.m, it.m, sizeof(k.m)) == 0) { k.used = true; pk = &k; break; }
+                if (!pk) pk = &ti->second.back();
+            }
+            if (pk) d.tex = pk->tex;
             else if (n240 && n240 == k240.size())
             { // 0x240 mesh (VU1 runs it): its first kick's state, kicks in list order (setup TEX0 is 0)
                 size_t n = 0;
@@ -640,7 +649,7 @@ namespace
                 at240 += n;
             }
             enginetex::resolve(d.tex);
-            colours(m, ti != g_polyTex.end() ? &ti->second.col : nullptr, d);
+            colours(m, pk ? &pk->col : nullptr, d);
             f.draws.push_back(d);
         }
         std::vector<GpuKick> kicks;
@@ -1125,7 +1134,15 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
                 col[i * 4u + c] = static_cast<uint8_t>(bits & 0xFFu);
             }
         if (model) gpuKick(m, data, ts, col, envTs, env); // palette for the GPU copy (cleared at each frame end)
-        else g_polyTex[(static_cast<uint64_t>(m.qwc) << 32) | m.key] = {ts, std::move(col)};
+        else
+        {
+            std::vector<PolyKick> &v = g_polyTex[(static_cast<uint64_t>(m.qwc) << 32) | m.key];
+            if (v.size() < 64u)
+            {
+                v.push_back({ts, std::move(col), {}, false});
+                for (int r = 0; r < 4; ++r) std::memcpy(v.back().m[r], st.vf[1 + r], 16);
+            }
+        }
     }
     for (const Mesh::MBatch &b : m.mb)
     {
