@@ -458,7 +458,7 @@ namespace
                      enginetex::DrawState tex; std::vector<uint8_t> col;
                      enginetex::DrawState envTex; std::vector<float> env; }; // 0x220 env pass, texels
     // col: RGBA per stored vertex; m: the kick's clip rows vf1-vf4 (which draw of the key it was)
-    struct PolyKick { enginetex::DrawState tex; std::vector<uint8_t> col; float m[4][4]; bool used; };
+    struct PolyKick { enginetex::DrawState tex; std::vector<uint8_t> col; float m[4][4]; int32_t row[3]; bool used; };
     // polyset key -> state and colours of each kick this frame (instances lit by different lights)
     std::unordered_map<uint64_t, std::vector<PolyKick>> g_polyTex;
     std::mutex g_gpuKickMutex;
@@ -637,7 +637,12 @@ namespace
             if (ti != g_polyTex.end() && !ti->second.empty())
             { // the kick with this draw's clip rows, else the last one
                 for (PolyKick &k : ti->second)
-                    if (!k.used && std::memcmp(k.m, it.m, sizeof(k.m)) == 0) { k.used = true; pk = &k; break; }
+                    if (!k.used && std::memcmp(k.m, it.m, sizeof(k.m)) == 0 && std::memcmp(k.row, it.row, 12) == 0)
+                    {
+                        k.used = true;
+                        pk = &k;
+                        break;
+                    }
                 if (!pk) pk = &ti->second.back();
             }
             if (pk) d.tex = pk->tex;
@@ -1139,8 +1144,9 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
             std::vector<PolyKick> &v = g_polyTex[(static_cast<uint64_t>(m.qwc) << 32) | m.key];
             if (v.size() < 64u)
             {
-                v.push_back({ts, std::move(col), {}, false});
+                v.push_back({ts, std::move(col), {}, {}, false});
                 for (int r = 0; r < 4; ++r) std::memcpy(v.back().m[r], st.vf[1 + r], 16);
+                std::memcpy(v.back().row, s.row, 12); // STROW: tiles share the clip rows
             }
         }
     }
