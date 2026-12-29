@@ -90,6 +90,13 @@ References:
 - **HARD RULE (owner 2026-12-26): never write new menu or front-end pad scripts.** Existing fixed commands are
   allowed as they are: the det character-creation command and `tools/grind_trace.sh`. Reach a scene with
   `--load-save CARD:SLOT` (merged; see `docs/load-saved-game.md`) or a recording; pad input only for the feature under test (walk, attack).
+- **Pad scripts (item 38, 2026-12-29):** `--pad-script "F:TOKEN[+TOKEN...][/HOLD],..."`, one parser
+  (`hosts/shared/halogen_padscript.h`) for halogen-render, the reference host and the Windows host. TOKEN is a
+  button (CROSS, START, L1, ...), a stick axis `LX=v` `LY=v` `RX=v` `RY=v` (0-255 or 0x hex, 0x80 centre, PS2
+  bytes: LY=0 walks north/up the screen, LX=0 west) or `SUP` `SDOWN` `SLEFT` `SRIGHT` (left stick full tilt).
+  `/HOLD` = frames held (default 40); first visible at F. Overlapping entries OR their buttons, the later entry
+  wins an axis, a released axis returns to 0x80. `--pad-script-engine` keys F to GS vsyncTick (halogen-render)
+  or engine frames (Windows host) instead of presents. E.g. `4000:LY=0+LX=0xa0/120,4130:CROSS/15`.
 - **Defaults (2026-12-26):** native VU1 (exact program list) and native IOP are ON by default; det frames are
   byte-identical to the interpreters (`HALOGEN_NATIVE_VU=0`, `HALOGEN_NATIVE_IOP=0` turn them off).
 - **Fast configuration (2026-12-26):** `HALOGEN_HOSTCLOCK=1 HALOGEN_NATIVE_IOP=1 HALOGEN_ENGINE_DRAW=replace
