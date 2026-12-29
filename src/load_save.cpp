@@ -43,6 +43,14 @@ std::string g_slotName;
 enum class State { WaitTitle, WaitBrowser, Done } g_state = State::WaitTitle;
 int g_stableCalls = 0;
 uint32_t g_lastNm = 0xffffffffu, g_lastMenu = 0;
+// Play-mode report (item 37): after the pick, the first 120 vblanks with all three flags clear.
+constexpr uint32_t kFrontEndRunning = 0x483f30;  // frontEndRunning (int)
+constexpr uint32_t kGameLevelLoading = 0x484cd4; // gameLevelLoading (int)
+constexpr uint32_t kLoadScreenRunning = 0x4866cc; // coreLoadingScreenRunning (byte)
+constexpr uint32_t kLevelName = 0x34b660;        // levelName: the zone the main loop loads next
+uint32_t g_lastFlags = 0xffffffffu;
+uint64_t g_clearSince = 0;
+bool g_playReported = false, g_sawLoading = false;
 
 uint64_t tick(PS2Runtime *rt) { return rt->memory().gs().vsyncTick.load(std::memory_order_relaxed); }
 
@@ -105,6 +113,31 @@ void runBrowser(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 }
 
 } // namespace
+
+void poll(const uint8_t *rdram, PS2Runtime *rt)
+{
+    if (g_state != State::Done || g_playReported || g_slotName.empty()) return;
+    const uint32_t fe = rd32(rdram, kFrontEndRunning) != 0, ll = rd32(rdram, kGameLevelLoading) != 0;
+    const uint32_t ls = rdram[kLoadScreenRunning] != 0;
+    const uint32_t flags = fe | (ll << 1) | (ls << 2);
+    const uint64_t v = tick(rt);
+    if (flags != g_lastFlags) {
+        std::cerr << "[load-save] v=" << v << " frontEnd=" << fe << " levelLoading=" << ll << " loadScreen=" << ls
+                  << std::endl;
+        g_lastFlags = flags;
+        g_clearSince = v;
+    }
+    if (flags != 0) {
+        g_sawLoading = g_sawLoading || ll || ls;
+        return;
+    }
+    if (!g_sawLoading || v < g_clearSince + 120) return;
+    char zone[33] = {};
+    std::memcpy(zone, rdram + kLevelName, 32);
+    std::cerr << "[load-save] play mode v=" << g_clearSince << " (clear since)" << (zone[0] ? " pending " : "")
+              << zone << std::endl;
+    g_playReported = true;
+}
 
 bool parse(const std::string &arg, std::string &card, int &slot)
 {
