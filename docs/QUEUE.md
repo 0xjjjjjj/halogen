@@ -150,6 +150,17 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     30.0); Windows window pacing (vsync loop, even hold, guest vblanks locked to the refresh). Gate not met: the
     cave is 6-7.5 efps on both hosts (busy 124-153 ms) and Windows Kelethin busy is 22.7 ms. Details:
     `docs/native-render.md` "Frame pacing and the 30 fps mode". winbridge does not pass HALOGEN_FPS_MODE.
+  - 2026-12-28 agent/cave60: cave EE profile (Linux perf, EE thread; native-render.md "EE cost of the
+    cave after the VU1 work"). HALOGEN_CAVELOG's GS observer had been inflating the cave (21-22 ms, latched
+    30); without it main's cave is 13.6 ms at 60. Cost vs Kelethin = VU1 water 0x1c0 + its GIF; game code
+    (AI, particles, collision, lights) ~6% in all. Cuts in vu_world (exact-zero FMAC inline, memoized
+    fingerprints, HUD 0x3ce0 in place, one GIF insert per tag) + ps2round asm on Linux -> Linux cave
+    13.6 -> 11.0-12.0 ms; VU check 0 mismatches, det 102/102. Windows not measurable: local LLM held the
+    GPU at 99-100% in every run (gs_wait 69-84%); EE-only estimate ~14-15 ms, unchanged within noise.
+    Battle: no card loads into a crowd (s12:2 faydark3 2 players + fire, 8.4 ms; s09:0 desert hangs at
+    ef 5314; s02:0 cloudt never leaves its load: C++ unwinds every frame, ~100 ms, a port bug;
+    battle1 warp from s04:1: 8.8 ms at 60, DrvCreature 2, no crowd). Gate still open: a crowd scene
+    needs a walk (stick input: pad scripts have buttons only) and a Windows run with the GPU free.
 - [ ] **31. Engine hooks by signature.** OWNER AGENTS, with 31a by Codex. Replace hard-coded CoN addresses
   (draw hooks, load-save, VU1 program slots, IOP services) with a per-game profile resolved by signature at start-up.
   **Gate:** CoN runs with every hook resolved by signature; det charcreate byte-identical.
@@ -354,6 +365,16 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   - Probe fix (tsv A6/A7, not attempts): two runs died rc=2 "Text file busy" on the s04:1 launch (a concurrent session runs the same captures; the exe is also briefly held by the previous host's shutdown). regress.sh now retries a busy launch once after 30 s.
   - A4 2026-12-28 (tsv A8): suite --only win -> PASS 3/3: s10:0 efps 17.39 gmode-diff 83.2%, s04:1 efps 11.82 gmode-diff 99.6%, wall 339 s [PASS] (logs build-render/runs/regress/20261228-234855_r6-36b-A4c)
   - Checkpoint: `tools/regress.sh [LABEL] [--win | --only ...,win]` builds build-winhost2 (ninja) + winhost-deploy, then two serial `winbridge run-host` smokes (s10:0 frames 2900-2901, s04:1 frames 2600-2601, fast-config envs, --max-seconds 300 each) with one busy-retry; a win row passes on rc 0 + frame_N_G/H.png present + tail efps > 0 + G >20% off its modal colour (blank test). REGRESS_WIN_GPU_DRAW=0 injects the fault (gate: G rows FAIL, H survive - tsv A5). Deploy caveat: /mnt/c is read-only 9p here, so deploy continues when the deployed exe is byte-identical to the fresh build or no source file is newer than it; if another lane's exe genuinely diverges the row fails (rule 6 workaround, win-build.log records which case fired). Gate evidence: two PASS runs on current main (tsv A4 20261228-231515_r6-36b-A2 wall 715 s; tsv A8 20261228-234855_r6-36b-A4c wall 339 s) + the GPU_DRAW=0 fault run (tsv A5). Caveat: a concurrent session issues the same s04:1 captures; runs interleaving with it can hit Text-file-busy (now retried) or slow under contention (efps swings 5-60).
+- [ ] **37. Levels that do not load.** OWNER AGENTS. `--load-save oracle/saves/s02:0` (cloudt) never leaves its
+  load screen: the EE runs C++ exception unwinding every frame (`_Unwind_Find_FDE`, `animMapAnimationSounds`,
+  ~100 ms per frame). `--load-save oracle/saves/s09:0` (desert) hangs at engine frame 5314. Find and fix both;
+  then load every slot of every card in `oracle/saves/` once and list any other failure. **Gate:** all slots
+  reach play mode; det charcreate identical.
+- [ ] **38. Stick input in pad scripts.** OWNER AGENTS. `--pad-script` only presses buttons; in-game test
+  scenes (a crowd, walking into a fight) need the analog sticks. Add `F:LX=v,LY=v` (held like buttons, 0-255,
+  0x80 centre) to the pad-script grammar in halogen-render and the Windows host, docs in docs/QUEUE.md References.
+  Then find a crowd: walk from a loaded save into enemies (s10:3 faydark1 or a battle1 warp) and record the
+  route as a fixed command. **Gate:** a documented command that reaches a fight with 8+ creatures drawn.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
 - [ ] **33. Sound.** OWNER AGENTS. Native sound from the game's sound driver calls (HELLO ring, SDRDRV/libsd) into

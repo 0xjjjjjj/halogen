@@ -1000,6 +1000,54 @@ entries so engine draw's 0x3ff8 still fits): 0x240, 0x170, 0x80, 0x120, 0x70, 0x
   1 of 7 with the old one, all under heavy machine load; the same hang is in a 2026-12-27 cpuperf
   Kelethin run (`/tmp/cpuperf/run_o7.log`).
 
+### EE cost of the cave after the VU1 work (agent/cave60, 2026-12-28)
+
+Linux profile: `perf record -e cpu-clock -F 999` (the 6.8 perf in /usr/lib/linux-tools; WSL has no
+PMU), EE thread only, last 40% of a 150 s run, fast config (HOSTCLOCK, replace, NORASTER). Measuring
+note: `HALOGEN_CAVELOG=1` installs a GS event observer, which turns off the idle-geometry skip, so
+the GS parse grows from 6% to 29% and the cave latches into the 30 fps mode (busy 21-22 ms, two AI
+steps a frame). Without it the cave was already at 60: busy 13.65 / 13.52 ms (main's code).
+
+| EE share (cave s04:1) | before (13.6 ms) | after (11.0-12.0 ms) |
+|---|---|---|
+| VU1 native, water 0x1c0 (`run1c0`, 1280 kicks/frame) | 30% (incl. the hash) | 35% (~4 ms) |
+| `fin` (exact FMAC rule, called for every zero result) | 18% | 0.6% |
+| VU1 native other (dispatch, fingerprints, 0x240, 0x0c0) | 7% | 10% |
+| HUD 0x3ce0 + its 32 KB scratch round trip (memmove) | 2.5% + ~2% | 3.3% |
+| engine draw emit / record | 5.8% | 7.4% |
+| CPU GS parse (idle tags skipped) | 5.8% | 7.0% |
+| VIF / DMA / IPU | 4.3% | 5.8% |
+| VU1 interpreter (0x1b0, 0x3cd0, 0xa0...) | 3.5% | 4.6% |
+| scheduler, timers, dispatch | 3.1% | 3.6% |
+| game code, all of it (AI 0.8, water 1.0, models 1.2, map 1.6, rest 2.3) | ~6% | ~7% |
+
+So what makes the cave cost more than Kelethin (9.4 ms) is the water: VU1 `drawWater` and the
+80K GIF vertices it produces. Game-side subsystems (AI, particles, collision, lights, distortion
+copies) are each under 1.5% of the EE; no game function is worth a native replacement here.
+
+Cuts (all in `src/native/vu_world.cpp`, plus vendor `ps2_round.h`):
+- add/sub/mul/madd: an exact zero result (a == -b, a == b, a zero factor) returns inline with the
+  sticky Z/S bits `fin` would set; x87 and MXCSR share the rounding mode (ps2round), so the host
+  zero's sign is the long double one. `fin` stays for underflow and overflow.
+- `codeKnown`: the microcode fingerprint (FNV over 0.5-2 KB per kick) is memoized on the bytes
+  (memcmp against the last bytes hashed, per entry): same result for the same bytes.
+- 0x3ce0 HUD variant (`run3ce0Hud`) has no fallback path, so it runs on VU memory in place, not
+  on a 16 KB scratch copy copied back after every kick.
+- `gifBytes`: one insert per GIF tag instead of one per qword (unless the tag wraps).
+- `ps2round` uses the CW+MXCSR asm on Linux too (glibc fesetround was 1-2% of the EE).
+
+Checks: `HALOGEN_NATIVE_VU_CHECK=f HALOGEN_NATIVE_VU_CHECK_SKIP=0x3ff8` 200 s, cave 1.31M kicks and
+Kelethin 2.6M / 3.9M kicks, 0 mismatches, 0 fallbacks (after each step); det charcreate 4800-4850
+102/102 byte-identical to /tmp/vkperf_det4.
+
+Busy ms per engine frame, cave s04:1, Linux, t >= 90 s: 13.65 / 13.52 -> 12.10 / 12.17 (zero
+paths) -> 11.00 / 11.96 (fingerprints, HUD in place; the second run shared the CPU with three
+others). 60 efps throughout (auto mode). Windows (FPS_MODE=60, GPU_DRAW, sampler): not measurable
+cleanly: the local LLM held the GPU at 99-100% in every run (llama-server, 23 GB), gs_wait 69-84%,
+11-21 efps. EE time without the waits (busy x (1 - gs_wait)) base 13.9, after 14.7-15.5 ms: noise
+of the contention, not a regression (`fin` 11% of busy samples -> gone, `run1c0` 21%, msvcrt 15%,
+HUD tap 7.6%, gpuFx 4.5%, emit 3%). Next on Windows: msvcrt copies (15% of busy) and the HUD tap.
+
 ### Cause 2 (engine): the 30 fps mode latches once a frame is over budget
 
 The decision is in `engineFrameEnd__Fb` (0x190a48), every engine frame:
