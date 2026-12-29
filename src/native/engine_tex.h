@@ -40,6 +40,8 @@ namespace enginetex
     // on, frameDone() does not wait for the forward and fed geometry is compacted (forwardCompact)
     // before the tap and the forward see it. Any thread.
     void setForwardIdle(bool idle);
+    // True: the host's GS draws every frame but is not shown; frameDone() does not wait for the forward
+    void setForwardHidden(bool hidden);
     // One GIF transfer appended to `out` for an idle host GS: XYZ2/XYZF2 become XYZ3/XYZF3 (no
     // drawing kick); PACKED tags that set PRIM (not a fan) and write only vertex registers keep
     // their last 4 loops. `pass`: qwords of a tag continued from the last transfer (IMAGE data).

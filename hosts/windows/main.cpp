@@ -1010,11 +1010,11 @@ int main(int argc, char **argv)
     const gpudraw::Options gpuOpt = gpudraw::optionsFromEnv(); // used with HALOGEN_GPU_DRAW=1 offscreen
     enginedraw::GpuFrame gf;
     gpudraw::MeshCache gpuMeshes;
-    // HALOGEN_WINHOST_GSLOCK=1: EE thread feeds paraLLEl directly; =3: feed thread (opt-in, see PARKING);
-    // unset or 2: the host thread feeds each step
+    // HALOGEN_WINHOST_GSLOCK=1: EE thread feeds paraLLEl directly; =3: feed thread (default when warm);
+    // 2 (default otherwise): the host thread feeds each step
     const int gsLockMode = std::getenv("HALOGEN_WINHOST_GSLOCK") ? std::atoi(std::getenv("HALOGEN_WINHOST_GSLOCK")) : 2;
     host.directGs = gsLockMode == 1;
-    const bool feedThread = host.iface && gsLockMode == 3;
+    bool feedThread = host.iface && gsLockMode == 3;
     if (const char *e = std::getenv("HALOGEN_GPU_DRAW")) g_enhanced = std::atoi(e) != 0; // Vulkan picture default
     if (const char *e = std::getenv("HALOGEN_GPU_PRESENT")) g_enhanced = std::atoi(e) != 0;
     // paraLLEl idles while the Vulkan picture is shown (HALOGEN_WINHOST_PGS_IDLE=0 or FPLOG token pgsfull:
@@ -1038,12 +1038,15 @@ int main(int argc, char **argv)
         classicWarm = gp.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU && n.find("Laptop") == std::string::npos &&
                       n.find("Max-Q") == std::string::npos && n.find("Mobile") == std::string::npos;
     }
+    const bool gpuDrawEnv = std::getenv("HALOGEN_GPU_DRAW") && std::atoi(std::getenv("HALOGEN_GPU_DRAW"));
+    if (classicWarm && gpuDrawEnv && host.iface && !std::getenv("HALOGEN_WINHOST_GSLOCK"))
+        feedThread = true; // a warm paraLLEl takes the whole stream: a host-step drain falls behind
     const char *fadeEnv = std::getenv("HALOGEN_CLASSIC_FADE_MS"), *holdEnv = std::getenv("HALOGEN_CLASSIC_HOLD_MS");
     const double fadeMs = fadeEnv ? std::max(0.0, std::atof(fadeEnv)) : 200.0;
     const int selectHoldMs = holdEnv ? std::atoi(holdEnv) : 500; // 0: SELECT always reaches the game
-    if (host.iface && std::getenv("HALOGEN_GPU_DRAW") && std::atoi(std::getenv("HALOGEN_GPU_DRAW")))
-        std::fprintf(stderr, "[windows-host] classic switch: warm=%d fade=%.0f ms select hold=%d ms\n",
-                     int(classicWarm), fadeMs, selectHoldMs);
+    if (host.iface && gpuDrawEnv)
+        std::fprintf(stderr, "[windows-host] classic switch: warm=%d feed thread=%d fade=%.0f ms select hold=%d ms\n",
+                     int(classicWarm), int(feedThread), fadeMs, selectHoldMs);
 
     halogen_host_ops ops{};
     ops.gs_transfer = &onGsTransfer;
@@ -1091,6 +1094,7 @@ int main(int argc, char **argv)
     // F9 from an idle paraLLEl (window): the Vulkan frame stays up to this engine frame. The frame in
     // flight was fed without draws and the first full one lacks its previous frame (bloom): ~3 frames
     uint64_t pgsWarmEf = 0;
+    bool pgsHidden = false;
     bool shownEnh = false;
     double mix = g_enhanced ? 0.0 : 1.0; // share of the original picture on screen (window)
     auto mixT = std::chrono::steady_clock::now();
@@ -1273,6 +1277,13 @@ int main(int argc, char **argv)
                 host.pgsIdle.store(idle, std::memory_order_relaxed);
                 if (!idle) pgsWarmEf = halogen_core_engine_frames(core) + 4;
                 enginetex::setForwardIdle(idle); // from the next engine frame end
+            }
+            const bool hidden = enginedraw::gpuEnabled() && g_enhanced && classicWarm && feedThread &&
+                                (windowed ? bool(shownImg) && mix <= 0.0 : !(f != ~0ull && f >= pgsOrigAt && f <= pngHi));
+            if (hidden != pgsHidden)
+            { // warm and not shown: the EE does not wait each frame for paraLLEl to have the whole frame
+                pgsHidden = hidden;
+                enginetex::setForwardHidden(hidden);
             }
         }
         if (host.iface && !host.directGs && (!feedThread || presented))

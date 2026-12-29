@@ -628,6 +628,7 @@ namespace
     Worker *g_w = nullptr;
     void (*g_fwd)(const uint8_t *, uint32_t, uint32_t) = nullptr; // on the worker, after each feed
     std::atomic<bool> g_idleReq{false}; // host: its GS draws nothing (setForwardIdle)
+    std::atomic<bool> g_hidden{false};  // host: its GS draws but is not shown (setForwardHidden)
     bool g_idle = false;                 // EE: latched at frameDone, when no transfer is half done
     bool g_wIdle = false;                // worker: the last fed transfer was for an idle host GS
     size_t g_idlePass = 0;               // worker: qwords continued from the last transfer
@@ -926,7 +927,7 @@ void frameDone()
     if (!g_w) return;
     const uint32_t nb = g_w->ticket;
     append(*g_w, OpReset, &nb, 4);
-    if (g_fwd && !g_idle)
+    if (g_fwd && !g_idle && !g_hidden.load(std::memory_order_relaxed))
         sync(); // the host's GS gets the whole frame before the game flips to it
     else publish(*g_w); // the worker starts on this frame's tail while the EE runs the next frame
     if (g_fwd) g_idle = g_idleReq.load(std::memory_order_relaxed); // engine frame end: no half transfer
@@ -940,6 +941,7 @@ void frameDone()
 }
 
 void setForwardIdle(bool idle) { g_idleReq.store(idle, std::memory_order_relaxed); }
+void setForwardHidden(bool hidden) { g_hidden.store(hidden, std::memory_order_relaxed); }
 
 void forwardCompact(const uint8_t *p, size_t n, std::vector<uint8_t> &out, size_t &pass)
 {
