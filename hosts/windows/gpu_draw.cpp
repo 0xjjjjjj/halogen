@@ -321,7 +321,7 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
             sp.off[0] = offX;
             sp.off[1] = offY;
             // 0x220 env-map pass (GS order: before the base pass), UV from envUv instead of the mesh
-            static const bool envOn = [] { const char *v = std::getenv("HALOGEN_GPU_DRAW_ENV"); return v && std::atoi(v) != 0; }();
+            static const bool envOn = envEnabled();
             std::vector<int32_t> envOf(envOn && texSkin && !frame.envUv.empty() ? frame.draws.size() : 0u, -1);
             for (size_t i = 0; i < frame.envDraws.size(); ++i)
                 if (frame.envDraws[i].draw < envOf.size()) envOf[frame.envDraws[i].draw] = int32_t(i);

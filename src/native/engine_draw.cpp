@@ -505,9 +505,9 @@ namespace
         }
     }
 
-    bool envPass() // HALOGEN_GPU_DRAW_ENV=1: the 0x220 env-map pass (unverified, off)
+    bool envPass() // the 0x220 env-map pass (HALOGEN_GPU_DRAW_ENV=0: off)
     {
-        static const bool on = [] { const char *v = std::getenv("HALOGEN_GPU_DRAW_ENV"); return v && std::atoi(v) != 0; }();
+        static const bool on = [] { const char *v = std::getenv("HALOGEN_GPU_DRAW_ENV"); return !v || std::atoi(v) != 0; }();
         return on;
     }
 

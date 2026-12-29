@@ -41,6 +41,7 @@ namespace gpudraw
     // Textures (gpu_draw_tex.cpp, HALOGEN_GPU_DRAW_TEX=0 turns them off): upload, program, per-draw state
     void uploadTextures(Vulkan::Device &device, MeshCache &cache, const enginedraw::GpuFrame &frame);
     Vulkan::Program *texturedProgram(Vulkan::Device &device, bool skinned);
+    bool envEnabled(); // the 0x220 env pass and its base blend (HALOGEN_GPU_DRAW_ENV=0: off)
     void bindDrawState(Vulkan::CommandBuffer &cmd, const MeshCache &cache, const enginedraw::GpuFrame::Draw &d);
     // Effects pass inside render()'s render pass (gpu_draw_fx.cpp)
     void drawFx(Vulkan::Device &device, Vulkan::CommandBuffer &cmd, const MeshCache &cache,
