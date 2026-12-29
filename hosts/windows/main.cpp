@@ -1267,6 +1267,11 @@ int main(int argc, char **argv)
                      pctOf(flipMsRun, 0.5), pctOf(flipMsRun, 0.99));
     }
     eesamp::report();
+    std::fprintf(stderr, "[gpudraw] totals frames=%llu shimmer copies=%llu resolved on the GPU=%llu 3d sprites=%llu\n",
+                 static_cast<unsigned long long>(gpudraw::stats().frames),
+                 static_cast<unsigned long long>(gpudraw::stats().grabs),
+                 static_cast<unsigned long long>(gpudraw::stats().gpuCopies),
+                 static_cast<unsigned long long>(gpudraw::stats().sprites3d));
     std::cerr << "[windows-host] presents=" << halogen_core_frame_count(core)
               << " vsyncs=" << host.vsyncs.load() << " gif=" << host.transfers.load()
               << " png=" << written

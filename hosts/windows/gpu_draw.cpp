@@ -185,8 +185,15 @@ namespace
     }
 }
 
+Stats &stats()
+{
+    static Stats s;
+    return s;
+}
+
 ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::GpuFrame &frame, const Options &opt)
 {
+    ++stats().frames;
     ResourceLayout vl{}, fl{};
     vl.input_mask = 0x27u;
     vl.output_mask = 0x7u;
@@ -209,6 +216,10 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
     rp.clear_attachments = 1;
     rp.store_attachments = 1;
     rp.op_flags = RENDER_PASS_OP_CLEAR_DEPTH_STENCIL_BIT;
+    // HALOGEN_GPU_DRAW_SHIMMER=0: no heat shimmer (the pass is split around its GPU copies)
+    static const bool shimmer = [] { const char *v = std::getenv("HALOGEN_GPU_DRAW_SHIMMER"); return !v || std::atoi(v) != 0; }();
+    const bool grabs = shimmer && !frame.draws.empty() && !frame.hud.grabs.empty();
+    if (grabs) rp.op_flags |= RENDER_PASS_OP_STORE_DEPTH_STENCIL_BIT;
     rp.clear_color[0].float32[0] = 0.10f; // no clear sprite seen (record mode, HALOGEN_GPU_2D=0)
     rp.clear_color[0].float32[1] = 0.12f;
     rp.clear_color[0].float32[2] = 0.16f;
@@ -310,7 +321,7 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
             sp.off[0] = offX;
             sp.off[1] = offY;
             // 0x220 env-map pass (GS order: before the base pass), UV from envUv instead of the mesh
-            static const bool envOn = [] { const char *v = std::getenv("HALOGEN_GPU_DRAW_ENV"); return v && std::atoi(v) != 0; }();
+            static const bool envOn = envEnabled();
             std::vector<int32_t> envOf(envOn && texSkin && !frame.envUv.empty() ? frame.draws.size() : 0u, -1);
             for (size_t i = 0; i < frame.envDraws.size(); ++i)
                 if (frame.envDraws[i].draw < envOf.size()) envOf[frame.envDraws[i].draw] = int32_t(i);
@@ -352,6 +363,25 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
                 cmd->draw_indexed(e->second.count);
             }
         }
+        if (grabs)
+        { // the game draws the distortion after the 3D and before the particles and water
+            RenderPassInfo rl = rp;
+            rl.clear_attachments = 0;
+            rl.load_attachments = 1;
+            rl.op_flags = RENDER_PASS_OP_LOAD_DEPTH_STENCIL_BIT | RENDER_PASS_OP_STORE_DEPTH_STENCIL_BIT;
+            const uint32_t copies = drawDistort(device, *cmd, frame, *color, rl, pj.sx, pj.sy, opt.near, offX, offY);
+            stats().grabs += frame.hud.grabs.size();
+            stats().gpuCopies += copies;
+            static uint64_t logged = 0;
+            if (logged++ % 600u == 0u)
+                std::fprintf(stderr, "[gpudraw] shimmer ef=%llu copies=%zu resolved on the GPU=%u prims=%zu\n",
+                             static_cast<unsigned long long>(frame.frame), frame.hud.grabs.size(), copies,
+                             frame.hud.distort.size());
+        }
+        // HALOGEN_GPU_DRAW_SPRITES=0: no EE-built 3D sprites (glows around fires and lamps)
+        static const bool spr = [] { const char *v = std::getenv("HALOGEN_GPU_DRAW_SPRITES"); return !v || std::atoi(v) != 0; }();
+        if (spr) stats().sprites3d += frame.hud.sprites3d.size();
+        if (spr) drawSprites3d(device, *cmd, cache, frame, pj.sx, pj.sy, opt.near, offX, offY);
         static const bool fx = [] { const char *v = std::getenv("HALOGEN_GPU_DRAW_FX"); return !v || std::atoi(v) != 0; }();
         if (fx) drawFx(device, *cmd, cache, frame, pj.sx, pj.sy, opt.near, offX, offY); // HALOGEN_GPU_DRAW_FX=0: off
     }

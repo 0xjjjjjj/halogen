@@ -76,6 +76,12 @@ Program *texturedProgram(Device &device, bool skinned)
     return device.request_program(vs, vsz, kGpuDrawTexFrag, sizeof(kGpuDrawTexFrag), &vl, &fl);
 }
 
+bool envEnabled()
+{
+    static const bool on = [] { const char *v = std::getenv("HALOGEN_GPU_DRAW_ENV"); return !v || std::atoi(v) != 0; }();
+    return on;
+}
+
 void bindDrawState(CommandBuffer &cmd, const MeshCache &cache, const enginedraw::GpuFrame::Draw &d)
 {
     const struct { const enginetex::DrawState &st; } s{d.tex};
@@ -108,6 +114,11 @@ void bindDrawState(CommandBuffer &cmd, const MeshCache &cache, const enginedraw:
         else if (A == 0 && B == 2 && D == 1) { src = VK_BLEND_FACTOR_SRC_ALPHA; dst = VK_BLEND_FACTOR_ONE; }
         else if (A == 1 && B == 0 && D == 0) { src = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA; dst = VK_BLEND_FACTOR_SRC_ALPHA; }
         else if (A == 0 && B == 2 && D == 2) { src = VK_BLEND_FACTOR_SRC_ALPHA; dst = VK_BLEND_FACTOR_ZERO; }
+        else if (A == 1 && B == 2 && D == 0 && C == 0 && envEnabled())
+        { // Cd * As + Cs: the 0x220 base pass over its env map (texel alpha = shine)
+            src = VK_BLEND_FACTOR_ONE;
+            dst = VK_BLEND_FACTOR_SRC_ALPHA;
+        }
         else if (A == 2 && B == 0 && D == 1)
         {
             src = VK_BLEND_FACTOR_SRC_ALPHA;
@@ -123,7 +134,8 @@ void bindDrawState(CommandBuffer &cmd, const MeshCache &cache, const enginedraw:
         cmd.set_blend_factors(src, VK_BLEND_FACTOR_ZERO, dst, VK_BLEND_FACTOR_ONE);
         cmd.set_blend_op(op, VK_BLEND_OP_ADD);
     }
-    cmd.set_depth_test(true, !on);
+    // GS Z writes follow ZMSK, not ABE; the shine form covers the env pass, so it keeps writing Z
+    cmd.set_depth_test(true, !on || (A == 1 && B == 2 && D == 0 && C == 0));
     cmd.push_constants(&fp, 96, sizeof(fp));
 }
 }
