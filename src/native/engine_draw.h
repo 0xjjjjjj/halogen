@@ -57,13 +57,23 @@ namespace enginedraw
         struct FxBatch { uint32_t first, count, kind, prim; uint64_t alpha, test; }; // kind: FxKind
         std::vector<FxVertex> fx;         // triangle list
         std::vector<FxBatch> fxBatches;
+        // Per fx batch (parallel to fxBatches): texture at the kick; texId 0 = untextured or not decoded
+        struct FxTex { uint64_t texId = 0, tex0 = 0, tex1 = 0, clamp = 0; uint32_t w = 0, h = 0; };
+        std::vector<FxTex> fxTex;
+        // 0x220 env-map pass of a skinned draw: drawn before it with envUv (texels) as its UV
+        struct EnvDraw { uint32_t draw = 0, uvBase = 0; enginetex::DrawState tex; };
+        std::vector<EnvDraw> envDraws;
+        std::vector<float> envUv; // 2 per mesh vertex of each env draw
+        // GS Z (XYZF2, 24 bit) to 1/w: invw = (Z - zA) / zB, from a polyset's clip rows (0: no depth)
+        float zA = 0.0f, zB = 0.0f;
         engine2d::Frame hud;        // the 2D layer (HUD primitives) of the same engine frame
     };
     bool gpuEnabled();
     // Ask the EE thread to capture the next engine frame; true once a captured frame is handed over
     bool gpuTake(GpuFrame &out);
-    // Effects: GIF output of a native effect kick (engine_fx.cpp); kind 1 particles
+    // Effects: GIF output of a native effect kick (engine_fx.cpp); kind 1 particles, 2 water
     void gpuFx(uint32_t kind, const uint8_t *gif, size_t bytes);
+    void gpuKick240(const uint8_t *gif, size_t bytes); // native 0x240 kick: GS state for its mesh
     void gpuFxTake(GpuFrame *f); // moves the effects since the last frame end into f (null: drop)
     const PS2Runtime *gpuRuntime();
     // The host dropped these GPU meshes (MeshCache::evict): hand them over again when next drawn

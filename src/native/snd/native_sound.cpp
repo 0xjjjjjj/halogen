@@ -336,6 +336,9 @@ void procBatch(uint32_t batch, uint32_t returns, uint32_t num)
         std::memcpy(&entry, &raw[i * 8u + 2u], 2);
         std::memcpy(&value, &raw[i * 8u + 4u], 4);
         uint32_t ret = 0;
+        if (g_trace && func == 2u && ((entry >> 8) == 0x15u || (entry >> 8) == 0x16u))
+            std::fprintf(stderr, "[snd] %s vb=%llu core=%u mask=%06x\n", (entry >> 8) == 0x15u ? "kon" : "koff",
+                         static_cast<unsigned long long>(g_n.vblanks), entry & 1u, value);
         switch (func)
         {
         case 1: g_spu.setParam(entry, value); break;

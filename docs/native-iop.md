@@ -130,3 +130,34 @@ What the game sends (read from the recompiled EE code and HELLO.IRX, which has s
   on it is answered from the IOP heap (largest block that allocates, ~1.1 MB).
 
 The mixer runs on the EE thread, 800.8 frames per guest vblank (NTSC), so a capture is guest time.
+
+## Sound RPC freeze (fixed 2026-12-28, agent/sndfix)
+
+- Symptom: engine frames stop, EE busy, dispatch PC stays 0x2d8270 with ra 0x24ae04 / 0x24a844
+  (soundGetStreamPlayStatus / runStreamQueing HELLO status calls from soundFrame). Faydark1 and Kelethin.
+- Cause: generated code calls `jal sceSifCallRpc` through `dispatchGuestBranch`, which first checks
+  for an EE checkpoint; when one is due it returns to the scheduler with pc = 0x2d8270 and the
+  scheduler runs the replacement directly. `callWrap`'s native path (and five headless stubs:
+  lgAudInit, sceSdTransToIOP, _engineCheckStack, _listCheckAllIntegrity, ReferThreadStatus) never
+  set pc = $ra, so the scheduler ran the same call again forever. A checkpoint lands on that
+  exact jal only rarely, hence the load dependence (more checkpoints when the EE falls behind).
+- Fix: replacements set `ctx->pc = $ra` (before the native RPC, so a callback transfer also returns).
+- Proof (fast config, 150 s load-save runs alternating s10:0 / s10:3, 12 at once on 6 pinned cores;
+  freeze = fplog ef unchanged for 10 s): before 8 of 24 frozen (5 faydark1, 3 Kelethin), after 0 of 24.
+  Unpinned 12 at once: 0 of 12 before, so the squeeze is what reproduces it.
+
+## Sound effects (2026-12-28, agent/sndfix)
+
+- No effect ever keyed on: soundPlaySound takes a channel (findChannel, 43 records at 0x7d8f20) and
+  the game frees it only when soundFrame's ENDX poll (every 8 frames) shows the voice's bit. Our
+  ENDX started at 0 and released voices never set it, so distant (inaudible, pan() -> 0) sounds
+  leaked every channel within seconds and findChannel returned -1 for everything after.
+- Fix: ENDX starts at 0xFFFFFF and a voice that releases to silence sets its bit (hardware keeps
+  decoding to an end flag). Listener is worldCameraPos (0x37ee80), falloff per group (min/max
+  360/840 for group 31).
+- Evidence: Kelethin s10:0, walk 3 s then CROSS at vb 3300/3540/3780: footsteps key on every ~20
+  vblanks while walking, each attack keys on 8-10 vblanks after the press (swing) and the WAV has an
+  onset 12-88 ms after each attack key-on (/tmp/sound_out/fx8.wav, /tmp/vk_out/sound_fx_kelethin_attack.png).
+  SQUARE gives no sound there. `HALOGEN_SND_TRACE=1` prints `[snd] kon/koff vb=.. core=.. mask=..`.
+- Windows host: sound on by default (HALOGEN_AUDIO=0 off; HALOGEN_DET runs stay silent).
+

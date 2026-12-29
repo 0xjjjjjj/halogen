@@ -230,6 +230,23 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     native VU1 8 + emit 10; msvcrt 9 (copies: emit's GIF 2, arbiter 1.6), ntdll 5; EE timers 2.7, SPU2 1.
   NEXT LEAD: VU0 bone programs in the interpreter (other agent); CPU GS register/vertex path with the raster
     off (writeRegisterPacked + vertexKick + processGIFPacket); emit's GIF building copies; malloc.
+  A9 12-28 (agent/gsparse): raster off, geometry tags nobody reads (tap drops the context, no observer, no
+    display pick pending) advance the vertex count and run only their last 4 loops (=2 check: 7.2M tags, 0
+    differ) + DMA chain buffers reused + tap append without zero-fill + emit without per-batch vector or
+    emulated TLS -> Linux pair 11.32 -> 9.97; laptop fast state 22.1/22.3/22.1 -> 17.9/19.7 [keep]
+  A10 12-28: HUD TEX0 decode ticket reused when no tap op came between + classify reserves -> Linux pair
+    10.31 -> 10.23 (noise) [keep]
+  A11 12-28: EE timer steps wait while no count can reach compare/overflow (exact: remainder carried; =2
+    shadow check 460K steps 0 differ) + lockless HUD tap push + VU1 GIF buffer / arbiter spares plain
+    statics -> Linux pair 9.57 -> 9.30; laptop slow state base 27.7/27.1/27.2 -> 22.3/24.8/23.2 [keep]
+  Checks A9-A11: det charcreate 102/102 byte-identical (A10, A11 and final builds); Linux final pairs
+    12.27 -> 10.05, 11.78 -> 9.91; vertex check x max 0 in every
+    run; p2900 G/H vs base 0.59-0.89% / 1.12-1.99% (base vs base 0.66-0.84% / 1.01-2.48%).
+    Original mode (GPU_DRAW=0): H vs base 1.57% / 1.31% (p2900/2901), viewed; busy 28.5 -> 19.9 (states differ).
+  LEFT (laptop sampler, busy %): CPU GS parse 14 incl (HUD tap 5.5, buildDrawBatch 1.4, tap copy 2.5),
+    emit 12, native VU1 12 (3ce0 HUD 4), interpreted VU1 ~20, IPU+FQC per advance 1.8, mutex 2.3, SPU2 1.6.
+  NEXT LEAD: emit's record loop on the tap worker (OpEmit with transformed data; the CPU GS gets the same
+    layout with only each tag's last 4 records): only paraLLEl reads those bytes (docs/native-render.md 5).
   A4 12-28: native VU0 bone micro (VCALLMS 0x10 identity root, 0x20 quat->rows x parent, both from
     evaluateAnimation 0x161df0; Kelethin 116+6 calls/engine frame, cave 126+2) in vu_world.cpp, default on,
     HALOGEN_NATIVE_VU0=0 off, HALOGEN_NATIVE_VU0_CHECK=1 compare -> 786k Kelethin + 393k cave calls 0 mismatch;
@@ -328,3 +345,9 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     sound effect confirmed (Kelethin idle keys none; title run keys 5 more voices, unverified), reverb, PSS
     movie audio, default-on. Det charcreate with audio off: 102/102 identical to the branch base. Title music
     (det run) is tonal, flatness 0.09, 0 clicks. Next: trace the KONs in a menu/combat run, then default on.
+  - 2026-12-28 (agent/sndfix): sound RPC freeze fixed (replaced sceSifCallRpc left pc at entry; squeezed
+    stress 8/24 -> 0/24 frozen). Effects: ENDX was never set, so channels leaked and nothing keyed on;
+    now footsteps and attacks key on, WAV onsets 12-88 ms after each attack key-on. Windows host: sound
+    default on (=0 off). Not done: PSS movie audio (0x80E0), reverb. Details: native-iop.md.
+    Gates: det charcreate (audio off) 102/102 identical to branch base and /tmp/vkperf_det4; Kelethin fast
+    busy 9.29/8.96 -> 9.47/8.98 ms (60 efps, noise).

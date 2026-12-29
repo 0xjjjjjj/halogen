@@ -67,6 +67,11 @@ namespace gpf
         putVec(f, g.colors); // vertex colours (Draw::colBase)
         std::fwrite(&g.hud.clear, 4, 1, f); // the game's clear colour (older files end before it)
         std::fwrite(&g.hud.post, 4, 1, f);  // and the display copy's colour scale
+        putVec(f, g.fxTex);                 // fx textures and the Z mapping (older files end before)
+        std::fwrite(&g.zA, 4, 1, f);
+        std::fwrite(&g.zB, 4, 1, f);
+        putVec(f, g.envDraws); // 0x220 env pass (older files end before)
+        putVec(f, g.envUv);
         std::fclose(f);
         return true;
     }
@@ -120,6 +125,16 @@ namespace gpf
             if (!getVec(f, g.colors)) g.colors.clear();
             else if (std::fread(&g.hud.clear, 4, 1, f) != 1 || std::fread(&g.hud.post, 4, 1, f) != 1)
                 g.hud.clear = g.hud.post = 0;
+            else if (!getVec(f, g.fxTex) || std::fread(&g.zA, 4, 1, f) != 1 || std::fread(&g.zB, 4, 1, f) != 1)
+            {
+                g.fxTex.clear();
+                g.zA = g.zB = 0.0f;
+            }
+            else if (!getVec(f, g.envDraws) || !getVec(f, g.envUv))
+            {
+                g.envDraws.clear();
+                g.envUv.clear();
+            }
         }
         std::fclose(f);
         return ok;

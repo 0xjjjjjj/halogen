@@ -309,8 +309,24 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
             sp.scale[2] = opt.near;
             sp.off[0] = offX;
             sp.off[1] = offY;
-            for (const auto &d : frame.draws)
+            // 0x220 env-map pass (GS order: before the base pass), UV from envUv instead of the mesh
+            static const bool envOn = [] { const char *v = std::getenv("HALOGEN_GPU_DRAW_ENV"); return v && std::atoi(v) != 0; }();
+            std::vector<int32_t> envOf(envOn && texSkin && !frame.envUv.empty() ? frame.draws.size() : 0u, -1);
+            for (size_t i = 0; i < frame.envDraws.size(); ++i)
+                if (frame.envDraws[i].draw < envOf.size()) envOf[frame.envDraws[i].draw] = int32_t(i);
+            BufferHandle envBuf;
+            if (!envOf.empty())
             {
+                BufferCreateInfo bi{};
+                bi.domain = BufferDomain::Device;
+                bi.size = frame.envUv.size() * sizeof(float);
+                bi.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+                envBuf = device.create_buffer(bi, frame.envUv.data());
+                if (!envBuf) envOf.clear();
+            }
+            for (size_t di = 0; di < frame.draws.size(); ++di)
+            {
+                const auto &d = frame.draws[di];
                 auto e = cache.entries.find(d.mesh);
                 if (!d.skinned || e == cache.entries.end() || e->second.gen != d.gen || e->second.stride != 16)
                     continue;
@@ -320,12 +336,24 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
                 sp.info[0] = d.palBase;
                 sp.scale[3] = d.palScale;
                 cmd->push_constants(&sp, 0, sizeof(sp));
+                if (di < envOf.size() && envOf[di] >= 0)
+                {
+                    const auto &ed = frame.envDraws[size_t(envOf[di])];
+                    enginedraw::GpuFrame::Draw env = d;
+                    env.tex = ed.tex;
+                    cmd->set_vertex_attrib(2, 2, VK_FORMAT_R32G32_SFLOAT, 0);
+                    cmd->set_vertex_binding(2, *envBuf, VkDeviceSize(ed.uvBase) * 8u, 8);
+                    bindDrawState(*cmd, cache, env);
+                    cmd->set_depth_test(true, false); // the base pass draws over it at the same depth
+                    cmd->draw_indexed(e->second.count);
+                    cmd->set_vertex_attrib(2, 0, VK_FORMAT_R32G32_SFLOAT, 24);
+                }
                 if (texSkin) bindDrawState(*cmd, cache, d);
                 cmd->draw_indexed(e->second.count);
             }
         }
-        static const bool fx = [] { const char *v = std::getenv("HALOGEN_GPU_DRAW_FX"); return v && std::atoi(v) > 0; }();
-        if (fx) drawFx(device, *cmd, frame, pj.sx, pj.sy, opt.near, offX, offY); // unverified, so off by default
+        static const bool fx = [] { const char *v = std::getenv("HALOGEN_GPU_DRAW_FX"); return !v || std::atoi(v) != 0; }();
+        if (fx) drawFx(device, *cmd, cache, frame, pj.sx, pj.sy, opt.near, offX, offY); // HALOGEN_GPU_DRAW_FX=0: off
     }
     drawHud(device, *cmd, cache, frame.hud, opt);
     drawPost(device, *cmd, cache, frame.hud);

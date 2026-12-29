@@ -43,8 +43,8 @@ namespace gpudraw
     Vulkan::Program *texturedProgram(Vulkan::Device &device, bool skinned);
     void bindDrawState(Vulkan::CommandBuffer &cmd, const MeshCache &cache, const enginedraw::GpuFrame::Draw &d);
     // Effects pass inside render()'s render pass (gpu_draw_fx.cpp)
-    void drawFx(Vulkan::Device &device, Vulkan::CommandBuffer &cmd, const enginedraw::GpuFrame &frame, float sx,
-                float sy, float near, float offX, float offY);
+    void drawFx(Vulkan::Device &device, Vulkan::CommandBuffer &cmd, const MeshCache &cache,
+                const enginedraw::GpuFrame &frame, float sx, float sy, float near, float offX, float offY);
     // The frame's HUD primitives over the 3D, inside render()'s pass (gpu_draw_2d.cpp)
     // The game's display copy brightness (engine2d::Frame::post) over the finished picture
     void drawPost(Vulkan::Device &device, Vulkan::CommandBuffer &cmd, const MeshCache &cache,

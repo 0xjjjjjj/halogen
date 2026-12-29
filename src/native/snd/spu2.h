@@ -62,7 +62,7 @@ private:
     struct Core
     {
         std::array<Voice, 24> v{};
-        uint32_t endx = 0;
+        uint32_t endx = 0xFFFFFFu; // idle voices read as ended (the game frees channels on ENDX)
         uint16_t mvolL = 0x3FFF, mvolR = 0x3FFF;
     };
 

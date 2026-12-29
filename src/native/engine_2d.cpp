@@ -20,7 +20,7 @@ namespace
 {
     bool g_on = false;
     std::mutex g_mutex;
-    std::vector<Prim> g_cur;   // since the last engine frame end
+    std::vector<Prim> g_cur;   // since the last engine frame end (EE thread only)
     std::vector<Prim> g_last;  // the last closed frame (raw)
     uint64_t g_lastFrame = 0;
     bool g_ready = false;
@@ -84,8 +84,7 @@ namespace
                                   uint64_t(t.csa & 0x1Fu) << 56;
             p.texId = enginetex::decodeTex0(tex0, p.texW, p.texH);
         }
-        std::lock_guard<std::mutex> lk(g_mutex);
-        if (g_cur.size() >= kMaxPrims) return;
+        if (g_cur.size() >= kMaxPrims) return; // no lock: tap and frameEnd both run on the EE thread
         p.seq = static_cast<uint32_t>(g_cur.size());
         g_cur.push_back(p);
     }
@@ -118,12 +117,9 @@ void frameEnd(uint64_t frame, const std::string &dumpDir)
 {
     if (!g_on) return;
     std::vector<Prim> all;
-    {
-        std::lock_guard<std::mutex> lk(g_mutex);
-        all.swap(g_cur);
-        g_cur.reserve(all.size());
-        g_fbw3d = 0;
-    }
+    all.swap(g_cur);
+    g_cur.reserve(all.size());
+    g_fbw3d = 0;
     if (!dumpDir.empty())
     {
         enginetex::sync();

@@ -309,6 +309,18 @@ Det charcreate with replace unset (9a7e5e6): 4800-4850 byte-identical to /tmp/fr
 ## 4. Next
 
 - GPU backend: section 5, "Next".
+- Fire heat-shimmer on the GPU (item 29, agent/vkfx2 ran out of time): drawDistortionParticles
+  (0x181758) queues 19-20 TRXDIR=2 copies per frame of small world-target rects (FBP 0) into a
+  buffer, draws them into a 128x128 scratch target (FRAME page 475) and samples that back over the
+  fire. The GPU version needs the three steps in GS order from the submit tap: (1) the copies
+  (BITBLTBUF/TRXPOS/TRXREG at TRXDIR=2) as `vkCmdCopyImage`/blit of our colour target's matching
+  rect (GS pixels mapped through the same 4:3 window as the HUD) into a scratch image, after the
+  3D and particles are drawn (so render() must split its pass there); (2) the sprites drawn into
+  FBP 475 (classify drops them now: other FBP) rendered into a 128x128 Vulkan target sampling (1);
+  (3) the sprites into the world target whose TEX0 points at page 475, drawn sampling (2) instead
+  of the shadow VRAM (which never holds rendered pixels). Count the copies resolved on the GPU as
+  the gate (TRXDIR=1 is already 0).
+- Cave black edge gaps (item c of the same round): not reproduced at presents 2600/2601.
 
 - Characters: modelDraw (0x16ae78; Bozos hook 0x16b21c after the pose is built). The 0x210/0x220
   layouts are known byte-exact in vu_world.cpp; record the pose palette and the model's packet,
@@ -713,6 +725,127 @@ noise is about 2 ms. Checks: det charcreate 102/102 byte-identical; vertex check
 run; p2900 G/H differ from a base run by 0.6-0.9% / 0.8-1.8% of pixels (base vs base 0.6% / 1.2%:
 orb, pose, lamps, the HUD bars' liquid); Linux HALOGEN_GPU_TEX_VERIFY=16 with the worker: 601170
 textures checked, 0 differ, shadow VRAM identical.
+
+### CPU GS parse and EE copies with the raster off (item 35, 2026-12-28, agent/gsparse)
+
+- **Idle geometry tags** (vendor `gs_frontend.cpp` processGIFPacket, `HALOGEN_GS_IDLE_GEOM=0` or
+  FPLOG token `noidle` turns it off): with the CPU raster off, a PACKED tag whose registers are only
+  RGBAQ/ST/UV/FOG/XYZ*/NOP, prim type point..tristrip (not trifan, not sprite), and whose context
+  the HUD tap does not want (`g_gsSubmitTapWants` false), with no event observer, debug history
+  paused and no display-source pick pending on its target, has no consumer for its kicks: Submit
+  drops them (raster off), the tap drops them, nothing else reads them. Such a tag only advances the
+  vertex count for all but its last 4 loops (closed form per prim type), then the last 4 loops run
+  as before. Loops of a tag are uniform, so those 4 (>= 3 kicks) leave the same registers and the
+  same vertex queue. `HALOGEN_GS_IDLE_GEOM=2` runs every idle tag both ways from the same state and
+  compares queue, count and current registers: Kelethin 7.2M tags, 0 differ. With the raster on
+  (det, original CPU-raster picture) nothing changes.
+- **Copies and allocations**: DMA chains reuse their gather buffers (a fresh vector grew by
+  doubling and was freed per kick, `ps2_memory.cpp`); the tap worker's append inserts instead of
+  resize + memcpy (resize zero-filled the GIF bytes first: memset was 2% of the Linux EE); emit
+  keeps the 0x220 records in a reused buffer instead of a vector per batch, and its scratch arrays
+  are plain statics (mingw `thread_local` is emulated TLS) and are not zero-filled for 0x230 meshes,
+  whose loop writes every entry; the same for the native VU1 GIF buffer and the GifArbiter spares;
+  classify reserves the HUD list; the HUD tap pushes without a lock (tap, frameEnd and take all run
+  on the EE thread); a TEX0 decoded again with no tap op in between reuses its ticket.
+- **EE timers** (vendor `ps2_memory.cpp`, `HALOGEN_EE_TIMER_DEFER=0` off): advanceEeTimers ran the
+  timer step on every guest function charge. The step now waits while no active count can reach
+  its compare or overflow value (`eeTimerRoom`: fewest EE cycles to the next such tick); the tick
+  math carries its remainder, so one step over the summed cycles equals the steps it replaces, and
+  the interrupt comes at the same advance. Timer register reads and writes and the scheduler's
+  next-interrupt query step the pending cycles first. `=2` steps a shadow copy on every advance and
+  compares at each real step: Kelethin 460K steps, 0 differ, no missed interrupt. IPU and the GIF
+  FQC clear still run on every advance.
+- Not done (next lead): native engine draws build GIF bytes that the CPU GS now mostly skips and
+  the tap skips (geometry); only paraLLEl (H) reads them, through the worker's forward. Emitting
+  the records on the tap worker (an OpEmit with the transformed positions/colours, the EE handing
+  the CPU GS a packet of the same layout with only the last 4 records of each tag filled) would take
+  emit's record loop (~half of emit, ~5% of the laptop's EE) and the feed copy off the EE thread;
+  needs a byte-compare check mode against the EE-built GIF for the H gate.
+
+Numbers (EE busy ms per engine frame, t >= 90 s, lines with gs_wait >= 5 left out). Linux:
+halogen-render, HOSTCLOCK replace GPU_DRAW=1 GS_NORASTER=1 GPU_PROF=3 DRAW_DISTANCE=ps2, the two
+builds side by side (other agents shared the machine, so only same-time pairs compare). Laptop:
+the item's offscreen command, FPS_MODE=30; the laptop alternates between a fast and a slow state
+(host step 4% vs 5.5-6% of the host loop for the same exe), so runs pair with a base in the same state.
+
+| Linux pair (same time) | base 757ad68 | new |
+|---|---|---|
+| idle tags + copies (load ~6) | 11.32 | 9.97 |
+| final (load ~7 / ~5) | 12.27 / 11.78 | 10.05 / 9.91 |
+| timers + lockless tap vs the build before (load ~6) | 9.57 | 9.30 |
+| separate (load ~10): base / idle tags only | 11.00 / 10.57 | 8.79 / 9.29 |
+
+| laptop | base 757ad68 (.gsbase.exe) | new (.gsparse.exe) |
+|---|---|---|
+| fast state (host step 4%) | 22.13 / 22.34 / 22.10 | idle tags + copies: 17.88 / 19.72; + memo, reserve: 19.75 (sampler on) |
+| slow state (host step 5.5-6%) | 27.66 / 27.10 / 27.23 | final: 22.33 / 24.76 / 23.17; timers not deferred: 23.17 |
+
+So about -3.5 to -4 ms on the laptop in either state (-15%), -1.4 to -2.2 ms on Linux (-16%). efps (FPS_MODE=30):
+fast 28.0 -> 28.7-29.4, slow 24.5-24.8 -> 25.6-26.2. Checks: det charcreate 102/102 byte-identical to
+/tmp/vkperf_det4 (builds after the memo, after the timers, and the final one); vertex check x max 0 in every run;
+p2900 G/H vs a base run 0.59-0.89% / 1.12-1.99% of pixels (base vs base 0.66-0.84% / 1.01-2.48%);
+pictures viewed (/tmp/gsp/side_c2.png). Original mode (HALOGEN_GPU_DRAW=0, paraLLEl draws; there no tap,
+so every non-sprite geometry tag is idle): p2900/2901 H vs a base run 1.57% / 1.31%, viewed
+(/tmp/gsp/side_orig.png); busy base 28.49 (slow state) vs new 19.91 (host step 4.4%), not a clean pair. One Linux run of each build stalled for good in the level
+(EE at 0x2d8270, base at ef 1229, new at ef 6885) while other agents loaded the machine (load 20+).
+
+Left on the laptop EE (sampler, build with the memo, busy samples; mingw unwinds of emit land in
+KERNELBASE, so emit's own samples count as waits and these shares are ~5% high): CPU GS parse 14.4
+incl (vertexKick 8.3 incl: HUD tap 5.5, buildDrawBatch 1.4; tap append copy 2.5), emit 12.4 incl,
+native VU1 programs 11.7 incl (3ce0 HUD 4.1), interpreted VU1 ~20 incl (commitReadyPipelines 3.1),
+EE timers 5.9 incl before the deferral (IPU 1.8 of it stays), pthread mutex 2.3, SPU2 1.6, DMA chain
+gather copy ~1.5, GifArbiter queue copy 1.5.
+### Effects round 2 (2026-12-28, agent/vkfx2): particles on, braziers, water
+
+Cave s04:1 and Kelethin s10:0, Windows offscreen, same present G (centre 4:3 crop of 1920x1080) | H.
+
+- **(a) Particles, now on by default** (`HALOGEN_GPU_DRAW_FX=0` turns them off). Wrong before: the fx
+  pass was untextured (sprites PRIM 0x156: TME, ABE, FST), so each flame drew as a flat white/orange
+  quad stack, and it had no depth test. Now: per fx batch the kick's TEX0_1 / TEX1_1 / CLAMP_1 (GS
+  snapshot, then the packet's A+D) decode through `enginetex::decodeTex0` (`GpuFrame::fxTex`, one
+  ticket per TEX0 per engine frame); `gpu_draw_fx.frag` applies TFX/TCC, the GS alpha test only for
+  AFAIL KEEP/ZB_ONLY (the particles' TEST 0x71001 is ATST NEVER + FB_ONLY = colour, no Z), blend as before.
+  Depth: GS Z (XYZF2) is the mantissa of clip.z / w + 2^65 shifted right 4, i.e. clip.z / (w 2^46);
+  the clip rows give clip.z = A w + B (z column = A * w column + B in the translation row), so
+  1/w = (Z - A') / B' with A' = A / 2^46, B' = B / 2^46 taken from the frame's first polyset
+  (`GpuFrame::zA/zB`; cave and Kelethin: -645.8 / 1191254.5) and depth = near / w as for meshes, ZTST
+  GEQUAL/GREATER from TEST. A batch whose texture did not decode is skipped. Vertex positions come
+  from the VU's GIF output, so they are exact by construction; mesh vertex check: x 0.000 / y 0.000
+  (4:3) in every run. Pictures: `/tmp/vk_out/fx2_a_before_linux_nofx_fx.png` (old untextured pass,
+  right half), `fx2_ab_after_p2600_G_H.png`; Kelethin with the pass on: `fx2_kel_p2600_G_H.png`.
+- **(b) "White smoke blobs" at the braziers** were the braziers themselves: a 0x240 polyset (flags
+  0x11, 9 batches) that replace mode leaves to the VU (native 0x240), so the GPU draw had no kick
+  state and drew untextured white. The setup DIRECT writes TEX0_1 = 0 (filled in later), so the
+  state cannot come from the record. Now each native 0x240 kick queues `drawState` for its base tag
+  (PRE, TME, context 1; `gpuKick240`) and `captureGpu` hands those states to the frame's 0x240
+  polysets in list order when the kick count equals their batch count. Picture before:
+  `fx2_b_before_p2600_G_H.png`; after: `fx2_ab_after_p2600_G_H.png` (bowl with coals, legs).
+- **(c) Black gaps at the cave's screen edges: not reproduced.** At presents 2600/2601 (FX on and off,
+  1920x1080) no pixel is black in G where H is lit apart from HUD text; the edges are drawn to the
+  1920 border. Needs the owner's view (camera position) or a walk; candidates are the same as for
+  the Kelethin arc (far plane 1800 on tree AABBs, the 3000-qword DMA budget).
+- **(d) Water** (native 0x1c0 kicks, kind 2 in `gpuFx`): UV + XYZF2 strips, ADC-culled triangles
+  dropped, the kick's TEX0 decoded as for particles, vertex colour from the RGBAQ the EE left in the
+  GS (vendor: `GSDebugSnapshot::rgba/q`, not used by recompiled code, so the prebuilt library
+  stays valid), ALPHA 0x1e00000064 (FIX 30/128 lerp), ZTST GREATER through the Z mapping above. Cave
+  frame: 1303 water batches, 26 particle batches. The floor gets the bluish water film H shows:
+  `fx2_d_before_p2600_G_H.png` (no water) vs `fx2_d_water_p2600_G_H.png`.
+- **(e) Fire heat-shimmer: not done** (time). Plan: section 4.
+- **(f) 0x220 env pass: plumbed, unverified, off** (`HALOGEN_GPU_DRAW_ENV=1`). emit keeps the env UV
+  it already computes (texels = value - 524288.0, 10.4 through the 524480 bias) and a drawState for
+  the second tag (context 2); `GpuFrame::envDraws/envUv` (GPF tail); the host draws it before the
+  base pass with the env UV bound as attribute 2, no Z write. Kelethin s10:0: 7 env draws per frame,
+  but the rendered frame does not change (0 pixels differ), so the base pass covers it; the base's
+  ALPHA 1 ((Cd - Cs) As + Cs) should let the env show where the texel alpha is high: check the
+  blend mapping and the base texel alpha before turning it on.
+- Not in the picture yet (seen in G vs H): the warm floor halo around each brazier
+  (`drawWorldDynamicLight`) and the Kelethin lamp/orb glow sprites.
+- Gates: det charcreate (GPU draw off, this branch with the vendor change) 102 frames 4800-4850
+  byte-identical to /tmp/vkwin_det_a. Windows cave s04:1, fast config + GPU_DRAW, fplog lines t >= 40 s
+  with gs_wait < 5%: main b5ef64ad (fx off) 28.65 ms busy / 24.4 efps (7 lines); this branch with
+  particles + water on (326a679's code) 27.24 ms / 25.4 efps (7 lines), so no added cost seen. Two
+  more runs of the final exe were stalled by the shared GPU (pps 5-8, gs_wait 60%) and are left out.
+- GPF files gain fxTex, zA/zB, envDraws, envUv at the end (older files still read).
 
 ## Cave test (item 28, 2026-12-28, agent/cave)
 
