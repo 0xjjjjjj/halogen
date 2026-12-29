@@ -325,7 +325,7 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
             }
         }
         static const bool fx = [] { const char *v = std::getenv("HALOGEN_GPU_DRAW_FX"); return v && std::atoi(v) > 0; }();
-        if (fx) drawFx(device, *cmd, frame, pj.sx, pj.sy, opt.near, offX, offY); // unverified, so off by default
+        if (fx) drawFx(device, *cmd, cache, frame, pj.sx, pj.sy, opt.near, offX, offY); // unverified, so off by default
     }
     drawHud(device, *cmd, cache, frame.hud, opt);
     drawPost(device, *cmd, cache, frame.hud);

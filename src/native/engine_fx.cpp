@@ -1,6 +1,7 @@
 // HALOGEN_GPU_DRAW effects: the GIF output of the particle programs (0xc0/0xb8) as GpuFrame::fx.
 #include "engine_draw.h"
 
+#include "engine_tex.h"
 #include "ps2_runtime.h"
 
 #include <cstdio>
@@ -14,27 +15,59 @@ namespace
     std::mutex g_fxMutex;
     std::vector<GpuFrame::FxVertex> g_fxV; // since the last engine frame end
     std::vector<GpuFrame::FxBatch> g_fxB;
+    std::vector<GpuFrame::FxTex> g_fxT;
     uint64_t g_fxKicks = 0, g_fxTris = 0;
+
+    uint64_t tex0Bits(const GSTex0Reg &t)
+    {
+        return uint64_t(t.tbp0 & 0x3FFFu) | uint64_t(t.tbw & 0x3Fu) << 14 | uint64_t(t.psm & 0x3Fu) << 20 |
+               uint64_t(t.tw & 0xFu) << 26 | uint64_t(t.th & 0xFu) << 30 | uint64_t(t.tcc & 1u) << 34 |
+               uint64_t(t.tfx & 3u) << 35 | uint64_t(t.cbp & 0x3FFFu) << 37 | uint64_t(t.cpsm & 0xFu) << 51 |
+               uint64_t(t.csm & 1u) << 55 | uint64_t(t.csa & 0x1Fu) << 56;
+    }
 }
 
 void gpuFx(uint32_t kind, const uint8_t *gif, size_t bytes)
 {
-    uint64_t alpha = 0, test = 0, prim = 0;
+    uint64_t alpha = 0, test = 0, prim = 0, tex0 = 0, tex1 = 0, clamp = 0;
     if (const PS2Runtime *rt = gpuRuntime())
-    { // ALPHA_1 / TEST_1 as the EE's DIRECT left them before this kick
+    { // ALPHA_1 / TEST_1 / TEX0_1 as the EE's DIRECT left them before this kick
         const GSContext &c = rt->gs().getDebugSnapshot().ctx[0];
         alpha = c.alpha;
         test = c.test;
+        tex0 = tex0Bits(c.tex0);
+        tex1 = c.tex1;
+        clamp = c.clamp;
     }
     std::vector<GpuFrame::FxVertex> v, q;
     std::vector<GpuFrame::FxBatch> b;
+    std::vector<GpuFrame::FxTex> t;
     GpuFrame::FxVertex cur{};
     cur.q = 1.0f;
     size_t pos = 0, start = 0;
+    uint64_t lastTex0 = ~0ull;
+    GpuFrame::FxTex lastTex{};
     auto flush = [&]() {
         if (v.size() > start)
+        {
             b.push_back({static_cast<uint32_t>(start), static_cast<uint32_t>(v.size() - start), kind,
                          static_cast<uint32_t>(prim), alpha, test});
+            GpuFrame::FxTex ft{};
+            if (((prim >> 4) & 1u) && enginetex::enabled())
+            { // one decode (a worker ticket) per TEX0 in this kick
+                if (tex0 != lastTex0)
+                {
+                    lastTex0 = tex0;
+                    lastTex = {};
+                    lastTex.texId = enginetex::decodeTex0(tex0, lastTex.w, lastTex.h);
+                }
+                ft = lastTex;
+                ft.tex0 = tex0;
+                ft.tex1 = tex1;
+                ft.clamp = clamp;
+            }
+            t.push_back(ft);
+        }
         start = v.size();
     };
     auto kick = [&](bool adc) {
@@ -103,6 +136,9 @@ void gpuFx(uint32_t kind, const uint8_t *gif, size_t bytes)
                         if (addr == 0x00u) setPrim(val & 0x7FFu);
                         else if (addr == 0x42u) { flush(); alpha = val; }
                         else if (addr == 0x47u) { flush(); test = val; }
+                        else if (addr == 0x06u) { flush(); tex0 = val; }
+                        else if (addr == 0x14u) { flush(); tex1 = val; }
+                        else if (addr == 0x08u) { flush(); clamp = val; }
                     }
                 }
         pos += qw * 16u;
@@ -123,13 +159,21 @@ void gpuFx(uint32_t kind, const uint8_t *gif, size_t bytes)
     for (GpuFrame::FxBatch &x : b) x.first += base;
     g_fxV.insert(g_fxV.end(), v.begin(), v.end());
     g_fxB.insert(g_fxB.end(), b.begin(), b.end());
+    g_fxT.insert(g_fxT.end(), t.begin(), t.end());
 }
 
 void gpuFxTake(GpuFrame *f)
 {
     std::lock_guard<std::mutex> lk(g_fxMutex);
-    if (f) { f->fx.swap(g_fxV); f->fxBatches.swap(g_fxB); }
+    if (f)
+    {
+        f->fx.swap(g_fxV);
+        f->fxBatches.swap(g_fxB);
+        f->fxTex.swap(g_fxT);
+        for (GpuFrame::FxTex &x : f->fxTex) enginetex::resolveTex(x.texId, x.w, x.h); // after sync()
+    }
     g_fxV.clear();
     g_fxB.clear();
+    g_fxT.clear();
 }
 }

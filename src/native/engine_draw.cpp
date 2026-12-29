@@ -460,6 +460,8 @@ namespace
     std::unordered_map<uint64_t, PolyKick> g_polyTex; // polyset key -> state and colours at its kick
     std::mutex g_gpuKickMutex;
     std::vector<GpuKick> g_gpuKicks; // since the last engine frame end
+    std::vector<enginetex::DrawState> g_kick240; // GS state at native 0x240 kicks (meshes not replaced)
+
 
     // Per stored vertex: 4 palette rows and weights from the headers (bones()' walk); w0 < 0: one bone
     void skinOf(const Mesh &m, std::vector<float> &rows, std::vector<float> &w)
@@ -570,6 +572,20 @@ namespace
             f.fbp = c.frame.fbp;
             f.fbw = c.frame.fbw;
         }
+        std::vector<enginetex::DrawState> k240; // GS state at each native 0x240 kick, in order
+        {
+            std::lock_guard<std::mutex> lk(g_gpuKickMutex);
+            k240.swap(g_kick240);
+        }
+        for (enginetex::DrawState &k : k240) enginetex::resolve(k);
+        size_t n240 = 0, at240 = 0; // kicks the frame's 0x240 polysets should have made
+        for (const Item &it : g_items)
+        {
+            const auto mi = it.kind == 1u && it.nrows >= 4u && it.qwc
+                                ? g_meshes.find((static_cast<uint64_t>(it.qwc) << 32) | it.packet) : g_meshes.end();
+            if (mi == g_meshes.end() || mi->second.tris.empty()) continue;
+            for (const Mesh::MBatch &b : mi->second.mb) n240 += b.prog == 0x240u;
+        }
         for (const Item &it : g_items)
         {
             if (it.kind != 1u || it.nrows < 4u || !it.qwc) continue;
@@ -602,6 +618,13 @@ namespace
             d.flags = it.flags;
             const auto ti = g_polyTex.find(key);
             if (ti != g_polyTex.end()) d.tex = ti->second.tex;
+            else if (n240 && n240 == k240.size())
+            { // 0x240 mesh (VU1 runs it): its first kick's state, kicks in list order (setup TEX0 is 0)
+                size_t n = 0;
+                for (const Mesh::MBatch &b : m.mb) n += b.prog == 0x240u;
+                if (n && at240 + n <= k240.size()) d.tex = k240[at240];
+                at240 += n;
+            }
             enginetex::resolve(d.tex);
             colours(m, ti != g_polyTex.end() ? &ti->second.col : nullptr, d);
             f.draws.push_back(d);
@@ -652,9 +675,18 @@ namespace
             f.draws.push_back(d);
         }
         engine2d::take(f.hud);
+        for (const GpuFrame::Draw &d : f.draws)
+        { // GS Z = (clip.z / w + 2^65) mantissa >> 4 (XYZF2); clip.z = A * w + B, so Z = (A + B / w) / 2^46
+            if (d.skinned || d.m[0][3] == 0.0f) continue;
+            const float a = d.m[0][2] / d.m[0][3], k = std::ldexp(1.0f, -46);
+            f.zA = a * k;
+            f.zB = (d.m[3][2] - a * d.m[3][3]) * k;
+            break;
+        }
         {
             static std::vector<uint64_t> used; // EE thread only
             used.clear();
+            for (const GpuFrame::FxTex &t : f.fxTex) used.push_back(t.texId);
             for (const GpuFrame::Draw &d : f.draws) used.push_back(d.tex.texId);
             for (const engine2d::Prim &p : f.hud.prims) used.push_back(p.texId);
             enginetex::takeNew(used, f.textures);
@@ -769,6 +801,8 @@ namespace
                 if (d.tex.texId) enginetex::find(d.tex.texId, out.textures);
             for (const engine2d::Prim &p : out.hud.prims)
                 if (p.texId) enginetex::find(p.texId, out.textures);
+            for (const GpuFrame::FxTex &t : out.fxTex)
+                if (t.texId) enginetex::find(t.texId, out.textures);
             char name[64];
             if (atDump) std::snprintf(name, sizeof(name), "/gpu_e%06d.gpf", frame);
             else std::snprintf(name, sizeof(name), "/gpu_%06d.gpf", g_vifLogFrame);
@@ -782,6 +816,7 @@ namespace
         {
             std::lock_guard<std::mutex> lk(g_gpuKickMutex);
             g_gpuKicks.clear();
+            g_kick240.clear();
             gpuFxTake(nullptr);
         }
         g_polyTex.clear();
@@ -1128,6 +1163,27 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
 namespace enginedraw
 {
 bool gpuEnabled() { return g_gpu; }
+
+void gpuKick240(const uint8_t *gif, size_t bytes)
+{ // the base pass: the GIF tag with PRIM (PRE) in context 1; the DIRECT before MSCAL set its TEX0
+    if (!enginetex::enabled()) return;
+    for (size_t pos = 0; pos + 16u <= bytes;)
+    {
+        uint64_t lo;
+        std::memcpy(&lo, gif + pos, 8);
+        const uint32_t nloop = lo & 0x7FFFu, flg = (lo >> 58) & 3u;
+        const uint32_t nreg = ((lo >> 60) & 0xFu) ? uint32_t((lo >> 60) & 0xFu) : 16u;
+        const uint32_t prim = uint32_t((lo >> 47) & 0x7FFu);
+        if (((lo >> 46) & 1u) && (prim & 0x10u) && !(prim & 0x200u))
+        {
+            const enginetex::DrawState st = enginetex::drawState(nullptr, 0, gif + pos);
+            std::lock_guard<std::mutex> lk(g_gpuKickMutex);
+            if (g_kick240.size() < 4096u) g_kick240.push_back(st);
+            return;
+        }
+        pos += 16u + (flg == 0u ? size_t(nloop) * nreg : flg == 1u ? (size_t(nloop) * nreg + 1u) / 2u : nloop) * 16u;
+    }
+}
 const PS2Runtime *gpuRuntime() { return g_rt; }
 
 bool gpuTake(GpuFrame &out)
