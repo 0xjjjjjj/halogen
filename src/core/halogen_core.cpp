@@ -146,8 +146,24 @@ void installStubTable(PS2Runtime &runtime, CoreState &st)
 CoreState *g_observeCore = nullptr;
 // The vendor GS frontend stamps observed transfers with this global.
 int g_vifLogFrame = 0;
+bool g_gsForward = false; // the tap worker hands transfers to ops.gs_transfer (enginetex::setForward)
+void gsForwardFromWorker(const uint8_t *data, uint32_t size, uint32_t frame)
+{
+    CoreState *st = g_observeCore;
+    if (st && st->ops.gs_transfer)
+        st->ops.gs_transfer(st->user, 0, data, size, frame);
+}
 void gsGifTransferObserve(const uint8_t *data, uint32_t sizeBytes, uint32_t frame)
 {
+    if (g_gsForward)
+    {
+        static bool first = true; // one empty call from the EE thread (the host's EE sampler attaches)
+        if (first && g_observeCore && g_observeCore->ops.gs_transfer)
+            g_observeCore->ops.gs_transfer(g_observeCore->user, 0, nullptr, 0, frame);
+        first = false;
+        enginetex::feed(data, sizeBytes, frame); // the worker forwards it after the tap
+        return;
+    }
     enginetex::feed(data, sizeBytes); // HALOGEN_GPU_DRAW textures; no-op otherwise
     CoreState *st = g_observeCore;
     if (!st || !st->ops.gs_transfer)
@@ -181,6 +197,8 @@ extern "C" halogen_core *halogen_core_create(const halogen_core_config *config,
     }
     g_observeCore = &st;
     g_vifLogFrame = 0; // vendor's frame stamp for observed transfers
+    if (st.ops.gs_transfer) // a GPU host: its GS queue fills on the tap worker (HALOGEN_GPU_TEX_FWD)
+        g_gsForward = enginetex::setForward(gsForwardFromWorker);
 
     if (!runtime.loadELF(config->elf_path))
     {
