@@ -68,7 +68,7 @@ Non-goals: a readable decompilation of the whole game (item 13b is stopped), onl
 other projects. Why the games slow down (research 2026-12-28): on PS2 the engine drops to a 30/25 fps mode when a
 frame does not fit (big battles, particles); under PCSX2 it is far worse in caves, near fires and chasms because
 the game reads the render target back to the CPU (PCSX2 Q2 2016 report) and thrashes textures.
-Lanes: the owner's agents do items 28-33; Codex does items 31a-31f and 36.
+Lanes: the owner's agents do items 28-33; Codex does items 31a-31f, 36 and 36b.
 - **Oracles:** PCSX2 pictures (`docs/reference/`), save states and GS dumps in the gitignored `oracle/` and
   `output/`; our emulated path for vertex-exact checks.
 
@@ -335,6 +335,14 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     re-traced, PARKING), and grind.cpp no longer truncates non-empty traces on re-record. Smoke pass =
     `[profile] ok`, tail-15s efps > 0, and no >10 s gap with <30 engine frames across it. Evidence: A4/A5
     rows in results.tsv; logs above; bad-profile fixture /tmp/badprofile_r6_36.json.
+- [ ] **36b. Windows smoke in the regression suite (Codex).** Add `--win` to `tools/regress.sh`: build the Windows
+  host (`ninja -C build-winhost2 halogen-windows-host`), copy it to the desktop with the launchers
+  (`make winhost-deploy WINHOST_BUILD=build-winhost2` or the same copy), and run `winbridge run-host --load-save
+  /home/j/git/halogen/oracle/saves/s10:0 --frames 2900-2901 --env HALOGEN_HOSTCLOCK=1 --env
+  HALOGEN_ENGINE_DRAW=replace --env HALOGEN_GPU_DRAW=1 --env HALOGEN_FPLOG=1 --max-seconds 200 --out DIR` and the
+  same for s04:1 (--frames 2600-2601). Pass = both frame_N_G.png and frame_N_H.png exist, engine fps > 0 at the end,
+  and the G picture is not blank (more than 20% of pixels differ from the clear colour). Rows in the PASS/FAIL table.
+  **Gate:** two PASS runs on current main; a run with `--env HALOGEN_GPU_DRAW=0` FAILs the G row.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
 - [ ] **33. Sound.** OWNER AGENTS. Native sound from the game's sound driver calls (HELLO ring, SDRDRV/libsd) into
