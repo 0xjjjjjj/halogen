@@ -67,7 +67,7 @@ namespace enginedraw
     bool gpuEnabled();
     // Ask the EE thread to capture the next engine frame; true once a captured frame is handed over
     bool gpuTake(GpuFrame &out);
-    // Effects: GIF output of a native effect kick (engine_fx.cpp); kind 1 particles
+    // Effects: GIF output of a native effect kick (engine_fx.cpp); kind 1 particles, 2 water
     void gpuFx(uint32_t kind, const uint8_t *gif, size_t bytes);
     void gpuKick240(const uint8_t *gif, size_t bytes); // native 0x240 kick: GS state for its mesh
     void gpuFxTake(GpuFrame *f); // moves the effects since the last frame end into f (null: drop)

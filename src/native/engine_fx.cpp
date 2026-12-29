@@ -16,6 +16,8 @@ namespace
     std::vector<GpuFrame::FxVertex> g_fxV; // since the last engine frame end
     std::vector<GpuFrame::FxBatch> g_fxB;
     std::vector<GpuFrame::FxTex> g_fxT;
+    uint64_t g_memoTex0 = ~0ull; // last TEX0 decoded this engine frame (EE thread) and its ticket
+    GpuFrame::FxTex g_memo{};
     uint64_t g_fxKicks = 0, g_fxTris = 0;
 
     uint64_t tex0Bits(const GSTex0Reg &t)
@@ -30,23 +32,26 @@ namespace
 void gpuFx(uint32_t kind, const uint8_t *gif, size_t bytes)
 {
     uint64_t alpha = 0, test = 0, prim = 0, tex0 = 0, tex1 = 0, clamp = 0;
+    GpuFrame::FxVertex cur{};
+    cur.q = 1.0f;
     if (const PS2Runtime *rt = gpuRuntime())
-    { // ALPHA_1 / TEST_1 / TEX0_1 as the EE's DIRECT left them before this kick
-        const GSContext &c = rt->gs().getDebugSnapshot().ctx[0];
+    { // ALPHA_1 / TEST_1 / TEX0_1 / RGBAQ as the EE's DIRECT left them before this kick
+        const GSDebugSnapshot snap = rt->gs().getDebugSnapshot();
+        const GSContext &c = snap.ctx[0];
         alpha = c.alpha;
         test = c.test;
         tex0 = tex0Bits(c.tex0);
         tex1 = c.tex1;
         clamp = c.clamp;
+        std::memcpy(cur.rgba, snap.rgba, 4); // water: UV + XYZF2 only, colour from the EE's A+D
+        cur.q = snap.q;
     }
     std::vector<GpuFrame::FxVertex> v, q;
     std::vector<GpuFrame::FxBatch> b;
     std::vector<GpuFrame::FxTex> t;
-    GpuFrame::FxVertex cur{};
-    cur.q = 1.0f;
     size_t pos = 0, start = 0;
-    uint64_t lastTex0 = ~0ull;
-    GpuFrame::FxTex lastTex{};
+    uint64_t &lastTex0 = g_memoTex0;
+    GpuFrame::FxTex &lastTex = g_memo;
     auto flush = [&]() {
         if (v.size() > start)
         {
@@ -175,5 +180,6 @@ void gpuFxTake(GpuFrame *f)
     g_fxV.clear();
     g_fxB.clear();
     g_fxT.clear();
+    g_memoTex0 = ~0ull; // tickets do not outlive the engine frame
 }
 }
