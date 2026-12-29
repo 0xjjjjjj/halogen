@@ -22,6 +22,9 @@ namespace engine2d
         uint32_t texW = 0, texH = 0;
         struct V { float x, y, s, t, q; uint16_t u, v; uint8_t rgba[4]; } v[3] = {}; // x, y: GS pixels
     };
+    // Prim::type of a TRXDIR=2 copy: tbp0/tbw/psm source, fbp (block)/fbw/fpsm destination,
+    // scissor = ssax, ssay, dsax, dsay, tw x th = size (not GS PRIM fields)
+    constexpr uint8_t kCopy = 0xF0;
     struct Frame
     {
         uint64_t frame = 0;
@@ -29,6 +32,13 @@ namespace engine2d
         std::vector<Prim> prims;                     // HUD only, in draw order, x/y in buffer pixels
         uint32_t clear = 0; // RGBA of the game's clear (last flat sprite before the 3D); 0: none seen
         uint32_t post = 0;  // RGB of the downsample into the display buffer (0x80 = 1.0); 0: none seen
+        // Heat shimmer: a TRXDIR=2 copy of a target rect (buffer pixels) to (dx, dy) of a buffer,
+        // then the prims distort[first, first + count) that sample that buffer, in GS order
+        struct Grab { uint16_t sx = 0, sy = 0, dx = 0, dy = 0, w = 0, h = 0; uint32_t first = 0, count = 0; };
+        std::vector<Grab> grabs;
+        std::vector<Prim> distort; // raw GS window x/y; z-tested, so v[k].q holds the GS Z (FST)
+        // z-tested prims the EE sent (PATH2: face sprites, lamp and fire glows), raw like distort
+        std::vector<Prim> sprites3d;
     };
     // With HALOGEN_GPU_DRAW (and HALOGEN_GPU_2D unset or not 0): watch every GS primitive
     void install(PS2Runtime &runtime);

@@ -72,6 +72,9 @@ namespace gpf
         std::fwrite(&g.zB, 4, 1, f);
         putVec(f, g.envDraws); // 0x220 env pass (older files end before)
         putVec(f, g.envUv);
+        putVec(f, g.hud.grabs); // heat-shimmer copies and their prims (older files end before)
+        putVec(f, g.hud.distort);
+        putVec(f, g.hud.sprites3d); // EE-built z-tested sprites (older files end before)
         std::fclose(f);
         return true;
     }
@@ -135,6 +138,12 @@ namespace gpf
                 g.envDraws.clear();
                 g.envUv.clear();
             }
+            else if (!getVec(f, g.hud.grabs) || !getVec(f, g.hud.distort))
+            {
+                g.hud.grabs.clear();
+                g.hud.distort.clear();
+            }
+            else if (!getVec(f, g.hud.sprites3d)) g.hud.sprites3d.clear();
         }
         std::fclose(f);
         return ok;

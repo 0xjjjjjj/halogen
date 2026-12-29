@@ -45,12 +45,23 @@ namespace gpudraw
     // Effects pass inside render()'s render pass (gpu_draw_fx.cpp)
     void drawFx(Vulkan::Device &device, Vulkan::CommandBuffer &cmd, const MeshCache &cache,
                 const enginedraw::GpuFrame &frame, float sx, float sy, float near, float offX, float offY);
+    // Heat shimmer: GPU copies of the colour target sampled by the distortion prims (gpu_draw_fx.cpp);
+    // ends and restarts the pass (rpLoad: load colour and depth); returns the copies resolved
+    uint32_t drawDistort(Vulkan::Device &device, Vulkan::CommandBuffer &cmd, const enginedraw::GpuFrame &frame,
+                         const Vulkan::Image &color, const Vulkan::RenderPassInfo &rpLoad, float sx, float sy,
+                         float near, float offX, float offY);
+    // z-tested prims the EE built (engine2d::Frame::sprites3d: face sprites, glows), gpu_draw_fx.cpp
+    void drawSprites3d(Vulkan::Device &device, Vulkan::CommandBuffer &cmd, const MeshCache &cache,
+                       const enginedraw::GpuFrame &frame, float sx, float sy, float near, float offX, float offY);
     // The frame's HUD primitives over the 3D, inside render()'s pass (gpu_draw_2d.cpp)
     // The game's display copy brightness (engine2d::Frame::post) over the finished picture
     void drawPost(Vulkan::Device &device, Vulkan::CommandBuffer &cmd, const MeshCache &cache,
                   const engine2d::Frame &hud);
     void drawHud(Vulkan::Device &device, Vulkan::CommandBuffer &cmd, const MeshCache &cache,
                  const engine2d::Frame &hud, const Options &opt);
+    // Totals over the run (printed at exit): heat-shimmer copies resolved on the GPU, 3D sprites drawn
+    struct Stats { uint64_t frames = 0, grabs = 0, gpuCopies = 0, sprites3d = 0; };
+    Stats &stats();
     // RGBA8 copy of a TRANSFER_SRC image (waits for the GPU)
     bool readback(Vulkan::Device &device, const Vulkan::Image &img, std::vector<uint8_t> &rgba);
 }

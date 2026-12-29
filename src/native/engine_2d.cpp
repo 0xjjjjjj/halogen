@@ -13,6 +13,8 @@
 #include <mutex>
 
 extern bool (*g_gsSubmitTapWants)(const GSContext &ctx); // vendor gs_frontend.cpp
+extern int g_gsGifPath; // vendor gs_frontend.cpp, set by the GIF arbiter
+extern void (*g_gsCopyTap)(const GSBitBltBuf &buf, const GSTrxPos &pos, const GSTrxReg &reg);
 
 namespace engine2d
 {
@@ -25,6 +27,13 @@ namespace
     uint64_t g_lastFrame = 0;
     bool g_ready = false;
     std::atomic<uint32_t> g_fbw3d{0}; // widest z-tested target seen this frame
+    std::vector<uint32_t> g_copyDst;  // TRXDIR=2 destinations this frame (EE thread, like the tap)
+    bool copyDst(uint32_t tbp0)
+    {
+        for (uint32_t d : g_copyDst)
+            if (d == tbp0) return true;
+        return false;
+    }
     constexpr size_t kMaxPrims = 1u << 17;
 
     void tap(const GSPrimitiveBatch &b)
@@ -32,7 +41,10 @@ namespace
         gpuprof::Scope sc(gpuprof::Tap2d);
         const GSContext &c = b.state.context;
         const bool zte = (c.test >> 16) & 1u, always = ((c.test >> 17) & 3u) == 1u;
-        if (zte && !always)
+        static const bool all = [] { const char *v = std::getenv("HALOGEN_GPU_2D_ALL"); return v && *v == '1'; }();
+        const bool grab = zte && !always && b.state.prim.tme && copyDst(c.tex0.tbp0); // samples a copy
+        const bool direct = zte && !always && g_gsGifPath == 2; // EE-built 3D (face sprites); VU is PATH1
+        if (zte && !always && !all && !grab && !direct)
         { // 3D: keep only the first z-tested prim per target width (classify's start marker)
             uint32_t seen = g_fbw3d.load(std::memory_order_relaxed);
             do
@@ -72,6 +84,7 @@ namespace
         {
             const GSVertex &s = b.vertices[i];
             p.v[i] = {s.x, s.y, s.s, s.t, s.q, s.u, s.v, {s.r, s.g, s.b, s.a}};
+            if ((grab || direct) && p.fst) p.v[i].q = static_cast<float>(s.z); // Q is unused with FST
         }
         if (p.tme && enginetex::enabled())
         {
@@ -92,11 +105,35 @@ namespace
 
 namespace
 {
+    // TRXDIR=2 copy as a kCopy prim in the same list (heat shimmer: world target rects to a buffer)
+    void copyTap(const GSBitBltBuf &b, const GSTrxPos &p, const GSTrxReg &r)
+    {
+        if (g_cur.size() >= kMaxPrims) return;
+        Prim c;
+        c.type = kCopy;
+        c.tbp0 = b.sbp;
+        c.tbw = b.sbw;
+        c.psm = b.spsm;
+        c.fbp = b.dbp; // block address (64 words), not a page, for copies
+        c.fbw = b.dbw;
+        c.fpsm = b.dpsm;
+        c.scissor[0] = p.ssax;
+        c.scissor[1] = p.ssay;
+        c.scissor[2] = p.dsax;
+        c.scissor[3] = p.dsay;
+        c.tw = r.rrw;
+        c.th = r.rrh;
+        c.seq = static_cast<uint32_t>(g_cur.size());
+        g_cur.push_back(c);
+        if (!copyDst(b.dbp) && g_copyDst.size() < 64u) g_copyDst.push_back(b.dbp);
+    }
+
     // The tap's 3D early-out without building a batch (vendor gs_frontend.cpp, CPU raster off)
     bool wants(const GSContext &c)
     {
         const bool zte = (c.test >> 16) & 1u, always = ((c.test >> 17) & 3u) == 1u;
-        return !(zte && !always) || c.frame.fbw > g_fbw3d.load(std::memory_order_relaxed);
+        return !(zte && !always) || c.frame.fbw > g_fbw3d.load(std::memory_order_relaxed) || copyDst(c.tex0.tbp0) ||
+               g_gsGifPath == 2;
     }
 }
 
@@ -107,7 +144,9 @@ void install(PS2Runtime &)
     g_on = gpu && std::atoi(gpu) != 0 && !(off && std::atoi(off) == 0);
     if (!g_on) return;
     g_gsSubmitTap = tap;
-    g_gsSubmitTapWants = wants;
+    const char *all = std::getenv("HALOGEN_GPU_2D_ALL"); // debug: every prim in the raw list
+    if (!(all && *all == '1')) g_gsSubmitTapWants = wants;
+    g_gsCopyTap = copyTap;
     std::fprintf(stderr, "[engine2d] HUD capture on (GS submit tap)\n");
 }
 
@@ -120,6 +159,7 @@ void frameEnd(uint64_t frame, const std::string &dumpDir)
     all.swap(g_cur);
     g_cur.reserve(all.size());
     g_fbw3d = 0;
+    g_copyDst.clear();
     if (!dumpDir.empty())
     {
         enginetex::sync();
@@ -155,6 +195,7 @@ bool take(Frame &out)
     gpuprof::Scope sc(gpuprof::Take2d);
     classify(all, out);
     for (Prim &p : out.prims) enginetex::resolveTex(p.texId, p.texW, p.texH); // after sync()
+    for (Prim &p : out.sprites3d) enginetex::resolveTex(p.texId, p.texW, p.texH);
     out.frame = frame;
     return true;
 }
