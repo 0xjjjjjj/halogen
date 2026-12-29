@@ -1337,6 +1337,66 @@ G picture: idle for the whole run (`pgsorig99999`), G 2600/2601 vs main runs 0.5
 Windows EE now costs what Linux does; what is left is the engine's own work (water 0x1c0 ~25% of
 the EE, gpuFx, the 2D tap, emit), not paraLLEl.
 
+### Lost frames on Windows: late vblanks and probe spam (item 30, 2026-12-29, agent/spikes)
+
+`HALOGEN_FPLOG=1,ftdist` records every engine frame (drawWaitFinished to drawWaitFinished, EE
+thread, `src/native/frame_stats.h`): interval `dt`, EE `busy` (dt minus scheduler idle), guest
+vblanks in it (`vb`), `fullFrameMode` / `lastFrameVBlankCount`, the worst vblank lateness and
+pacing-wait oversleep (vendor EeScheduler probes), and per-frame sums of tap sync / tap queue /
+host GS queue waits, GS MB, texture decodes, captureGpu and enginedraw frame-end time. Every 5 s
+it prints a `ftdist 5s` line (p50/p95/p99/max of dt and busy, counts dt > 16.7 / > 33, busy >
+16.7, vb 0/1/2/3+, mode30), the 3 slowest frames in full (`ftslow`), and `fthost` (vblank late
+avg/max, pacing waits and oversleep, host loop pass p50/p99/max); at exit `ftdist run` and 12
+`ftslow run` lines cover t >= 90 s.
+
+Cause 1, late vblanks: mingw's timed condition waits (`m_eventCv.wait_until`) convert the steady
+deadline through the system clock, which advances in 15.6 ms steps, so the EE's host-clock vblank
+waits woke 6 ms late on average, 11-16 ms at worst; `timeBeginPeriod(1)` did not change it. The
+guest then saw vblanks in pairs: 11% of engine frames spanned 2 vblanks and 11% none (cave, busy
+12.5 ms), and a frame already near 14 ms that lost a few ms to a late wake missed its flip (the
+lost frames on a loaded machine). Fix (vendor `HostWait.cpp`, `_WIN32` only): the three timed
+waits sleep in <= 0.5 ms high-resolution waitable-timer slices and recheck the event queue, so
+an event posted meanwhile waits at most 0.5 ms; Linux keeps `wait_until`. The host also asks for
+1 ms timers (FPLOG token `coarsetimer` skips it). After: vblank late avg 0.26-0.29 ms, max 0.6 ms.
+
+Cause 2, probe spam: the vendor's `[tmp]` probes (r3t, V1UNP, VIF1, r3z5, ... 101 sites) log in
+present windows 4400-6200 of the boot timeline. A `--load-save` cave run reaches present 4900 at
+t ~163 s, and ~500K stderr lines cut the last 5 s window to 39-40 efps (busy 21 ms, frames of 60-80
+ms, mode30 on). With a load-save card the core now keeps `g_vifLogFrame` at present - 2^30
+(`g_vifLogBias`; enginedraw and the observed-transfer stamps subtract it), so no probe window
+matches. Boot runs and halogen-render are unchanged.
+
+No other slow-frame source showed up: tap sync, tap queue and GS queue waits are 0-0.1 ms on every
+slowest frame, no decodes, frame end 0.2-0.3 ms; the few frames over 16.7 ms busy (7-23 of 4530)
+are EE work spikes of 17-24 ms.
+
+Cave s04:1 offscreen, GPU free, t >= 90 of 170 s (dt is measured at drawWaitFinished, whose place
+in the frame moves with the work, so its p99 is ~19 ms even when every frame takes one vblank):
+
+| run | efps avg / min 5 s | busy p50/p99 ms | dt p95/p99 ms | frames vb 0/1/2/3+ | mode30 |
+|---|---|---|---|---|---|
+| before (auto) | 58.71 / 39.30 | 12.53 / 22.77 | 28.38 / 31.40 | 491 / 3411 / 498 / 34 | 16 |
+| 1 ms timers only | 58.68 / 39.33 | 12.56 / 24.22 | 28.52 / 31.83 | 461 / 3469 / 468 / 34 | 14 |
+| + precise waits | 58.75 / 40.05 | 12.34 / 23.45 | 18.46 / 23.70 | 5 / 4389 / 12 / 35 | 17 |
+| + quiet probes, auto | 59.99 / 59.79 | 11.98 / 14.22 | 18.16 / 18.95 | 6 / 4518 / 6 / 0 | 0 |
+| auto, run 2 | 60.00 / 59.83 | 12.29 / 14.74 | 18.16 / 18.99 | 21 / 4492 / 21 / 0 | 0 |
+| FPS_MODE=60 | 59.99 / 59.84 | 12.37 / 14.64 | 18.23 / 19.00 | 7 / 4516 / 7 / 0 | 0 |
+| FPS_MODE=60, run 2 | 60.00 / 59.81 | 11.92 / 14.08 | 18.05 / 18.81 | 9 / 4513 / 9 / 0 | 0 |
+
+Kelethin s10:0, same setup and build:
+
+| run | efps avg / min 5 s | busy p50/p99 ms | dt p95/p99 ms | frames vb 0/1/2/3+ |
+|---|---|---|---|---|
+| auto | 59.99 / 59.84 | 6.16 / 7.68 | 17.55 / 18.20 | 0 / 4538 / 0 / 0 |
+| auto, run 2 | 60.00 / 59.84 | 6.17 / 7.61 | 17.60 / 18.21 | 4 / 4537 / 4 / 0 |
+| FPS_MODE=60 | 59.99 / 59.76 | 6.19 / 7.71 | 17.53 / 18.23 | 4 / 4522 / 3 / 1 |
+| FPS_MODE=60, run 2 | 60.00 / 59.80 | 6.24 / 7.51 | 17.56 / 18.02 | 1 / 4535 / 1 / 0 |
+
+The one 3-vblank frame (52.8 ms, busy 6.9 ms) is a 35.7 ms late wake of the whole EE thread, an OS
+stall, not engine work. The "before" runs were on a quiet machine (busy 12.5 ms), so they lost
+little besides the probe window; with other load (busy 13.3-13.9 ms, the 55.6-56.8 efps of main
+2ccb523) the late wakes are what pushed frames past their flip.
+
 ## Widescreen world cull (item 34, 2026-12-28, agent/widecull)
 
 The cull is a 6-plane frustum test, no radius. `worldInit` calls `worldSetFrustum(50, 1.33, 80, 1)`

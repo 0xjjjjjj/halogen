@@ -180,6 +180,14 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     EE (no kicks, geometry tags cut to 4 loops), no frame-end wait/scanout while idle -> Windows cave FPS_MODE=60
     old path 49.7-50.7 efps / 19.6 ms / gs_wait 23-30% -> 55.5-57.9 / 16.8-17.8 / 1%; G same; F9: 2nd whole frame right [keep]
     (native-render.md "paraLLEl-GS idle"). Gate still open: busy ~= Linux now, the rest is engine work.
+  - A2 2026-12-29 (agent/spikes): FPLOG token `ftdist` (per engine frame dt/busy/vblanks/mode30, vblank lateness,
+    waits, slowest frames). Lost frames = (1) mingw timed cv waits wake up to 15.6 ms late (avg 6): EE vblank waits
+    now sleep in 0.5 ms high-res timer slices on Windows (vendor HostWait.cpp), vblank late max 15 -> 0.6 ms, frames
+    of 2 vblanks 11% -> 0.1-0.5%; (2) vendor [tmp] probes (presents 4400-6200) spammed the last 5 s of load-save runs
+    (39 efps): g_vifLogFrame offset there. Windows, GPU free, t >= 90 s: cave auto 59.99 / 60.00, =60 59.99 / 60.00;
+    Kelethin auto 59.99 / 60.00, =60 59.99 / 60.00; busy p99 cave 14.1-14.7 ms, Kelethin 7.5-7.7 ms; mode30 0
+    (native-render.md "Lost frames on Windows"). Not verified in a window (offscreen only).
+    Det charcreate 102/102 == /tmp/vkperf_det4; regress --win 10/10 (win s04:1 smoke 59.99 efps, was 29.6-30.2). [keep]
 - [ ] **31. Engine hooks by signature.** OWNER AGENTS, with 31a by Codex. Replace hard-coded CoN addresses
   (draw hooks, load-save, VU1 program slots, IOP services) with a per-game profile resolved by signature at start-up.
   **Gate:** CoN runs with every hook resolved by signature; det charcreate byte-identical.
