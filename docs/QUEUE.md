@@ -68,7 +68,7 @@ Non-goals: a readable decompilation of the whole game (item 13b is stopped), onl
 other projects. Why the games slow down (research 2026-12-28): on PS2 the engine drops to a 30/25 fps mode when a
 frame does not fit (big battles, particles); under PCSX2 it is far worse in caves, near fires and chasms because
 the game reads the render target back to the CPU (PCSX2 Q2 2016 report) and thrashes textures.
-Lanes: the owner's agents do items 28-33; Codex does items 31a-31e.
+Lanes: the owner's agents do items 28-33; Codex does items 31a-31f.
 - **Oracles:** PCSX2 pictures (`docs/reference/`), save states and GS dumps in the gitignored `oracle/` and
   `output/`; our emulated path for vertex-exact checks.
 
@@ -226,6 +226,15 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   - A4 2026-12-28: --load-save ../oracle/saves/s10:0 with the profile -> title menu driven, slot0 picked, levelName 'kelethin' f=751, HUD frame 2250 viewed (/tmp/31e_ls_2250.png) [keep]
   - A5 2026-12-28: det charcreate run 3 on the final binary (after the hasFunction change) -> 102/102 identical to baseline and runs 1-2 [det]
   - Checkpoint: `profile::addr(name, fallback)` in src/native/profile.cpp is the one lookup helper; HALOGEN_PROFILE unset searches profiles/<ELF name>.json from the cwd upward (build-render reaches the repo root), "off"/"0" disables. engine_draw, load_save, native_iop, fps_mode, draw_distance and both drawWaitFinished counters (render fplog, halogen_core) take their addresses from it; a missing entry or an address with no function (`runtime.hasFunction`, since lookupFunction returns a stub for unknown PCs) logs "not found" and keeps that hook off. A vuWaterProgram differing from 0x1c0 rewrites HALOGEN_NATIVE_VU before the first XGKICK (never fires on CoN). halogen_core now loads the profile by default for the Windows host; profile.cpp added to the halogen_core library. Evidence: boot-check build-render/runs/20261228-181453_r6-31e-profile-hooks.log (`ok 10/10`, 0 exceptions); det /tmp/frames_det_cc_31e{,_b,_c} == /tmp/vkperf_det4; load-save /tmp/run_31e_ls.log + /tmp/31e_ls_2250.png; bad profile /tmp/run_31e_bad2.log; results.tsv r6.31e.
+  - [ ] **31f. Data addresses in the profile (Codex).** The native layers also use fixed guest DATA addresses
+    (e.g. fps_mode: fullFrameMode 0x4843e4, engineDisable30fps 0x48441c, switch counters; draw_distance: the frustum
+    planes; load_save: browserSlot 0x486c48, sortedDir 0x7f7d40; the `$gp` value 0x4879f0). Signatures cannot find
+    data, so derive each from code: for every such address, record an anchor function (already in the profile) and
+    the instruction offset whose `lui/addiu/lw/sw` or `$gp`-relative operand yields it, have `sigdb.py profile`
+    resolve them by decoding that instruction, and use them through the same `profile::addr` helper. List every
+    remaining hard-coded guest address in `src/native/` and `src/*.cpp` in `docs/engine-signatures.md` with its
+    status. **Gate:** profile `ok` for all entries on CoN; det charcreate identical; Kelethin save loads; a grep
+    shows no unlisted guest address constants left in those files.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
 - [ ] **33. Sound.** OWNER AGENTS. Native sound from the game's sound driver calls (HELLO ring, SDRDRV/libsd) into
