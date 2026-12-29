@@ -62,8 +62,6 @@ namespace
             rect[3] = std::max(std::ceil(d * h), std::floor(c * h) + 1.0f) / h;
         };
         auto vert = [&](float x, float y, const engine2d::Prim::V &c, float tu, float tv) {
-            x += 0.5f; // the GS samples a pixel at its top-left corner, Vulkan at its centre
-            y += 0.5f;
             float r = c.rgba[0] / 128.0f, g = c.rgba[1] / 128.0f, b = c.rgba[2] / 128.0f;
             float a = useFix ? alphaScale : c.rgba[3] / 128.0f;
             if (p.tme && !textured)
@@ -87,6 +85,9 @@ namespace
             uv(p.v[1], u1, v1);
             const float us[2] = {u0, u1}, vs[2] = {v0, v1};
             setRect(us, vs, 2);
+            // the GS samples a pixel at its top-left corner, Vulkan at its centre: half a pixel back
+            if (x1 != x0) { const float d = 0.5f * (u1 - u0) / (x1 - x0); u0 -= d; u1 -= d; }
+            if (y1 != y0) { const float d = 0.5f * (v1 - v0) / (y1 - y0); v0 -= d; v1 -= d; }
             vert(x0, y0, c, u0, v0); vert(x1, y0, c, u1, v0); vert(x0, y1, c, u0, v1);
             vert(x1, y0, c, u1, v0); vert(x1, y1, c, u1, v1); vert(x0, y1, c, u0, v1);
         }
