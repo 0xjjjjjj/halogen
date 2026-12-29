@@ -68,7 +68,7 @@ namespace
         a = norm(a); b = norm(b);
         const float r = a + b; // a normal host result needs no exact check
         if (normal(r)) return mark(r);
-        if (a == -b) // exact zero: x87 and MXCSR share the rounding mode (ps2round), so r's sign is fin's
+        if (a == -b) // exact zero; x87 and MXCSR share the rounding mode, so r's sign is fin's
         {
             g_sticky |= std::signbit(r) ? 3u : 1u;
             return r;
@@ -186,7 +186,7 @@ namespace
             uint32_t nreg = (lo >> 60) & 0xFu;
             if (nreg == 0u) nreg = 16u;
             uint32_t n = flg == 0u ? nloop * nreg : flg == 1u ? (nloop * nreg + 1u) / 2u : nloop;
-            if ((a & (kQwords - 1u)) + n + 1u <= kQwords) // no wrap: one insert for the tag and its data
+            if ((a & (kQwords - 1u)) + n + 1u <= kQwords) // no wrap: one insert per tag
             {
                 const uint8_t *p = reinterpret_cast<const uint8_t *>(m.q(a));
                 gif.insert(gif.end(), p, p + (n + 1u) * 16u);
@@ -2252,9 +2252,9 @@ namespace
     };
     uint64_t g_lastHash = 0; // hash of the program that codeKnown accepted
     constexpr size_t kKnownN = sizeof(kKnown) / sizeof(kKnown[0]);
-    struct KnownMemo { std::vector<uint8_t> bytes; bool match = false; }; // last bytes hashed, result
+    struct KnownMemo { std::vector<uint8_t> bytes; bool match = false; }; // last bytes, result
     KnownMemo g_knownMemo[kKnownN];
-    bool knownMatch(size_t idx, uint32_t pc) // fnv of the program's bytes, memoized on the bytes themselves
+    bool knownMatch(size_t idx, uint32_t pc) // program fnv, memoized on the bytes
     {
         const Known &k = kKnown[idx];
         KnownMemo &mm = g_knownMemo[idx];

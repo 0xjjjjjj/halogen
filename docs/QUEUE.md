@@ -150,6 +150,17 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     30.0); Windows window pacing (vsync loop, even hold, guest vblanks locked to the refresh). Gate not met: the
     cave is 6-7.5 efps on both hosts (busy 124-153 ms) and Windows Kelethin busy is 22.7 ms. Details:
     `docs/native-render.md` "Frame pacing and the 30 fps mode". winbridge does not pass HALOGEN_FPS_MODE.
+  - 2026-12-28 agent/cave60: cave EE profile (Linux perf, EE thread; native-render.md "EE cost of the
+    cave after the VU1 work"). HALOGEN_CAVELOG's GS observer had been inflating the cave (21-22 ms, latched
+    30); without it main's cave is 13.6 ms at 60. Cost vs Kelethin = VU1 water 0x1c0 + its GIF; game code
+    (AI, particles, collision, lights) ~6% in all. Cuts in vu_world (exact-zero FMAC inline, memoized
+    fingerprints, HUD 0x3ce0 in place, one GIF insert per tag) + ps2round asm on Linux -> Linux cave
+    13.6 -> 11.0-12.0 ms; VU check 0 mismatches, det 102/102. Windows not measurable: local LLM held the
+    GPU at 99-100% in every run (gs_wait 69-84%); EE-only estimate ~14-15 ms, unchanged within noise.
+    Battle: no card loads into a crowd (s12:2 faydark3 2 players + fire, 8.4 ms; s09:0 desert hangs at
+    ef 5314; s02:0 cloudt never leaves its load: C++ unwinds every frame, ~100 ms, a port bug;
+    battle1 warp from s04:1: 8.8 ms at 60, DrvCreature 2, no crowd). Gate still open: a crowd scene
+    needs a walk (stick input: pad scripts have buttons only) and a Windows run with the GPU free.
 - [ ] **31. Engine hooks by signature.** OWNER AGENTS, with 31a by Codex. Replace hard-coded CoN addresses
   (draw hooks, load-save, VU1 program slots, IOP services) with a per-game profile resolved by signature at start-up.
   **Gate:** CoN runs with every hook resolved by signature; det charcreate byte-identical.
