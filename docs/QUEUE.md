@@ -68,7 +68,7 @@ Non-goals: a readable decompilation of the whole game (item 13b is stopped), onl
 other projects. Why the games slow down (research 2026-12-28): on PS2 the engine drops to a 30/25 fps mode when a
 frame does not fit (big battles, particles); under PCSX2 it is far worse in caves, near fires and chasms because
 the game reads the render target back to the CPU (PCSX2 Q2 2016 report) and thrashes textures.
-Lanes: the owner's agents do items 28-33; Codex does items 31a-31f, 36 and 36b.
+Lanes: the owner's agents do items 28-33; Codex does items 31a-31g, 36 and 36b.
 - **Oracles:** PCSX2 pictures (`docs/reference/`), save states and GS dumps in the gitignored `oracle/` and
   `output/`; our emulated path for vertex-exact checks.
 
@@ -387,6 +387,15 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   0x80 centre) to the pad-script grammar in halogen-render and the Windows host, docs in docs/QUEUE.md References.
   Then find a crowd: walk from a loaded save into enemies (s10:3 faydark1 or a battle1 warp) and record the
   route as a fixed command. **Gate:** a documented command that reaches a fight with 8+ creatures drawn.
+  - [ ] **31g. Fuzzy signatures across engine forks (Codex).** Exact 12-word signatures match only ~9% of CoN in
+    the Demon Stone prototype (bin/SLUS_208.04). Add to `tools/sigdb.py` a second matcher: shorter windows (6-8
+    words) combined with anchors that survive forks: the referenced string literals (`lui/addiu` pairs into
+    .rodata strings), call-graph neighbours (callers/callees already matched), and function size within 25%.
+    Report per subsystem how many CoN functions get a unique fuzzy match in Demon Stone, and resolve the profile
+    hooks there (drawAddToList, drawWaitFinished, engineFrameEnd, worldTransformFrustum, ...). Use Demon Stone's own
+    DWARF names (docs/demon-stone-types.json, tools/parse-dwarf1-types.py) to score precision: a match is correct
+    when the Demon Stone symbol is the `Cl*`/`VI*` counterpart. **Gate:** precision >= 90% on the scored subset,
+    and the CoN self-scan still exact.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
   Partial run 2026-12-29 on the Demon Stone prototype already in `bin/` (SLUS_208.04, Stormfront's licensed
