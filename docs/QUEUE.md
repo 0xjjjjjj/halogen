@@ -195,10 +195,15 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   A2 12-28: rounding w/o CPUID + no XGKICK clear + reused buffers -> desktop 2+2 runs -> busy minus GPU wait
     16.70/17.66 -> 14.44/14.60 ms (-15%) [keep]; det 102/102 identical; p2900 G/H unchanged; laptop busy (owner)
   A3 12-28: CPU GS async (its VRAM work on the GS thread) -> desktop 1 run -> tap decode runaway, 0.2-1 efps [discard]
+  A4 12-28: native VU0 bone micro (VCALLMS 0x10 identity root, 0x20 quat->rows x parent, both from
+    evaluateAnimation 0x161df0; Kelethin 116+6 calls/engine frame, cave 126+2) in vu_world.cpp, default on,
+    HALOGEN_NATIVE_VU0=0 off, HALOGEN_NATIVE_VU0_CHECK=1 compare -> 786k Kelethin + 393k cave calls 0 mismatch;
+    Linux fast busy 11.36 -> 10.20 ms; laptop busy 41.0/41.2 -> 36.0/36.4 ms (efps ~18.1 -> ~19.3); det 102/102 [keep]
   WAITS ON LAPTOP: run tools/laptop_run.sh NAME EXE FPLOG (exe staged as C:\halogen-winhost\halogen-windows-host.laptop.exe,
     baseline .laptop0.exe) twice each; FPLOG=1,samp gives the laptop's own busy breakdown.
     Status 2026-12-28 18:52 (Codex): ssh OK and both exes staged (17:14); runs blocked while the owner's halogen-windows-host.exe is up (PID 11140 at 18:46) - retry when idle.
   NEXT LEAD: enginetex feed + paraLLEl queue copy on one worker (fence at drawState); VU0 bone micro 10%.
+  NEXT LEAD: enginetex feed + paraLLEl queue copy on one worker (fence at drawState).
   - [x] **31d. Hook profile from signatures (Codex).** TICKED 2026-12-28. Make `tools/sigdb.py profile ELF` write
     `profiles/<ELF name>.json` (hook name -> address, resolved by the 31b signatures; game data rule: names and
     addresses only). Add a C++ loader (`src/native/profile.cpp`, off unless `HALOGEN_PROFILE=path`) that reads it at
