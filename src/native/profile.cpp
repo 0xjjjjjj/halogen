@@ -142,7 +142,11 @@ void applyWaterSlot()
     }
     std::fprintf(stderr, "[profile] water slot -> 0x%llx (HALOGEN_NATIVE_VU rewritten)\n",
                  static_cast<unsigned long long>(v));
+#ifdef _WIN32
+    _putenv_s("HALOGEN_NATIVE_VU", out.c_str()); // mingw has no setenv
+#else
     setenv("HALOGEN_NATIVE_VU", out.c_str(), 1);
+#endif
 }
 } // namespace
 
