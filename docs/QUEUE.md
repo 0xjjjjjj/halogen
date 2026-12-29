@@ -161,6 +161,10 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     ef 5314; s02:0 cloudt never leaves its load: C++ unwinds every frame, ~100 ms, a port bug;
     battle1 warp from s04:1: 8.8 ms at 60, DrvCreature 2, no crowd). Gate still open: a crowd scene
     needs a walk (stick input: pad scripts have buttons only) and a Windows run with the GPU free.
+  - A1 2026-12-29 (agent/pgsidle): paraLLEl draws the whole stream in enhanced mode -> compact the fed GIF on the
+    EE (no kicks, geometry tags cut to 4 loops), no frame-end wait/scanout while idle -> Windows cave FPS_MODE=60
+    old path 49.7-50.7 efps / 19.6 ms / gs_wait 23-30% -> 55.5-57.9 / 16.8-17.8 / 1%; G same; F9: 2nd whole frame right [keep]
+    (native-render.md "paraLLEl-GS idle"). Gate still open: busy ~= Linux now, the rest is engine work.
 - [ ] **31. Engine hooks by signature.** OWNER AGENTS, with 31a by Codex. Replace hard-coded CoN addresses
   (draw hooks, load-save, VU1 program slots, IOP services) with a per-game profile resolved by signature at start-up.
   **Gate:** CoN runs with every hook resolved by signature; det charcreate byte-identical.
