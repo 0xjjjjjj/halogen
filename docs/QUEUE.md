@@ -296,3 +296,5 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     stress 8/24 -> 0/24 frozen). Effects: ENDX was never set, so channels leaked and nothing keyed on;
     now footsteps and attacks key on, WAV onsets 12-88 ms after each attack key-on. Windows host: sound
     default on (=0 off). Not done: PSS movie audio (0x80E0), reverb. Details: native-iop.md.
+    Gates: det charcreate (audio off) 102/102 identical to branch base and /tmp/vkperf_det4; Kelethin fast
+    busy 9.29/8.96 -> 9.47/8.98 ms (60 efps, noise).
