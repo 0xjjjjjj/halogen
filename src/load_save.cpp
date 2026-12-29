@@ -1,5 +1,6 @@
 // --load-save CARD:SLOT: the title menu's own Load Saved Game, with the browser answered by slot.
 #include "load_save.h"
+#include "native/profile.h"
 
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
@@ -108,11 +109,21 @@ bool parse(const std::string &arg, std::string &card, int &slot)
 void install(PS2Runtime &runtime, int slot)
 {
     g_slotName = "BASLUS-20565_slot" + std::to_string(slot);
-    g_runFrontEnd = runtime.lookupFunction(kRunFrontEnd);
-    g_runBrowser = runtime.lookupFunction(kRunBrowser);
-    g_loadGameBrowser = runtime.lookupFunction(kLoadGameBrowser);
-    runtime.registerFunction(kRunFrontEnd, runFrontEnd);
-    runtime.registerFunction(kRunBrowser, runBrowser);
+    const uint32_t fe = profile::addr("runFrontEnd", kRunFrontEnd);
+    const uint32_t rb = profile::addr("runBrowser", kRunBrowser);
+    const uint32_t gb = profile::addr("MC_LoadGameBrowser", kLoadGameBrowser);
+    if (!fe || !rb || !gb)
+        return; // profile entry missing: load-save stays off (addr() logged it)
+    if (!runtime.hasFunction(fe) || !runtime.hasFunction(rb) || !runtime.hasFunction(gb))
+    {
+        std::fprintf(stderr, "[load-save] 0x%x/0x%x/0x%x not found in ELF; load-save stays off\n", fe, rb, gb);
+        return;
+    }
+    g_runFrontEnd = runtime.lookupFunction(fe);
+    g_runBrowser = runtime.lookupFunction(rb);
+    g_loadGameBrowser = runtime.lookupFunction(gb);
+    runtime.registerFunction(fe, runFrontEnd);
+    runtime.registerFunction(rb, runBrowser);
 }
 
 std::string copyCard(const std::string &card)

@@ -1,6 +1,7 @@
 // Engine-level draw recording, observe-only: world polysets decoded once (docs/native-render.md).
 #include "engine_draw.h"
 #include "engine_2d.h"
+#include "profile.h"
 #include "gpu_frame_io.h"
 #include "gpu_prof.h"
 
@@ -35,6 +36,7 @@ namespace
     constexpr uint32_t kMscal230 = 0x46u;            // MSCAL imm of VU1 program 0x230 (startPC = imm*8)
 
     PS2Runtime::RecompiledFunction g_addToList = nullptr, g_waitFinished = nullptr;
+    uint32_t g_addToListAddr = kDrawAddToList, g_waitFinishedAddr = kDrawWaitFinished; // item 31e: profile-resolved
     const uint8_t *g_ram = nullptr;
     std::string g_dir = "/tmp/enginedraw";
     int g_f0 = -1, g_f1 = -1; // dump range of present frames (inclusive)
@@ -782,7 +784,7 @@ namespace
     void addToListHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
     {
         g_ram = rdram;
-        if (ctx->pc == kDrawAddToList)
+        if (ctx->pc == g_addToListAddr)
         {
             ++g_callers[GPR_U32(ctx, 31)];
             if (GPR_U32(ctx, 31) == kRetWorldPolyset) recordWorld(rdram, ctx, 1);
@@ -796,7 +798,7 @@ namespace
     void waitFinishedHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
     {
         g_ram = rdram;
-        if (ctx->pc == kDrawWaitFinished) endFrame();
+        if (ctx->pc == g_waitFinishedAddr) endFrame();
         g_waitFinished(rdram, ctx, rt);
     }
 }
@@ -827,10 +829,21 @@ void install(PS2Runtime &runtime)
     std::error_code ec;
     std::filesystem::create_directories(g_dir, ec);
     std::remove((g_dir + "/meshes.bin").c_str());
-    g_addToList = runtime.lookupFunction(kDrawAddToList);
-    g_waitFinished = runtime.lookupFunction(kDrawWaitFinished);
-    runtime.registerFunction(kDrawAddToList, addToListHook);
-    runtime.registerFunction(kDrawWaitFinished, waitFinishedHook);
+    const uint32_t addAddr = profile::addr("drawAddToList", kDrawAddToList);
+    const uint32_t waitAddr = profile::addr("drawWaitFinished", kDrawWaitFinished);
+    if (!addAddr || !waitAddr)
+        return; // profile entry missing: engine draw stays off (addr() logged it)
+    if (!runtime.hasFunction(addAddr) || !runtime.hasFunction(waitAddr))
+    {
+        std::fprintf(stderr, "[enginedraw] 0x%x/0x%x not found in ELF; engine draw stays off\n", addAddr, waitAddr);
+        return;
+    }
+    g_addToListAddr = addAddr;
+    g_waitFinishedAddr = waitAddr;
+    g_addToList = runtime.lookupFunction(addAddr);
+    g_waitFinished = runtime.lookupFunction(waitAddr);
+    runtime.registerFunction(addAddr, addToListHook);
+    runtime.registerFunction(waitAddr, waitFinishedHook);
     std::fprintf(stderr, "[enginedraw] %s: dir=%s engine frames=%d-%d\n", mode, g_dir.c_str(), g_f0, g_f1);
 }
 

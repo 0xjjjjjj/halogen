@@ -254,6 +254,7 @@ add_library(halogen_core STATIC
     src/core/halogen_core.cpp
     src/core/halogen_display.cpp
     src/load_save.cpp  # config load_save_card / load_save_slot
+    src/native/profile.cpp  # hook profile lookup (items 31d/31e)
 )
 target_include_directories(halogen_core PUBLIC
     ${CMAKE_SOURCE_DIR}/include

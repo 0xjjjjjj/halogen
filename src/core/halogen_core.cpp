@@ -14,6 +14,7 @@
 #include "../native/fps_mode.h"
 #include "../native/draw_distance.h"
 #include "../native/engine_draw.h"
+#include "../native/profile.h"
 #include "ps2_runtime.h"
 #include "runtime/ee_scheduler.h"
 #include "runtime/gs/gs_cpu_backend.h"
@@ -192,6 +193,10 @@ extern "C" halogen_core *halogen_core_create(const halogen_core_config *config,
     }
     st.log("ELF loaded, entry=0x" + std::to_string(runtime.cpu().pc));
 
+    // items 31d/31e: load profiles/<ELF name>.json by default (HALOGEN_PROFILE
+    // overrides or disables) before any hook module installs.
+    profile::loadAndReport(std::filesystem::path(config->elf_path).filename().string().c_str());
+
     // io paths after loadELF: it resets cdRoot/mcRoot to the ELF's folder
     {
         PS2Runtime::IoPaths paths = PS2Runtime::getIoPaths();
@@ -236,9 +241,12 @@ extern "C" halogen_core *halogen_core_create(const halogen_core_config *config,
     if (!st.loadSaveCopy.empty())
         halogen::load_save::install(runtime, config->load_save_slot);
     g_engineFrames = 0;
-    g_drawWaitFinished = runtime.lookupFunction(0x15faa0u);
-    if (g_drawWaitFinished)
-        runtime.registerFunction(0x15faa0u, countDrawWaitFinished);
+    const uint32_t wfAddr = profile::addr("drawWaitFinished", 0x15faa0u);
+    if (wfAddr && runtime.hasFunction(wfAddr))
+    {
+        g_drawWaitFinished = runtime.lookupFunction(wfAddr);
+        runtime.registerFunction(wfAddr, countDrawWaitFinished);
+    }
     enginedraw::install(runtime); // HALOGEN_ENGINE_DRAW / HALOGEN_GPU_DRAW; nothing without them
     fpsmode::install(runtime); // HALOGEN_FPS_MODE=60|30; nothing when unset
     drawdist::install(runtime); // HALOGEN_DRAW_DISTANCE; wide by default with HALOGEN_GPU_DRAW=1
