@@ -38,6 +38,8 @@ namespace ftstat
         if (on()) g_acc[s].fetch_add(v, std::memory_order_relaxed);
     }
 
+    // EE sampler (FPLOG samp): busy ns of engine frame n in g_busyRing[n & 63], then g_seq = n + 1
+    inline std::atomic<uint64_t> g_seq{0}, g_busyRing[64];
     struct Rec
     {
         uint64_t endNs = 0, dtNs = 0, idleNs = 0; // stamp, since the previous frame, EE idle in it
