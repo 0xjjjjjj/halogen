@@ -68,7 +68,7 @@ Non-goals: a readable decompilation of the whole game (item 13b is stopped), onl
 other projects. Why the games slow down (research 2026-12-28): on PS2 the engine drops to a 30/25 fps mode when a
 frame does not fit (big battles, particles); under PCSX2 it is far worse in caves, near fires and chasms because
 the game reads the render target back to the CPU (PCSX2 Q2 2016 report) and thrashes textures.
-Lanes: the owner's agents do items 28-33; Codex does items 31a-31g, 36, 36b, 39a, 39b and 39c.
+Lanes: the owner's agents do items 28-33; Codex does items 31a-31g, 36, 36b, 39a-39d.
 - **Oracles:** PCSX2 pictures (`docs/reference/`), save states and GS dumps in the gitignored `oracle/` and
   `output/`; our emulated path for vertex-exact checks.
 
@@ -264,7 +264,8 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     near 18) on tree/polyset AABBs, no radius. HALOGEN_DRAW_DISTANCE=wide widens the side planes by
     aspect/(4/3) in worldTransformFrustum (native-render.md "Widescreen world cull"); det identical unset.
     Owner's top-centre arc not reproduced yet (see Open there); winbridge needs HALOGEN_DRAW_DISTANCE listed.
-- [ ] **35. Laptop budget.** OWNER AGENTS. On sleeperblade (i7-9750H, RTX 2070 Max-Q; reach it with `ssh
+- [x] **35. Laptop budget.** TICKED 2026-12-29: Kelethin 10 ms, cave 17 ms per engine frame on the laptop at the 60
+  setting (round 6b: GS skip in enhanced mode, cavefx, memcrash, fxflare); 40 carries on to a locked 60. OWNER AGENTS. On sleeperblade (i7-9750H, RTX 2070 Max-Q; reach it with `ssh
   sleeperblade`, builds in C:\halogen-winhost) Kelethin needs ~48 ms of EE time per engine frame (desktop
   Windows ~20, desktop Linux ~11.5). Move the Windows-only work off the EE thread (paraLLEl-GS packet hand-off,
   Vulkan capture, texture decode) and cut what remains. **Gate:** Kelethin under 33 ms per engine frame on the
@@ -537,6 +538,23 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   what still fails. **Gate:** x86 Linux det (`tools/regress.sh` without --win) and the gcc Windows build pass unchanged;
   the arm64 compile of those targets has zero x86-intrinsic errors; remaining failures (if any) are listed in
   `docs/port-arm64.md`.
+- [ ] **40. Locked 60 on the laptop.** OWNER AGENTS. Walking (pad-script loop, `HALOGEN_FPLOG=1,gpulive`,
+  FPS_MODE=60, DRAW_DISTANCE=ps2) the laptop averages 53-58 efps with dips to 42-48 in Kelethin and ~32 in the cave
+  (15-22 ms busy). Leads from the sampler: (a) cave water strips are expanded to triangle lists on the EE in
+  `enginedraw::gpuFx` (~7.5 MB of vertices per frame): keep strips and expand on the host thread in gpuTake
+  (changes the GpuFrame/.gpf contract); (b) the HUD VU1 program run3ce0Hud, ~1.3 ms/frame in the cave: the same
+  register-held step as water 0x1c0; (c) `enginedraw::emit` per-vertex lighting, ~12% in Kelethin. Profile the dip
+  frames (worst 1%), not averages. **Gate:** minimum efps 60 over a 10-minute walk in Kelethin and the cave on the
+  laptop, regress --win 10/10.
+- [ ] **41. M1 extras: blob shadows and movie audio.** OWNER AGENTS. (a) Character blob shadows are missing in the
+  enhanced picture (present in the original): draw them. (b) PSS movies play silent (IOP 0x80E0 / the movie audio
+  stream): route it to the native mixer. **Gate:** shadows match the original picture in crops; the intro movie has
+  sound; regress --win 10/10.
+- [ ] **39d. EE sampler on Linux (Codex).** Port the stack sampler in `hosts/windows/ee_sampler.cpp` (HALOGEN_FPLOG
+  token `samp`) to the Linux headless/render build (signal-based or ptrace-free `pthread_kill` + `ucontext`, with
+  libunwind or frame-pointer unwinding), same report format so `tools/ee_samp_sym.py` works (adapt it for ELF).
+  **Gate:** a `--load-save oracle/saves/s10:0` run of halogen-render with `HALOGEN_FPLOG=samp` prints the report and
+  the symbolized top 20 is plausible (game code, VU, GS); det unchanged.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
   Partial run 2026-12-29 on the Demon Stone prototype already in `bin/` (SLUS_208.04, Stormfront's licensed
