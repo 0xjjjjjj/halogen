@@ -276,7 +276,13 @@ void doVsync(GSInterface &iface, const halogen_gs_regs &regs, WinHost &host)
         return; // idle: no scanout (nothing shows it); the flush still submits the uploads
 
     VSyncInfo info = {};
-    info.phase = 0;
+    // Alternate the interlace phase every scanout so paraLLEl's deinterlacer weaves both fields:
+    // CoN's text uses one atlas half per field row. HALOGEN_PGS_PHASE=0: always 0 (old picture).
+    static const bool alternate = [] {
+        const char *e = std::getenv("HALOGEN_PGS_PHASE");
+        return !(e && *e == '0');
+    }();
+    info.phase = alternate ? uint32_t(host.vsyncs.load() & 1u) : 0u;
     info.dst_layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
     info.dst_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
     info.dst_access = VK_ACCESS_TRANSFER_READ_BIT;

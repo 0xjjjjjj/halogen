@@ -12,6 +12,7 @@ namespace engine2d
     struct Prim
     {
         uint8_t type = 0, tme = 0, abe = 0, fst = 0; // PRIM type and flags
+        uint8_t scanmsk = 0, pad[3] = {};            // SCANMSK MSK: 2 skips even rows, 3 odd rows
         uint32_t fbp = 0, fbw = 0, fpsm = 0, fbmsk = 0;
         uint32_t tbp0 = 0, tbw = 0, psm = 0, tw = 0, th = 0, tcc = 0, tfx = 0, cbp = 0, cpsm = 0, csa = 0;
         uint64_t alpha = 0, test = 0, clamp = 0, tex1 = 0;
