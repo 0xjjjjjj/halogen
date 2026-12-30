@@ -77,8 +77,9 @@ namespace gpudraw
     // Inside a render pass: `under` opaque, then `over` blended at `alpha` (classic switch crossfade)
     void drawFade(Vulkan::Device &device, Vulkan::CommandBuffer &cmd, const Vulkan::ImageView &under,
                   const Vulkan::ImageView &over, float alpha);
+    // `list`: the prims to draw (default hud.prims; hud.under before the 3D)
     void drawHud(Vulkan::Device &device, Vulkan::CommandBuffer &cmd, const MeshCache &cache,
-                 const engine2d::Frame &hud, const Options &opt);
+                 const engine2d::Frame &hud, const Options &opt, const std::vector<engine2d::Prim> *list = nullptr);
     // Totals over the run (printed at exit): heat-shimmer copies resolved on the GPU, 3D sprites drawn
     struct Stats { uint64_t frames = 0, grabs = 0, gpuCopies = 0, sprites3d = 0, shadows = 0;
                    uint64_t draws = 0, noMesh = 0, oldGen = 0, noTex = 0, fxBatches = 0, fxNoTex = 0, fxDraws = 0;

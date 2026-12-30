@@ -264,6 +264,7 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
         for (int c = 0; c < 3; ++c) rp.clear_color[0].float32[c] = float((frame.hud.clear >> (8 * c)) & 0xFFu) / 255.0f;
     rp.clear_depth_stencil.depth = 0.0f; // reverse Z: far is 0
     cmd->begin_render_pass(rp);
+    drawHud(device, *cmd, cache, frame.hud, opt, &frame.hud.under); // 2D under the 3D (status screen)
     BufferHandle cols; // per draw and mesh vertex RGBA (binding 1, location 5), from the VU lighting
     if (opt.light && !frame.draws.empty() && !frame.colors.empty())
     {
