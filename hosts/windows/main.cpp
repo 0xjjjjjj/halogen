@@ -1258,6 +1258,7 @@ int main(int argc, char **argv)
                 lastIdle = idle;
                 if (device) logMem(*device, gpuMeshes, std::chrono::duration<double>(now - runStart).count());
                 ps2fpenv::report("5s", 0);
+                ps2prefault::reportBigNew("5s", 0);
                 logHostAudio("t");
                 if (ftstat::on())
                 { // per engine frame (EE side) and per host loop pass; the run line covers t >= 90 s
@@ -1804,6 +1805,7 @@ int main(int argc, char **argv)
     std::atomic<bool> stopped{false};
     logHostAudio("end");
     ps2fpenv::report("end", 25);
+    ps2prefault::reportBigNew("end", 20);
     std::thread([core, &stopped] { halogen_core_destroy(core); stopped = true; }).detach();
     for (int i = 0; i < 50 && !stopped; ++i)
         std::this_thread::sleep_for(std::chrono::milliseconds(100));

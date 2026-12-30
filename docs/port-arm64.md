@@ -18,9 +18,10 @@ dirs, with counts that add up. Section 9 reconciles the whole-repo grep line by 
   `stmxcsr/ldmxcsr`), already behind a portable `std::fegetround/fesetround` fallback. No
   other `__asm`/`asm(`/`__cpuid` in any scoped tree. Granite's one `int $0x03` is x86-guarded
   with a clang fallback.
-- **No `_mm_getcsr/_mm_setcsr`, no FTZ/DAZ manipulation anywhere.** Rounding mode is touched
-  only through `ps2round::set` (MXCSR RC bits) by `src/native/vu_world.cpp` and
-  `vendor/.../vu/ps2_vu1_core.cpp`.
+- **No FTZ/DAZ manipulation at audit time.** Rounding mode is touched only through
+  `ps2round::set` (MXCSR RC bits) by `src/native/vu_world.cpp` and
+  `vendor/.../vu/ps2_vu1_core.cpp`. Since item 44 (2026-12-30) `ps2fpenv::threadStart`
+  (vendor `runtime/ps2_fpenv.h`) sets FTZ+DAZ per thread (`_mm_setcsr`; FPCR.FZ on aarch64).
 - Generated code needs **no regeneration**: the emitter writes intrinsic *names* that sse2neon
   provides, and every generated file reaches them through `ps2_runtime.h` /
   `ps2_runtime_macros.h`, which already switch to `sse2neon.h` under `USE_SSE2NEON`.
@@ -250,9 +251,11 @@ pointed at Granite code directly.
   branch is `std::fegetround()/std::fesetround()` - already portable. The header comment says
   why the asm exists: mingw's `fesetround` ran CPUID per call (~9% of the EE thread), glibc's
   ~2%.
-- `_mm_getcsr/_mm_setcsr`: **not used anywhere** (repo-wide). FTZ/DAZ: never touched; both
-  architectures default to gradual underflow (x86 MXCSR.FTZ=0, ARM FPCR.FZ=0), so denormal
-  behaviour matches unless something sets it - nothing does.
+- `_mm_getcsr/_mm_setcsr`: not used at audit time. Item 44 added them in `ps2_fpenv.cpp`:
+  FTZ+DAZ on by default (HALOGEN_FTZ=0 restores gradual underflow). On aarch64 the same file
+  sets FPCR.FZ (bit 24), which flushes both inputs and results, as x86 FTZ+DAZ together do.
+  One difference remains: x86 detects tininess after rounding and ARM before, so a result
+  that rounds up to exactly 2^-126 is kept on x86 and flushed on ARM.
 - `__cpuid`: **not used in any source file.** The only mentions are prose (ps2_round.h
   comment about mingw, notes/ps2recomp-build.md).
 - ARM64 rounding plan: on aarch64 `std::fesetround` sets FPCR.RMode, and NEON arithmetic and
