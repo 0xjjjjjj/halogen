@@ -434,6 +434,53 @@ confirming the guard is what fixed it.
 - `ps2EntryRunner`, ps2xTest and parallel-gs were not in scope (parallel-gs is portable per
   section 7).
 
+## 11. Native macOS build and det on Apple Silicon (2026-12-30)
+
+MacBook Pro M1 Pro, macOS 15.8.2, Apple clang 17, cmake 4.5.2 + ninja 1.13.2. Configure:
+`cmake -S . -B build-render -G Ninja -DCMAKE_BUILD_TYPE=Release
+-DRECOMP_DIR=$PWD/output/champions-of-norrath-stable -DCMAKE_PREFIX_PATH=$VULKAN_SDK`
+(the LunarG SDK supplies SDL2 for the parallel-gs part of the graph). halogen-render and
+halogen-grind-replay build in about 3.5 minutes at -j7 (generated code at -O1 -fwrapv
+-fno-strict-aliasing, as on Linux).
+
+What macOS needed (Linux and Windows builds unchanged):
+- `-ffp-contract=off` on ARM. Apple clang fuses `a*b+c` into FMA by default; gcc on x86 has
+  no FMA without `-mfma`. Without it the Mac passes its own det check but differs from Linux
+  in 160 of 336 frames, from frame 1677 on. With it: 0 of 336 differ.
+- `SSE2NEON_PRECISE_MINMAX=1`: sse2neon's default `_mm_min_ps`/`_mm_max_ps` are NEON
+  FMIN/FMAX, which differ from MINPS/MAXPS on NaN and signed zero. The det windows match
+  without it (checked), but it is the x86 rule, so it stays on.
+- halogen-render on Darwin uses `src/platform_cpu.cpp` (no EGL/GL; `--dump-frames` already
+  writes the CPU frame), and no GNU `--start-group` (ld64 rejects it and does not need it).
+- `ps2_vu1_thread.cpp` `tid()`: Darwin's `pthread_t` is a pointer.
+- `src/native/ee_sampler.cpp` (SIGRTMIN, /proc, gettid) is a warning no-op off Linux.
+- grind ShadowMemory: Apple Silicon pages are 16 KB, so mprotect works per 16 KB host
+  page (four trace pages open together) and PROT_NONE touches arrive as SIGBUS. On
+  16 KB hosts an override touching a 4 KB page that shares a host page with a traced page
+  is not reported as "outside" (it reads zeros).
+- halogen-grind-replay: ld64 needs `-U` for the weak `HalogenNativeVu0/1` references.
+- tools/grind_det_check.sh and regress.sh: perl stand-in for `timeout` when it is missing;
+  hash lists sorted with `LC_ALL=C` so Mac and Linux lists compare byte for byte.
+
+Rounding and denormals: Darwin's `fesetround` writes FPCR.RMode (FE_TOWARDZERO =
+0xc00000) and scalar and NEON arithmetic honour it; FPCR starts at 0 on every thread
+(FZ off, gradual underflow), the same as x86's default MXCSR, so the `ps2round` fallback
+path is right and nothing sets FTZ on either side.
+
+Results. Linux column: the integ7s regress (39e52fc), which differs from this branch base (950b205) only by the EE sampler, off unless HALOGEN_FPLOG has samp:
+
+| check | Mac M1 Pro | Linux desktop |
+|---|---|---|
+| det, overrides vs generated | PASS 336/336 | PASS 336/336 |
+| det, Mac vs Linux hashes | md5 lists byte-identical, both modes | integ7s run 20261230-053908 |
+| sigdb | 7/7 | 7/7 |
+| det wall (both runs in parallel) | 338 s | 379 s |
+| replay | 776/776, 4.4 s | 776/776, 4.0 s |
+| smoke s10:0 efps / busy ms | 8.56 / 112.0 | 6.67 / 143.4 |
+| smoke s04:1 | 6.69 / 137.6 | 5.97 / 154.1 |
+| smoke s10:3 | 9.93 / 95.4 | 8.57 / 112.6 |
+| smoke s12:0 | 8.57 / 101.6 | 7.57 / 123.5 |
+
 ## Appendix A: per-file rows
 
 Columns: gate lines (`rg -c`, all nine patterns), `_mm_` tokens, `__m128` types. Pattern

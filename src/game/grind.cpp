@@ -12,6 +12,7 @@
 #include <map>
 #include <string>
 #include <sys/mman.h>
+#include <unistd.h>
 
 // m_eeCycle has no public getter; reading it here avoids touching headers the generated code uses.
 #define private public
@@ -75,6 +76,14 @@ ShadowMemory &ShadowMemory::instance()
 }
 
 static struct sigaction g_prevSegv;
+static struct sigaction g_prevBus; // macOS reports PROT_NONE touches as SIGBUS
+
+// mprotect works on host pages: 4 KB on x86 Linux, 16 KB on Apple Silicon.
+static uint32_t hostPage()
+{
+    static const uint32_t hp = std::max<uint32_t>(kPage, static_cast<uint32_t>(sysconf(_SC_PAGESIZE)));
+    return hp;
+}
 
 static void segvHandler(int sig, siginfo_t *info, void *uc)
 {
@@ -82,19 +91,20 @@ static void segvHandler(int sig, siginfo_t *info, void *uc)
     uint8_t *addr = static_cast<uint8_t *>(info->si_addr);
     if (sh.base && addr >= sh.base && addr < sh.base + kShadowSize && sh.onFault(addr))
         return;
-    if (g_prevSegv.sa_flags & SA_SIGINFO)
+    const struct sigaction &prev = sig == SIGSEGV ? g_prevSegv : g_prevBus;
+    if (prev.sa_flags & SA_SIGINFO)
     {
-        if (g_prevSegv.sa_sigaction)
-            g_prevSegv.sa_sigaction(sig, info, uc);
+        if (prev.sa_sigaction)
+            prev.sa_sigaction(sig, info, uc);
         return;
     }
-    if (g_prevSegv.sa_handler == SIG_DFL || g_prevSegv.sa_handler == SIG_IGN)
+    if (prev.sa_handler == SIG_DFL || prev.sa_handler == SIG_IGN)
     {
         signal(sig, SIG_DFL);
         raise(sig);
         return;
     }
-    g_prevSegv.sa_handler(sig);
+    prev.sa_handler(sig);
 }
 
 bool ShadowMemory::init()
@@ -110,37 +120,58 @@ bool ShadowMemory::init()
     sa.sa_flags = SA_SIGINFO | SA_NODEFER;
     sigemptyset(&sa.sa_mask);
     sigaction(SIGSEGV, &sa, &g_prevSegv);
+#ifdef __APPLE__
+    sigaction(SIGBUS, &sa, &g_prevBus);
+#endif
     return true;
 }
 
 bool ShadowMemory::onFault(uint8_t *addr)
 {
-    const uint32_t off = static_cast<uint32_t>(addr - base) & ~(kPage - 1u);
-    if (mprotect(base + off, kPage, PROT_READ | PROT_WRITE) != 0)
+    const uint32_t hp = hostPage();
+    const uint32_t hoff = static_cast<uint32_t>(addr - base) & ~(hp - 1u);
+    const uint32_t touched = static_cast<uint32_t>(addr - base) & ~(kPage - 1u);
+    if (mprotect(base + hoff, hp, PROT_READ | PROT_WRITE) != 0)
         return false;
-    // Replay has no source: a touched page outside the trace is zeroed and reported.
-    if (source)
-        std::memcpy(base + off, source + off, kPage);
-    else
+    // A host page holds hp / kPage trace pages; all of them open together.
+    for (uint32_t off = hoff; off < hoff + hp; off += kPage)
     {
-        std::memset(base + off, 0, kPage);
-        outside.push_back(off);
+        // Replay has no source: a touched page outside the trace is zeroed and reported.
+        if (source)
+            std::memcpy(base + off, source + off, kPage);
+        else
+        {
+            std::memset(base + off, 0, kPage);
+            if (off == touched)
+                outside.push_back(off);
+        }
+        pages.push_back(off);
     }
-    pages.push_back(off);
     return true;
 }
 
 void ShadowMemory::reset()
 {
+    const uint32_t hp = hostPage();
     for (uint32_t off : pages)
-        mprotect(base + off, kPage, PROT_NONE);
+        mprotect(base + (off & ~(hp - 1u)), hp, PROT_NONE);
     pages.clear();
     outside.clear();
 }
 
 void ShadowMemory::mapPage(uint32_t off, const uint8_t *data)
 {
-    mprotect(base + off, kPage, PROT_READ | PROT_WRITE);
+    const uint32_t hp = hostPage();
+    const uint32_t hoff = off & ~(hp - 1u);
+    const bool open = std::any_of(pages.begin(), pages.end(),
+                                  [&](uint32_t p) { return (p & ~(hp - 1u)) == hoff; });
+    if (!open)
+    {
+        mprotect(base + hoff, hp, PROT_READ | PROT_WRITE);
+        // Trace pages sharing this host page that the trace lacks must not keep an old call's bytes.
+        if (hp != kPage)
+            std::memset(base + hoff, 0, hp);
+    }
     std::memcpy(base + off, data, kPage);
     pages.push_back(off);
 }

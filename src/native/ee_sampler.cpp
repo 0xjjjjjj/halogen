@@ -13,11 +13,29 @@
 // stand-in for Windows' KERNELBASE waitKey. Note: unlike Windows (SuspendThread does not
 // wake the target), each kill briefly wakes a sleeping EE thread; SA_RESTART keeps wait
 // durations intact and the overhead is ~tens of us per sample on the sampled thread.
+#include "ee_sampler.h"
+
+#if !defined(__linux__)
+// No SIGRTMIN, /proc/self/maps or gettid off Linux (macOS): the sampler is a warning no-op.
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+namespace eesamp
+{
+    void attach()
+    {
+        const char *v = std::getenv("HALOGEN_FPLOG");
+        if (v && std::strstr(v, "samp"))
+            std::fprintf(stderr, "[eesamp] WARNING: the EE sampler is Linux-only; not arming\n");
+    }
+    void report() {}
+}
+#else // __linux__
+
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
-
-#include "ee_sampler.h"
 
 #include <algorithm>
 #include <atomic>
@@ -419,3 +437,4 @@ namespace
         print("bcaller", g_bcaller, 60, g_busy);
     }
 }
+#endif // __linux__

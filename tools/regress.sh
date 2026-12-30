@@ -16,6 +16,8 @@
 # Prints a PASS/FAIL table and appends one row to docs/results.tsv. Exit 0 iff all selected rows pass.
 set -u
 cd "$(dirname "$0")/.." || exit 1
+# macOS has no coreutils timeout: SIGTERM after N s and exit 124, as GNU timeout does.
+command -v timeout > /dev/null || timeout() { perl -e '$t = shift; $p = fork; if (!$p) { exec @ARGV or die "exec: $!\n" } $hit = 0; $SIG{ALRM} = sub { $hit = 1; kill "TERM", $p }; alarm $t; waitpid $p, 0; exit($hit ? 124 : ($? & 127) ? 128 + ($? & 127) : $? >> 8)' "$@"; }
 label=${1:-regress}
 only=det,replay,sigdb,smoke
 while [ $# -gt 0 ]; do
@@ -68,8 +70,8 @@ smoke_res=()
 if want smoke; then
   for s in s10:0 s04:1 s10:3 s12:0; do
     tag=${s/:/_}
-    ( cd build-render && env HALOGEN_HOSTCLOCK=1 HALOGEN_ENGINE_DRAW=replace HALOGEN_FPLOG=1 \
-        timeout 75 ./halogen-render ../bin/disc/SLUS_205.65 --max-calls 0 --load-save "../oracle/saves/$s" \
+    ( cd build-render && timeout 75 env HALOGEN_HOSTCLOCK=1 HALOGEN_ENGINE_DRAW=replace HALOGEN_FPLOG=1 \
+        ./halogen-render ../bin/disc/SLUS_205.65 --max-calls 0 --load-save "../oracle/saves/$s" \
         > "../$out/smoke_$tag.log" 2>&1 )
   done
 

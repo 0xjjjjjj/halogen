@@ -27,6 +27,11 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64|ARM64")
 
     include_directories(${sse2neon_SOURCE_DIR})
     add_compile_definitions(USE_SSE2NEON)
+    # x86 parity for det: MINPS/MAXPS NaN and signed-zero rules, and no a*b+c fused into FMA
+    add_compile_definitions(SSE2NEON_PRECISE_MINMAX=1)
+    if(NOT MSVC)
+        add_compile_options(-ffp-contract=off)
+    endif()
 
     if(NOT APPLE AND NOT MSVC)
         # Linux/other ARM64: NEON flags (Apple and Windows-ARM64 use compiler defaults,
@@ -39,6 +44,15 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64|ARM64")
             message(STATUS "Crypto and CRC extensions enabled")
         endif()
     endif()
+endif()
+
+# ld64 searches archives repeatedly and rejects GNU --start-group/--end-group.
+if(APPLE)
+    set(HALOGEN_LINK_GROUP_BEGIN "")
+    set(HALOGEN_LINK_GROUP_END "")
+else()
+    set(HALOGEN_LINK_GROUP_BEGIN -Wl,--start-group)
+    set(HALOGEN_LINK_GROUP_END -Wl,--end-group)
 endif()
 
 # --- Vendor: ps2_runtime static library ---
@@ -126,10 +140,10 @@ target_include_directories(halogen PRIVATE
     ${RECOMP_DIR}
 )
 target_link_libraries(halogen PRIVATE
-    -Wl,--start-group
+    ${HALOGEN_LINK_GROUP_BEGIN}
     recompiled_game
     ps2_runtime
-    -Wl,--end-group
+    ${HALOGEN_LINK_GROUP_END}
     raylib
 )
 
@@ -188,10 +202,10 @@ if(HALOGEN_HAVE_PARALLEL_GS)
         ${CMAKE_SOURCE_DIR}/vendor/parallel-gs/Granite/third_party/khronos/vulkan-headers/include
     )
     target_link_libraries(halogen-gui PRIVATE
-        -Wl,--start-group
+        ${HALOGEN_LINK_GROUP_BEGIN}
         recompiled_game
         ps2_runtime
-        -Wl,--end-group
+        ${HALOGEN_LINK_GROUP_END}
         parallel-gs
         parallel-gs-dump
         granite-vulkan
@@ -218,7 +232,7 @@ add_executable(halogen-render
     src/load_save.cpp  # --load-save CARD:SLOT
     ${HALOGEN_GAME_SOURCES}
     src/core/halogen_display.cpp  # shared display decode (round 5 item 5)
-    src/platform_null.cpp
+    $<IF:$<PLATFORM_ID:Darwin>,src/platform_cpu.cpp,src/platform_null.cpp>
     src/native_raster.cpp
     src/native/vu_world.cpp  # native VU1 world programs (item 24)
     src/native/engine_draw.cpp  # engine-level draw list (item 25)
@@ -250,12 +264,12 @@ target_include_directories(halogen-render PRIVATE
     ${RECOMP_DIR}
 )
 target_link_libraries(halogen-render PRIVATE
-    -Wl,--start-group
+    ${HALOGEN_LINK_GROUP_BEGIN}
     recompiled_game
     ps2_runtime
-    -Wl,--end-group
-    EGL
-    GL
+    ${HALOGEN_LINK_GROUP_END}
+    $<$<NOT:$<PLATFORM_ID:Darwin>>:EGL>
+    $<$<NOT:$<PLATFORM_ID:Darwin>>:GL>
     dl
 )
 if(MSVC)
@@ -274,12 +288,18 @@ target_include_directories(halogen-grind-replay PRIVATE
     ${RECOMP_DIR}
 )
 target_link_libraries(halogen-grind-replay PRIVATE
-    -Wl,--start-group
+    ${HALOGEN_LINK_GROUP_BEGIN}
     recompiled_game
     ps2_runtime
-    -Wl,--end-group
+    ${HALOGEN_LINK_GROUP_END}
     dl
 )
+if(APPLE)
+    # ld64 rejects an undefined weak reference unless told; vu_world.cpp is not in this tool.
+    target_link_options(halogen-grind-replay PRIVATE
+        "LINKER:-U,__Z16HalogenNativeVu0jR8VU1StatePhjPKh"
+        "LINKER:-U,__Z16HalogenNativeVu1jR8VU1StatePhjRNSt3__16vectorIhNS2_9allocatorIhEEEE")
+endif()
 endif()
 
 # --- Halogen platform hosts (round 5 item 5) ---
@@ -326,11 +346,11 @@ target_include_directories(halogen-reference-host PRIVATE
     ${CMAKE_SOURCE_DIR}/hosts/shared
 )
 target_link_libraries(halogen-reference-host PRIVATE
-    -Wl,--start-group
+    ${HALOGEN_LINK_GROUP_BEGIN}
     halogen_core
     recompiled_game
     ps2_runtime
-    -Wl,--end-group
+    ${HALOGEN_LINK_GROUP_END}
     ZLIB::ZLIB
 )
 endif()
@@ -379,11 +399,11 @@ if(HALOGEN_HAVE_PARALLEL_GS)
         ${CMAKE_SOURCE_DIR}/vendor/parallel-gs/Granite/third_party/khronos/vulkan-headers/include
     )
     target_link_libraries(halogen-windows-host PRIVATE
-        -Wl,--start-group
+        ${HALOGEN_LINK_GROUP_BEGIN}
         halogen_core
         recompiled_game
         ps2_runtime
-        -Wl,--end-group
+        ${HALOGEN_LINK_GROUP_END}
         parallel-gs
         parallel-gs-dump
         granite-vulkan
