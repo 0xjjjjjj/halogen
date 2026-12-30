@@ -709,8 +709,8 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     58.1-58.6 either way): FTZ itself is neutral; that series overlapped other lanes' laptop runs. Idle-gated
     rerun with 39e52fc rebuilt the same way: busy base 14.07/13.72, final 13.09/13.47, main 13.64; min efps
     t>=30 base 32.3/53.1, final 55.4/54.1, main 52.5. Logs /tmp/fpcold/lap/fc_*.log.
-    Final build (with bignew): regress 8/8 (runs/regress/20261230-124902_fpcold-final-lin); --win 10/10 was on
-    the build before bignew (runs/regress/20261230-105916_fpcold); final exe laptop runs fc_fin1/2 drew the cave.
+    Final build (with bignew): regress 8/8 (runs/regress/20261230-124902_fpcold-final-lin); --win 3/3 on it
+    (runs/regress/20261230-145004_fpcold-final-win; full 10/10 before bignew: 20261230-105916_fpcold).
 - [x] **45. Cold code pages on first use.** OWNER AGENTS. TICKED 2026-12-30 (agent/fpcold): not code pages. The exe is ~155 MB of recompiled code; the first call
   into a function never run before can fault its page in from disk on top of cold caches (Cook, CppCon 2017: rare
   paths are slow because they are cold). Test: HALOGEN_PREFAULT=1 touches every page of the exe's .text once at
