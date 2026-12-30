@@ -443,6 +443,7 @@ extern "C" void halogen_core_gs_regs(const halogen_core *core, halogen_gs_regs *
     out->display1 = g.display1;
     out->dispfb2 = g.dispfb2;
     out->display2 = g.display2;
+    out->csr = g.csr.load(std::memory_order_acquire);
     out->extbuf = g.extbuf;
     out->extdata = g.extdata;
     out->extwrite = g.extwrite;

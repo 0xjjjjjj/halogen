@@ -273,7 +273,13 @@ void doVsync(GSInterface &iface, const halogen_gs_regs &regs, WinHost &host)
         return; // idle: no scanout (nothing shows it); the flush still submits the uploads
 
     VSyncInfo info = {};
-    info.phase = 0;
+    // Phase = the guest's CSR FIELD, so paraLLEl weaves the fields the game drew (CoN's text uses
+    // one atlas half per field). HALOGEN_PGS_PHASE=0: always phase 0 (the old picture).
+    static const bool fieldPhase = [] {
+        const char *e = std::getenv("HALOGEN_PGS_PHASE");
+        return !(e && *e == '0');
+    }();
+    info.phase = fieldPhase ? uint32_t((regs.csr >> 13) & 1u) : 0u;
     info.dst_layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
     info.dst_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
     info.dst_access = VK_ACCESS_TRANSFER_READ_BIT;

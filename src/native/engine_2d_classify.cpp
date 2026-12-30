@@ -85,6 +85,7 @@ void classify(const std::vector<Prim> &all, Frame &out)
             q.v[k].x -= p.ofx + w.scissor[0];
             q.v[k].y -= p.ofy + w.scissor[2];
         }
+        if (q.scanmsk >= 2u && (w.scissor[2] & 1u)) q.scanmsk ^= 1u; // SCANMSK parity is of the window row
         q.scissor[0] = uint16_t(p.scissor[0] - std::min(p.scissor[0], w.scissor[0]));
         q.scissor[1] = uint16_t(p.scissor[1] - std::min(p.scissor[1], w.scissor[0]));
         q.scissor[2] = uint16_t(p.scissor[2] - std::min(p.scissor[2], w.scissor[2]));

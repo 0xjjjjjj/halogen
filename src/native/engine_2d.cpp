@@ -47,7 +47,8 @@ namespace
     }
 
     // One kicked primitive; `here`: decode on this thread (the tap's own), else a worker ticket
-    void record(const GSContext &c, const GSPrimReg &prim, const GSVertex *vs, uint32_t nv, int path, bool here)
+    void record(const GSContext &c, const GSPrimReg &prim, const GSVertex *vs, uint32_t nv, int path, bool here,
+                uint64_t scanmsk)
     {
         gpuprof::Scope sc(gpuprof::Tap2d);
         const bool zte = (c.test >> 16) & 1u, always = ((c.test >> 17) & 3u) == 1u;
@@ -67,6 +68,7 @@ namespace
         p.tme = prim.tme;
         p.abe = prim.abe;
         p.fst = prim.fst;
+        p.scanmsk = static_cast<uint8_t>(scanmsk & 3u);
         p.fbp = c.frame.fbp;
         p.fbw = c.frame.fbw;
         p.fpsm = c.frame.psm;
@@ -139,7 +141,7 @@ namespace
     // HALOGEN_GPU_2D=2: the GS frontend's submit tap (EE thread)
     void tap(const GSPrimitiveBatch &b)
     {
-        record(b.state.context, b.state.prim, b.vertices.data(), b.vertexCount, g_gsGifPath, false);
+        record(b.state.context, b.state.prim, b.vertices.data(), b.vertexCount, g_gsGifPath, false, b.state.scanmsk);
     }
     bool tapWants(const GSContext &c) { return wants(c, g_gsGifPath); }
 
@@ -158,6 +160,7 @@ namespace
         GSTrxPos trxpos{};
         GSTrxReg trxreg{};
         int path = 0;
+        uint64_t scanmsk = 0;
         Asm()
         {
             for (GSContext &c : ctx)
@@ -187,7 +190,7 @@ namespace
             }
             if (count < needed) return;
             const GSContext &c = ctx[prim.ctxt ? 1 : 0];
-            if (kick && wants(c, path)) record(c, prim, vq, uint32_t(std::min(needed, 3)), path, true);
+            if (kick && wants(c, path)) record(c, prim, vq, uint32_t(std::min(needed, 3)), path, true, scanmsk);
             switch (prim.type)
             {
             case GS_PRIM_LINESTRIP: vq[0] = vq[1]; count = 1; break;
@@ -289,6 +292,7 @@ namespace
                 prim.type = type;
                 break;
             }
+            case 0x22: scanmsk = value; break; // SCANMSK: the font draws each string twice, one per row parity
             case 0x1B: // PRMODE
                 prmodeReg = decodePrim(value);
                 if (!prmodecont)
