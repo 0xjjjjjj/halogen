@@ -3,14 +3,15 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 usage='pgo_train.sh [TAG]: item 43 training walks (Kelethin s10:0, cave s04:1); gcda to pgo-data/runs/TAG
 env: PGO_HOST=desktop (WSL interop, C:\halogen-pgo) or an ssh host (sleeperblade, C:\halogen-winhost\pgo),
-     PGO_GEN_BUILD (build-winhost-pgogen), PGO_SECONDS (200)'
+     PGO_GEN_BUILD (build-winhost-pgogen), PGO_SECONDS (600)'
 [ "${1:-}" = -h ] && { echo "$usage"; exit 0; }
 build=${PGO_GEN_BUILD:-build-winhost-pgogen}
 host=${PGO_HOST:-desktop}
-secs=${PGO_SECONDS:-200}
+secs=${PGO_SECONDS:-600}
 tag=${1:-$(date +%Y%m%d-%H%M%S)}
 exe=halogen-windows-host.pgo-gen.exe
 [ -f "$build/halogen-windows-host.exe" ] || { echo "no $build/halogen-windows-host.exe: make winhost-pgo-gen"; exit 2; }
+# engine-frame keyed: the instrumented EE runs ~18 efps, so present keys would cut the route short
 pad='1000:LY=0/600,1700:LX=255/400,2200:LY=255/600,2900:LX=0/400,3400:LY=0/600'
 env='set HALOGEN_HOSTCLOCK=1&& set HALOGEN_ENGINE_DRAW=replace&& set HALOGEN_GPU_DRAW=1&& set HALOGEN_FPLOG=1,gpulive&& set HALOGEN_FPS_MODE=60&& set HALOGEN_DRAW_DISTANCE=ps2'
 disc='C:\halogen\bin\disc'
@@ -37,7 +38,7 @@ flock 9
 for walk in kel:s10:0 cave:s04:1; do
   name=${walk%%:*}; save=${walk#*:}
   echo "train $tag $name ($save) on $host"
-  run "$env&& $root\\$exe $disc\\SLUS_205.65 --cd-root $disc --load-save $saves\\$save --png-dir png_$name --png-frames 2900-2901 --max-seconds $secs --pad-script $pad > $name.log 2>&1" || true
+  run "$env&& $root\\$exe $disc\\SLUS_205.65 --cd-root $disc --load-save $saves\\$save --png-dir png_$name --png-frames 2900-2901 --max-seconds $secs --pad-script-engine --pad-script $pad > $name.log 2>&1" || true
   logof "$name.log" 2>/dev/null | grep -a "presents=" || echo "$name: no end line (crash or hang: profile incomplete)"
 done
 mkdir -p "pgo-data/runs/$tag"
