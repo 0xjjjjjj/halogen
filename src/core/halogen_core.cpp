@@ -33,6 +33,8 @@ void installNativeIop(PS2Runtime &runtime); // src/native/native_iop.cpp
 #include <mutex>
 #include <string>
 #include <thread>
+#include "runtime/ps2_fpenv.h"
+#include "runtime/ps2_prefault.h"
 #include <vector>
 
 // The stub functions the boot table below installs. Included as a translation
@@ -110,7 +112,8 @@ PS2Runtime::RecompiledFunction g_drawWaitFinished = nullptr;
 // FPLOG ftdist: one record per engine frame (EE thread); the probes are vendor EeScheduler's
 void recordEngineFrame(const uint8_t *rdram, uint64_t ns)
 {
-    static uint64_t lastNs = 0, lastIdle = 0, lastVb = 0;
+    static uint64_t lastNs = 0, lastIdle = 0, lastVb = 0, lastPf = 0;
+    const uint64_t pf = ps2prefault::pageFaults();
     const uint64_t idle = g_eeIdleNs.load(std::memory_order_relaxed);
     const uint64_t vb = g_eeVblankCount.load(std::memory_order_relaxed);
     ftstat::Rec r;
@@ -118,6 +121,8 @@ void recordEngineFrame(const uint8_t *rdram, uint64_t ns)
     r.dtNs = lastNs ? ns - lastNs : 0;
     r.idleNs = idle - lastIdle;
     r.vblanks = uint32_t(vb - lastVb);
+    r.faults = lastPf ? pf - lastPf : 0;
+    lastPf = pf;
     std::memcpy(&r.mode30, rdram + 0x4843e4u, 4); // fullFrameMode
     std::memcpy(&r.lfvb, rdram + 0x486a38u, 4);   // lastFrameVBlankCount
     r.vbLateMaxNs = g_eeVblankLateMaxNs.exchange(0, std::memory_order_relaxed);
@@ -333,6 +338,7 @@ extern "C" halogen_core *halogen_core_create(const halogen_core_config *config,
 
     st.rdram = runtime.memory().getRDRAM();
     st.dispatch = std::thread([&st]() {
+        ps2fpenv::threadStart("ee");
         try
         {
             st.runtime.eeScheduler().reset(st.rdram, st.runtime.cpu());
