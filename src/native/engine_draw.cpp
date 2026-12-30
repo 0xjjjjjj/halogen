@@ -490,6 +490,10 @@ namespace
         take(f.fx, old.fx); take(f.fxBatches, old.fxBatches); take(f.fxTex, old.fxTex);
         take(f.fxStrip, old.fxStrip); take(f.fxStripAdc, old.fxStripAdc);
         take(f.envDraws, old.envDraws); take(f.envUv, old.envUv);
+        engine2d::Frame &h = f.hud, &oh = old.hud; // HUD lists: classify clears them, capacity stays
+        take(h.prims, oh.prims); take(h.grabs, oh.grabs); take(h.distort, oh.distort);
+        take(h.sprites3d, oh.sprites3d); take(h.scratch, oh.scratch); take(h.scratchPrims, oh.scratchPrims);
+        take(h.scratchDraws, oh.scratchDraws); take(h.scratchOf, oh.scratchOf);
         old = GpuFrame{};
     }
     std::unordered_map<uint64_t, uint32_t> g_gpuSent; // mesh key -> build number already handed over
@@ -651,7 +655,8 @@ namespace
         for (GpuFrame::FxTex &x : f.fxTex) enginetex::resolveTex(x.texId, x.w, x.h);
         engine2d::take(f.hud);
         {
-            std::vector<uint64_t> used;
+            thread_local std::vector<uint64_t> used; // finishGpu runs on the tap worker or the EE
+            used.clear();
             used.reserve(f.fxTex.size() + f.envDraws.size() + f.draws.size() + f.hud.prims.size());
             for (const GpuFrame::FxTex &t : f.fxTex) used.push_back(t.texId);
             for (const GpuFrame::EnvDraw &e : f.envDraws) used.push_back(e.tex.texId);

@@ -51,7 +51,8 @@ void lineDoubleField(std::vector<uint8_t>& px, uint32_t w, uint32_t fieldRows,
                             uint32_t& outH)
 {
     const size_t rowBytes = static_cast<size_t>(w) * 4u;
-    std::vector<uint8_t> out(static_cast<size_t>(fieldRows) * 2u * rowBytes, 0u);
+    thread_local std::vector<uint8_t> out; // swaps with px: both keep their capacity
+    out.assign(static_cast<size_t>(fieldRows) * 2u * rowBytes, 0u);
     for (uint32_t y = 0u; y < fieldRows; ++y)
     {
         const uint8_t* src = px.data() + static_cast<size_t>(y) * rowBytes;

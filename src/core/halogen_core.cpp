@@ -54,6 +54,7 @@ struct CoreState
     std::thread dispatch;
     uint8_t *rdram = nullptr;
     std::atomic<uint64_t> presents{0};
+    std::vector<uint8_t> presentPixels; // halogen_core_step's frame, kept: no fresh pages per present
     std::atomic<bool> stopping{false};
     std::atomic<bool> dispatchDone{false};
     std::string error;
@@ -404,7 +405,7 @@ extern "C" int halogen_core_step(halogen_core *core, const halogen_pad_state *pa
             pad->rx ? pad->rx : 0x80, pad->ry ? pad->ry : 0x80);
     }
 
-    std::vector<uint8_t> pixels;
+    std::vector<uint8_t> &pixels = st.presentPixels;
     uint32_t w = 0, h = 0;
     if (halogen::display::extractFrame(st.runtime, pixels, w, h) && !pixels.empty())
     {

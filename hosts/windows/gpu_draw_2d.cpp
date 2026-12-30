@@ -233,7 +233,8 @@ void drawHud(Device &device, CommandBuffer &cmd, const MeshCache &cache, const e
     cmd.set_vertex_attrib(5, 0, VK_FORMAT_R32_SFLOAT, 52);
     auto white = cache.textures.find(0);
     const ImageView *runTex = nullptr;
-    std::vector<V2> run;
+    thread_local std::vector<V2> run; // kept across frames: a fresh one faulted in new pages each HUD
+    run.clear();
     Blend runBlend = kOpaque;
     const uint16_t *runSc = nullptr;
     StockSampler runSampler = StockSampler::NearestClamp;

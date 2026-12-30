@@ -26,6 +26,7 @@ namespace
     std::mutex g_mutex;
     std::vector<Prim> g_cur;   // since the last engine frame end (the capturing thread only)
     std::vector<Prim> g_last;  // the last closed frame (raw)
+    std::vector<Prim> g_spare; // take()'s list back, cleared, for close to reuse (under g_mutex)
     uint64_t g_lastFrame = 0;
     bool g_ready = false;
     std::atomic<uint32_t> g_fbw3d{0}; // widest z-tested target seen this frame
@@ -478,14 +479,14 @@ namespace
     // Engine frame end, on the capturing thread: the list becomes the frame take() hands out
     void close(uint64_t frame)
     {
-        std::vector<Prim> all;
-        all.swap(g_cur);
-        g_cur.reserve(all.size());
         g_fbw3d = 0;
         g_copyDst.clear();
         g_rttDst.clear();
         std::lock_guard<std::mutex> lk(g_mutex);
-        g_last.swap(all);
+        g_last.swap(g_cur); // three lists rotate (g_cur, g_last, g_spare): no fresh pages per frame
+        if (g_cur.capacity() < g_spare.capacity()) g_cur.swap(g_spare);
+        g_cur.clear();
+        g_cur.reserve(g_last.size());
         g_lastFrame = frame;
         g_ready = true;
     }
@@ -562,6 +563,9 @@ bool take(Frame &out)
     for (Prim &p : out.sprites3d) enginetex::resolveTex(p.texId, p.texW, p.texH);
     for (Prim &p : out.scratchPrims) enginetex::resolveTex(p.texId, p.texW, p.texH);
     out.frame = frame;
+    all.clear();
+    std::lock_guard<std::mutex> lk(g_mutex);
+    if (all.capacity() > g_spare.capacity()) g_spare.swap(all);
     return true;
 }
 }
