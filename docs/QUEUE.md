@@ -68,7 +68,7 @@ Non-goals: a readable decompilation of the whole game (item 13b is stopped), onl
 other projects. Why the games slow down (research 2026-12-28): on PS2 the engine drops to a 30/25 fps mode when a
 frame does not fit (big battles, particles); under PCSX2 it is far worse in caves, near fires and chasms because
 the game reads the render target back to the CPU (PCSX2 Q2 2016 report) and thrashes textures.
-Lanes: the owner's agents do items 28-33; Codex does items 31a-31g, 36, 36b, 39a-39d.
+Lanes: the owner's agents do items 28-33; Codex does items 31a-31g, 36, 36b, 39a-39d and 39e.
 - **Oracles:** PCSX2 pictures (`docs/reference/`), save states and GS dumps in the gitignored `oracle/` and
   `output/`; our emulated path for vertex-exact checks.
 
@@ -555,6 +555,27 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   libunwind or frame-pointer unwinding), same report format so `tools/ee_samp_sym.py` works (adapt it for ELF).
   **Gate:** a `--load-save oracle/saves/s10:0` run of halogen-render with `HALOGEN_FPLOG=samp` prints the report and
   the symbolized top 20 is plausible (game code, VU, GS); det unchanged.
+- [ ] **42. Guest time steps (Ladavac's "heartbeat").** OWNER AGENTS. With `HALOGEN_HOSTCLOCK=1` the game's timers
+  follow the host clock, which jitters; the engine measures its own frame time (and picks the 30/60 mode in
+  `engineFrameEnd` 0x190a48 from it), so even with even presents (fxflare) the per-frame animation step may wobble,
+  which reads as shaking (Croteam, GDC 2018 "The Elusive Frame Timing"; notes in ~/notes/research/talks/). Log the
+  engine's per-frame time step and mode decision next to present timestamps over a walk; if the step varies while
+  presents are even, advance guest time in exact display-locked quanta (one 60 Hz step per presented engine frame,
+  re-synced only on a real overrun). **Gate:** per-frame step sd near 0 on the laptop walk at 60 with presents even;
+  no mode flips in Kelethin at 60; det unchanged; regress --win 10/10.
+- [ ] **43. Profile-guided build of the recompiled code.** OWNER AGENTS. Instrument the Windows host (gcc
+  `-fprofile-generate`, or clang `-fprofile-instr-generate` with llvm-mingw), run the Kelethin and cave walks
+  (`HALOGEN_FPLOG=1,gpulive`, the pad-script loop) on the laptop, rebuild with the profile (generated code and
+  src/native). Keep the profile data out of git (game-derived); add make targets to regenerate it. **Gate:** laptop
+  walk A/B against the plain build, back to back: busy ms and min efps better in both scenes; det and regress --win
+  10/10 on the PGO build.
+- [ ] **39e. Hot-function link order (Codex).** The exe is ~155 MB of recompiled code; instruction-cache and iTLB
+  misses are likely (Meyers, code::dive 2014). Write `tools/hot_order.py`: from `[eesamp]` sampler reports
+  (HALOGEN_FPLOG=samp logs, symbolized as in tools/ee_samp_sym.py) emit a symbol-ordering file, hottest inclusive
+  functions first. Wire it into the llvm-mingw build (`-ffunction-sections` and lld `--symbol-ordering-file`, or
+  `/ORDER`-style for lld-link) behind a make variable, default off; the gcc build unchanged. **Gate:** the ordered
+  exe links, `nm -n` shows the listed functions contiguous in list order, Linux det passes. Timing on the laptop is
+  the owner agents' job.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
   Partial run 2026-12-29 on the Demon Stone prototype already in `bin/` (SLUS_208.04, Stormfront's licensed
