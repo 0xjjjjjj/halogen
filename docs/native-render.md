@@ -1437,3 +1437,23 @@ below 4:3 the hook calls the original unchanged. Top, bottom, near and far are n
   reproduced; the walk that should reach it fell into a fight. The vertical extent is the same as 4:3,
   so a cut at the top centre is not from the side planes; next look: the far plane (1800) on the tree
   AABBs and the 3000-qword DMA budget stop above, both of which drop whole chunks.
+
+## HUD text shimmer: field-specific font halves and SCANMSK (2026-12-29, agent/hudshimmer)
+
+- Not an EE bug. The font atlas in `BG/DATA/FONT.LMP` (texels at 0x19ad0, CLUT at the texture +0xdc,
+  T8 256x142 uploaded as CT32 128x71) holds every glyph twice: rows 0-70 and 71-141 are the master
+  glyph sampled on the two field rows. The EE copy matched the disc byte for byte, and a CT32 write +
+  T8 read of the disc bytes reproduces both halves exactly (the "U without its bottom stroke" is in
+  the art of one half).
+- 30 fps mode (`engineFullFrameMode` 0x484474 = 1, 448-row frame): `_fontPrintu` 0x173958 draws each
+  string twice, SCANMSK=2 with one half and SCANMSK=3 with the other (state at 0x4869ac picks the
+  half in `drawTexture` 0x1732d8), so the frame holds the full-resolution glyph woven.
+- 60 fps mode (field rendering, 224-row buffers): `subfontPrintu` 0x173408 draws one half per field
+  (`engineGetField` 0x191300) with a one-row y adjust; only a weave of two fields is crisp.
+- Fixes: the CPU GS backend never applied SCANMSK (vendor `gs_cpu_backend.cpp`, last pass won on
+  every row); the Vulkan HUD (`engine_2d` Prim::scanmsk, `gpu_draw_2d.frag`) now discards the masked
+  rows and samples one texel row per GS row (`HALOGEN_HUD_SCANMSK=0`: old pass); the Windows host
+  alternates paraLLEl's interlace phase every scanout instead of 0 (`HALOGEN_PGS_PHASE=0`: old).
+- Result, s10:0 frames 2900-2907 with `HALOGEN_FPS_MODE=30`: G and H name crops identical on all 8
+  frames and the U whole. In the 60 fps mode H is woven by paraLLEl's deinterlacer (combing on some
+  frames) and G still shows one field's half per frame: G would need a field weave of the HUD.
