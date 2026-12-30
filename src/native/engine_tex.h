@@ -11,7 +11,8 @@ namespace enginetex
     {
         uint64_t texId = 0; // TexImage::id (0: untextured or not decodable)
         uint64_t tex0 = 0, tex1 = 0, clamp = 0, alpha = 0, test = 0, texa = 0;
-        uint32_t prim = 0; // PRIM of the batch's GIF tag (TME bit 4, ABE bit 6, CTXT bit 9)
+        uint32_t prim = 0; // PRIM of the batch's GIF tag (TME bit 4, ABE bit 6, CTXT bit 9), kZ* bits
+        static constexpr uint32_t kZKnown = 1u << 30, kZMask = 1u << 31; // ZBUF of the context seen; its ZMSK
         uint32_t w = 0, h = 0;
         uint16_t ox = 0, oy = 0; // crop origin: image texel (0, 0) is TEX0 texel (ox, oy)
     };
