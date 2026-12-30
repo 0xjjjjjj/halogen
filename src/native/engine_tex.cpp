@@ -951,7 +951,8 @@ namespace
         std::mutex mu;
         std::condition_variable wake, done;
         std::deque<std::vector<uint8_t>> full;  // published batches, in order
-        std::vector<std::vector<uint8_t>> spare; // recycled buffers
+        std::vector<std::vector<uint8_t>> spare; // recycled batch-size buffers
+        std::vector<std::vector<uint8_t>> big;   // recycled buffers of big ops (never used for batches)
         std::vector<uint8_t> cur;                 // EE side: not published yet
         uint64_t published = 0, processed = 0, queuedBytes = 0;
         uint32_t ticket = 1;         // EE side: next ticket (0 is never handed out)
@@ -971,7 +972,7 @@ namespace
     void (*g_gif)(const uint8_t *, size_t, int) = nullptr; // setGifObserver
     constexpr size_t kBatch = 64u << 10; // small: short frame-end wait
     constexpr uint64_t kMaxQueued = 96ull << 20; // backpressure: the EE waits past this
-    constexpr size_t kSpares = 16; // recycled batch buffers kept
+    constexpr size_t kSpares = 64, kBigSpares = 16; // recycled buffers kept (batch size, big ops)
 
     // OpFeedIdle: OpFeed for an idle host GS (the worker compacts what it forwards)
     enum Op : uint8_t { OpFeed = 1, OpDraw = 2, OpTex0 = 3, OpReset = 4, OpFeedIdle = 5, OpCall = 6 };
@@ -1091,6 +1092,21 @@ namespace
         }
     }
 
+    // Under w.mu: a buffer back to its pool (a full big pool keeps its biggest)
+    void giveSpare(Worker &w, std::vector<uint8_t> &&b)
+    {
+        b.clear();
+        if (b.capacity() <= kBatch + 4096u)
+        {
+            if (b.capacity() == kBatch + 4096u && w.spare.size() < kSpares) w.spare.push_back(std::move(b));
+            return;
+        }
+        if (w.big.size() < kBigSpares) { w.big.push_back(std::move(b)); return; }
+        auto small = std::min_element(w.big.begin(), w.big.end(),
+                                      [](const auto &x, const auto &y) { return x.capacity() < y.capacity(); });
+        if (small->capacity() < b.capacity()) small->swap(b);
+    }
+
     std::atomic<std::thread::id> g_workerId{};
     bool onWorker() { return std::this_thread::get_id() == g_workerId.load(std::memory_order_relaxed); }
     void loop(Worker &w)
@@ -1108,38 +1124,42 @@ namespace
             b.clear();
             lk.lock();
             w.queuedBytes -= sz;
-            if (w.spare.size() < kSpares) w.spare.push_back(std::move(b));
-            else
-            { // full: keep the bigger buffers (big ops find one instead of fresh pages)
-                auto small = std::min_element(w.spare.begin(), w.spare.end(),
-                                              [](const auto &x, const auto &y) { return x.capacity() < y.capacity(); });
-                if (small->capacity() < b.capacity()) small->swap(b);
-            }
+            giveSpare(w, std::move(b));
             ++w.processed;
             w.done.notify_all();
         }
     }
 
-    // Under w.mu, w.cur empty: the smallest spare that holds `need` bytes as w.cur, else fresh capacity
+    // Under w.mu, w.cur empty: a batch buffer, or the smallest big one that holds `need`, else fresh
     void takeSpare(Worker &w, size_t need)
     {
-        need = std::max<size_t>(need, kBatch + 4096u);
-        size_t best = w.spare.size();
-        for (size_t i = 0; i < w.spare.size(); ++i)
+        constexpr size_t kCap = kBatch + 4096u;
+        if (need <= kCap)
         {
-            const size_t c = w.spare[i].capacity();
-            if (best == w.spare.size()) best = i;
-            const size_t b = w.spare[best].capacity();
-            if (c >= need ? (b < need || c < b) : (b < need && c > b)) best = i;
+            if (w.cur.capacity() >= kCap) return;
+            if (!w.spare.empty())
+            {
+                w.cur.swap(w.spare.back());
+                w.spare.pop_back();
+            }
+            else w.cur.reserve(kCap);
+            return;
         }
-        if (best < w.spare.size() && w.spare[best].capacity() >= need)
+        size_t best = w.big.size();
+        for (size_t i = 0; i < w.big.size(); ++i)
+            if (w.big[i].capacity() >= need && (best == w.big.size() || w.big[i].capacity() < w.big[best].capacity()))
+                best = i;
+        if (w.cur.capacity()) giveSpare(w, std::move(w.cur));
+        w.cur = std::vector<uint8_t>();
+        if (best < w.big.size())
         {
-            w.cur.swap(w.spare[best]);
-            if (w.spare[best].capacity() == 0) w.spare.erase(w.spare.begin() + std::ptrdiff_t(best));
+            w.cur.swap(w.big[best]);
+            w.big.erase(w.big.begin() + std::ptrdiff_t(best));
+            return;
         }
-        size_t cap = kBatch + 4096u; // big buffers in powers of two: a slightly bigger op reuses one
-        while (cap < need) cap = cap < (1u << 19) ? (1u << 19) : cap * 2u;
-        if (w.cur.capacity() < need) w.cur.reserve(cap);
+        size_t cap = size_t(1) << 19; // powers of two: a slightly bigger op reuses one
+        while (cap < need) cap *= 2u;
+        w.cur.reserve(cap);
     }
 
     void publish(Worker &w, size_t need = 0)
