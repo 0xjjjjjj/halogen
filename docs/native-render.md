@@ -1522,3 +1522,18 @@ below 4:3 the hook calls the original unchanged. Top, bottom, near and far are n
   longer writes the EE context from the worker.
 - **Checks**: det charcreate with the thread on: 336 frame hashes identical to main's det
   (/home/j/git/halogen/build-render/runs/grind/20261229-225317_regress-r6-39c).
+- **Laptop** (i7-9750H, the 60 fps offscreen walk with `gpulive`, t >= 40 s of 100 s, base = the
+  deployed main exe, run back to back; busy ms / efps mean / efps min):
+
+  | scene | base | VU1 thread |
+  |---|---|---|
+  | Kelethin s10:0 (4 pairs) | 15.0-15.5 / 56.9-57.1 / 45.9-47.7 | 11.9-12.7 / 55.6-57.5 / 43.1-48.3 |
+  | cave s04:1 (last 2 pairs, CSR shadow) | 19.3, 17.7 / 52.9, 54.8 / 32.6, 31.1 | 17.5, 19.2 / 54.1, 52.8 / 33.9, 33.5 |
+
+  Kelethin moves ~6.4 ms per engine frame to the worker and the EE waits 1.7 ms at frame end. The
+  cave is worker-bound: 8.9 ms of worker time and 5.8 ms of frame-end wait per frame (stats run),
+  so heavy stretches gain nothing; the EE's own time also grows (two busy cores clock lower on
+  the laptop). efps is capped by the 60 fps pacing in most stretches.
+- **Next lead**: split the worker into a VU1 stage and a GS stage (GS frontend, tap feed, HUD tap)
+  with a second ordered ring; gpuFx reads the GS state at its kick, so that read needs the GS
+  stage to have reached the kick.
