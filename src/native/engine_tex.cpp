@@ -1120,7 +1120,7 @@ namespace
         }
     }
 
-    // Under w.mu, w.cur empty: the smallest spare that holds `need` bytes (else the largest) as w.cur
+    // Under w.mu, w.cur empty: the smallest spare that holds `need` bytes as w.cur, else fresh capacity
     void takeSpare(Worker &w, size_t need)
     {
         need = std::max<size_t>(need, kBatch + 4096u);
@@ -1132,12 +1132,14 @@ namespace
             const size_t b = w.spare[best].capacity();
             if (c >= need ? (b < need || c < b) : (b < need && c > b)) best = i;
         }
-        if (best < w.spare.size())
+        if (best < w.spare.size() && w.spare[best].capacity() >= need)
         {
             w.cur.swap(w.spare[best]);
             if (w.spare[best].capacity() == 0) w.spare.erase(w.spare.begin() + std::ptrdiff_t(best));
         }
-        if (w.cur.capacity() < need) w.cur.reserve(need);
+        size_t cap = kBatch + 4096u; // big buffers in powers of two: a slightly bigger op reuses one
+        while (cap < need) cap = cap < (1u << 19) ? (1u << 19) : cap * 2u;
+        if (w.cur.capacity() < need) w.cur.reserve(cap);
     }
 
     void publish(Worker &w, size_t need = 0)
