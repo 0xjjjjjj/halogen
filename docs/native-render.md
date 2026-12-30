@@ -1749,3 +1749,20 @@ each kick's GIF output (arbiter, GS frontend, texture tap, HUD tap). No program 
   same or keeps the previous frame (the GS framebuffer is not cleared by G's rules), is open.
 - Kelethin walk: no pop-in seen in G vs H over 300 consecutive desktop frames; on the laptop 0 white
   draws and 0 mesh misses, 0-10 untextured draws per 5 s of about 60k.
+
+## Player face and dump hand-over (2026-12-30, agent/playerbody)
+
+- **Face**: the player's skin mesh (OUIJI 0x1130500: qwc 4816 is the head-only LOD of normal play,
+  qwc 14440 the full body of close views) draws with ABE and ALPHA 1, (Cd-Cs)*As+Cs, texel alpha 0,
+  so it is opaque and the GS writes its Z (ZMSK 0). `bindDrawState` wrote depth only for unblended
+  draws and the 0x220 shine form, so the turban and collar backs drawn after it covered the face
+  (status screen front view: purple turban inside where the face is; cutscene; play). The tap now
+  keeps ZBUF_1/2 and `DrawState::prim` carries `kZKnown`/`kZMask`; depth writes follow ZMSK.
+  Status screen (s10:0, `--pad-script 3000:SELECT/8`, present 3410): `/tmp/playerbody/face_before_after_H.png`.
+- **Dumps**: a whole-frame dump took the frame the host had not taken yet and marked its meshes and
+  textures handed over, so the live picture lost them for the run (clothes and floors missing in the
+  first cutscene capture). Dumps now wait for a free frame and re-send what they took.
+  `HALOGEN_GPU_DRAW_DUMP_EVERY=N` dumps every Nth engine frame.
+- `halogen-ed-gpu`: `HALOGEN_ED_LIST=1` (draws, textures, GS state, alpha-test pass share),
+  `HALOGEN_ED_DRAWS=a-b`, `HALOGEN_ED_TEXOUT=dir`, `HALOGEN_ED_MESH=key` (CPU skinning of one mesh).
+- Chain walk in `recordWorld`: 64 DMA tags (was 16). Not seen truncating in Kelethin or faydark1.
