@@ -419,3 +419,4 @@ date	item	attempt	run	median	p90	status	description
 2026-12-30	r7.40	A2-lap	laptop walk	59.82	59.35	keep	+ late resolve, SSE 3ce0, host frees: 150 s Kelethin 59.82/59.35, cave 60.00/59.84
 2026-12-30	r7.40	A2-gate	laptop 10 min	59.91	59.20	PROVISIONAL	10 min varied walk Kelethin 59.91/59.20, cave 59.29/48.08; regress --win 10/10
 2026-12-30	r7.40	A3-gate	laptop 10 min	59.46	52.31	PROVISIONAL	cave 10 min with sampler after worker frees + 512 MB cap: 59.46/52.31 (3524/33817 slow frames, steady profile)
+2026-12-30	r6.36	A29	regress	PASS	1059s	regress	suite PASS (10/10, --only det,replay,sigdb,smoke,win): efps s10:0:6.59s04:1:6.07s10:3:8.37s12:0:7.07 busy ms s10:0:147.17s04:1:158.16s10:3:115.59s12:0:134.64; win: s10:0 PASS efps 60.21 gmode-diff 83.2% s04:1 PASS efps 27.67 gmode-diff 99.6%; logs build-render/runs/regress/20261230-023214_lap60-final
