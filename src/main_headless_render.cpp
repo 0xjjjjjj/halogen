@@ -256,9 +256,10 @@ struct GsDumpWriter
 GsDumpWriter g_gsDumpWriter;
 } // namespace
 
+extern int g_gsGifPath; // vendor gs_frontend.cpp: GIF path of the transfer being observed
 void gsGifTransferObserve(const uint8_t *data, uint32_t sizeBytes, uint32_t frame)
 {
-    enginetex::feed(data, sizeBytes); // HALOGEN_GPU_DRAW textures; no-op otherwise
+    enginetex::feed(data, sizeBytes, 0, g_gsGifPath); // HALOGEN_GPU_DRAW textures and HUD; no-op otherwise
     static const char *path = std::getenv("HALOGEN_GSDUMP");
     if (!path)
         return;

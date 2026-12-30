@@ -7,7 +7,9 @@
 #include "image.hpp"
 #include "shader.hpp"
 
+#include <algorithm>
 #include <cstdlib>
+#include <vector>
 
 using namespace Vulkan;
 
@@ -32,6 +34,57 @@ namespace
         return on;
     }
     uint64_t bits(uint64_t v, int lo, int n) { return (v >> lo) & ((1ull << n) - 1ull); }
+
+    // Scale2x (EPX): each texel becomes 2x2, corners follow matching neighbours (diagonal edges)
+    std::vector<uint32_t> scale2x(const std::vector<uint32_t> &src, uint32_t w, uint32_t h)
+    {
+        std::vector<uint32_t> out(size_t(w) * h * 4u);
+        auto at = [&](int x, int y) {
+            x = std::min(std::max(x, 0), int(w) - 1);
+            y = std::min(std::max(y, 0), int(h) - 1);
+            return src[size_t(y) * w + x];
+        };
+        for (int y = 0; y < int(h); ++y)
+            for (int x = 0; x < int(w); ++x)
+            {
+                const uint32_t p = at(x, y), a = at(x, y - 1), b = at(x + 1, y), c = at(x - 1, y), d = at(x, y + 1);
+                uint32_t e0 = p, e1 = p, e2 = p, e3 = p;
+                if (c == a && c != d && a != b) e0 = a;
+                if (a == b && a != c && b != d) e1 = b;
+                if (d == c && d != b && c != a) e2 = c;
+                if (b == d && b != a && d != c) e3 = d;
+                const size_t o = size_t(y) * 2u * (w * 2u) + size_t(x) * 2u;
+                out[o] = e0;
+                out[o + 1] = e1;
+                out[o + w * 2u] = e2;
+                out[o + w * 2u + 1] = e3;
+            }
+        return out;
+    }
+
+    bool hudUpscale()
+    {
+        static const bool on = [] { const char *s = std::getenv("HALOGEN_HUD_UPSCALE"); return s && std::atoi(s) != 0; }();
+        return on;
+    }
+}
+
+namespace
+{
+    uint64_t imageBytes(const ImageHandle &h) { return h ? uint64_t(h->get_width()) * h->get_height() * 4u : 0u; }
+    void eraseTexture(MeshCache &cache, uint64_t id)
+    {
+        if (auto it = cache.textures.find(id); it != cache.textures.end())
+        { // Granite keeps the image alive until the frames that sample it are done
+            cache.texBytes -= imageBytes(it->second);
+            cache.textures.erase(it);
+        }
+        if (auto it = cache.hudUp.find(id); it != cache.hudUp.end())
+        {
+            cache.upBytes -= imageBytes(it->second);
+            cache.hudUp.erase(it);
+        }
+    }
 }
 
 void uploadTextures(Device &device, MeshCache &cache, const enginedraw::GpuFrame &frame)
@@ -40,16 +93,36 @@ void uploadTextures(Device &device, MeshCache &cache, const enginedraw::GpuFrame
     { // texture 0 = white; the HUD pass binds it for untextured primitives even with HALOGEN_GPU_DRAW_TEX=0
         const uint32_t white = 0x80FFFFFFu;
         ImageInitialData init{&white, 1, 1};
-        cache.textures[0] = device.create_image(ImageCreateInfo::immutable_2d_image(1, 1, VK_FORMAT_R8G8B8A8_UNORM),
-                                                &init);
+        auto img = device.create_image(ImageCreateInfo::immutable_2d_image(1, 1, VK_FORMAT_R8G8B8A8_UNORM), &init);
+        if (img) cache.textures[0] = img; // never a null handle: every lookup dereferences it
     }
+    for (uint64_t id : frame.texDropped) // the tap dropped them; a re-send comes in `textures` below
+        if (id) eraseTexture(cache, id), ++cache.texDropped;
     if (!texOn()) return;
     for (const auto &t : frame.textures)
     {
         if (!t.id || !t.w || !t.h || t.rgba.size() != size_t(t.w) * t.h || cache.textures.count(t.id)) continue;
         ImageInitialData init{t.rgba.data(), t.w, t.h};
-        cache.textures[t.id] =
-            device.create_image(ImageCreateInfo::immutable_2d_image(t.w, t.h, VK_FORMAT_R8G8B8A8_UNORM), &init);
+        auto img = device.create_image(ImageCreateInfo::immutable_2d_image(t.w, t.h, VK_FORMAT_R8G8B8A8_UNORM), &init);
+        if (!img)
+        { // out of device memory: draws use white until the tap hands it over again
+            ++cache.texFailed;
+            cache.failedTex.push_back(t.id);
+            continue;
+        }
+        cache.texBytes += imageBytes(img);
+        cache.textures[t.id] = img;
+        if (!hudUpscale() || t.w > 512 || t.h > 512) continue;
+        bool hud = false;
+        for (const auto &p : frame.hud.prims) hud = hud || p.texId == t.id;
+        if (!hud) continue;
+        const std::vector<uint32_t> x4 = scale2x(scale2x(t.rgba, t.w, t.h), t.w * 2u, t.h * 2u);
+        ImageInitialData up{x4.data(), t.w * 4u, t.h * 4u};
+        auto upImg = device.create_image(
+            ImageCreateInfo::immutable_2d_image(t.w * 4u, t.h * 4u, VK_FORMAT_R8G8B8A8_UNORM), &up);
+        if (!upImg) continue; // the 1x texture is drawn instead
+        cache.upBytes += imageBytes(upImg);
+        cache.hudUp[t.id] = upImg;
     }
 }
 
@@ -82,13 +155,13 @@ bool envEnabled()
     return on;
 }
 
-void bindDrawState(CommandBuffer &cmd, const MeshCache &cache, const enginedraw::GpuFrame::Draw &d)
+bool bindDrawState(CommandBuffer &cmd, const MeshCache &cache, const enginedraw::GpuFrame::Draw &d)
 {
     const struct { const enginetex::DrawState &st; } s{d.tex};
     auto t = cache.textures.find(s.st.texId);
     const bool textured = s.st.texId && t != cache.textures.end();
     if (!textured) t = cache.textures.find(0);
-    if (t == cache.textures.end()) return;
+    if (t == cache.textures.end() || !t->second) return false;
     const bool linear = bits(s.st.tex1, 5, 1) != 0;
     cmd.set_texture(1, 0, t->second->get_view(), linear ? StockSampler::LinearWrap : StockSampler::NearestWrap);
     struct { int32_t mode[4]; float blend[4]; } fp{}; // 32 bytes at 96: Granite pushes 128 at most
@@ -104,6 +177,7 @@ void bindDrawState(CommandBuffer &cmd, const MeshCache &cache, const enginedraw:
     const uint32_t D = uint32_t(bits(alpha, 6, 2));
     fp.blend[0] = float(bits(alpha, 32, 8)) / 128.0f;
     fp.blend[1] = C == 2 ? 1.0f : 0.0f;
+    if (textured) fp.blend[2] = float(s.st.ox), fp.blend[3] = float(s.st.oy); // the decode's crop origin
     const bool abe = (s.st.prim & 0x40u) != 0;
     bool on = abe;
     VkBlendFactor src = VK_BLEND_FACTOR_ONE, dst = VK_BLEND_FACTOR_ZERO;
@@ -137,5 +211,6 @@ void bindDrawState(CommandBuffer &cmd, const MeshCache &cache, const enginedraw:
     // GS Z writes follow ZMSK, not ABE; the shine form covers the env pass, so it keeps writing Z
     cmd.set_depth_test(true, !on || (A == 1 && B == 2 && D == 0 && C == 0));
     cmd.push_constants(&fp, 96, sizeof(fp));
+    return true;
 }
 }

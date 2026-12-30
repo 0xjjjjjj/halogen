@@ -184,6 +184,7 @@ CoreState *g_observeCore = nullptr;
 // The vendor GS frontend stamps observed transfers with this global.
 int g_vifLogFrame = 0;
 bool g_gsForward = false; // transfers reach ops.gs_transfer from the tap worker
+extern int g_gsGifPath;   // vendor gs_frontend.cpp: GIF path of the transfer being observed
 void gsForwardFromWorker(const uint8_t *data, uint32_t size, uint32_t frame)
 {
     CoreState *st = g_observeCore;
@@ -199,10 +200,10 @@ void gsGifTransferObserve(const uint8_t *data, uint32_t sizeBytes, uint32_t fram
         if (first && g_observeCore && g_observeCore->ops.gs_transfer)
             g_observeCore->ops.gs_transfer(g_observeCore->user, 0, nullptr, 0, frame);
         first = false;
-        enginetex::feed(data, sizeBytes, frame); // the worker forwards it after the tap
+        enginetex::feed(data, sizeBytes, frame, g_gsGifPath); // the worker forwards it after the tap
         return;
     }
-    enginetex::feed(data, sizeBytes); // HALOGEN_GPU_DRAW textures; no-op otherwise
+    enginetex::feed(data, sizeBytes, 0, g_gsGifPath); // HALOGEN_GPU_DRAW textures; no-op otherwise
     CoreState *st = g_observeCore;
     if (!st || !st->ops.gs_transfer)
         return;

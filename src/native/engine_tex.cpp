@@ -49,13 +49,19 @@ namespace
         uint32_t cbp0 = ~0u, cbp1 = ~0u;
         uint64_t clutHash = 0;
         uint64_t pendingImage = 0; // IMAGE qwords still to come in the next transfer
-        struct Entry { uint64_t id, stamp; std::vector<uint32_t> pages; };
+        // A decoded image; used: tap frame of its last decode or hit (sweep drops the old ones)
+        struct Live { std::shared_ptr<TexImage> img; uint64_t used = 0; uint32_t bytes = 0; };
+        struct Entry { uint64_t id, stamp; std::vector<uint32_t> pages; Live *live = nullptr; uint64_t used = 0; };
+        struct Content { uint64_t id = 0, used = 0; };
         std::unordered_map<uint64_t, Entry> cache; // (tex0 bits, texa, clut) -> decoded id
-        std::unordered_map<uint64_t, uint64_t> byContent; // cache key + its pages' content -> id
-        std::unordered_map<uint64_t, std::shared_ptr<TexImage>> images;
+        std::unordered_map<uint64_t, Content> byContent; // cache key + its pages' content -> id
+        std::unordered_map<uint64_t, Live> images;
         std::unordered_set<uint64_t> handed; // ids already in a host frame
-        uint64_t decodes = 0, hits = 0, contentHits = 0;
+        std::vector<uint64_t> dropped;       // handed ids the sweep removed: the host frees them
+        uint64_t frame = 0;                  // frameDone count, on the tap's thread
+        uint64_t decodes = 0, hits = 0, contentHits = 0, swept = 0, capped = 0, capAge = 0;
         uint64_t memoTex0 = 0, memoKey = 0, memoStamp = 0, memoId = 0; // last page-checked hit
+        Live *memoLive = nullptr;
     };
     Tap *g_tap = nullptr;
     int g_on = -1;
@@ -465,7 +471,7 @@ namespace
         return t.pageHash[p];
     }
 
-    std::vector<uint32_t> pagesOf(uint64_t tex0, uint32_t w, uint32_t h, const Tap &t)
+    std::vector<uint32_t> pagesOf(uint64_t tex0, uint32_t ox, uint32_t oy, uint32_t w, uint32_t h, const Tap &t)
     {
         const uint32_t psm = uint32_t(bits(tex0, 20, 6)), bp = uint32_t(bits(tex0, 0, 14));
         const uint32_t bw = uint32_t(bits(tex0, 14, 6));
@@ -475,7 +481,7 @@ namespace
                 for (uint32_t c = 0; c < 2; ++c)
                 {
                     const uint32_t px = std::min(x + c * 15u, w - 1), py = std::min(y + c * 15u, h - 1);
-                    pg.push_back(byteAddr(psm, addr(psm, bp, bw, px, py)) / kPage);
+                    pg.push_back(byteAddr(psm, addr(psm, bp, bw, ox + px, oy + py)) / kPage);
                 }
         std::sort(pg.begin(), pg.end());
         pg.erase(std::unique(pg.begin(), pg.end()), pg.end());
@@ -483,21 +489,34 @@ namespace
         return pg;
     }
 
-    uint64_t decodeImpl(Tap &t, uint64_t tex0, uint32_t &w, uint32_t &h);
-    // Verify mode: every texture a draw gets is decoded again per pixel from the reference VRAM
-    uint64_t decode(Tap &t, uint64_t tex0, uint32_t &w, uint32_t &h)
+    // Only the texels a mesh's UVs reach: the game declares 1024x1024 for small cached textures
+    void cropRect(uint64_t rect, uint32_t &ox, uint32_t &oy, uint32_t &w, uint32_t &h)
     {
-        const uint64_t id = decodeImpl(t, tex0, w, h);
+        static const bool on = [] { const char *v = std::getenv("HALOGEN_GPU_TEX_CROP"); return !v || std::atoi(v); }();
+        ox = oy = 0;
+        if (!on) return; // HALOGEN_GPU_TEX_CROP=0: the whole declared size
+        const uint32_t u0 = uint32_t(rect & 0xFFFFu), v0 = uint32_t(rect >> 16 & 0xFFFFu);
+        const uint32_t u1 = uint32_t(rect >> 32 & 0xFFFFu), v1 = uint32_t(rect >> 48);
+        if (u1 > u0 && u1 <= w) ox = u0, w = u1 - u0;
+        if (v1 > v0 && v1 <= h) oy = v0, h = v1 - v0;
+    }
+
+    uint64_t decodeImpl(Tap &t, uint64_t tex0, uint32_t &w, uint32_t &h, uint32_t &ox, uint32_t &oy,
+                        uint64_t rect);
+    // Verify mode: every texture a draw gets is decoded again per pixel from the reference VRAM
+    uint64_t decode(Tap &t, uint64_t tex0, uint32_t &w, uint32_t &h, uint32_t &ox, uint32_t &oy, uint64_t rect)
+    {
+        const uint64_t id = decodeImpl(t, tex0, w, h, ox, oy, rect);
         if (!t.vramRef || !id || t.vframe % t.vevery) return id;
         const uint32_t psm = uint32_t(bits(tex0, 20, 6)), bp = uint32_t(bits(tex0, 0, 14));
         const uint32_t bw = uint32_t(bits(tex0, 14, 6)), csa = uint32_t(bits(tex0, 56, 5)) * 16u;
         std::swap(t.vram, t.vramRef);
-        const TexImage &img = *t.images[id];
+        const TexImage &img = *t.images[id].img;
         bool same = img.w == w && img.h == h;
         for (uint32_t y = 0; y < h && same; ++y)
             for (uint32_t x = 0; x < w && same; ++x)
             {
-                const uint32_t v = read(t, psm, bp, bw, x, y);
+                const uint32_t v = read(t, psm, bp, bw, ox + x, oy + y);
                 uint32_t c;
                 if (psm == CT32) c = v;
                 else if (psm == CT24) c = v | (bits(t.texa, 15, 1) && !v ? 0u : uint32_t(bits(t.texa, 0, 8)) << 24);
@@ -512,20 +531,30 @@ namespace
             std::fprintf(stderr, "[enginetex] verify: tex0 %016llx decodes differently\n", (unsigned long long)tex0);
         return id;
     }
+    uint64_t decode(Tap &t, uint64_t tex0, uint32_t &w, uint32_t &h)
+    {
+        uint32_t ox, oy;
+        return decode(t, tex0, w, h, ox, oy, 0);
+    }
 
-    uint64_t decodeImpl(Tap &t, uint64_t tex0, uint32_t &w, uint32_t &h)
+    uint64_t decodeImpl(Tap &t, uint64_t tex0, uint32_t &w, uint32_t &h, uint32_t &ox, uint32_t &oy,
+                        uint64_t rect)
     {
         const uint32_t psm = uint32_t(bits(tex0, 20, 6));
         const uint32_t tw = uint32_t(bits(tex0, 26, 4)), th = uint32_t(bits(tex0, 30, 4));
         if (!known(psm) || tw > 10 || th > 10) return 0;
         w = 1u << tw;
         h = 1u << th;
+        cropRect(rect, ox, oy, w, h);
         const uint64_t keyBits = tex0 & ((1ull << 61) - 1ull) & ~(1ull << 34) & ~(3ull << 35); // drop CLD/TCC/TFX
         const bool pal = psm == T8 || psm == T4 || psm == T8H || psm == T4HL || psm == T4HH;
-        uint64_t key = keyBits * 0x9E3779B97F4A7C15ull ^ (pal ? t.clutHash : 0) ^ (t.texa << 1);
+        uint64_t key = keyBits * 0x9E3779B97F4A7C15ull ^ (pal ? t.clutHash : 0) ^ (t.texa << 1) ^
+                       ((uint64_t(ox) | uint64_t(oy) << 11 | uint64_t(w) << 22 | uint64_t(h) << 33) *
+                        0xC2B2AE3D27D4EB4Full); // crops of one TEX0 are separate images
         if (tex0 == t.memoTex0 && key == t.memoKey && t.stamp == t.memoStamp)
         { // same TEX0, CLUT and TEXA as the last call and nothing uploaded or decoded since
             ++t.hits;
+            if (t.memoLive) t.memoLive->used = t.frame;
             return t.memoId;
         }
         auto it = t.cache.find(key);
@@ -536,20 +565,28 @@ namespace
             if (ok)
             {
                 ++t.hits;
+                it->second.used = t.frame;
+                if (it->second.live) it->second.live->used = t.frame;
                 t.memoTex0 = tex0, t.memoKey = key, t.memoStamp = t.stamp, t.memoId = it->second.id;
+                t.memoLive = it->second.live;
                 return it->second.id;
             }
         }
         // Re-uploaded with the same bytes (the game streams textures every frame): the content key hits
-        std::vector<uint32_t> pages = it != t.cache.end() ? std::move(it->second.pages) : pagesOf(tex0, w, h, t);
+        std::vector<uint32_t> pages =
+            it != t.cache.end() ? std::move(it->second.pages) : pagesOf(tex0, ox, oy, w, h, t);
         uint64_t ckey = key;
         for (uint32_t p : pages) ckey = (ckey ^ hashPage(t, p)) * 0x100000001B3ull + p;
         if (auto ci = t.byContent.find(ckey); ci != t.byContent.end())
         {
             ++t.contentHits;
             ++t.stamp;
-            t.cache[key] = Tap::Entry{ci->second, t.stamp, std::move(pages)};
-            return ci->second;
+            ci->second.used = t.frame;
+            auto li = t.images.find(ci->second.id);
+            Tap::Live *live = li != t.images.end() ? &li->second : nullptr;
+            if (live) live->used = t.frame;
+            t.cache[key] = Tap::Entry{ci->second.id, t.stamp, std::move(pages), live, t.frame};
+            return ci->second.id;
         }
         const uint32_t bp = uint32_t(bits(tex0, 0, 14)), bw = uint32_t(bits(tex0, 14, 6));
         const uint32_t csa = uint32_t(bits(tex0, 56, 5)) * 16u;
@@ -565,18 +602,19 @@ namespace
         for (uint32_t y = 0; y < h; ++y)
             for (uint32_t x = 0; x < w; ++x)
             {
+                const uint32_t X = ox + x, Y = oy + y; // TEX0 texel of this image texel
                 uint32_t v;
                 if (shape.ok)
                 { // block base once per block, then the in-block offset (shapeOf checked the split)
-                    const uint32_t key = (x >> shape.xs) | (y >> shape.ys) << 16;
+                    const uint32_t key = (X >> shape.xs) | (Y >> shape.ys) << 16;
                     if (key != blockKey)
                     {
                         blockKey = key;
-                        base = addr(psm, bp, bw, x & ~bxm, y & ~bym) - o0;
+                        base = addr(psm, bp, bw, X & ~bxm, Y & ~bym) - o0;
                     }
-                    v = readAt(vram, psm, base + shape.off[((y & bym) << shape.xs) | (x & bxm)]);
+                    v = readAt(vram, psm, base + shape.off[((Y & bym) << shape.xs) | (X & bxm)]);
                 }
-                else v = read(t, psm, bp, bw, x, y);
+                else v = read(t, psm, bp, bw, X, Y);
                 uint32_t c;
                 if (psm == CT32) c = v;
                 else if (psm == CT24)
@@ -594,17 +632,95 @@ namespace
         ++t.decodes;
         ftstat::add(ftstat::Decodes, 1);
         ++t.stamp;
-        t.byContent[ckey] = img->id;
-        t.cache[key] = Tap::Entry{img->id, t.stamp, std::move(pages)};
-        if (!t.images.count(img->id))
-        {
-            t.images[img->id] = img;
-        }
+        t.byContent[ckey] = Tap::Content{img->id, t.frame};
+        auto li = t.images.find(img->id);
+        if (li == t.images.end())
+            li = t.images.emplace(img->id, Tap::Live{img, 0, uint32_t(img->rgba.size() * 4u)}).first;
+        li->second.used = t.frame;
+        t.cache[key] = Tap::Entry{img->id, t.stamp, std::move(pages), &li->second, t.frame};
         if ((t.decodes & 0x3FFu) == 1u)
             std::fprintf(stderr, "[enginetex] decodes=%llu hits=%llu content=%llu images=%zu\n",
                          static_cast<unsigned long long>(t.decodes), static_cast<unsigned long long>(t.hits),
                          static_cast<unsigned long long>(t.contentHits), t.images.size());
         return img->id;
+    }
+}
+
+namespace
+{
+    // Sweep (tap thread): texels in RAM <= 2 s unused and 64 MB, host copies <= 10 s and 256 MB
+    constexpr uint64_t kAgeHeld = 120, kAgeHanded = 600, kCapHeld = 64ull << 20, kCapHost = 256ull << 20;
+    constexpr uint64_t kSweepEvery = 30;
+    std::atomic<uint64_t> g_stat[9]; // images, held, host bytes, cache, content, dropped, handed, capped, age
+
+    // Removes `gone` and every cache entry that leads to them (and entries unused for `age` frames)
+    void drop(Tap &t, const std::unordered_set<uint64_t> &gone, bool tellHost, uint64_t age)
+    {
+        if (!gone.empty())
+        {
+            for (uint64_t id : gone)
+            {
+                t.images.erase(id);
+                if (t.handed.erase(id) && tellHost) t.dropped.push_back(id);
+            }
+            t.memoLive = nullptr;
+            t.memoStamp = 0;
+            ++t.stamp; // the memo is stale
+        }
+        for (auto it = t.cache.begin(); it != t.cache.end();)
+            if (gone.count(it->second.id) || t.frame - it->second.used > age) it = t.cache.erase(it);
+            else ++it;
+        for (auto it = t.byContent.begin(); it != t.byContent.end();)
+            if (gone.count(it->second.id) || t.frame - it->second.used > age) it = t.byContent.erase(it);
+            else ++it;
+    }
+
+    void sweep(Tap &t)
+    {
+        static const bool keep = [] { // HALOGEN_GPU_TEX_KEEP=1: never drop (the old unbounded tap)
+            const char *v = std::getenv("HALOGEN_GPU_TEX_KEEP");
+            return v && std::atoi(v);
+        }();
+        std::unordered_set<uint64_t> gone;
+        uint64_t held = 0, host = 0;
+        std::vector<std::pair<uint64_t, uint64_t>> byAge; // (used, id), the cap's candidates
+        for (auto &kv : t.images)
+        {
+            const Tap::Live &l = kv.second;
+            const bool handed = t.handed.count(kv.first) != 0, hasTexels = !l.img->rgba.empty();
+            const uint64_t age = t.frame - l.used;
+            if (!keep && (handed ? age > kAgeHanded : hasTexels && age > kAgeHeld)) { gone.insert(kv.first); continue; }
+            held += hasTexels ? l.bytes : 0u;
+            host += handed ? l.bytes : 0u;
+            if (age >= 2) byAge.emplace_back(l.used, kv.first);
+        }
+        if (!keep && (held > kCapHeld || host > kCapHost))
+        { // oldest first from the budget that is over; never what the last two frames used
+            std::sort(byAge.begin(), byAge.end());
+            for (const auto &u : byAge)
+            {
+                if (held <= kCapHeld && host <= kCapHost) break;
+                const Tap::Live &l = t.images[u.second];
+                const bool handed = t.handed.count(u.second) != 0, hasTexels = !l.img->rgba.empty();
+                if (!(handed && host > kCapHost) && !(hasTexels && held > kCapHeld)) continue;
+                held -= hasTexels ? l.bytes : 0u;
+                host -= handed ? l.bytes : 0u;
+                gone.insert(u.second);
+                ++t.capped;
+                t.capAge = t.frame - l.used; // the youngest dropped so far (byAge is oldest first)
+            }
+        }
+        t.swept += gone.size();
+        drop(t, gone, true, keep ? ~0ull : kAgeHanded);
+        const uint64_t v[9] = {t.images.size(), held, host, t.cache.size(), t.byContent.size(), t.swept,
+                               t.handed.size(), t.capped, t.capAge};
+        for (int i = 0; i < 9; ++i) g_stat[i].store(v[i], std::memory_order_relaxed);
+    }
+
+    void tick(uint64_t)
+    {
+        Tap &t = *g_tap;
+        if (++t.frame % kSweepEvery == 0) sweep(t);
     }
 }
 
@@ -628,15 +744,20 @@ namespace
     Worker *g_w = nullptr;
     void (*g_fwd)(const uint8_t *, uint32_t, uint32_t) = nullptr; // on the worker, after each feed
     std::atomic<bool> g_idleReq{false}; // host: its GS draws nothing (setForwardIdle)
+    std::atomic<bool> g_hidden{false};  // host: its GS draws but is not shown (setForwardHidden)
     bool g_idle = false;                 // EE: latched at frameDone, when no transfer is half done
-    size_t g_idlePass = 0;               // EE: qwords continued from the last transfer
-    uint64_t g_idleIn = 0, g_idleOut = 0;
+    bool g_wIdle = false;                // worker: the last fed transfer was for an idle host GS
+    size_t g_idlePass = 0;               // worker: qwords continued from the last transfer
+    std::vector<uint8_t> g_idleBuf;      // worker: compacted transfer
+    std::atomic<uint64_t> g_idleIn{0}, g_idleOut{0};
+    void (*g_gif)(const uint8_t *, size_t, int) = nullptr; // setGifObserver
     constexpr size_t kBatch = 64u << 10; // small: short frame-end wait
     constexpr uint64_t kMaxQueued = 96ull << 20; // backpressure: the EE waits past this
 
-    enum Op : uint8_t { OpFeed = 1, OpDraw = 2, OpTex0 = 3, OpReset = 4 };
+    // OpFeedIdle: OpFeed for an idle host GS (the worker compacts what it forwards)
+    enum Op : uint8_t { OpFeed = 1, OpDraw = 2, OpTex0 = 3, OpReset = 4, OpFeedIdle = 5, OpCall = 6 };
 
-    DrawState drawStateNow(Tap &t, const uint8_t *direct, size_t n, const uint8_t *tag)
+    DrawState drawStateNow(Tap &t, const uint8_t *direct, size_t n, const uint8_t *tag, uint64_t rect)
     {
         DrawState s;
         if (direct && n) parse(t, direct, n);
@@ -653,7 +774,9 @@ namespace
         s.alpha = c.alpha;
         s.test = c.test;
         s.texa = t.texa;
-        if ((s.prim & 0x10u) && c.tex0) s.texId = decode(t, c.tex0, s.w, s.h);
+        uint32_t ox = 0, oy = 0;
+        if ((s.prim & 0x10u) && c.tex0) s.texId = decode(t, c.tex0, s.w, s.h, ox, oy, rect);
+        s.ox = uint16_t(ox), s.oy = uint16_t(oy);
         return s;
     }
 
@@ -679,23 +802,50 @@ namespace
             switch (op)
             {
             case OpFeed:
-            { // [frame][GIF bytes]
-                uint32_t frame;
+            case OpFeedIdle:
+            { // [frame][path][GIF bytes]
+                uint32_t frame, path;
                 std::memcpy(&frame, p, 4);
+                std::memcpy(&path, p + 4, 4);
+                const uint8_t *g = p + 8;
+                const size_t gn = n - 8u;
                 {
                     gpuprof::Scope sc(gpuprof::Feed);
-                    parse(t, p + 4, n - 4u);
+                    parse(t, g, gn);
                 }
-                if (g_fwd) g_fwd(p + 4, n - 4u, frame);
+                if (g_gif) g_gif(g, gn, int(path));
+                if (!g_fwd) break;
+                if (op == OpFeedIdle)
+                { // engine frame end comes first: no transfer is half done, compaction starts at a tag
+                    if (!g_wIdle) g_idlePass = 0;
+                    g_idleBuf.clear();
+                    forwardCompact(g, gn, g_idleBuf, g_idlePass);
+                    g_idleIn.fetch_add(gn, std::memory_order_relaxed);
+                    g_idleOut.fetch_add(g_idleBuf.size(), std::memory_order_relaxed);
+                    g_fwd(g_idleBuf.data(), uint32_t(g_idleBuf.size()), frame);
+                }
+                else g_fwd(g, uint32_t(gn), frame);
+                g_wIdle = op == OpFeedIdle;
+                break;
+            }
+            case OpCall:
+            { // [fn][arg]
+                void (*fn)(uint64_t);
+                uint64_t arg;
+                std::memcpy(&fn, p, sizeof(fn));
+                std::memcpy(&arg, p + sizeof(fn), 8);
+                fn(arg);
                 break;
             }
             case OpDraw:
-            { // [ticket][has tag][tag 16][direct]
+            { // [ticket][has tag][tag 16][uv rect][direct]
                 uint32_t tk, has;
+                uint64_t rect;
                 std::memcpy(&tk, p, 4);
                 std::memcpy(&has, p + 4, 4);
+                std::memcpy(&rect, p + 24, 8);
                 gpuprof::Scope sc(gpuprof::DrawState);
-                put(w, tk, drawStateNow(t, p + 24, n - 24u, has ? p + 8 : nullptr));
+                put(w, tk, drawStateNow(t, p + 32, n - 32u, has ? p + 8 : nullptr, rect));
                 break;
             }
             case OpTex0:
@@ -806,46 +956,58 @@ bool enabled()
     return g_on != 0;
 }
 
-void feed(const uint8_t *data, uint32_t size, uint32_t frame)
+void feed(const uint8_t *data, uint32_t size, uint32_t frame, int path)
 {
     if (!enabled() || !data) return;
-    if (g_w && g_idle)
-    { // host GS idle: its copy (the forward) and the tap need no geometry loops
-        Worker &w = *g_w; // compacted straight into the batch (output <= input): one copy, no temp
-        if (!w.cur.empty() && w.cur.size() + 12u + size > w.cur.capacity()) publish(w);
-        const size_t at = w.cur.size();
-        const uint32_t hdr[3] = {OpFeed, 0u, frame};
-        w.cur.insert(w.cur.end(), reinterpret_cast<const uint8_t *>(hdr), reinterpret_cast<const uint8_t *>(hdr) + 12);
-        forwardCompact(data, size, w.cur, g_idlePass);
-        const uint32_t len = uint32_t(w.cur.size() - at - 8u);
-        std::memcpy(w.cur.data() + at + 4u, &len, 4);
-        g_idleIn += size;
-        g_idleOut += len - 4u;
-        if (w.cur.size() >= kBatch) publish(w);
+    if (g_w)
+    { // host GS idle: the worker compacts its copy (the forward); the tap and the HUD see it whole
+        const uint32_t head[2] = {frame, uint32_t(path)};
+        append(*g_w, g_idle ? OpFeedIdle : OpFeed, head, 8, data, size);
         return;
     }
-    if (g_w) { append(*g_w, OpFeed, &frame, 4, data, size); return; }
-    gpuprof::Scope sc(gpuprof::Feed);
-    parse(*g_tap, data, size);
+    {
+        gpuprof::Scope sc(gpuprof::Feed);
+        parse(*g_tap, data, size);
+    }
+    if (g_gif) g_gif(data, size, path);
 }
 
-DrawState drawState(const uint8_t *direct, size_t n, const uint8_t *tag)
+void setGifObserver(void (*fn)(const uint8_t *data, size_t size, int path)) { g_gif = fn; }
+
+void post(void (*fn)(uint64_t), uint64_t arg)
+{
+    if (!g_w) { fn(arg); return; }
+    uint8_t b[sizeof(fn) + 8];
+    std::memcpy(b, &fn, sizeof(fn));
+    std::memcpy(b + sizeof(fn), &arg, 8);
+    append(*g_w, OpCall, b, sizeof(b));
+}
+
+uint64_t decodeHere(uint64_t tex0, uint32_t &w, uint32_t &h)
+{
+    return enabled() ? decode(*g_tap, tex0, w, h) : 0;
+}
+
+bool forwardIdle() { return g_w && g_fwd && g_idle; }
+
+DrawState drawState(const uint8_t *direct, size_t n, const uint8_t *tag, uint64_t uvRect)
 {
     if (!enabled()) return DrawState{};
     if (g_w)
     {
-        uint8_t head[24] = {};
+        uint8_t head[32] = {};
         const uint32_t tk = g_w->ticket++, has = tag ? 1u : 0u;
         std::memcpy(head, &tk, 4);
         std::memcpy(head + 4, &has, 4);
         if (tag) std::memcpy(head + 8, tag, 16);
+        std::memcpy(head + 24, &uvRect, 8);
         append(*g_w, OpDraw, head, sizeof(head), direct, direct ? n : 0u);
         DrawState s;
         s.texId = uint64_t(tk) << 1; // even: pending (decoded ids are odd), resolve() fills it in
         return s;
     }
     gpuprof::Scope sc(gpuprof::DrawState);
-    return drawStateNow(*g_tap, direct, n, tag);
+    return drawStateNow(*g_tap, direct, n, tag, uvRect);
 }
 
 void sync()
@@ -883,29 +1045,26 @@ void resolveTex(uint64_t &texId, uint32_t &w, uint32_t &h)
 
 void frameDone()
 {
+    if (!enabled()) return;
+    post(tick, 0); // ages and sweeps on the tap's thread, after this frame's decodes
     if (!g_w) return;
     const uint32_t nb = g_w->ticket;
     append(*g_w, OpReset, &nb, 4);
-    if (g_fwd && !g_idle)
+    if (g_fwd && !g_idle && !g_hidden.load(std::memory_order_relaxed))
         sync(); // the host's GS gets the whole frame before the game flips to it
     else publish(*g_w); // the worker starts on this frame's tail while the EE runs the next frame
-    if (g_fwd)
-    { // engine frame end: no transfer is half done, so compaction can start parsing at a tag
-        const bool was = g_idle;
-        g_idle = g_idleReq.load(std::memory_order_relaxed);
-        if (g_idle && !was) g_idlePass = 0;
-    }
+    if (g_fwd) g_idle = g_idleReq.load(std::memory_order_relaxed); // engine frame end: no half transfer
     if (++g_w->frames % 600u == 0u)
     {
         std::fprintf(stderr, "[enginetex] worker: EE waited %.3f ms per engine frame (%llu waits / 600)"
                      " idle=%d fed MB %.1f -> %.1f\n", double(g_w->waitNs) / 600e6, (unsigned long long)g_w->waits,
-                     int(g_idle), g_idleIn / 1e6, g_idleOut / 1e6);
+                     int(g_idle), g_idleIn.exchange(0) / 1e6, g_idleOut.exchange(0) / 1e6);
         g_w->waitNs = g_w->waits = 0;
-        g_idleIn = g_idleOut = 0;
     }
 }
 
 void setForwardIdle(bool idle) { g_idleReq.store(idle, std::memory_order_relaxed); }
+void setForwardHidden(bool hidden) { g_hidden.store(hidden, std::memory_order_relaxed); }
 
 void forwardCompact(const uint8_t *p, size_t n, std::vector<uint8_t> &out, size_t &pass)
 {
@@ -985,17 +1144,47 @@ void takeNew(const std::vector<uint64_t> &used, std::vector<TexImage> &out)
     static const bool keep = std::getenv("HALOGEN_GPU_DRAW_DUMP") || g_tap->vramRef;
     for (uint64_t id : used)
     {
-        if (!id || !g_tap->handed.insert(id).second) continue;
-        auto it = g_tap->images.find(id);
-        if (it == g_tap->images.end()) continue;
-        if (keep) out.push_back(*it->second);
+        auto it = id ? g_tap->images.find(id) : g_tap->images.end();
+        if (it == g_tap->images.end() || !g_tap->handed.insert(id).second) continue; // handed: the host has it
+        TexImage &img = *it->second.img;
+        if (keep) out.push_back(img);
         else
         {
-            out.push_back(std::move(*it->second));
-            it->second->id = out.back().id; // the id stays: the map still dedupes re-decodes
-            std::vector<uint32_t>().swap(it->second->rgba);
+            out.push_back(std::move(img));
+            img.id = out.back().id; // the id stays: the map still dedupes re-decodes
+            std::vector<uint32_t>().swap(img.rgba);
         }
     }
+}
+
+void takeDropped(std::vector<uint64_t> &out)
+{
+    if (!enabled()) return;
+    sync();
+    out.insert(out.end(), g_tap->dropped.begin(), g_tap->dropped.end());
+    g_tap->dropped.clear();
+}
+
+void forget(const std::vector<uint64_t> &ids)
+{
+    if (!enabled() || ids.empty()) return;
+    sync();
+    drop(*g_tap, std::unordered_set<uint64_t>(ids.begin(), ids.end()), false, ~0ull);
+}
+
+MemStats memStats()
+{
+    MemStats m;
+    if (!g_tap) return m;
+    m.images = g_stat[0].load(), m.heldBytes = g_stat[1].load(), m.hostBytes = g_stat[2].load();
+    m.cache = g_stat[3].load(), m.content = g_stat[4].load(), m.dropped = g_stat[5].load();
+    m.handed = g_stat[6].load(), m.capped = g_stat[7].load(), m.capAge = g_stat[8].load();
+    if (g_w)
+    {
+        std::lock_guard<std::mutex> lk(g_w->mu);
+        m.queuedBytes = g_w->queuedBytes;
+    }
+    return m;
 }
 
 uint64_t decodeTex0(uint64_t tex0, uint32_t &w, uint32_t &h)
@@ -1029,7 +1218,7 @@ bool find(uint64_t id, std::vector<TexImage> &out)
         if (t.id == id) return true;
     auto it = g_tap->images.find(id);
     if (it == g_tap->images.end()) return false;
-    out.push_back(*it->second);
+    out.push_back(*it->second.img);
     return true;
 }
 }

@@ -659,6 +659,30 @@ widescreen; (3) program 0x240 chunks and the frame lag check (objects vs polyset
   22.5 efps while the det run shared the CPU). Det charcreate, features off: 102 frames 4800-4850
   byte-identical to /tmp/vkwin_det_a.
 
+### Bounded texture memory and the bindDrawState crash (2026-12-29, agent/memcrash)
+
+- **Crash:** APPCRASH c0000005 at exe+0x113bc is `mov 0x28(%rax)` in `bindDrawState`: `t->second`
+  null, a texture whose `create_image` had failed (VRAM full) stored in `MeshCache::textures`.
+- **Why VRAM filled:** the tap never dropped anything and the host kept every id it was handed. The
+  game declares TW=TH=10 (1024x1024) for small T8 textures in its 256-wide texture cache and for its
+  1024-wide atlas, so each texture streamed into a neighbouring page gave a new 4 MB decode, a new
+  id and a new host image (laptop: +150 MB/s, 4945 textures / 14 GB at 125 s, then failed creations;
+  decoded-but-never-handed texels also stayed in RAM, 19 GB commit at 205 s; 9-13 efps).
+- **Crop:** a mesh draw decodes only its UV rectangle (`Mesh::uvRect`, `drawState(..., uvRect)`);
+  `DrawState::ox/oy` is the crop origin, which the textured fragment shader subtracts (push
+  `blend.zw`). HUD and fx (ST coordinates) decode the declared size. `HALOGEN_GPU_TEX_CROP=0`: off.
+- **Sweep** (tap thread, every 30 frames): texels still in RAM go after 2 s unused or past 64 MB,
+  host copies after 10 s or past 256 MB (oldest first, never the last two frames; 512 MB measured
+  the same efps on the laptop, 55.4 vs 55.3); dropped ids go to
+  the host in `GpuFrame::texDropped`, freed before that frame's new textures. `HALOGEN_GPU_TEX_KEEP=1`:
+  never drop.
+- **Robust host:** no null handle enters `textures`/`hudUp`/`entries`; a failed texture or mesh is
+  handed back to the engine (`gpuForgetTex`, `gpuForget`) and resent when next drawn; draws without
+  a texture or buffers are skipped.
+- **FPLOG mem line** (`[windows-host] mem`): private/working set, device-local VRAM, host meshes and
+  textures, the tap's images/held/host bytes/drops, EE meshes. FPLOG token `gpulive`: offscreen runs
+  hand over and draw every engine frame like the window (otherwise only near `--png-frames`).
+
 ### Windows-host work off the EE thread (item 35, 2026-12-28, agent/offthread)
 
 - **Tap worker** (`src/native/engine_tex.cpp`, `HALOGEN_GPU_TEX_ASYNC=0` turns it off): the EE thread
@@ -1437,3 +1461,28 @@ below 4:3 the hook calls the original unchanged. Top, bottom, near and far are n
   reproduced; the walk that should reach it fell into a fight. The vertical extent is the same as 4:3,
   so a cut at the top centre is not from the side planes; next look: the far plane (1800) on the tree
   AABBs and the 3000-qword DMA budget stop above, both of which drop whole chunks.
+
+## HUD text shimmer: field-specific font halves and SCANMSK (2026-12-29, agent/hudshimmer)
+
+- Not an EE bug. The font atlas in `BG/DATA/FONT.LMP` (texels at 0x19ad0, CLUT at the texture +0xdc,
+  T8 256x142 uploaded as CT32 128x71) holds every glyph twice: rows 0-70 and 71-141 are the master
+  glyph sampled on the two field rows. The EE copy matched the disc byte for byte, and a CT32 write +
+  T8 read of the disc bytes reproduces both halves exactly (the "U without its bottom stroke" is in
+  the art of one half).
+- 30 fps mode (`engineFullFrameMode` 0x484474 = 1, 448-row frame): `_fontPrintu` 0x173958 draws each
+  string twice, SCANMSK=2 with one half and SCANMSK=3 with the other (state at 0x4869ac picks the
+  half in `drawTexture` 0x1732d8), so the frame holds the full-resolution glyph woven.
+- 60 fps mode (field rendering, 224-row buffers): `subfontPrintu` 0x173408 draws one half per field
+  (`engineGetField` 0x191300) with a one-row y adjust; only a weave of two fields is crisp.
+- Fixes: the CPU GS backend never applied SCANMSK (vendor `gs_cpu_backend.cpp`, last pass won on
+  every row); the Vulkan HUD (`engine_2d` Prim::scanmsk, `gpu_draw_2d.frag`) now discards the masked
+  rows and samples one texel row per GS row (`HALOGEN_HUD_SCANMSK=0`: old pass); the Windows host
+  alternates paraLLEl's interlace phase every scanout instead of 0 (`HALOGEN_PGS_PHASE=0`: old).
+- 60 fps mode (`fps_mode.cpp` font weave, `HALOGEN_FONT_WEAVE=0`: off): inside `_fontPrintu` and
+  `subfontPrintu` the mode mirror 0x484474 reads 1 and `engineGetField` reads 1 (field 0 adds a
+  second half-atlas v offset and samples the next glyph row), so text is woven every frame as in
+  the 30 fps mode. The G captures drop the field's half-line XYOFFSET (1824.5 vs 1824), which was
+  the one-pixel bob of the world and HUD.
+- Result, s10:0 frames 2900-2907, `HALOGEN_FPS_MODE=60` and `=30`: the G name crop is identical
+  frame to frame (60: only a passing world particle differs), the U whole, no vertical shift in the
+  world or HUD; H is crisp in both modes (identical at 30, small deinterlacer residue at 60).

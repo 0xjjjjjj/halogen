@@ -24,10 +24,18 @@ namespace gpudraw
     // GPU copies of the engine's meshes, uploaded once per build (a rebuild replaces the entry)
     struct MeshCache
     {
-        struct Entry { uint32_t gen = 0, count = 0, stride = 8; uint64_t used = 0; Vulkan::BufferHandle vbo, ibo; };
-        std::unordered_map<uint64_t, Entry> entries;
-        uint64_t uploads = 0, evicted = 0, taken = 0;
-        std::unordered_map<uint64_t, Vulkan::ImageHandle> textures; // TexImage::id; 0 = white
+        struct Entry
+        {
+            uint32_t gen = 0, count = 0, stride = 8, bytes = 0;
+            uint64_t used = 0;
+            Vulkan::BufferHandle vbo, ibo;
+        };
+        std::unordered_map<uint64_t, Entry> entries; // never holds a null buffer
+        uint64_t uploads = 0, evicted = 0, taken = 0, meshBytes = 0, texBytes = 0, upBytes = 0;
+        uint64_t texDropped = 0, meshFailed = 0, texFailed = 0;
+        std::vector<uint64_t> failedMeshes, failedTex; // creation failed: the engine resends them
+        std::unordered_map<uint64_t, Vulkan::ImageHandle> textures; // TexImage::id; 0 = white; never null
+        std::unordered_map<uint64_t, Vulkan::ImageHandle> hudUp;    // HALOGEN_HUD_UPSCALE: 4x HUD textures
         // Every handed-over frame must pass through here, rendered or not
         void upload(Vulkan::Device &device, const enginedraw::GpuFrame &frame);
         // Keys of meshes not drawn in maxAge handed-over frames, removed (tell the engine to resend them)
@@ -42,7 +50,8 @@ namespace gpudraw
     void uploadTextures(Vulkan::Device &device, MeshCache &cache, const enginedraw::GpuFrame &frame);
     Vulkan::Program *texturedProgram(Vulkan::Device &device, bool skinned);
     bool envEnabled(); // the 0x220 env pass and its base blend (HALOGEN_GPU_DRAW_ENV=0: off)
-    void bindDrawState(Vulkan::CommandBuffer &cmd, const MeshCache &cache, const enginedraw::GpuFrame::Draw &d);
+    // False: no texture to bind (not even white), skip the draw
+    bool bindDrawState(Vulkan::CommandBuffer &cmd, const MeshCache &cache, const enginedraw::GpuFrame::Draw &d);
     // Effects pass inside render()'s render pass (gpu_draw_fx.cpp)
     void drawFx(Vulkan::Device &device, Vulkan::CommandBuffer &cmd, const MeshCache &cache,
                 const enginedraw::GpuFrame &frame, float sx, float sy, float near, float offX, float offY);
@@ -58,6 +67,9 @@ namespace gpudraw
     // The game's display copy brightness (engine2d::Frame::post) over the finished picture
     void drawPost(Vulkan::Device &device, Vulkan::CommandBuffer &cmd, const MeshCache &cache,
                   const engine2d::Frame &hud);
+    // Inside a render pass: `under` opaque, then `over` blended at `alpha` (classic switch crossfade)
+    void drawFade(Vulkan::Device &device, Vulkan::CommandBuffer &cmd, const Vulkan::ImageView &under,
+                  const Vulkan::ImageView &over, float alpha);
     void drawHud(Vulkan::Device &device, Vulkan::CommandBuffer &cmd, const MeshCache &cache,
                  const engine2d::Frame &hud, const Options &opt);
     // Totals over the run (printed at exit): heat-shimmer copies resolved on the GPU, 3D sprites drawn

@@ -56,6 +56,7 @@ namespace enginedraw
         std::vector<float> palette; // VU rows (vec4) of every skinned draw, copied at the kick
         std::vector<uint8_t> colors; // RGBAQ bytes (0x80 = 1.0) per draw and mesh vertex: the VU lighting
         std::vector<enginetex::TexImage> textures; // decoded since the last frame handed over
+        std::vector<uint64_t> texDropped; // texture ids the tap dropped: free before adding `textures`
         // Effects (particles, shadows, water, trails): GS-window vertices, Q = 1/w (native-render.md 5)
         struct FxVertex { float x, y, z, q; uint8_t rgba[4]; float u, v; };
         struct FxBatch { uint32_t first, count, kind, prim; uint64_t alpha, test; }; // kind: FxKind
@@ -82,6 +83,11 @@ namespace enginedraw
     const PS2Runtime *gpuRuntime();
     // The host dropped these GPU meshes (MeshCache::evict): hand them over again when next drawn
     void gpuForget(const std::vector<uint64_t> &keys);
+    // The host could not create these textures: hand them over again when next drawn
+    void gpuForgetTex(const std::vector<uint64_t> &ids);
+    // FPLOG mem line: decoded meshes (EE side, as of the last 256-frame stats line)
+    struct MemStats { uint64_t meshes = 0, meshBytes = 0, sent = 0; };
+    MemStats memStats();
     // HALOGEN_GPU_DRAW_DUMP_AT=K: dump window (0 off/not yet, 1 open: write scanouts, 2 done: stop)
     int gpuDumpWindow();
 }

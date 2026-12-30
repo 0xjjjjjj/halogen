@@ -23,7 +23,7 @@ The PS2 version slows to a crawl in busy areas. Fixing that is the first priorit
 |---|---|
 | **Speed (desktop, Windows, enhanced mode)** | Kelethin and the orc cave hold **60 engine fps** (EE ~8 and ~12 ms per frame). Linux 60 in every loadable save. Laptop (i7-9750H) ~18-29 ms per frame in Kelethin, a steady 30. |
 | **Gameplay** | All 26 loadable save slots reach play mode (the disc's second layer is merged into the virtual disc). |
-| **Enhanced renderer (Vulkan)** | Textures, lighting, HUD, characters with skinning and env shine, fires and particles, water, heat shimmer done on the GPU, glow sprites, widescreen cull. Missing: character blob shadows. paraLLEl-GS ("original", F9) draws nothing while Vulkan is shown. |
+| **Enhanced renderer (Vulkan)** | Textures, lighting, HUD, characters with skinning and env shine, fires and particles, water, heat shimmer done on the GPU, glow sprites, widescreen cull. Missing: character blob shadows. F9 or holding SELECT switches to the original picture (paraLLEl-GS) with a short crossfade; paraLLEl keeps drawing while hidden on desktop GPUs, so the switch is instant. |
 | **Sound** | Native SPU2-style mixer: music, ambience and sound effects (on by default on Windows). No movie audio or reverb yet. |
 | **Native layers** | VU1 (21 programs, exact), VU0 skinning, IOP services, engine draw lists, frame pacing and the engine's 30/60 mode switch, all checked against the interpreters. |
 | **Engine portability** | Hooks are resolved from instruction signatures (`profiles/<ELF>.json`); a first cross-game scan of the Demon Stone prototype matched ~9%, fuzzy matching is next. |
@@ -99,6 +99,9 @@ build-render/halogen-render bin/disc/SLUS_205.65 --cd-root bin/disc --load-save 
 | `HALOGEN_GPU_DRAW_SIZE=WxH[,A,B]` | Enhanced render size, optional display aspect A:B. |
 | `HALOGEN_NATIVE_VU=0` / `HALOGEN_NATIVE_IOP=0` | Fall back to the VU1 / IOP interpreters. |
 | `HALOGEN_GS_NORASTER=1` | Skip the CPU rasterizer (speed measurements). |
+| `HALOGEN_CLASSIC_WARM=0\|1` | paraLLEl-GS draws every frame while the Vulkan picture is shown (instant switch). Default 1, 0 on laptop and integrated GPUs (it then idles and warms in a few frames). |
+| `HALOGEN_CLASSIC_HOLD_MS` / `_FADE_MS` | Hold time of SELECT that switches pictures (500; 0: SELECT only reaches the game) and the crossfade length (200; 0: a cut). |
+| `HALOGEN_HUD_UPSCALE=1` | Enhanced HUD textures upscaled 4x (Scale2x twice) and drawn bilinear. |
 
 ## Verification
 

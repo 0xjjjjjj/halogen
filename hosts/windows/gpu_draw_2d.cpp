@@ -18,7 +18,7 @@ namespace gpudraw
 namespace
 {
     enum Blend : uint8_t { kOpaque, kAlpha, kAdd, kMul };
-    struct V2 { float x, y, u, v, r, g, b, a, mode; };
+    struct V2 { float x, y, u, v, r, g, b, a, mode, rect[4] = {0, 0, 1, 1}, gy = 0; }; // gy: buffer row
 
     // GS ALPHA (A - B) * C + D: A, B, D pick Cs, Cd or 0; C picks As, Ad or FIX
     Blend blendOf(const engine2d::Prim &p, float &alphaScale, bool &useFix)
@@ -47,9 +47,26 @@ namespace
     }
 
     void emit(std::vector<V2> &out, const engine2d::Prim &p, const engine2d::Frame &f, float sx, float sy,
-              float alphaScale, bool useFix, bool textured)
+              float alphaScale, bool useFix, bool textured, bool sharp)
     {
-        const float mode = textured ? float(1u | (p.tcc ? 2u : 0u) | (p.tfx & 3u) << 2) : 0.0f;
+        // SCANMSK 2/3 (bits 6-7): the GS skips even/odd rows; CoN draws text twice, one atlas half per parity
+        static const bool scanOn = [] { // HALOGEN_HUD_SCANMSK=0: every row (the old look)
+            const char *e = std::getenv("HALOGEN_HUD_SCANMSK");
+            return !(e && *e == '0');
+        }();
+        const uint32_t scan = scanOn && p.scanmsk >= 2u ? 64u | (p.scanmsk == 3u ? 128u : 0u) : 0u;
+        const float mode = float((textured ? 1u | (p.tcc ? 2u : 0u) | (p.tfx & 3u) << 2 | (sharp ? 16u : 0u) | 32u : 0u) | scan);
+        float rect[4] = {0, 0, 1, 1}; // the texels the GS reads (nearest), normalised: no bleed past them
+        auto setRect = [&](const float *us, const float *vs, int n) {
+            const float w = float(std::max(1u, p.texW)), h = float(std::max(1u, p.texH));
+            float a = us[0], b = us[0], c = vs[0], d = vs[0];
+            for (int i = 1; i < n; ++i)
+                a = std::min(a, us[i]), b = std::max(b, us[i]), c = std::min(c, vs[i]), d = std::max(d, vs[i]);
+            rect[0] = std::floor(a * w) / w;
+            rect[2] = std::max(std::ceil(b * w), std::floor(a * w) + 1.0f) / w;
+            rect[1] = std::floor(c * h) / h;
+            rect[3] = std::max(std::ceil(d * h), std::floor(c * h) + 1.0f) / h;
+        };
         auto vert = [&](float x, float y, const engine2d::Prim::V &c, float tu, float tv) {
             float r = c.rgba[0] / 128.0f, g = c.rgba[1] / 128.0f, b = c.rgba[2] / 128.0f;
             float a = useFix ? alphaScale : c.rgba[3] / 128.0f;
@@ -59,7 +76,7 @@ namespace
                 a *= p.tcc ? 0.5f : 1.0f;
             }
             out.push_back({(x / float(f.width) * 2.0f - 1.0f) * sx, (y / float(f.height) * 2.0f - 1.0f) * sy, tu, tv,
-                           r, g, b, a, mode});
+                           r, g, b, a, mode, {rect[0], rect[1], rect[2], rect[3]}, y});
         };
         auto uv = [&](const engine2d::Prim::V &c, float &tu, float &tv) { // normalised texture coordinates
             if (p.fst) { tu = c.u / 16.0f / float(std::max(1u, p.texW)); tv = c.v / 16.0f / float(std::max(1u, p.texH)); }
@@ -72,17 +89,20 @@ namespace
             float u0, v0, u1, v1;
             uv(p.v[0], u0, v0);
             uv(p.v[1], u1, v1);
+            const float us[2] = {u0, u1}, vs[2] = {v0, v1};
+            setRect(us, vs, 2);
+            // the GS samples a pixel at its top-left corner, Vulkan at its centre: half a pixel back
+            if (x1 != x0) { const float d = 0.5f * (u1 - u0) / (x1 - x0); u0 -= d; u1 -= d; }
+            if (y1 != y0) { const float d = 0.5f * (v1 - v0) / (y1 - y0); v0 -= d; v1 -= d; }
             vert(x0, y0, c, u0, v0); vert(x1, y0, c, u1, v0); vert(x0, y1, c, u0, v1);
             vert(x1, y0, c, u1, v0); vert(x1, y1, c, u1, v1); vert(x0, y1, c, u0, v1);
         }
         else if (p.type >= 3u && p.type <= 5u && p.nv == 3)
         {
-            for (int i = 0; i < 3; ++i)
-            {
-                float tu, tv;
-                uv(p.v[i], tu, tv);
-                vert(p.v[i].x, p.v[i].y, p.v[i], tu, tv);
-            }
+            float us[3], vs[3];
+            for (int i = 0; i < 3; ++i) uv(p.v[i], us[i], vs[i]);
+            setRect(us, vs, 3);
+            for (int i = 0; i < 3; ++i) vert(p.v[i].x, p.v[i].y, p.v[i], us[i], vs[i]);
         }
         else if ((p.type == 1u || p.type == 2u) && p.nv >= 2)
         { // line: one buffer pixel wide quad
@@ -110,9 +130,9 @@ void drawPost(Device &device, CommandBuffer &cmd, const MeshCache &cache, const 
         up = up && k[c] >= 1.0f;
     }
     ResourceLayout vl{}, fl{};
-    vl.input_mask = 0xFu;
-    vl.output_mask = 0x7u;
-    fl.input_mask = 0x7u;
+    vl.input_mask = 0x3Fu;
+    vl.output_mask = 0x1Fu;
+    fl.input_mask = 0x1Fu;
     fl.output_mask = 0x1u;
     fl.sets[0].sampled_image_mask = 1u;
     fl.sets[0].meta[0].array_size = 1;
@@ -128,6 +148,8 @@ void drawPost(Device &device, CommandBuffer &cmd, const MeshCache &cache, const 
     cmd.set_vertex_attrib(1, 0, VK_FORMAT_R32G32_SFLOAT, 8);
     cmd.set_vertex_attrib(2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 16);
     cmd.set_vertex_attrib(3, 0, VK_FORMAT_R32_SFLOAT, 32);
+    cmd.set_vertex_attrib(4, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 36);
+    cmd.set_vertex_attrib(5, 0, VK_FORMAT_R32_SFLOAT, 52);
     cmd.set_texture(0, 0, white->second->get_view(), StockSampler::NearestClamp);
     // Brighter: dst + dst * (k - 1); darker: dst * k (UNORM outputs clamp to 1, hence two forms)
     const float r = up ? k[0] - 1.0f : k[0], g = up ? k[1] - 1.0f : k[1], b = up ? k[2] - 1.0f : k[2];
@@ -141,15 +163,55 @@ void drawPost(Device &device, CommandBuffer &cmd, const MeshCache &cache, const 
     cmd.draw(3);
 }
 
+void drawFade(Device &device, CommandBuffer &cmd, const ImageView &under, const ImageView &over, float alpha)
+{
+    ResourceLayout vl{}, fl{};
+    vl.input_mask = 0x3Fu;
+    vl.output_mask = 0x1Fu;
+    fl.input_mask = 0x1Fu;
+    fl.output_mask = 0x1u;
+    fl.sets[0].sampled_image_mask = 1u;
+    fl.sets[0].meta[0].array_size = 1;
+    Program *prog = device.request_program(kGpuDraw2DVert, sizeof(kGpuDraw2DVert), kGpuDraw2DFrag,
+                                           sizeof(kGpuDraw2DFrag), &vl, &fl);
+    if (!prog) return;
+    cmd.set_program(prog);
+    cmd.set_opaque_state();
+    cmd.set_cull_mode(VK_CULL_MODE_NONE);
+    cmd.set_depth_test(false, false);
+    cmd.set_primitive_topology(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
+    cmd.set_vertex_attrib(0, 0, VK_FORMAT_R32G32_SFLOAT, 0);
+    cmd.set_vertex_attrib(1, 0, VK_FORMAT_R32G32_SFLOAT, 8);
+    cmd.set_vertex_attrib(2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 16);
+    cmd.set_vertex_attrib(3, 0, VK_FORMAT_R32_SFLOAT, 32);
+    cmd.set_vertex_attrib(4, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 36);
+    cmd.set_vertex_attrib(5, 0, VK_FORMAT_R32_SFLOAT, 52);
+    const float mode = float(1u | 1u << 2); // textured, TFX DECAL, alpha from the vertex
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        const float a = pass ? alpha : 1.0f;
+        const V2 tri[3] = {{-1, -1, 0, 0, 1, 1, 1, a, mode}, {3, -1, 2, 0, 1, 1, 1, a, mode},
+                           {-1, 3, 0, 2, 1, 1, 1, a, mode}};
+        cmd.set_texture(0, 0, pass ? over : under, StockSampler::NearestClamp);
+        cmd.set_blend_enable(pass == 1);
+        cmd.set_blend_op(VK_BLEND_OP_ADD);
+        cmd.set_blend_factors(VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+                              VK_BLEND_FACTOR_ONE);
+        void *mem = cmd.allocate_vertex_data(0, sizeof(tri), sizeof(V2));
+        std::memcpy(mem, tri, sizeof(tri));
+        cmd.draw(3);
+    }
+}
+
 void drawHud(Device &device, CommandBuffer &cmd, const MeshCache &cache, const engine2d::Frame &hud,
              const Options &opt)
 {
     if (hud.prims.empty() || !hud.width || !hud.height) return;
     if (const char *s = std::getenv("HALOGEN_GPU_2D"); s && std::atoi(s) == 0) return;
     ResourceLayout vl{}, fl{};
-    vl.input_mask = 0xFu;
-    vl.output_mask = 0x7u;
-    fl.input_mask = 0x7u;
+    vl.input_mask = 0x3Fu;
+    vl.output_mask = 0x1Fu;
+    fl.input_mask = 0x1Fu;
     fl.output_mask = 0x1u;
     fl.sets[0].sampled_image_mask = 1u;
     fl.sets[0].meta[0].array_size = 1;
@@ -167,11 +229,16 @@ void drawHud(Device &device, CommandBuffer &cmd, const MeshCache &cache, const e
     cmd.set_vertex_attrib(1, 0, VK_FORMAT_R32G32_SFLOAT, 8);
     cmd.set_vertex_attrib(2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 16);
     cmd.set_vertex_attrib(3, 0, VK_FORMAT_R32_SFLOAT, 32);
+    cmd.set_vertex_attrib(4, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 36);
+    cmd.set_vertex_attrib(5, 0, VK_FORMAT_R32_SFLOAT, 52);
     auto white = cache.textures.find(0);
     const ImageView *runTex = nullptr;
     std::vector<V2> run;
     Blend runBlend = kOpaque;
     const uint16_t *runSc = nullptr;
+    StockSampler runSampler = StockSampler::NearestClamp;
+    // HALOGEN_HUD_FILTER=0: plain nearest for every texel (the old look)
+    static const bool asGs = [] { const char *s = std::getenv("HALOGEN_HUD_FILTER"); return !(s && *s == '0'); }();
     // HUD pixel rect (GS scissor, inclusive) to target pixels, through the same 4:3 mapping
     auto scissorOf = [&](const uint16_t *sc) {
         auto px = [&](float v, float n, float s, unsigned size) {
@@ -187,7 +254,7 @@ void drawHud(Device &device, CommandBuffer &cmd, const MeshCache &cache, const e
     auto flush = [&]() {
         if (run.empty()) return;
         cmd.set_scissor(scissorOf(runSc));
-        if (runTex) cmd.set_texture(0, 0, *runTex, StockSampler::NearestClamp);
+        if (runTex) cmd.set_texture(0, 0, *runTex, runSampler);
         cmd.set_blend_enable(runBlend != kOpaque);
         cmd.set_blend_op(VK_BLEND_OP_ADD);
         const VkBlendFactor dst = runBlend == kAlpha ? VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA
@@ -207,14 +274,26 @@ void drawHud(Device &device, CommandBuffer &cmd, const MeshCache &cache, const e
         const Blend b = blendOf(p, as, fix);
         auto t = p.tme && p.texId ? cache.textures.find(p.texId) : cache.textures.end();
         const bool textured = t != cache.textures.end();
-        const ImageView *view = textured ? &t->second->get_view()
+        auto up = textured ? cache.hudUp.find(p.texId) : cache.hudUp.end();
+        const bool upscaled = up != cache.hudUp.end();
+        const ImageView *view = upscaled ? &up->second->get_view()
+                                : textured ? &t->second->get_view()
                                 : white != cache.textures.end() ? &white->second->get_view() : nullptr;
         if (!view) return; // the texture path is off: no sampler to bind
-        if (b != runBlend || !runSc || std::memcmp(runSc, p.scissor, sizeof(p.scissor)) != 0 || view != runTex) flush();
+        // TEX1 MMAG (the HUD is magnified) picks the filter; nearest is drawn sharp (even texel widths)
+        const bool linear = textured && asGs && (upscaled || ((p.tex1 >> 5) & 1u));
+        const bool sharp = textured && asGs && !linear;
+        const bool wrap = textured && (p.clamp & 3u) == 0u;
+        const StockSampler smp = linear || sharp ? (wrap ? StockSampler::LinearWrap : StockSampler::LinearClamp)
+                                                 : (wrap ? StockSampler::NearestWrap : StockSampler::NearestClamp);
+        if (b != runBlend || !runSc || std::memcmp(runSc, p.scissor, sizeof(p.scissor)) != 0 || view != runTex ||
+            smp != runSampler)
+            flush();
         runBlend = b;
         runSc = p.scissor;
         runTex = view;
-        emit(run, p, hud, sx, sy, as, fix, textured);
+        runSampler = smp;
+        emit(run, p, hud, sx, sy, as, fix, textured, sharp);
     }
     flush();
     restore();
