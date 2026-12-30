@@ -12,7 +12,13 @@ void main()
     float as = f.a;
     if ((pc.m.x & 1) != 0)
     {
-        vec4 t = texture(uTex, vUv);
+        vec2 uv = vUv;
+        if (pc.m.w > 0)
+        { // tile m.z of an m.w x m.w atlas (blob shadow targets), clamped inside the tile
+            vec2 hv = 0.5 * float(pc.m.w) / vec2(textureSize(uTex, 0));
+            uv = (clamp(uv, hv, 1.0 - hv) + vec2(pc.m.z % pc.m.w, pc.m.z / pc.m.w)) / float(pc.m.w);
+        }
+        vec4 t = texture(uTex, uv);
         float ta = t.a * (255.0 / 128.0), tc = t.r; // texels keep the GS alpha scale
         int tfx = (pc.m.x >> 2) & 3;
         bool tcc = (pc.m.x & 2) != 0;

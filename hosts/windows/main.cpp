@@ -1758,11 +1758,12 @@ int main(int argc, char **argv)
     if (host.profile && ftstat::on())
         printFtdist("run", ftRun, 12);
     eesamp::report();
-    std::fprintf(stderr, "[gpudraw] totals frames=%llu shimmer copies=%llu resolved on the GPU=%llu 3d sprites=%llu\n",
+    std::fprintf(stderr, "[gpudraw] totals frames=%llu shimmer copies=%llu resolved on the GPU=%llu 3d sprites=%llu shadow tris=%llu\n",
                  static_cast<unsigned long long>(gpudraw::stats().frames),
                  static_cast<unsigned long long>(gpudraw::stats().grabs),
                  static_cast<unsigned long long>(gpudraw::stats().gpuCopies),
-                 static_cast<unsigned long long>(gpudraw::stats().sprites3d));
+                 static_cast<unsigned long long>(gpudraw::stats().sprites3d),
+                 static_cast<unsigned long long>(gpudraw::stats().shadows));
     std::cerr << "[windows-host] presents=" << halogen_core_frame_count(core)
               << " vsyncs=" << host.vsyncs.load() << " gif=" << host.transfers.load()
               << " png=" << written

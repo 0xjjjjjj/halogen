@@ -790,6 +790,7 @@ namespace
             for (const GpuFrame::Draw &d : f.draws) used.push_back(d.tex.texId);
             for (const engine2d::Prim &p : f.hud.prims) used.push_back(p.texId);
             for (const engine2d::Prim &p : f.hud.sprites3d) used.push_back(p.texId);
+            for (const engine2d::Prim &p : f.hud.scratchPrims) used.push_back(p.texId);
             enginetex::takeNew(used, f.textures);
             enginetex::takeDropped(f.texDropped);
         }
@@ -915,6 +916,8 @@ namespace
             for (const engine2d::Prim &p : out.hud.prims)
                 if (p.texId) enginetex::find(p.texId, out.textures);
             for (const engine2d::Prim &p : out.hud.sprites3d)
+                if (p.texId) enginetex::find(p.texId, out.textures);
+            for (const engine2d::Prim &p : out.hud.scratchPrims)
                 if (p.texId) enginetex::find(p.texId, out.textures);
             for (const GpuFrame::FxTex &t : out.fxTex)
                 if (t.texId) enginetex::find(t.texId, out.textures);

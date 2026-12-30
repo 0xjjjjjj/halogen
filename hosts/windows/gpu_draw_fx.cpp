@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 
@@ -37,11 +38,197 @@ namespace
     void setGsBlend(CommandBuffer &cmd, uint64_t alpha)
     {
         const uint32_t A = alpha & 3u, B = (alpha >> 2) & 3u, D = (alpha >> 6) & 3u;
+        if (A == 1u && B == 0u && D == 2u)
+        { // (Cd - Cs) * C (blob shadows, ALPHA 0xa1); the shader outputs C as alpha
+            cmd.set_blend_factors(VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_SRC_ALPHA);
+            cmd.set_blend_op(VK_BLEND_OP_REVERSE_SUBTRACT);
+            return;
+        }
         if ((A == 0u && B == 2u && D == 1u) || (A == 2u && B == 0u && D == 1u))
             cmd.set_blend_factors(VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE);
         else cmd.set_blend_factors(VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA);
         cmd.set_blend_op(A == 2u && B == 0u ? VK_BLEND_OP_REVERSE_SUBTRACT : VK_BLEND_OP_ADD);
     }
+}
+
+ScratchAtlas drawScratch(Device &device, CommandBuffer &cmd, const MeshCache &cache, const enginedraw::GpuFrame &frame)
+{
+    ScratchAtlas at;
+    const engine2d::Frame &h = frame.hud;
+    auto white = cache.textures.find(0);
+    if (h.scratch.empty() || h.scratchDraws.empty() || white == cache.textures.end()) return at;
+    Program *prog = fxProgram(device);
+    if (!prog) return at;
+    // HALOGEN_GPU_DRAW_SHADOW_SCALE: atlas pixels per target pixel (default 2)
+    static const uint32_t scale = [] {
+        const char *v = std::getenv("HALOGEN_GPU_DRAW_SHADOW_SCALE");
+        return v ? std::clamp(uint32_t(std::atoi(v)), 1u, 8u) : 2u;
+    }();
+    uint32_t side = 1;
+    for (const auto &sc : h.scratch) side = std::max({side, sc.w, sc.h});
+    at.cell = side * scale;
+    at.grid = 1;
+    while (at.grid * at.grid < h.scratch.size() && (at.grid + 1) * at.cell <= 4096u) ++at.grid;
+    ImageCreateInfo ci = ImageCreateInfo::render_target(at.grid * at.cell, at.grid * at.cell, VK_FORMAT_R8G8B8A8_UNORM);
+    ci.usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
+    at.img = device.create_image(ci);
+    if (!at.img) return at;
+    using V = enginedraw::GpuFrame::FxVertex;
+    std::vector<V> verts;
+    struct Run { uint32_t first, count, prim, tile; };
+    std::vector<Run> runs;
+    auto vtx = [](const engine2d::Prim &p, const engine2d::Prim::V &pv) {
+        V v{};
+        v.x = pv.x;
+        v.y = pv.y;
+        v.q = p.fst ? 1.0f : pv.q;
+        std::memcpy(v.rgba, pv.rgba, 4);
+        v.u = p.fst ? pv.u / 16.0f : pv.s;
+        v.v = p.fst ? pv.v / 16.0f : pv.t;
+        return v;
+    };
+    const uint32_t tiles = std::min<uint32_t>(uint32_t(h.scratch.size()), at.grid * at.grid);
+    for (uint32_t k = 0; k < tiles; ++k)
+    {
+        const auto &sc = h.scratch[k];
+        for (uint32_t i = sc.first; i < sc.first + sc.count && i < h.scratchPrims.size(); ++i)
+        {
+            const engine2d::Prim &p = h.scratchPrims[i];
+            if (p.tme && !cache.textures.count(p.texId)) continue;
+            const uint32_t first = uint32_t(verts.size());
+            if (p.type == 6u && p.nv >= 2u)
+            { // sprite: corners from the two vertices, colour of the second
+                V a = vtx(p, p.v[1]), b = a, c = a, d = a;
+                const V o = vtx(p, p.v[0]);
+                a.x = o.x; a.y = o.y; a.u = o.u; a.v = o.v;
+                b.x = o.x; b.u = o.u;
+                c.y = o.y; c.v = o.v;
+                const V t[6] = {a, c, b, c, d, b};
+                verts.insert(verts.end(), t, t + 6);
+            }
+            else if (p.nv == 3u && p.type >= 3u && p.type <= 5u)
+                for (int j = 0; j < 3; ++j) verts.push_back(vtx(p, p.v[j]));
+            else continue;
+            runs.push_back({first, uint32_t(verts.size()) - first, i, k});
+        }
+    }
+    RenderPassInfo rp{};
+    rp.num_color_attachments = 1;
+    rp.color_attachments[0] = &at.img->get_view();
+    rp.clear_attachments = 1;
+    rp.store_attachments = 1;
+    cmd.begin_render_pass(rp);
+    if (!verts.empty())
+    {
+        cmd.set_program(prog);
+        cmd.set_opaque_state();
+        cmd.set_primitive_topology(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
+        cmd.set_cull_mode(VK_CULL_MODE_NONE);
+        cmd.set_depth_test(false, false);
+        void *dst = cmd.allocate_vertex_data(0, verts.size() * sizeof(V), sizeof(V));
+        std::memcpy(dst, verts.data(), verts.size() * sizeof(V));
+        cmd.set_vertex_attrib(0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(V, x));
+        cmd.set_vertex_attrib(1, 0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(V, rgba));
+        cmd.set_vertex_attrib(2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(V, u));
+        for (const Run &r : runs)
+        {
+            const engine2d::Prim &p = h.scratchPrims[r.prim];
+            const auto &sc = h.scratch[r.tile];
+            const float x0 = float((r.tile % at.grid) * at.cell), y0 = float((r.tile / at.grid) * at.cell);
+            cmd.set_viewport({x0, y0, float(at.cell), float(at.cell), 0.0f, 1.0f});
+            cmd.set_scissor({{int32_t(x0), int32_t(y0)}, {at.cell, at.cell}});
+            const uint32_t ate = p.test & 1u, atst = (p.test >> 1) & 7u, afail = (p.test >> 12) & 3u;
+            const uint32_t C = (p.alpha >> 4) & 3u;
+            const int32_t mode = p.tme ? 1 | int32_t(p.tcc & 1u) << 1 | int32_t(p.tfx & 3u) << 2 | (p.fst ? 16 : 0) : 0;
+            struct { float a[4], b[4], c[4]; int32_t m[4]; } pc{{2.0f / float(std::max(sc.w, 1u)), 2.0f / float(std::max(sc.h, 1u)), -1.0f, -1.0f},
+                                                             {0.0f, 0.0f, 0.0f, 0.0f},
+                                                             {float(std::max(p.texW, 1u)), float(std::max(p.texH, 1u)), -1.0f, -1.0f},
+                                                             {mode, int32_t(atst), 0, 0}};
+            if (p.abe && C == 2u) pc.c[2] = float((p.alpha >> 32) & 0xFFu) / 128.0f;
+            if (ate && (afail == 0u || afail == 2u)) pc.c[3] = float((p.test >> 4) & 0xFFu) / 128.0f;
+            const auto t = p.tme ? cache.textures.find(p.texId) : white;
+            const bool linear = (p.tex1 >> 5) & 1u, clampUV = (p.clamp & 3u) == 1u;
+            cmd.set_texture(0, 0, t->second->get_view(),
+                            linear ? (clampUV ? StockSampler::LinearClamp : StockSampler::LinearWrap)
+                                   : (clampUV ? StockSampler::NearestClamp : StockSampler::NearestWrap));
+            cmd.set_blend_enable(p.abe != 0);
+            if (p.abe) setGsBlend(cmd, p.alpha);
+            cmd.push_constants(&pc, 0, sizeof(pc));
+            cmd.draw(r.count, 1, r.first, 0);
+        }
+        cmd.set_blend_enable(false);
+    }
+    cmd.end_render_pass();
+    cmd.image_barrier(*at.img, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                      VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                      VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    at.tiles = tiles;
+    return at;
+}
+
+uint32_t drawShadows(Device &device, CommandBuffer &cmd, const enginedraw::GpuFrame &frame, const ScratchAtlas &at,
+                     float sx, float sy, float near, float offX, float offY)
+{
+    const engine2d::Frame &h = frame.hud;
+    if (!at.img || h.scratchDraws.empty() || h.scratchOf.size() != h.scratchDraws.size()) return 0;
+    Program *prog = fxProgram(device);
+    if (!prog) return 0;
+    using V = enginedraw::GpuFrame::FxVertex;
+    std::vector<V> verts;
+    std::vector<uint32_t> prim; // per triangle: index into scratchDraws
+    for (size_t i = 0; i < h.scratchDraws.size(); ++i)
+    {
+        if (h.scratchOf[i] >= at.tiles) continue;
+        const engine2d::Prim &p = h.scratchDraws[i];
+        for (uint32_t j = 0; j < 3; ++j)
+        {
+            const auto &pv = p.v[j];
+            V v{};
+            v.x = pv.x - 2048.0f;
+            v.y = pv.y - 2048.0f;
+            v.z = float(uint32_t(pv.u) | uint32_t(pv.v) << 16); // GS Z (engine2d packs it for STQ prims)
+            v.q = pv.q;
+            std::memcpy(v.rgba, pv.rgba, 4);
+            v.u = pv.s;
+            v.v = pv.t;
+            verts.push_back(v);
+        }
+        prim.push_back(uint32_t(i));
+    }
+    if (verts.empty()) return 0;
+    cmd.set_program(prog);
+    cmd.set_opaque_state();
+    cmd.set_primitive_topology(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
+    cmd.set_cull_mode(VK_CULL_MODE_NONE);
+    void *dst = cmd.allocate_vertex_data(0, verts.size() * sizeof(V), sizeof(V));
+    std::memcpy(dst, verts.data(), verts.size() * sizeof(V));
+    cmd.set_vertex_attrib(0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(V, x));
+    cmd.set_vertex_attrib(1, 0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(V, rgba));
+    cmd.set_vertex_attrib(2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(V, u));
+    cmd.set_texture(0, 0, at.img->get_view(), StockSampler::LinearClamp);
+    for (size_t t = 0; t < prim.size(); ++t)
+    {
+        const engine2d::Prim &p = h.scratchDraws[prim[t]];
+        const uint32_t zte = (p.test >> 16) & 1u, ztst = (p.test >> 17) & 3u;
+        const uint32_t ate = p.test & 1u, atst = (p.test >> 1) & 7u, afail = (p.test >> 12) & 3u;
+        const bool zt = frame.zB != 0.0f && zte && ztst >= 2u;
+        const uint32_t C = (p.alpha >> 4) & 3u;
+        struct { float a[4], b[4], c[4]; int32_t m[4]; } pc{{sx, sy, offX, offY},
+                                                         {frame.zA, frame.zB, near, zt ? 1.0f : 0.0f},
+                                                         {1.0f, 1.0f, -1.0f, -1.0f},
+                                                         {1 | int32_t(p.tcc & 1u) << 1 | int32_t(p.tfx & 3u) << 2 | 32,
+                                                          int32_t(atst), int32_t(h.scratchOf[prim[t]]), int32_t(at.grid)}};
+        if (p.abe && C == 2u) pc.c[2] = float((p.alpha >> 32) & 0xFFu) / 128.0f;
+        if (ate && (afail == 0u || afail == 2u)) pc.c[3] = float((p.test >> 4) & 0xFFu) / 128.0f;
+        cmd.set_blend_enable(p.abe != 0);
+        if (p.abe) setGsBlend(cmd, p.alpha);
+        cmd.set_depth_test(zt, zt && !p.abe && !(ate && afail == 1u));
+        cmd.set_depth_compare(ztst == 2u ? VK_COMPARE_OP_GREATER_OR_EQUAL : VK_COMPARE_OP_GREATER);
+        cmd.push_constants(&pc, 0, sizeof(pc));
+        cmd.draw(3, 1, uint32_t(t * 3u), 0);
+    }
+    cmd.set_blend_enable(false);
+    return uint32_t(prim.size());
 }
 
 uint32_t drawDistort(Device &device, CommandBuffer &cmd, const enginedraw::GpuFrame &frame, const Image &color,

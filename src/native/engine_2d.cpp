@@ -30,9 +30,16 @@ namespace
     bool g_ready = false;
     std::atomic<uint32_t> g_fbw3d{0}; // widest z-tested target seen this frame
     std::vector<uint32_t> g_copyDst;  // TRXDIR=2 destinations this frame (capturing thread)
+    std::vector<uint32_t> g_rttDst;   // blocks of small targets (FBW <= 4: blob shadows) drawn this frame
     bool copyDst(uint32_t tbp0)
     {
         for (uint32_t d : g_copyDst)
+            if (d == tbp0) return true;
+        return false;
+    }
+    bool rttDst(uint32_t tbp0)
+    {
+        for (uint32_t d : g_rttDst)
             if (d == tbp0) return true;
         return false;
     }
@@ -55,7 +62,10 @@ namespace
         static const bool all = [] { const char *v = std::getenv("HALOGEN_GPU_2D_ALL"); return v && *v == '1'; }();
         const bool grab = zte && !always && prim.tme && copyDst(c.tex0.tbp0); // samples a copy
         const bool direct = zte && !always && path == 2; // EE-built 3D (face sprites); VU is PATH1
-        if (zte && !always && !all && !grab && !direct)
+        const bool rtt = zte && !always && prim.tme && rttDst(c.tex0.tbp0); // samples a shadow target
+        if (c.frame.fbw <= 4u && !rttDst(c.frame.fbp * 32u) && g_rttDst.size() < 64u)
+            g_rttDst.push_back(c.frame.fbp * 32u);
+        if (zte && !always && !all && !grab && !direct && !rtt)
         { // 3D: keep only the first z-tested prim per target width (classify's start marker)
             uint32_t seen = g_fbw3d.load(std::memory_order_relaxed);
             do
@@ -99,8 +109,14 @@ namespace
             const GSVertex &s = vs[i];
             p.v[i] = {s.x, s.y, s.s, s.t, s.q, s.u, s.v, {s.r, s.g, s.b, s.a}};
             if ((grab || direct) && p.fst) p.v[i].q = static_cast<float>(s.z); // Q is unused with FST
+            else if (rtt && !p.fst)
+            { // U/V are unused with STQ: they carry the GS Z
+                const uint32_t z = static_cast<uint32_t>(std::clamp(s.z, 0.0, 4294967295.0));
+                p.v[i].u = static_cast<uint16_t>(z);
+                p.v[i].v = static_cast<uint16_t>(z >> 16);
+            }
         }
-        if (p.tme && enginetex::enabled())
+        if (p.tme && enginetex::enabled() && !rtt) // drawn by the GS: nothing in RAM to decode
             p.texId = here ? enginetex::decodeHere(packTex0(c.tex0), p.texW, p.texH)
                            : enginetex::decodeTex0(packTex0(c.tex0), p.texW, p.texH);
         p.seq = static_cast<uint32_t>(g_cur.size());
@@ -135,7 +151,7 @@ namespace
     {
         const bool zte = (c.test >> 16) & 1u, always = ((c.test >> 17) & 3u) == 1u;
         return !(zte && !always) || c.frame.fbw > g_fbw3d.load(std::memory_order_relaxed) || copyDst(c.tex0.tbp0) ||
-               path == 2;
+               path == 2 || rttDst(c.tex0.tbp0);
     }
 
     // HALOGEN_GPU_2D=2: the GS frontend's submit tap (EE thread)
@@ -467,6 +483,7 @@ namespace
         g_cur.reserve(all.size());
         g_fbw3d = 0;
         g_copyDst.clear();
+        g_rttDst.clear();
         std::lock_guard<std::mutex> lk(g_mutex);
         g_last.swap(all);
         g_lastFrame = frame;
@@ -543,6 +560,7 @@ bool take(Frame &out)
     classify(all, out);
     for (Prim &p : out.prims) enginetex::resolveTex(p.texId, p.texW, p.texH); // after sync()
     for (Prim &p : out.sprites3d) enginetex::resolveTex(p.texId, p.texW, p.texH);
+    for (Prim &p : out.scratchPrims) enginetex::resolveTex(p.texId, p.texW, p.texH);
     out.frame = frame;
     return true;
 }
