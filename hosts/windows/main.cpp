@@ -847,11 +847,12 @@ void logMem(Device &device, const gpudraw::MeshCache &c, double t)
     const gpudraw::Stats &s = gpudraw::stats();
     std::fprintf(stderr,
                  "[windows-host] skips t=%.1f frames=%llu draws=%llu nomesh=%llu oldgen=%llu notex=%llu"
-                 " fx batches=%llu notex=%llu drawn=%llu\n",
+                 " fx batches=%llu notex=%llu drawn=%llu white=%llu untex=%llu\n",
                  t, (unsigned long long)(s.frames - last.frames), (unsigned long long)(s.draws - last.draws),
                  (unsigned long long)(s.noMesh - last.noMesh), (unsigned long long)(s.oldGen - last.oldGen),
                  (unsigned long long)(s.noTex - last.noTex), (unsigned long long)(s.fxBatches - last.fxBatches),
-                 (unsigned long long)(s.fxNoTex - last.fxNoTex), (unsigned long long)(s.fxDraws - last.fxDraws));
+                 (unsigned long long)(s.fxNoTex - last.fxNoTex), (unsigned long long)(s.fxDraws - last.fxDraws),
+                 (unsigned long long)(s.white - last.white), (unsigned long long)(s.untex - last.untex));
     last = s;
 }
 

@@ -81,7 +81,8 @@ namespace gpudraw
                  const engine2d::Frame &hud, const Options &opt);
     // Totals over the run (printed at exit): heat-shimmer copies resolved on the GPU, 3D sprites drawn
     struct Stats { uint64_t frames = 0, grabs = 0, gpuCopies = 0, sprites3d = 0, shadows = 0;
-                   uint64_t draws = 0, noMesh = 0, oldGen = 0, noTex = 0, fxBatches = 0, fxNoTex = 0, fxDraws = 0; };
+                   uint64_t draws = 0, noMesh = 0, oldGen = 0, noTex = 0, fxBatches = 0, fxNoTex = 0, fxDraws = 0;
+                   uint64_t white = 0, untex = 0; }; // white: texture not on the host yet; untex: no state
     Stats &stats();
     // RGBA8 copy of a TRANSFER_SRC image (waits for the GPU)
     bool readback(Vulkan::Device &device, const Vulkan::Image &img, std::vector<uint8_t> &rgba);
