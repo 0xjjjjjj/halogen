@@ -227,6 +227,13 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     QUEUE.md tick + notes, untracked docs/port-arm64.md and tools/arm64_audit.py); left in place, cannot commit in
     the sandbox. Open items 29/30/this parent/34/35/37/38/33 are OWNER AGENTS lane and 32 WAITS ON OWNER; nothing
     is available to this worker. STOP-REASON: no open items in the Codex lane.
+  - Session note 2026-12-29 12:10 (Codex, supervised): Codex lane still done (31a-31g, 36, 36b, 39a, 39b all
+    ticked); no REOPENED items; 38 is PARTIAL (rule 1 skips it). Re-verified at 12:10 local: `tools/sigdb.py
+    selftest` 7/7 hooks exactly once (rc=0), `git -C vendor/PS2Recomp diff --stat` clean. Uncommitted tree state
+    is 39a/39b's own output (Makefile winhost-llvm targets, cmake/toolchain-llvm-mingw.cmake, QUEUE/results/PARKING
+    edits); left in place, cannot commit in the sandbox. Open items 29/30/this parent/34/35/37/38/33 are OWNER
+    AGENTS lane; 37 and 32 WAITS ON OWNER (extract_layer1.py run, sibling-game disc). Supervisor prompt said
+    "round 5" but the queue file is round 6 (2026-12-28); followed the file. Nothing is available to this worker.
   - [x] **31a. Signature database (Codex).** TICKED 2026-12-28. Write `tools/sigdb.py`: for each address in a list, a signature of
     the function (instruction words with relocated fields masked), and a finder that scans an ELF and reports
     each match. Self-test on `bin/disc/SLUS_205.65`: every hooked function (list them from `src/native/` and
@@ -486,7 +493,7 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   __cpuid|immintrin|xmmintrin|emmintrin|tmmintrin|smmintrin` outside build dirs, with counts that add up.
   - A1 2026-12-29: audit the x86 surface -> tools/arm64_audit.py scan + sse2neon v1.9.1 (the tag vendor pins) name check -> docs/port-arm64.md: all 105 scoped intrinsics (+15 Granite names) covered; blockers found, see checkpoint
   - Checkpoint: TICKED 2026-12-29. docs/port-arm64.md meets the gate: whole-repo grep reconciled to 13,134 lines (scoped 3,602 in 293 files + unbuilt output/* copies 12,166 + prose/tool residuals 13; command and exclusions in its section 9). Findings: vendor already ships an sse2neon v1.9.1 ARM path but halogen's root CMake adds ps2xIOP/ps2xRuntime directly, bypassing it (blocker 1); src/native/vu_world.cpp:14 includes <smmintrin.h> unguarded (blocker 2); _MSC_VER is tested before USE_SSE2NEON (Windows-ARM64 MSVC only). Generated code needs no regeneration; asm is ps2_round.h-only with a portable fallback; no __cpuid/CSR/FTZ use; Granite is arch-guarded and portable as-is. Plan + on-device verification ladder in sections 6/8. Data regenerates with tools/arm64_audit.py (new). No scored gate: results.tsv untouched.
-- [ ] **39b. llvm-mingw build of the Windows host (Codex).** The laptop profile spends ~4.5% of EE time in
+- [x] **39b. llvm-mingw build of the Windows host (Codex).** The laptop profile spends ~4.5% of EE time in
   `__emutls_get_address`/`pthread_getspecific` (gcc-mingw emulates `thread_local`) and ~10% in msvcrt.dll. llvm-mingw
   (clang, native TLS, UCRT) is unpacked at `~/opt/llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64` (no download needed).
   Add a CMake toolchain file `cmake/toolchain-llvm-mingw.cmake` and make targets `winhost-llvm-configure` /
@@ -496,6 +503,30 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   `build-winhost-llvm/halogen-windows-host.exe` links, needs no DLL beyond what the gcc exe ships (list `objdump -p`
   DLL imports for both), `x86_64-w64-mingw32-nm` on it shows no `__emutls_get_address`, and the gcc build plus Linux
   det (`tools/regress.sh` without --win) still pass. Timing on Windows is the owner agents' job afterwards.
+  - A1 2026-12-29: cmake/toolchain-llvm-mingw.cmake (clang 23.1.8 UCRT from ~/opt, full -static) + Makefile
+    winhost-llvm-{configure,build} -> build-winhost-llvm linked first try, 519/519, zero clang rejections
+    (generated code keeps -O1 -fwrapv -fno-strict-aliasing via HALOGEN_RECOMP_OPT). Gate checks:
+    llvm-mingw nm shows 0 __emutls_get_address / 0 pthread_getspecific (gcc exe build-win has 1 emutls);
+    objdump -p imports = SDL2.dll + KERNEL32/USER32/SHELL32/GDI32/WINMM + UCRT api-ms-win-crt-* sets
+    (gcc list is the same minus api-sets, plus msvcrt.dll). The api-sets are in-box on Win10+ and are not
+    shippable files, so deployment still needs only SDL2.dll; a truly static-CRT import list would need the
+    msvcrt llvm-mingw variant (not unpacked here). No source changes were needed at all.
+  - A2 2026-12-29: gate regression -> tools/regress.sh r6-39b (no --win) 8/8 PASS exit 0: det 336/336 frames
+    identical, replay 776/776, sigdb 7/7, 4 load-save smokes PASS, wall 803 s (logs
+    build-render/runs/regress/20261229-112749_r6-39b; regress appended its own results.tsv row).
+  - A3 2026-12-29: gcc-build gate -> build-win relinked from the current tree (ninja 408/408, exe 12:09),
+    objdump -p import list unchanged (SDL2 + GDI32/KERNEL32/msvcrt/SHELL32/USER32/WINMM), emutls still 1
+    there. A from-scratch dir (build-win-gcccheck, same flags) compiled 516/519 before the sandbox stopped
+    reaping long build sessions mid-archive; not a source failure (inputs untouched by this item). Scratch
+    dir left in place (rm -rf rejected in sandbox), 198 MB, safe to delete.
+  - Checkpoint: TICKED 2026-12-29. cmake/toolchain-llvm-mingw.cmake + make winhost-llvm-{configure,build}
+    build halogen-windows-host.exe into build-winhost-llvm with zero source changes (clang 23.1.8 accepted
+    everything; generated code keeps -O1 -fwrapv -fno-strict-aliasing). Native TLS confirmed: 0
+    __emutls_get_address / 0 pthread_getspecific vs gcc's 1 emutls. Deployed DLL need unchanged (only
+    SDL2.dll); the exe imports in-box UCRT api-ms-win-crt-* sets instead of msvcrt.dll (PARKING; msvcrt
+    llvm-mingw variant would match literally). regress r6-39b 8/8 (det 336/336, replay 776/776, sigdb 7/7,
+    4 smokes) and the gcc build-win relink both pass. Windows timing is the owner agents' job; winbridge
+    run-host only runs the deployed exe, so the llvm exe was not smoke-run on Windows.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
   Partial run 2026-12-29 on the Demon Stone prototype already in `bin/` (SLUS_208.04, Stormfront's licensed

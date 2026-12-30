@@ -5,10 +5,11 @@ DEPLOY_TO ?= /mnt/c/halogen-run
 LLVM_MINGW := /tmp/llvm-mingw-20250910-ucrt-ubuntu-22.04-x86_64
 
 WINHOST_BUILD := build-win
+WINHOST_LLVM_BUILD := build-winhost-llvm
 WINHOST_DEPLOY ?= /mnt/c/halogen-winhost
 RECOMP_DIR ?= $(HOME)/git/halogen/output/champions-of-norrath-stable
 
-.PHONY: gpudraw-shaders winhost-configure winhost-build winhost-deploy win-configure win-build win-package win-deploy win-run win-all clean-win render boot-check
+.PHONY: gpudraw-shaders winhost-configure winhost-build winhost-deploy winhost-llvm-configure winhost-llvm-build win-configure win-build win-package win-deploy win-run win-all clean-win render boot-check
 
 LABEL ?= run
 SECONDS ?= 25
@@ -77,6 +78,20 @@ gpudraw-shaders:
 
 winhost-build:
 	ninja -C $(WINHOST_BUILD) -j16 halogen-windows-host
+
+# Windows host with llvm-mingw clang (item 39b): same flags as winhost-*, separate build dir.
+winhost-llvm-configure:
+	cmake -S . -B $(WINHOST_LLVM_BUILD) -G Ninja \
+		-DCMAKE_TOOLCHAIN_FILE=$(CURDIR)/cmake/toolchain-llvm-mingw.cmake \
+		-DCMAKE_BUILD_TYPE=Release -DSDL2_DIR=/mnt/c/SDL2-2.32.10/cmake \
+		-DRECOMP_DIR=$(RECOMP_DIR) -DGRANITE_VULKAN_DXGI_INTEROP=OFF \
+		-DPS2X_ENABLE_FFMPEG=OFF -DPS2X_ENABLE_DEBUG_UI=OFF -DPS2X_ENABLE_LTO=OFF \
+		-DPS2X_ENABLE_SCCACHE=OFF -DPS2X_ENABLE_AGRESSIVE_LOGS=OFF \
+		-DFETCHCONTENT_SOURCE_DIR_RAYLIB=$(HOME)/git/halogen/build-render/_deps/raylib-src \
+		-DFETCHCONTENT_FULLY_DISCONNECTED=ON
+
+winhost-llvm-build:
+	ninja -C $(WINHOST_LLVM_BUILD) -j8 halogen-windows-host
 
 winhost-deploy:
 	mkdir -p $(WINHOST_DEPLOY)/tests/fixtures
