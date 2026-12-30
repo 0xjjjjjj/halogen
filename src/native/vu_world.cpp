@@ -9,7 +9,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <chrono>
 #include <cstring>
+#include <map>
 #include <limits>
 // SSE4.1 intrinsics; on ARM64 builds the same names come from sse2neon via
 // USE_SSE2NEON (item 39c, docs/port-arm64.md blocker 2).
@@ -17,6 +19,13 @@
 #include "sse2neon.h"
 #else
 #include <smmintrin.h>
+#endif
+
+#if defined(_WIN32) && defined(__x86_64__)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h> // TLS slot of the flag accumulators
+#include <intrin.h>
 #endif
 
 extern const uint8_t *g_halogenVu1Code; // set by the vendor VU1 before each native call
@@ -46,7 +55,28 @@ namespace
         return e != 0u && e != 0xFFu && (b & 0x7FFFFFFFu) != 0x7F7FFFFFu;
     }
     // Flag accumulators of the running program: VU0 runs on the EE thread, VU1 on the VU1 thread
+#if defined(_WIN32) && defined(__x86_64__)
+    // mingw thread_local is emulated (a pthread call per access, ~12x the 0xc0 loop): one TEB slot read
+    struct VuFlags { uint32_t sticky = 0, di = 0, diSticky = 0; };
+    const DWORD g_flagSlot = TlsAlloc();
+    __attribute__((noinline)) VuFlags &vuFlagsNew()
+    {
+        VuFlags *f = new VuFlags; // one per thread that runs VU programs, kept for the process
+        TlsSetValue(g_flagSlot, f);
+        return *f;
+    }
+    __attribute__((always_inline)) inline VuFlags &vuFlags()
+    {
+        void *p = g_flagSlot < 64u ? reinterpret_cast<void *>(__readgsqword(0x1480u + g_flagSlot * 8u))
+                                   : TlsGetValue(g_flagSlot);
+        return __builtin_expect(p != nullptr, 1) ? *static_cast<VuFlags *>(p) : vuFlagsNew();
+    }
+#define g_sticky (vuFlags().sticky)
+#define g_di (vuFlags().di)
+#define g_diSticky (vuFlags().diSticky)
+#else
     thread_local uint32_t g_sticky = 0, g_di = 0, g_diSticky = 0;
+#endif
     __attribute__((noinline)) float fin(float host, long double exact) // FMAC result rule of the interpreter
     {
         const long double m = std::fabs(exact);
@@ -1578,7 +1608,7 @@ namespace
         st.pc = 0x0710u;
         return kHandled;
     }
-    Fallback run0c0(VU1State &st, uint8_t *data, std::vector<uint8_t> &gif)
+    Fallback run0c0Ref(VU1State &st, uint8_t *data, std::vector<uint8_t> &gif)
     { // 0x420 via 0xc0/0xb8: particle quads, a 3-stage software pipeline carried across kicks (loop 0x448)
         Mem m{data};
         if (st.vi[5] != 0) return run0c0Scalar(st, data, gif);
@@ -1875,6 +1905,19 @@ namespace
         template <int C> __attribute__((always_inline)) inline float ln(__m128 v)
         {
             return _mm_cvtss_f32(_mm_shuffle_ps(v, v, _MM_SHUFFLE(C, C, C, C)));
+        }
+        // MINI/MAX as minf/maxf (normalized operands; equal picks b) and ITOF as itof (int / scale)
+        template <int LM> __attribute__((always_inline)) inline void minV(float *d, __m128 a, __m128 b)
+        {
+            put<LM>(d, _mm_min_ps(norm4(a), norm4(b)));
+        }
+        template <int LM> __attribute__((always_inline)) inline void maxV(float *d, __m128 a, __m128 b)
+        {
+            put<LM>(d, _mm_max_ps(norm4(a), norm4(b)));
+        }
+        template <int LM> __attribute__((always_inline)) inline void itofV(float *d, __m128 raw, float scale)
+        {
+            put<LM>(d, _mm_div_ps(_mm_cvtepi32_ps(_mm_castps_si128(raw)), _mm_set1_ps(scale)));
         }
     }
     float loiF(uint32_t bits) { float f; std::memcpy(&f, &bits, 4); return f; }
@@ -2214,6 +2257,126 @@ namespace
         return kHandled;
     }
 
+    // 0xc0 particle loop with the FMAC ops in SSE (sv::); run0c0Ref is the reference order
+    Fallback run0c0Simd(VU1State &st, uint8_t *data, std::vector<uint8_t> &gif)
+    { // run0c0Ref with the FMAC lane loops as sv:: ops (same order, same bits)
+        Mem m{data};
+        
+        float (*vf)[4] = st.vf;
+        float acc[4];
+        for (int c = 0; c < 4; ++c) acc[c] = st.acc[c];
+        int32_t vi1 = st.vi[1], vi12 = st.vi[12];
+        int32_t vi3 = static_cast<int16_t>(st.itop & 0x3FFu);
+        int32_t vi2 = vi3 + 0x80;
+        const int32_t vi7 = vi2 + 9, vi4 = vi3 + 0x40;
+        uint32_t clip = st.clip;
+        float q = st.q;
+        auto clipW = [&](const float *v) {
+            uint32_t wb;
+            std::memcpy(&wb, &v[3], 4);
+            const int32_t limit = (wb & 0x7F800000u) ? static_cast<int32_t>(wb & 0x7FFFFFFFu) : 0x7FFFFF;
+            uint32_t f = 0;
+            for (int c = 0; c < 3; ++c)
+                for (int sg = 0; sg < 2; ++sg)
+                {
+                    uint32_t b;
+                    std::memcpy(&b, &v[c], 4);
+                    b ^= sg ? 0x80000000u : 0u;
+                    int32_t o;
+                    std::memcpy(&o, &b, 4);
+                    if (o > limit) f |= 1u << (2 * c + sg);
+                }
+            clip = ((clip << 6) | f) & 0xFFFFFFu;
+        };
+        auto sqm = [&](int32_t a, const float *v, uint32_t lanes) {
+            uint32_t *qq = m.q(static_cast<uint32_t>(a));
+            for (int c = 0; c < 4; ++c) if (lanes & (1u << c)) std::memcpy(qq + c, &v[c], 4);
+        };
+        do
+        {
+            float v21w = vf[21][3];
+            sv::mulV<0xF>(vf[24], sv::ld(vf[9]), sv::bc(v21w));
+            m.ld(static_cast<uint32_t>(vi3++), vf[31], 4);
+            sv::addV<0xF>(vf[29], sv::ld(vf[29]), sv::ld(vf[28]));
+            vi12 = m.iw(static_cast<uint32_t>(vi3), 3);
+            sv::minV<0xF>(vf[17], sv::ld(vf[17]), sv::bc(vf[5][2]));
+            m.ld(static_cast<uint32_t>(vi3++), vf[30], 4);
+            sv::maddV<0xF>(acc, sv::ld(acc), sv::ld(vf[4]), sv::bc(1.0f));
+            m.ld(static_cast<uint32_t>(vi12 + 2), vf[20], 4);
+            sv::itofV<0xF>(vf[31], sv::ld(vf[31]), 1.0f);
+            const bool reject = vi1 != 0;
+            sv::maddV<0xF>(vf[27], sv::ld(acc), sv::ld(vf[3]), sv::bc(vf[29][2]));
+            m.ld(static_cast<uint32_t>(vi12 + 3), vf[19], 4);
+            sv::itofV<0xF>(vf[30], sv::ld(vf[30]), 4096.0f);
+            vf[26][3] = fromInt(reject ? static_cast<int16_t>(st.vi[8] & 0xFFFF) : 0);
+            sv::addV<0x7>(vf[26], sv::ld(vf[21]), sv::ld(vf[24]));
+            vf[22][3] = vf[29][3];
+            vf[31][3] = sub(vf[5][3], vf[31][3]);
+            m.ld(static_cast<uint32_t>(vi12), vf[29], 4);
+            clipW(vf[27]);
+            q = divq(1.0f, vf[27][3]);
+            sv::mulV<0x7>(vf[22], sv::ld(vf[27]), sv::ld(vf[6]));
+            sv::subV<0x3>(vf[18], sv::ld(vf[21]), sv::ld(vf[24]));
+            vi2 += 5;
+            sv::mulV<0xF>(vf[30], sv::ld(vf[30]), sv::bc(vf[31][3]));
+            vf[29][2] = mul(vf[29][2], vf[31][3]);
+            vi1 = (clip & 0x3Fu) != 0u ? 1 : 0;
+            sv::mulV<0xF>(acc, sv::ld(vf[20]), sv::bc(1.0f));
+            m.ld(static_cast<uint32_t>(vi12 + 1), vf[28], 4);
+            m.st(static_cast<uint32_t>(vi2), vf[17]);
+            sv::maddV<0xF>(vf[17], sv::ld(acc), sv::ld(vf[19]), sv::bc(vf[31][3]));
+            sv::addV<0x7>(vf[23], sv::ld(vf[31]), sv::ld(vf[30]));
+            sqm(vi2 + 6, vf[29], 0x3u);
+            sv::mulV<0xC>(vf[29], sv::ld(vf[29]), sv::bc(vf[31][3]));
+            m.st(static_cast<uint32_t>(vi2 - 3), vf[18]);
+            sv::mulV<0xF>(vf[21], sv::ld(vf[22]), sv::bc(q));
+            sqm(vi2 + 8, vf[28], 0x3u);
+            sv::maxV<0xF>(vf[17], sv::ld(vf[17]), sv::bc(vf[5][1]));
+            sv::mulV<0xF>(acc, sv::ld(vf[1]), sv::bc(vf[23][0]));
+            vf[28][2] = vf[23][2];
+            sv::maddV<0xF>(acc, sv::ld(acc), sv::ld(vf[2]), sv::bc(vf[23][1]));
+            m.st(static_cast<uint32_t>(vi2 - 1), vf[26]);
+            sv::addV<0x7>(vf[21], sv::ld(vf[21]), sv::ld(vf[7]));
+        } while ((vi3 & 0xFFFF) != (vi4 & 0xFFFF));
+        m.st(static_cast<uint32_t>(vi7), vf[8]);
+        gifBytes(m, static_cast<uint32_t>(vi7), gif);
+        std::memcpy(st.acc, acc, 16);
+        st.q = q;
+        st.clip = clip;
+        st.vi[1] = vi1; st.vi[2] = static_cast<int16_t>(vi2); st.vi[3] = static_cast<int16_t>(vi3);
+        st.vi[4] = static_cast<int16_t>(vi4); st.vi[7] = static_cast<int16_t>(vi7);
+        st.vi[12] = vi12;
+        setFlags(st, vf[21], 0xEu);
+        st.pc = 0x0538u;
+        return kHandled;
+    }
+    // HALOGEN_VU_SIMD as for 0x1c0: 0 scalar, 1 SSE, 2 both from the same state and compared
+    Fallback run0c0(VU1State &st, uint8_t *data, std::vector<uint8_t> &gif)
+    {
+        static const int mode = [] { const char *e = std::getenv("HALOGEN_VU_SIMD"); return e ? std::atoi(e) : 1; }();
+        if (st.vi[5] != 0) return run0c0Scalar(st, data, gif);
+        if (mode == 0) return run0c0Ref(st, data, gif);
+        if (mode == 1) return run0c0Simd(st, data, gif);
+        static std::vector<uint8_t> refData;
+        static std::vector<uint8_t> refGif;
+        static uint64_t kicks = 0, bad = 0;
+        refData.assign(data, data + kQwords * 16u);
+        refGif.assign(gif.begin(), gif.end());
+        VU1State ref = st;
+        const uint32_t s0 = g_sticky, d0 = g_di, ds0 = g_diSticky;
+        const Fallback rr = run0c0Ref(ref, refData.data(), refGif);
+        const uint32_t s1 = g_sticky, d1 = g_di, ds1 = g_diSticky;
+        g_sticky = s0; g_di = d0; g_diSticky = ds0;
+        const Fallback r = run0c0Simd(st, data, gif);
+        ++kicks;
+        const bool same = r == rr && s1 == g_sticky && d1 == g_di && ds1 == g_diSticky && refGif == gif &&
+                          std::memcmp(refData.data(), data, kQwords * 16u) == 0 &&
+                          std::memcmp(&ref, &st, offsetof(VU1State, cycles)) == 0;
+        if (!same && ++bad <= 8) std::fprintf(stderr, "[vusimd] 0xc0 kick %llu differs\n", (unsigned long long)kicks);
+        if ((kicks & 0xFFFFu) == 0u) std::fprintf(stderr, "[vusimd] 0xc0 kicks %llu differ %llu\n",
+                                                 (unsigned long long)kicks, (unsigned long long)bad);
+        return r;
+    }
     // HALOGEN_VU_SIMD as for 0x1c0: 0 scalar, 1 SSE, 2 both from the same state and compared
     Fallback run3ce0Hud(VU1State &st, uint8_t *data, std::vector<uint8_t> &gif)
     {
@@ -2851,7 +3014,29 @@ bool HalogenNativeVu1(uint32_t startPC, VU1State &st, uint8_t *data, uint32_t da
     static uint64_t counts[vuworld::kFallbackCount]{};
     if (startPC == enginedraw::kNativePc) return enginedraw::emit(st, data, gif);
     static const bool verbose = std::getenv("HALOGEN_NATIVE_VU_STAT") != nullptr;
+    static const bool vutime = [] { const char *e = std::getenv("HALOGEN_FPLOG"); return e && std::strstr(e, "vutime"); }();
+    const auto t0 = vutime ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    const uint32_t key = startPC | ((startPC == 0xC0u || startPC == 0xB8u) && st.vi[5] ? 0x10000u : 0u); // 1xxxx: 0x548 path
     const vuworld::Fallback r = vuworld::run(startPC, st, data, dataSize, gif);
+    if (vutime)
+    { // FPLOG token vutime: wall time and kicks per program (EE thread), every 5 s
+        static std::map<uint32_t, std::pair<uint64_t, uint64_t>> per; // pc -> ns, kicks
+        static auto last = t0;
+        const auto t1 = std::chrono::steady_clock::now();
+        auto &e = per[key];
+        e.first += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
+        ++e.second;
+        if (t1 - last >= std::chrono::seconds(5))
+        {
+            std::fprintf(stderr, "[native-vu] vutime 5s (pc ms kicks):");
+            for (const auto &kv : per)
+                std::fprintf(stderr, " %x %.0f %llu", kv.first, double(kv.second.first) / 1e6,
+                             static_cast<unsigned long long>(kv.second.second));
+            std::fprintf(stderr, "\n");
+            per.clear();
+            last = t1;
+        }
+    }
     if (r == vuworld::kHandled && (startPC == 0xC0u || startPC == 0xB8u) && enginedraw::gpuEnabled())
         enginedraw::gpuFx(1u, gif.data(), gif.size()); // particles for the GPU frame
     if (r == vuworld::kHandled && startPC == 0x1C0u && enginedraw::gpuEnabled() && !gif.empty())

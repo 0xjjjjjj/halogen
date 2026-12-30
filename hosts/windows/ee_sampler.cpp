@@ -35,6 +35,7 @@ namespace
     std::atomic<bool> g_stop{false};
     std::unordered_map<uint64_t, uint64_t> g_self, g_incl, g_bself, g_bincl, g_bcaller;
     std::unordered_map<uint64_t, uint64_t> g_sself, g_sincl; // busy samples of engine frames over 16.7 ms
+    std::unordered_map<uint64_t, uint64_t> g_pc; // FPLOG token samppc: busy leaf RVAs in the exe
     uint64_t g_samples = 0, g_busy = 0, g_slowBusy = 0, g_slowFrames = 0, g_frames = 0;
     // Busy samples of the engine frame in progress (ftstat::g_seq), folded in once its busy is known
     std::vector<std::vector<uint64_t>> g_pend;
@@ -120,6 +121,7 @@ namespace
             c.ContextFlags = CONTEXT_FULL;
             if (!GetThreadContext(h, &c)) { ResumeThread(h); continue; }
             keys.clear();
+            const DWORD64 rip0 = c.Rip;
             for (int depth = 0; depth < 48 && c.Rip; ++depth)
             {
                 keys.push_back(keyOf(c.Rip, exeBase, exeEnd));
@@ -151,6 +153,8 @@ namespace
             if (std::binary_search(keys.begin(), keys.end(), waitKey)) continue; // blocked in a wait
             ++g_busy;
             ++g_bself[leaf];
+            static const bool pcs = [] { const char *f = std::getenv("HALOGEN_FPLOG"); return f && std::strstr(f, "samppc"); }();
+            if (pcs && rip0 >= exeBase && rip0 < exeEnd && g_pc.size() < 4096u) ++g_pc[rip0 - exeBase];
             if (caller) ++g_bcaller[caller];
             for (uint64_t k : keys) ++g_bincl[k];
             if (seq != g_pendSeq) foldPending(seq);
@@ -198,6 +202,7 @@ namespace
         print("self", g_self, 30, g_samples);
         print("incl", g_incl, 60, g_samples);
         print("bself", g_bself, 100, g_busy);
+        print("pc", g_pc, 60, g_busy);
         print("bincl", g_bincl, 200, g_busy);
         print("bcaller", g_bcaller, 60, g_busy);
         std::fprintf(stderr, "[eesamp] slow frames=%llu of %llu busy samples=%llu\n",
