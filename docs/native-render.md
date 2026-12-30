@@ -1660,7 +1660,10 @@ the fplog present count, so 240 script frames are about 2 s.
 | s14:3 fight, mashing (wide) | 29.77 / 19.57 | - | 52.55 / 38.10 |
 | s04:1 cave walk | 59.86 / 57.00 | 59.97 / 59.56 | 60.00 / 59.83 |
 
-efps mean / min. agent/fpcold's FTZ+DAZ exe on the 2 s casting run: 32.25 / 26.11 (denormals are not the
+efps mean / min. Rows 1, 2 and 5 use DRAW_DISTANCE=ps2. Wide on the laptop (TLS fix, thread off / on):
+Kelethin walk 59.72 / 59.00 (busy 12.6 ms); cave walk 59.90 / 57.75 (14.9 ms) / 59.81 / 58.40 (12.1 ms);
+the fight row above. Launcher advice: default wide plus `HALOGEN_VU1_THREAD=1` on the laptop.
+agent/fpcold's FTZ+DAZ exe on the 2 s casting run: 32.25 / 26.11 (denormals are not the
 cause). Mashing still misses the 55 gate: with the VU1 thread the worker is the limit. In a mashing
 profile (thread off, % of EE busy) 0xc0 is 11.6, `emit` 11.3 (the ice shard models), gpuFx 6.5, VIF1
 4.6, and about 17% sits between `VU1Interpreter::execute` and the native program: PATH1 submission of
