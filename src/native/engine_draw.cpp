@@ -960,8 +960,10 @@ namespace
                 g_gdWindow = 1;
             }
         }
-        if (g_gdEvery > 0 && frame % g_gdEvery == 0) atDump = true; // _DUMP_EVERY=N: every Nth engine frame
         const bool hostIdle = [] { std::lock_guard<std::mutex> lk(g_gpuMutex); return !g_gpuReady && !g_gpuPending; }();
+        static bool everyDue = false; // _DUMP_EVERY=N: every Nth engine frame, or the next one the host allows
+        if (g_gdEvery > 0 && frame % g_gdEvery == 0) everyDue = true;
+        if (everyDue && hostIdle) atDump = true, everyDue = false;
         if (g_gpu && !g_gpuDump.empty() && hostIdle && // a frame the host has not taken must not be replaced
             (atDump || (presentNo() >= g_gd0 && presentNo() <= g_gd1 && presentNo() != dumped)))
         { // HALOGEN_GPU_DRAW_DUMP: whole frames (every mesh) to DIR/gpu_PRESENT.gpf for ed_gpu
