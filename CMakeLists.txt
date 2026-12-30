@@ -414,6 +414,9 @@ if(HALOGEN_PGO_FLAGS)
     foreach(t recompiled_game ps2_runtime ps2_iop halogen_core halogen-windows-host)
         if(TARGET ${t})
             target_compile_options(${t} PRIVATE ${HALOGEN_PGO_FLAGS})
+            if(HALOGEN_PGO STREQUAL "use" AND NOT t STREQUAL "recompiled_game") # threads race value counters
+                target_compile_options(${t} PRIVATE -fprofile-correction)
+            endif()
         endif()
     endforeach()
     if(HALOGEN_PGO STREQUAL "use" AND TARGET recompiled_game) # postreload gcse: hours on register_functions

@@ -114,7 +114,7 @@ winhost-pgo-train:
 
 winhost-pgo:
 	$(MAKE) winhost-configure WINHOST_BUILD=$(PGO_BUILD) \
-		WINHOST_CMAKE_EXTRA="-DHALOGEN_PGO=use -DHALOGEN_PGO_DIR=$(realpath $(PGO_PROFILE))"
+		WINHOST_CMAKE_EXTRA="-DHALOGEN_PGO=use -DHALOGEN_PGO_DIR=$(realpath $(PGO_PROFILE)) $(PGO_CMAKE_EXTRA)"
 	ninja -C $(PGO_BUILD) -j16 halogen-windows-host
 
 winhost-pgo-all: winhost-pgo-gen winhost-pgo-train winhost-pgo
