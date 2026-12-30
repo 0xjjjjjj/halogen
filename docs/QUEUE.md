@@ -664,6 +664,21 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   `/ORDER`-style for lld-link) behind a make variable, default off; the gcc build unchanged. **Gate:** the ordered
   exe links, `nm -n` shows the listed functions contiguous in list order, Linux det passes. Timing on the laptop is
   the owner agents' job.
+- [ ] **44. Denormals: flush to zero like the PS2.** OWNER AGENTS. The PS2 EE FPU and VUs have no denormals (they
+  flush to zero); the 39a audit found no FTZ/DAZ setting anywhere, so host math runs IEEE denormals, up to ~30x
+  slower per op (Doumler, Meeting C++ 2016). Decaying values (particle fades, easing, the native mixer's reverb and
+  filter tails in src/native/snd/) are the usual spike source. First check whether the runtime's float helpers
+  (ps2_runtime_macros.h, ps2_round.h, the VU float paths) already flush; then set FTZ+DAZ (MXCSR bits 15 and 6; FPCR
+  FZ on ARM64) on the EE thread, the VU1 worker and the audio thread at start. **Gate:** det and replay still pass
+  (or any hash change is shown to be denormal flushing that matches PS2 semantics); laptop walk A/B, busy ms and
+  min efps no worse; a count of denormal operands seen before the change, from a probe, in the report.
+- [ ] **45. Cold code pages on first use.** OWNER AGENTS. The exe is ~155 MB of recompiled code; the first call
+  into a function never run before can fault its page in from disk on top of cold caches (Cook, CppCon 2017: rare
+  paths are slow because they are cold). Test: HALOGEN_PREFAULT=1 touches every page of the exe's .text once at
+  start (read one byte per 4 KB page; or VirtualLock / PrefetchVirtualMemory on Windows), then compare dips on a
+  fresh walk against a second pass over the same route with and without it; report page-fault counts per frame
+  (GetProcessMemoryInfo PageFaultCount delta in the FPLOG mem line). **Gate:** a measured answer: dip frames with
+  faults vs without; keep the switch on if it cuts dips; pairs with 39e (hot-function order).
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
   Partial run 2026-12-29 on the Demon Stone prototype already in `bin/` (SLUS_208.04, Stormfront's licensed
