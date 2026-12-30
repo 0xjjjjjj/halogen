@@ -1490,7 +1490,7 @@ below 4:3 the hook calls the original unchanged. Top, bottom, near and far are n
 ## VU1 thread (2026-12-30, agent/vu1thread)
 
 - **What runs where** (vendor `ps2_vu1_thread.cpp`, `ps2_memory.cpp` processPendingTransfersImpl,
-  default on, `HALOGEN_VU1_THREAD=0` or FPLOG token `novu1thread`: every kick inline as before): a
+  off by default; `HALOGEN_VU1_THREAD=1` or FPLOG token `vu1thread` turns it on): a
   D1 (VIF1) or D2 (GIF) kick still gathers its chain on the EE (normal-mode kicks copy their source
   bytes), sets the DMAC registers and queues the completion as before; the bytes go to a 1024-kick
   SPSC ring and one worker runs them in kick order: PATH3 submits, VIF1 unpack, VU1 (native and
@@ -1534,6 +1534,10 @@ below 4:3 the hook calls the original unchanged. Top, bottom, near and far are n
   cave is worker-bound: 8.9 ms of worker time and 5.8 ms of frame-end wait per frame (stats run),
   so heavy stretches gain nothing; the EE's own time also grows (two busy cores clock lower on
   the laptop). efps is capped by the 60 fps pacing in most stretches.
+- **Why off by default**: desktop Windows cave (s04:1) with the GPU shared with the local LLM
+  (2026-12-30 night): with the thread on, paraLLEl feed stalls at t=30 and the run stays at 18-23
+  efps (2 of 2 runs, frame 2600 not reached in 300 s); with it off the same stalls clear (35 efps;
+  60 in a run minutes earlier). Not understood yet; Kelethin was unaffected.
 - **Next lead**: split the worker into a VU1 stage and a GS stage (GS frontend, tap feed, HUD tap)
   with a second ordered ring; gpuFx reads the GS state at its kick, so that read needs the GS
   stage to have reached the kick.
