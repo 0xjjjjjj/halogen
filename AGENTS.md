@@ -42,7 +42,10 @@ task. After a compaction, re-read the queue's top item before continuing.
   `make winhost-pgo-train` (walks on the desktop, or `PGO_HOST=sleeperblade`; gcda files to the gitignored
   `pgo-data/profile`), `make winhost-pgo` (`build-winhost-pgo`). CMake switch `-DHALOGEN_PGO=gen|use`,
   `HALOGEN_PGO_DIR`; empty is the plain build. Never commit `pgo-data/` (game-derived). Retrain after large
-  code changes: a stale profile is safe but loses gain.
+  code changes: a stale profile is safe but loses gain. Each build is 35-50 min (long poles: unity_263 with
+  the 8 MB sub_011ADC68, unity_239 with register_functions.cpp); training is ~22 min (two 600 s walks, pads
+  keyed to engine frames because the instrumented EE runs ~18 efps). Code a training walk never reaches is
+  size-optimized: if a new scene dips on the PGO exe only, train on it.
 - **Runtime logs:** PS2Recomp's `RUNTIME_LOG` output (ELF loading lines, `Kernel/Stubs/CD.cpp` traces, DMA stub
   logs) only exists if the build was configured with
   `-DPS2X_ENABLE_RUNTIME_LOGS=ON`. Check `grep PS2X_ENABLE_RUNTIME_LOGS <builddir>/CMakeCache.txt` before
