@@ -31,6 +31,8 @@
 #include "draw_distance.h"
 #include "ee_sampler.h"
 #include "frame_pacer.h"
+#include "runtime/ps2_fpenv.h"
+#include "runtime/ps2_prefault.h"
 #include "vblank_clock.h"
 #include "frame_stats.h"
 #include "gpu_draw.h"
@@ -830,18 +832,35 @@ void logMem(Device &device, const gpudraw::MeshCache &c, double t)
     const enginetex::MemStats et = enginetex::memStats();
     const enginedraw::MemStats ed = enginedraw::memStats();
     const auto mb = [](uint64_t v) { return double(v) / 1048576.0; };
+    static uint64_t pfLast = 0;
+    const uint64_t pfNow = ps2prefault::pageFaults();
+    std::fprintf(stderr, "[windows-host] mem t=%.1f pagefaults=%llu (+%llu)", t, (unsigned long long)pfNow,
+                 (unsigned long long)(pfNow - pfLast));
+    pfLast = pfNow;
     std::fprintf(stderr,
-                 "[windows-host] mem t=%.1f private=%.0fMB ws=%.0fMB vram=%.0f/%.0fMB granite=%.0fMB"
+                 " private=%.0fMB ws=%.0fMB vram=%.0f/%.0fMB granite=%.0fMB"
                  " | gpu meshes=%zu %.0fMB tex=%zu %.0fMB up=%zu %.0fMB dropped=%llu failed=%llu/%llu"
                  " | tap images=%llu held=%.0fMB host=%.0fMB handed=%llu cache=%llu content=%llu swept=%llu capped=%llu/%llu"
                  " queued=%.1fMB | ee meshes=%llu %.0fMB sent=%llu\n",
-                 t, priv, ws, vram, vbudget, tracked, c.entries.size(), mb(c.meshBytes), c.textures.size(),
+                 priv, ws, vram, vbudget, tracked, c.entries.size(), mb(c.meshBytes), c.textures.size(),
                  mb(c.texBytes), c.hudUp.size(), mb(c.upBytes), (unsigned long long)c.texDropped,
                  (unsigned long long)c.meshFailed, (unsigned long long)c.texFailed, (unsigned long long)et.images,
                  mb(et.heldBytes), mb(et.hostBytes), (unsigned long long)et.handed, (unsigned long long)et.cache,
                  (unsigned long long)et.content, (unsigned long long)et.dropped, (unsigned long long)et.capped,
                  (unsigned long long)et.capAge, mb(et.queuedBytes),
                  (unsigned long long)ed.meshes, mb(ed.meshBytes), (unsigned long long)ed.sent);
+    // renderer draws in the last 5 s and those skipped: mesh not on the GPU, old build, no texture
+    static gpudraw::Stats last;
+    const gpudraw::Stats &s = gpudraw::stats();
+    std::fprintf(stderr,
+                 "[windows-host] skips t=%.1f frames=%llu draws=%llu nomesh=%llu oldgen=%llu notex=%llu"
+                 " fx batches=%llu notex=%llu drawn=%llu white=%llu untex=%llu\n",
+                 t, (unsigned long long)(s.frames - last.frames), (unsigned long long)(s.draws - last.draws),
+                 (unsigned long long)(s.noMesh - last.noMesh), (unsigned long long)(s.oldGen - last.oldGen),
+                 (unsigned long long)(s.noTex - last.noTex), (unsigned long long)(s.fxBatches - last.fxBatches),
+                 (unsigned long long)(s.fxNoTex - last.fxNoTex), (unsigned long long)(s.fxDraws - last.fxDraws),
+                 (unsigned long long)(s.white - last.white), (unsigned long long)(s.untex - last.untex));
+    last = s;
 }
 
 // FPLOG ftdist: engine frame interval and EE busy distribution, then the slowest frames in full
@@ -872,6 +891,22 @@ void printFtdist(const char *label, const std::vector<ftstat::Rec> &recs, size_t
                  label, recs.size(), pct(dt, 0.5), pct(dt, 0.95), pct(dt, 0.99), pct(dt, 1.0), pct(busy, 0.5),
                  pct(busy, 0.95), pct(busy, 0.99), pct(busy, 1.0), over16, over33, busy16, vb[0], vb[1], vb[2],
                  vb[3], mode30);
+    // item 45: do slow frames (dt > 20 ms) carry the page fault bursts (>= 64 faults)?
+    uint64_t pfAll = 0, pfDip = 0, nDip = 0, burst = 0, burstDip = 0;
+    std::vector<double> pf;
+    for (const ftstat::Rec &r : recs)
+    {
+        const bool dip = r.dtNs > 20000000u, b = r.faults >= 64u;
+        pfAll += r.faults, pf.push_back(double(r.faults));
+        nDip += dip, pfDip += dip ? r.faults : 0, burst += b, burstDip += b && dip;
+    }
+    std::fprintf(stderr,
+                 "[windows-host] ftpf %s faults=%llu per frame p50/p99/max=%.0f/%.0f/%.0f dips=%llu"
+                 " faults/dip=%.1f faults/other=%.1f bursts=%llu bursts_in_dips=%llu\n",
+                 label, (unsigned long long)pfAll, pct(pf, 0.5), pct(pf, 0.99), pct(pf, 1.0),
+                 (unsigned long long)nDip, nDip ? double(pfDip) / double(nDip) : 0.0,
+                 recs.size() > nDip ? double(pfAll - pfDip) / double(recs.size() - nDip) : 0.0,
+                 (unsigned long long)burst, (unsigned long long)burstDip);
     std::vector<size_t> idx(recs.size());
     for (size_t i = 0; i < idx.size(); ++i) idx[i] = i;
     worst = std::min(worst, idx.size());
@@ -890,9 +925,10 @@ void printFtdist(const char *label, const std::vector<ftstat::Rec> &recs, size_t
             line += b;
         }
         std::fprintf(stderr, "[windows-host] ftslow %s #%zu dt=%.2f busy=%.2f vb=%u lfvb=%u mode30=%u"
-                     " vblate=%.2f paceover=%.2f%s\n",
+                     " vblate=%.2f paceover=%.2f pf=%llu%s\n",
                      label, idx[k], r.dtNs / 1e6, (r.dtNs - std::min(r.idleNs, r.dtNs)) / 1e6, r.vblanks, r.lfvb,
-                     r.mode30, r.vbLateMaxNs / 1e6, r.paceOverMaxNs / 1e6, line.c_str());
+                     r.mode30, r.vbLateMaxNs / 1e6, r.paceOverMaxNs / 1e6, (unsigned long long)r.faults,
+                     line.c_str());
     }
 }
 
@@ -900,6 +936,8 @@ void printFtdist(const char *label, const std::vector<ftstat::Rec> &recs, size_t
 
 int main(int argc, char **argv)
 {
+    ps2fpenv::threadStart("host");
+    ps2prefault::runIfEnabled();
     std::string elf, cdRoot, mcRoot, padSpec;
     bool padEngine = false;
     std::string dumpPath, pngDir, loadSave;
@@ -1155,6 +1193,11 @@ int main(int argc, char **argv)
     double periodMs = 1000.0 / 60.0; // measured refresh (window) or loop period (offscreen)
     auto lastTick = std::chrono::steady_clock::now(), lastFlip = lastTick;
     uint64_t paceEf = 0;
+    uint64_t shownStampNs = 0; // FPLOG tstep: core stamp of the newest engine frame taken
+    FILE *flipCsv = nullptr;
+    if (const char *p = std::getenv("HALOGEN_TSTEP_CSV"))
+        if ((flipCsv = std::fopen((std::string(p) + ".flips.csv").c_str(), "w")))
+            std::fprintf(flipCsv, "flip_ns,frame_ns\n");
     constexpr double kField = 1000.0 / 60.0;
     int64_t displayNs = 0; // guest vblank period locked to N measured refreshes (window)
     uint32_t vbRefreshes = 0; // N: refreshes per guest vblank when locked (1 at 60 Hz, 4 at 240 Hz)
@@ -1231,6 +1274,8 @@ int main(int argc, char **argv)
                 lastWork = work;
                 lastIdle = idle;
                 if (device) logMem(*device, gpuMeshes, std::chrono::duration<double>(now - runStart).count());
+                ps2fpenv::report("5s", 0);
+                ps2prefault::reportBigNew("5s", 0);
                 logHostAudio("t");
                 if (ftstat::on())
                 { // per engine frame (EE side) and per host loop pass; the run line covers t >= 90 s
@@ -1500,6 +1545,7 @@ int main(int argc, char **argv)
                     ++takePhase[std::clamp(int((tp - std::floor(tp)) * per / 1e6 / periodMs), 0, 9)];
                 }
                 if (enh) arrived = took;
+                if (took) shownStampNs = halogen_core_engine_frame_ns(core);
                 if (took)
                 {
                     if (!gsLock.owns_lock())
@@ -1542,6 +1588,10 @@ int main(int argc, char **argv)
             { // window: the flips shown; offscreen: new frames per loop pass (the unpaced window)
                 flipMs.push_back(std::chrono::duration<double, std::milli>(tnow - lastFlip).count());
                 lastFlip = tnow;
+                if (flipCsv && windowed)
+                    std::fprintf(flipCsv, "%lld,%llu\n", (long long)std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                     tnow.time_since_epoch()).count(),
+                                 (unsigned long long)(enh ? shownStampNs : halogen_core_engine_frame_ns(core)));
             }
             if (!host.profile && pacer.naive.holds.size() > 4096)
                 pacer.naive.clear(), pacer.paced.clear(), flipMs.clear(); // stats only print with FPLOG
@@ -1741,6 +1791,7 @@ int main(int argc, char **argv)
         host.queueCap = 0; // the EE may still transfer while it stops: never wait for a drain now
     }
     host.queueDrained.notify_all();
+    if (flipCsv) std::fclose(flipCsv);
     if (host.profile)
     {
         for (uint32_t h : pacer.naive.holds) naiveRun.add(h);
@@ -1776,6 +1827,8 @@ int main(int argc, char **argv)
     g_host = nullptr;
     std::atomic<bool> stopped{false};
     logHostAudio("end");
+    ps2fpenv::report("end", 25);
+    ps2prefault::reportBigNew("end", 20);
     std::thread([core, &stopped] { halogen_core_destroy(core); stopped = true; }).detach();
     for (int i = 0; i < 50 && !stopped; ++i)
         std::this_thread::sleep_for(std::chrono::milliseconds(100));

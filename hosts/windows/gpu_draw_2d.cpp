@@ -240,12 +240,14 @@ void drawHud(Device &device, CommandBuffer &cmd, const MeshCache &cache, const e
     // HALOGEN_HUD_FILTER=0: plain nearest for every texel (the old look)
     static const bool asGs = [] { const char *s = std::getenv("HALOGEN_HUD_FILTER"); return !(s && *s == '0'); }();
     // HUD pixel rect (GS scissor, inclusive) to target pixels, through the same 4:3 mapping
-    auto scissorOf = [&](const uint16_t *sc) {
+    bool runWide = false;
+    auto scissorOf = [&](const uint16_t *sc, bool wide) {
         auto px = [&](float v, float n, float s, unsigned size) {
             const float t = ((v / n * 2.0f - 1.0f) * s + 1.0f) * 0.5f * float(size);
             return int(std::lround(std::max(0.0f, std::min(t, float(size)))));
         };
-        const int x0 = px(sc[0], float(hud.width), sx, opt.width), x1 = px(sc[1] + 1.0f, float(hud.width), sx, opt.width);
+        const float sxs = wide ? 1.0f : sx;
+        const int x0 = px(sc[0], float(hud.width), sxs, opt.width), x1 = px(sc[1] + 1.0f, float(hud.width), sxs, opt.width);
         const int y0 = px(sc[2], float(hud.height), sy, opt.height);
         const int y1 = px(sc[3] + 1.0f, float(hud.height), sy, opt.height);
         VkRect2D r{{x0, y0}, {uint32_t(std::max(0, x1 - x0)), uint32_t(std::max(0, y1 - y0))}};
@@ -253,7 +255,7 @@ void drawHud(Device &device, CommandBuffer &cmd, const MeshCache &cache, const e
     };
     auto flush = [&]() {
         if (run.empty()) return;
-        cmd.set_scissor(scissorOf(runSc));
+        cmd.set_scissor(scissorOf(runSc, runWide));
         if (runTex) cmd.set_texture(0, 0, *runTex, runSampler);
         cmd.set_blend_enable(runBlend != kOpaque);
         cmd.set_blend_op(VK_BLEND_OP_ADD);
@@ -286,14 +288,18 @@ void drawHud(Device &device, CommandBuffer &cmd, const MeshCache &cache, const e
         const bool wrap = textured && (p.clamp & 3u) == 0u;
         const StockSampler smp = linear || sharp ? (wrap ? StockSampler::LinearWrap : StockSampler::LinearClamp)
                                                  : (wrap ? StockSampler::NearestWrap : StockSampler::NearestClamp);
+        // A flat sprite across the whole HUD width (cutscene letterbox bars) spans the widescreen too
+        const bool wide = p.type == 6u && !p.tme && p.nv >= 2 && std::min(p.v[0].x, p.v[1].x) <= 0.0f &&
+                          std::max(p.v[0].x, p.v[1].x) >= float(hud.width);
         if (b != runBlend || !runSc || std::memcmp(runSc, p.scissor, sizeof(p.scissor)) != 0 || view != runTex ||
-            smp != runSampler)
+            smp != runSampler || wide != runWide)
             flush();
+        runWide = wide;
         runBlend = b;
         runSc = p.scissor;
         runTex = view;
         runSampler = smp;
-        emit(run, p, hud, sx, sy, as, fix, textured, sharp);
+        emit(run, p, hud, wide ? 1.0f : sx, sy, as, fix, textured, sharp);
     }
     flush();
     restore();

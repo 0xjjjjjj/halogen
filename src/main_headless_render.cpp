@@ -34,6 +34,7 @@
 #include "native/profile.h"
 #include "native/fps_mode.h"
 #include "native/draw_distance.h"
+#include "native/ee_sampler.h"  // [tmp] item 39d: HALOGEN_FPLOG=samp EE sampler
 #include <algorithm>
 #include <chrono>
 #include <thread>
@@ -47,6 +48,8 @@
 // ---------------------------------------------------------------------------
 void installNativeIop(PS2Runtime &runtime);
 #include "native/snd/native_sound.h"
+#include "runtime/ps2_fpenv.h"
+#include "runtime/ps2_prefault.h"
 static PS2Runtime* g_runtime = nullptr;
 static uint64_t g_callCount = 0;
 static uint64_t g_maxCalls = 0;
@@ -460,6 +463,7 @@ static void signalHandler(int sig)
     if (g_runtime) {
         g_runtime->requestStop();
     }
+    eesamp::report(); // [tmp] item 39d: the report must survive a fatal-signal exit too
     signal(sig, SIG_DFL);
     raise(sig);
 }
@@ -546,6 +550,8 @@ static bool parsePadScript(const std::string &spec)
 // ---------------------------------------------------------------------------
 int main(int argc, char* argv[])
 {
+    ps2fpenv::threadStart("main");
+    ps2prefault::runIfEnabled();
     std::string elfPath, cdRoot, mcRootArg, frameDirStr, loadSaveCard;
     int loadSaveSlot = -1;
     for (int i = 1; i < argc; ++i) {
@@ -867,6 +873,8 @@ int main(int argc, char* argv[])
     try {
         // Run EE scheduler in a thread so we can extract frames on the main thread
         std::thread dispatchThread([&]() {
+            ps2fpenv::threadStart("ee");
+            eesamp::attach(); // [tmp] item 39d: this thread is the EE; HALOGEN_FPLOG=samp arms it
             try {
                 runtime.eeScheduler().reset(rdram, ctx);
                 runtime.eeScheduler().run();
@@ -946,6 +954,11 @@ int main(int argc, char* argv[])
                     std::cerr << std::dec << "[render] fplog t=" << std::chrono::duration<double>(nowT - startTime).count()
                               << " vb=" << vb << " ef=" << ef << " efps=" << (ef - lastEf) / dt
                               << " vbps=" << (vb - lastVb) / dt << " busy_ms=" << busyMs;
+                    static uint64_t pfLast = 0;
+                    uint64_t major = 0;
+                    const uint64_t pf = ps2prefault::pageFaults(&major);
+                    std::cerr << " pagefaults=+" << pf - pfLast << " major=" << major;
+                    pfLast = pf;
                     if (g_creatureDrawGen) {
                         const uint64_t cs = g_creatureSum.exchange(0, std::memory_order_relaxed);
                         std::cerr << " creatures=" << (ef > lastEf ? double(cs) / double(ef - lastEf) : 0.0)
@@ -953,6 +966,7 @@ int main(int argc, char* argv[])
                     }
                     std::cerr << std::endl;
                     lastT = nowT; lastEf = ef; lastVb = vb; lastIdle = idle;
+                    ps2fpenv::report("5s", 0);
                 }
             }
 
@@ -1351,9 +1365,11 @@ int main(int argc, char* argv[])
         }
         runtime.requestStop();
         dispatchThread.join();
+        ps2fpenv::report("end", 25);
 
         // [tmp] item 2 (2026-12-15): final dispatcher-counter dump (only reached
         // if the run ends before the timeout).
+        eesamp::report(); // [tmp] item 39d: stop the sampler and print the top functions
         Rcc2Dump("join");
         Rcc2ArgDump("join"); // [tmp]
 

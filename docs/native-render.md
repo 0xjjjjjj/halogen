@@ -1507,6 +1507,53 @@ VIF1 7.3, gpuFx 5.2): no single cause, the steady cost there. Host presents (pps
 limit: cave 52.6 per s at efps 59.2 vs main's 55.1 at efps 51 (host pass p50 11.1 ms both). The mesh
 `unordered_map` is 0.3% of busy: a flat table would not show.
 
+### Guest time steps: no heartbeat in the engine (item 42, 2026-12-30, agent/timestep)
+
+How CoN steps time: `gameLoop` (0x2cf048) calls `engineGetAIStepCount` (0x1913d8) once per engine
+frame and runs `coreGameStep(n)` (0x2cee28), n fixed AI ticks (AI, animation, physics). In the 60
+fps mode n = clamp(`nextFrameDrop` + 1, 1, 2), and `nextFrameDrop` (0x4843f0) is never written, so
+n = 1 always. In the 30 fps mode n = clamp(`lastFrameVBlankCount`, 1, 2), the previous frame's T0
+(576 kHz, mode 0x82 set in engineInit) rounded to fields of 0x2626 ticks; a 30 mode frame is at
+least 2 fields, so n = 2. No wall-clock delta reaches the simulation: the step is an integer and
+the T0 rounding has half a field of margin, so host jitter cannot make it wobble. The other
+time reads (COP0 Count in gameLoop and save code, `VITimer::GetTime` in splash fx, VIStation
+and UI text) are not in the frame step. `engineLastAITime` (0x4843e8) is a T0 delta written and never read.
+
+FPLOG token `tstep` (`fps_mode.cpp`): per engine frame the n the game used, the mode, the fields
+its picture follows the previous one (flip at the first vblank after the frame end, one field
+after the previous flip, two in 30 mode), T0 at the busy read (after `texturePackDown`, as
+0x190aec reads it), `lastFrameVBlankCount`, and each mode flip with its cause; a `5s` and a
+`run` line. `HALOGEN_TSTEP_CSV=path` writes the frames there and, in the window host, the
+paced flips (`path.flips.csv`: flip time, stamp of the engine frame shown), joined by stamp.
+
+Laptop, Kelethin s10:0 walk (item pad script), 150 s, HOSTCLOCK replace GPU_DRAW ps2 distance,
+another `halogen-windows-host.exe` (not ours, started 9:28) using ~1.8 cores all the while:
+
+| run | n per frame | fields per frame | mode flips | efps, EE busy |
+|---|---|---|---|---|
+| offscreen FPS_MODE=60 | 1 on 100%, sd 0 | 1: 87-91%, 2: 9-13% | 0 | 54, 18.3 ms |
+| offscreen auto | 2 on 100%, sd 0 | 2 on 99-100% | 1 (60->30 at vb 1381) | 30 |
+| window FPS_MODE=60 | 1 tick per flip on 5698 of 5703 | holds 3-7 refreshes (4: 29%) | 0 | 51, 19.5 ms |
+| window auto | 2 ticks per flip on 3527 of 3527 | holds 2-9 refreshes (8: 50%) | 1 (60->30 at vb 1390) | 30 |
+| offscreen intro cutscene (boot, auto, vb 4050-4800) | 1 on 743 of 743 | 1 on 742 (one 7-field load) | 0 (60 mode) | 59.5 |
+
+Linux NORASTER: Kelethin walk auto n = 1 on every play frame, 0 flips; the intro cutscene in the
+60 mode, n = 1, 648 of 649 frames 1 field. So the step never wobbles; what varies is how long
+each step stays on screen: a frame over a field (EE busy 18-20 ms here) shows one tick for two
+fields, and in the window the host loop also ran late (759-763 passes per 5 s without a wait, so
+holds of 3/5/6 refreshes around the 4). That is the opposite of Croteam's heartbeat (constant
+display, variable step) and exact guest quanta cannot fix it: there is no measured step to make
+exact, and a missed field is a real overrun. `HALOGEN_TIME_QUANTA` was not added.
+
+Mode flips (auto): 60->30 needs 31 frames in a row that found the flip queue free
+(`switchTo30Counter`, i.e. each ended after the vblank its predecessor flipped at); on the laptop
+that is the first half second of play (T0 busy p50 17-24 ms over the last 32 frames). 30->60
+needs T0 busy under one 16.96 ms field (0x2626), the slack summed past 0x7273 (about 3 fields)
+with no slower frame between; at a busy p50 of 18 ms that never happens, so auto holds 30. In the
+boot run the flips (vb 4950/5799, 9369/10050) are outside the cutscene: loads (busy p50 49-56 ms)
+and then a 17.4 ms stretch. The cutscene shaking and the HUD gauges are therefore not time
+steps; the per-field picture (field offsets in the 60 mode, SCANMSK) is agent/hudgauge's lead.
+
 ## Widescreen world cull (item 34, 2026-12-28, agent/widecull)
 
 The cull is a 6-plane frustum test, no radius. `worldInit` calls `worldSetFrustum(50, 1.33, 80, 1)`
@@ -1627,3 +1674,78 @@ below 4:3 the hook calls the original unchanged. Top, bottom, near and far are n
 - **Next lead**: split the worker into a VU1 stage and a GS stage (GS frontend, tap feed, HUD tap)
   with a second ordered ring; gpuFx reads the GS state at its kick, so that read needs the GS
   stage to have reached the kick.
+
+## HUD gauge shake and cutscene HUD (2026-12-30, agent/hudgauge)
+
+- Gauge shake, 60 fps mode: `engineGetField` 0x191300 has four callers, all HUD drawers
+  (`textureDrawSuperColor` 0x16e860, `drawTexture` 0x16dc60, `textureDrawColorSpecialHalo`
+  0x16e050, `subfontPrintu`). With the field flag at 0x4844ac set (always, from `gameLoop`) they
+  snap y to the field's row parity: in s10:0 dumps a gauge layer (T4 sprite, tbp 14738) sat at
+  y 62..70 and 64..72 on alternate frames. `frameStartPacket` 0x18fac0 gets the field as its third
+  argument and sets XYOFFSET 1824 or 1824.5. `fps_mode.cpp` now holds both (field 1 for the HUD,
+  field 0 for the frame start), the values the 30 fps mode draws with. `HALOGEN_FIELD_HOLD=0`: off.
+- Cutscene letterbox and subtitles missing in G: the intro cutscene clips the 3D to scissor rows
+  42-373 and draws the black bars (y -16..42, 374..464) and the subtitles (rows 376-434) into the
+  same target outside that band. `classify` took the HUD window from the 3D's scissor (1280x332)
+  and cut them off; it now uses the union of the target's scissors (1280x448; Kelethin unchanged).
+## Spell slowdown and Lesser Faydark voids (2026-12-30, agent/spellpop)
+
+Laptop (i7-9750H, RTX 2070 Max-Q), offscreen with `HALOGEN_FPLOG=1,gpulive`, FPS_MODE=60, efps per 5 s for
+t >= 30 s of 150 s. Casting is keyboard F (CIRCLE). The host's pad-script frame counter runs about twice
+the fplog present count, so 240 script frames are about 2 s.
+
+- **What the spell costs.** The cast is FrostStorm (`msg_run__15FrostStormSpell`, ice shards drawn as
+  models): one cast is about 5300 particles over about 8 s, so a cast every 2 s keeps about 30k alive,
+  about 1000 kicks of program 0xc0 (32 particles each) per engine frame. G and H agree on the picture
+  (`/tmp/spellpop/png_k1_m.png`). On main the 0xc0 loop took 18-20 us per kick on the laptop and 1.7-6.6
+  on the desktop under Linux.
+- **Cause: emulated TLS.** vu_world's flag accumulators (`g_sticky`, `g_di`, `g_diSticky`) became
+  `thread_local` with the VU1 thread; mingw GCC emulates TLS, so every scalar FMAC op called
+  `__emutls_get_address` and winpthreads (`pthread_getspecific`, a spin lock, `pthread_once`). The
+  sampler's new `samppc` token (leaf PCs) shows those functions on top. Now one gs-relative read of a
+  Windows TLS slot (`vuFlags()`); Linux keeps `thread_local`. 0xc0: 19.3 -> 5.7 us per kick. Every
+  native VU program on Windows gains (cave walk busy 13.2 -> 12.4 ms).
+- **0xc0 in SSE** (`run0c0Simd`, `sv::` ops; `HALOGEN_VU_SIMD=0` scalar, `=2` both and compared):
+  Linux 6.6 -> 1.7 us per kick; on Windows it only shows after the TLS fix. Checks: `HALOGEN_VU_SIMD=2`
+  196608 kicks, 0 differ; `HALOGEN_NATIVE_VU_CHECK` (skip 0x3ff8) on a casting run 4.72M kicks,
+  0 fallbacks, 0 mismatches.
+- **VU1 thread** (`HALOGEN_VU1_THREAD=1`, off by default since the desktop cave stalls) moves the
+  particle work off the EE thread and is the larger lever for casting and the fight.
+
+| run (s10:0 Kelethin unless noted) | main | TLS fix | TLS fix + VU1 thread |
+|---|---|---|---|
+| cast every 2 s, walking between | 28.06 / 21.56 | 54.88 / 41.98 | 59.61 / 58.40 |
+| mashing (CIRCLE every ~0.33 s, 15 s bursts, standing and walking) | 26.04 / 15.97 | 35.97 / 18.98 | 44.05 / 24.53 |
+| s14:3 fight, no input (wide) | 43.02 / 29.73 | 52.85 / 44.75 | 59.17 / 56.84 |
+| s14:3 fight, mashing (wide) | 29.77 / 19.57 | - | 52.55 / 38.10 |
+| s04:1 cave walk | 59.86 / 57.00 | 59.97 / 59.56 | 60.00 / 59.83 |
+
+efps mean / min. Rows 1, 2 and 5 use DRAW_DISTANCE=ps2. Wide on the laptop (TLS fix, thread off / on):
+Kelethin walk 59.72 / 59.00 (busy 12.6 ms); cave walk 59.90 / 57.75 (14.9 ms) / 59.81 / 58.40 (12.1 ms);
+the fight row above. Launcher advice: default wide plus `HALOGEN_VU1_THREAD=1` on the laptop.
+agent/fpcold's FTZ+DAZ exe on the 2 s casting run: 32.25 / 26.11 (denormals are not the
+cause). Mashing still misses the 55 gate: with the VU1 thread the worker is the limit. In a mashing
+profile (thread off, % of EE busy) 0xc0 is 11.6, `emit` 11.3 (the ice shard models), gpuFx 6.5, VIF1
+4.6, and about 17% sits between `VU1Interpreter::execute` and the native program: PATH1 submission of
+each kick's GIF output (arbiter, GS frontend, texture tap, HUD tap). No program falls back.
+
+**Lesser Faydark voids** (owner's screenshots, s14:3 fight; G shows the clear colour where H has ground):
+
+- Not the 4:3 cull: the voids happen with `HALOGEN_DRAW_DISTANCE=wide` too.
+- Not the engine's DMA budget: FPLOG token `dmabudget` hooks worldDrawWorld (0x17ab38), whose test at
+  +0x4dc stops the whole world walk when fewer than 3000 of the 35000 list units (8 bytes, buffers of
+  0x445c0 at 0x37f9e0, cap at gp-0x3588) are left. Over every fight and walk run it never stopped (at
+  least 22292 left).
+- Not the renderer's handover: the fplog `skips` line counts draws skipped for a missing or old mesh,
+  missing texture state, or drawn white for a texture not on the host yet: 0 in every run (window and
+  offscreen); the tap and mesh caches never failed an allocation (VRAM 1.65 of 7.3 GB).
+- Reproduced in the live window on a Faydark walk (screenshots `/tmp/spellpop/shots_w/`): the void
+  frames hold only a few polysets. Captured frames carry 4-12 polysets where normal ones carry about
+  104 (`edskip`), and worldDrawWorld itself drew 0 polysets for runs of 300-600 walks (`dmabudget`
+  polysets/under30 fields), at about twice the frame rate in those stretches, roughly every 30 s
+  along the walk. So the world chunks are missing from the engine's own draw list there, not lost in
+  our renderer. The deaths in the fight (HUD empty, fade to black, respawn) and zone changes fall in
+  those stretches; why the engine walks the world twice with nothing in it, and whether H shows the
+  same or keeps the previous frame (the GS framebuffer is not cleared by G's rules), is open.
+- Kelethin walk: no pop-in seen in G vs H over 300 consecutive desktop frames; on the laptop 0 white
+  draws and 0 mesh misses, 0-10 untextured draws per 5 s of about 60k.

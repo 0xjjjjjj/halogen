@@ -515,7 +515,8 @@ void drawFx(Device &device, CommandBuffer &cmd, const MeshCache &cache, const en
         const enginedraw::GpuFrame::FxTex *ft = i < frame.fxTex.size() ? &frame.fxTex[i] : nullptr;
         auto t = ft && tme && ft->texId ? cache.textures.find(ft->texId) : cache.textures.end();
         const bool textured = t != cache.textures.end();
-        if (tme && !textured) continue; // no texture decoded: a flat quad would be wrong (white blobs)
+        ++stats().fxBatches;
+        if (tme && !textured) { ++stats().fxNoTex; continue; } // no texture: a flat quad would be wrong
         // GS ZTE / ZTST: 0 never, 1 always, 2 GEQUAL, 3 GREATER; ATE + AFAIL KEEP / ZB_ONLY discard on fail
         const uint32_t zte = (b.test >> 16) & 1u, ztst = (b.test >> 17) & 3u;
         const uint32_t ate = b.test & 1u, atst = (b.test >> 1) & 7u, afail = (b.test >> 12) & 3u;
@@ -551,6 +552,7 @@ void drawFx(Device &device, CommandBuffer &cmd, const MeshCache &cache, const en
         cmd.set_depth_compare(ztst == 2u ? VK_COMPARE_OP_GREATER_OR_EQUAL : VK_COMPARE_OP_GREATER);
         cmd.push_constants(&pc, 0, sizeof(pc));
         cmd.draw(b.count, 1, b.first, 0);
+        ++stats().fxDraws;
     }
     cmd.set_blend_enable(false);
 }

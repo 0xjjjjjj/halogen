@@ -7,7 +7,10 @@
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
 
+#include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -37,13 +40,152 @@ uint32_t g_tripleBuffer = kTripleBuffer;
 uint32_t g_modeMirror = kModeMirror;
 uint32_t g_switchToHalf = kSwitchToHalf;
 const uint8_t *g_ram = nullptr;
-uint32_t g_mode = 0; // fullFrameMode to hold
+uint32_t g_mode = ~0u; // fullFrameMode to hold; ~0 = auto (the game's own logic)
 
 void st32(uint8_t *ram, uint32_t a, uint32_t v) { std::memcpy(ram + a, &v, 4); }
 
+uint32_t ld32(const uint8_t *ram, uint32_t a) { uint32_t v; std::memcpy(&v, ram + a, 4); return v; }
+
+// FPLOG token tstep (item 42): per engine frame the AI steps the game ran, its mode, fields, T0
+namespace tstep
+{
+constexpr uint32_t kAiSteps = 0x1913d8u;    // engineGetAIStepCount__Fv: 1, or lastFrameVBlankCount in 30
+constexpr uint32_t kPackDown = 0x172690u;   // texturePackDown__Fv, called just before the T0 busy read
+constexpr uint32_t kLfvb = 0x486a38u;       // lastFrameVBlankCount: (T0 + 0x1314) / 0x2626 at frame end
+constexpr uint32_t kSwitchTo30 = 0x484470u; // frames in a row that found the flip queue free
+constexpr uint32_t kField = 0x48443cu;      // vblankField (byte)
+bool g_on = false, g_inEnd = false;
+PS2Runtime::RecompiledFunction g_aiOrig = nullptr, g_packOrig = nullptr;
+uint32_t g_steps = 0, g_t0busy = 0;
+uint64_t g_ticks = 0; // cumulative AI steps
+FILE *g_csv = nullptr;
+struct Win
+{
+    uint64_t t0 = 0, n = 0, sum = 0, sq = 0, eSum = 0, eSq = 0, mode30 = 0, to30 = 0, to60 = 0;
+    uint64_t steps[4] = {}, vb[5] = {}, lf[4] = {}, eHist[5] = {}; // e = steps - fields, -2..2
+} g_w, g_run;
+struct Prev
+{
+    bool have = false;
+    uint64_t ns = 0, vb = 0, flipVb = 0; // vb at the frame end; the vblank its flip lands on
+    uint32_t mode = 0;
+    uint32_t busyHist[32] = {}; // T0 busy of the last 32 frames, for the cause of a flip
+    uint32_t at = 0;
+} g_p;
+
+void addWin(Win &w, uint32_t steps, uint32_t vb, uint32_t lfvb, uint32_t mode, int e)
+{
+    ++w.n, w.sum += steps, w.sq += uint64_t(steps) * steps, w.mode30 += mode;
+    ++w.steps[std::min<uint32_t>(steps, 3)], ++w.vb[std::min<uint32_t>(vb, 4)], ++w.lf[std::min<uint32_t>(lfvb, 3)];
+    ++w.eHist[std::clamp(e, -2, 2) + 2];
+    w.eSum += uint64_t(int64_t(e) + 8), w.eSq += uint64_t(e * e);
+}
+void printWin(const char *tag, const Win &w)
+{
+    if (!w.n) return;
+    const double n = double(w.n), m = double(w.sum) / n, sd = std::sqrt(std::max(0.0, double(w.sq) / n - m * m));
+    const double em = double(w.eSum) / n - 8.0, esd = std::sqrt(std::max(0.0, double(w.eSq) / n - em * em));
+    std::fprintf(stderr,
+                 "[tstep] %s frames=%llu steps 1:%llu 2:%llu 3+:%llu mean=%.3f sd=%.3f | fields/frame 0:%llu 1:%llu "
+                 "2:%llu 3:%llu 4+:%llu | lfvb 0:%llu 1:%llu 2:%llu 3+:%llu | steps-fields -1:%llu 0:%llu +1:%llu "
+                 "other:%llu sd=%.3f | mode30=%.1f%% to30=%llu to60=%llu\n",
+                 tag, (unsigned long long)w.n, (unsigned long long)w.steps[1], (unsigned long long)w.steps[2],
+                 (unsigned long long)w.steps[3], m, sd, (unsigned long long)w.vb[0], (unsigned long long)w.vb[1],
+                 (unsigned long long)w.vb[2], (unsigned long long)w.vb[3], (unsigned long long)w.vb[4],
+                 (unsigned long long)w.lf[0], (unsigned long long)w.lf[1], (unsigned long long)w.lf[2],
+                 (unsigned long long)w.lf[3], (unsigned long long)w.eHist[1], (unsigned long long)w.eHist[2],
+                 (unsigned long long)w.eHist[3], (unsigned long long)(w.eHist[0] + w.eHist[4]), esd,
+                 100.0 * double(w.mode30) / n, (unsigned long long)w.to30, (unsigned long long)w.to60);
+}
+
+void aiSteps(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
+{
+    g_aiOrig(rdram, ctx, rt);
+    const uint32_t v = GPR_U32(ctx, 2);
+    g_steps = v >= 3u ? 2u : v; // gameLoop clamps to 2 (0x2cf840)
+}
+void packDown(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
+{
+    g_packOrig(rdram, ctx, rt);
+    if (g_inEnd) g_t0busy = rt->memory().readIORegister(0x10000000u) & 0xFFFFu; // what 0x190aec reads
+}
+
+// At engineFrameEnd entry: the previous frame's end is settled (mode, counters, lastFrameVBlankCount)
+void onFrameEnd(const uint8_t *rdram, PS2Runtime *rt)
+{
+    const uint64_t ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                     std::chrono::steady_clock::now().time_since_epoch()).count());
+    const uint64_t vb = rt->memory().gs().vsyncTick.load(std::memory_order_relaxed);
+    const uint32_t mode = ld32(rdram, g_fullFrameMode), lfvb = ld32(rdram, kLfvb);
+    const uint32_t s30 = ld32(rdram, kSwitchTo30), sHalf = ld32(rdram, g_switchToHalf);
+    g_ticks += g_steps;
+    g_p.busyHist[g_p.at++ & 31u] = g_t0busy; // the previous frame's, read inside its engineFrameEnd
+    if (g_p.have)
+    {
+        // this frame: steps it ran, fields its picture follows the last; lfvb, T0 are the previous frame's
+        // flip at the first vblank after the frame end, one field (30 mode: two) after the previous flip
+        const uint64_t flip = std::max<uint64_t>(g_p.flipVb + (mode ? 2u : 1u), vb + 1u);
+        const uint32_t fields = uint32_t(flip - g_p.flipVb);
+        g_p.flipVb = flip;
+        const int e = int(g_steps) - int(fields);
+        addWin(g_w, g_steps, fields, lfvb, mode, e);
+        addWin(g_run, g_steps, fields, lfvb, mode, e);
+        if (mode != g_p.mode)
+        {
+            uint32_t s[32];
+            std::memcpy(s, g_p.busyHist, sizeof(s));
+            std::sort(s, s + 32);
+            (mode ? g_w.to30 : g_w.to60)++, (mode ? g_run.to30 : g_run.to60)++;
+            std::fprintf(stderr, "[tstep] flip %s at vb=%llu: T0 busy %u (%.2f ms) lfvb %u; last 32 busy "
+                         "min/p50/max %.2f/%.2f/%.2f ms; %s\n", mode ? "60->30" : "30->60",
+                         (unsigned long long)vb, g_t0busy, g_t0busy / 576.0, lfvb, s[0] / 576.0, s[16] / 576.0,
+                         s[31] / 576.0, mode ? "31 frames in a row found the flip queue free (no vblank wait)"
+                                             : "T0 slack under one field summed past 0x7273");
+        }
+        if (g_csv)
+            std::fprintf(g_csv, "%llu,%llu,%u,%u,%u,%u,%u,%u,%u,%u,%llu\n", (unsigned long long)ns,
+                         (unsigned long long)vb, fields, g_steps, mode, g_t0busy, lfvb, s30, sHalf,
+                         unsigned(rdram[kField]), (unsigned long long)g_ticks);
+    }
+    if (!g_w.t0) g_w.t0 = ns;
+    if (ns - g_w.t0 >= 5000000000ull)
+    {
+        printWin("5s", g_w);
+        if (g_csv) std::fflush(g_csv);
+        g_w = Win{};
+        g_w.t0 = ns;
+    }
+    if (!g_p.have) g_p.flipVb = vb + 1u;
+    g_p.have = true, g_p.ns = ns, g_p.vb = vb, g_p.mode = mode;
+    g_steps = 0;
+}
+
+void atExit() { printWin("run", g_run); if (g_csv) std::fclose(g_csv), g_csv = nullptr; }
+
+void install(PS2Runtime &runtime)
+{
+    const char *f = std::getenv("HALOGEN_FPLOG");
+    if (!f || !std::strstr(f, "tstep")) return;
+    if (!runtime.hasFunction(kAiSteps) || !runtime.hasFunction(kPackDown)) return;
+    g_on = true;
+    g_aiOrig = runtime.lookupFunction(kAiSteps);
+    runtime.registerFunction(kAiSteps, aiSteps);
+    g_packOrig = runtime.lookupFunction(kPackDown);
+    runtime.registerFunction(kPackDown, packDown);
+    if (const char *p = std::getenv("HALOGEN_TSTEP_CSV"))
+    {
+        g_csv = std::fopen(p, "w");
+        if (g_csv) std::fprintf(g_csv, "ns,vb,fields,steps,mode30,t0busy,lfvb,s30,shalf,field,ticks\n");
+    }
+    std::atexit(atExit);
+}
+} // namespace tstep
+
 void frameEnd(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 {
-    if (ctx->pc == g_frameEndAddr)
+    if (tstep::g_on && ctx->pc == g_frameEndAddr) tstep::onFrameEnd(rdram, rt);
+    tstep::g_inEnd = true; // until texturePackDown; a yield inside would only blur one T0 sample
+    if (g_mode != ~0u && ctx->pc == g_frameEndAddr)
     {
         st32(rdram, g_disable30, 1u);
         st32(rdram, g_fullFrameMode, g_mode);
@@ -53,6 +195,7 @@ void frameEnd(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
         st32(rdram, kSwitchTo30, 0u);
     }
     g_orig(rdram, ctx, rt);
+    tstep::g_inEnd = false;
 }
 
 // Font weave: in the 60 fps (field) mode subfontPrintu draws one atlas half per field, crisp only
@@ -63,13 +206,27 @@ constexpr uint32_t kSubfontPrintu = 0x173408u, kSubfontPrintuEnd = 0x173954u; //
 constexpr uint32_t kGetField = 0x191300u, kGetFieldEnd = 0x19130cu; // engineGetField__Fv
 PS2Runtime::RecompiledFunction g_fontPrintu = nullptr, g_subfontPrintu = nullptr, g_getField = nullptr;
 int g_inFont = 0; // EE thread only
+bool g_fieldHold = false;
+constexpr uint32_t kFrameStartPacket = 0x18fac0u, kFrameStartPacketEnd = 0x18fdfcu; // frameStartPacket__FUibi
+PS2Runtime::RecompiledFunction g_frameStartPacket = nullptr;
 
 // Inside the woven font calls the field reads 1, the value the 30 fps mode sees there: field 0
 // adds a half-atlas v offset on top of the weave's own and samples the neighbouring glyph row.
 void getField(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 {
     g_getField(rdram, ctx, rt);
-    if (g_inFont) SET_GPR_S32(ctx, 2, 1);
+    if (g_inFont || g_fieldHold) SET_GPR_S32(ctx, 2, 1);
+}
+
+// Field hold (HALOGEN_FIELD_HOLD=0: off): a progressive picture shows every line of each frame, so
+// the per-field placement the 60 fps mode does for an interlaced TV only makes it shake. The HUD
+// drawers (textureDrawSuperColor, drawTexture, the halo, subfontPrintu: engineGetField's only
+// callers) snap y to the field's row parity, and frameStartPacket adds half a line of XYOFFSET on
+// field 1. Hold both at what the 30 fps mode draws: field 1 for the HUD, no half line for the 3D.
+void frameStartPacket(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
+{
+    if (g_fieldHold && ctx->pc == kFrameStartPacket) SET_GPR_S32(ctx, 6, 0); // $a2: the field
+    g_frameStartPacket(rdram, ctx, rt);
 }
 
 void weaveCall(PS2Runtime::RecompiledFunction fn, uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
@@ -90,13 +247,18 @@ void subfontPrintu(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 
 void installFontWeave(PS2Runtime &runtime)
 {
+    const char *h = std::getenv("HALOGEN_FIELD_HOLD");
+    g_fieldHold = !(h && *h == '0');
+    if (!runtime.hasFunction(kGetField) || !runtime.hasFunction(kFrameStartPacket)) return;
+    g_getField = runtime.lookupFunction(kGetField);
+    runtime.replaceFunctionRange(kGetField, kGetFieldEnd, getField);
+    g_frameStartPacket = runtime.lookupFunction(kFrameStartPacket);
+    runtime.replaceFunctionRange(kFrameStartPacket, kFrameStartPacketEnd, frameStartPacket); // inclusive
     const char *e = std::getenv("HALOGEN_FONT_WEAVE");
     if (e && *e == '0') return;
     if (!runtime.hasFunction(kFontPrintu) || !runtime.hasFunction(kSubfontPrintu)) return;
     g_fontPrintu = runtime.lookupFunction(kFontPrintu);
     g_subfontPrintu = runtime.lookupFunction(kSubfontPrintu);
-    g_getField = runtime.lookupFunction(kGetField);
-    runtime.replaceFunctionRange(kGetField, kGetFieldEnd, getField);
     runtime.replaceFunctionRange(kFontPrintu, kFontPrintuEnd, fontPrintu); // inclusive ends
     runtime.replaceFunctionRange(kSubfontPrintu, kSubfontPrintuEnd, subfontPrintu);
 }
@@ -133,9 +295,10 @@ void install(PS2Runtime &runtime)
     // T0 is reset every frame (0x190ca0); a 113+ ms frame must not wrap to "slack" and pick 60 fps
     g_eeHostTimerSaturate.store(true);
     installFontWeave(runtime);
+    tstep::install(runtime);
     const int want = requested();
-    if (want == 0) return;
-    g_mode = want == 30 ? 1u : 0u;
+    if (want == 0 && !tstep::g_on) return;
+    g_mode = want == 0 ? ~0u : want == 30 ? 1u : 0u;
     const uint32_t frameEndAddr = profile::addr("engineFrameEnd", kFrameEnd);
     if (!frameEndAddr)
         return; // profile entry missing (addr() logged it); HALOGEN_FPS_MODE ignored
@@ -147,6 +310,6 @@ void install(PS2Runtime &runtime)
     g_frameEndAddr = frameEndAddr;
     g_orig = runtime.lookupFunction(frameEndAddr);
     runtime.registerFunction(frameEndAddr, frameEnd);
-    std::fprintf(stderr, "[fpsmode] HALOGEN_FPS_MODE=%d: fullFrameMode held at %u\n", want, g_mode);
+    if (want) std::fprintf(stderr, "[fpsmode] HALOGEN_FPS_MODE=%d: fullFrameMode held at %u\n", want, g_mode);
 }
 } // namespace fpsmode

@@ -8,6 +8,9 @@ WINHOST_BUILD := build-win
 WINHOST_LLVM_BUILD := build-winhost-llvm
 WINHOST_DEPLOY ?= /mnt/c/halogen-winhost
 RECOMP_DIR ?= $(HOME)/git/halogen/output/champions-of-norrath-stable
+# [tmp] item 39e: lld --symbol-ordering-file for the llvm-mingw Windows host build;
+# empty = off. make winhost-llvm-configure HALOGEN_SYMBOL_ORDERING=/abs/path.txt && make winhost-llvm-build
+HALOGEN_SYMBOL_ORDERING ?=
 
 .PHONY: gpudraw-shaders winhost-configure winhost-build winhost-deploy winhost-llvm-configure winhost-llvm-build win-configure win-build win-package win-deploy win-run win-all clean-win render boot-check
 
@@ -88,7 +91,8 @@ winhost-llvm-configure:
 		-DPS2X_ENABLE_FFMPEG=OFF -DPS2X_ENABLE_DEBUG_UI=OFF -DPS2X_ENABLE_LTO=OFF \
 		-DPS2X_ENABLE_SCCACHE=OFF -DPS2X_ENABLE_AGRESSIVE_LOGS=OFF \
 		-DFETCHCONTENT_SOURCE_DIR_RAYLIB=$(HOME)/git/halogen/build-render/_deps/raylib-src \
-		-DFETCHCONTENT_FULLY_DISCONNECTED=ON
+		-DFETCHCONTENT_FULLY_DISCONNECTED=ON \
+		-DHALOGEN_SYMBOL_ORDERING=$(HALOGEN_SYMBOL_ORDERING)
 
 winhost-llvm-build:
 	ninja -C $(WINHOST_LLVM_BUILD) -j8 halogen-windows-host

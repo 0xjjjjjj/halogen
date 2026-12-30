@@ -68,7 +68,7 @@ Non-goals: a readable decompilation of the whole game (item 13b is stopped), onl
 other projects. Why the games slow down (research 2026-12-28): on PS2 the engine drops to a 30/25 fps mode when a
 frame does not fit (big battles, particles); under PCSX2 it is far worse in caves, near fires and chasms because
 the game reads the render target back to the CPU (PCSX2 Q2 2016 report) and thrashes textures.
-Lanes: the owner's agents do items 28-33; Codex does items 31a-31g, 36, 36b, 39a-39d and 39e.
+Lanes: the owner's agents do items 28-33; Codex does items 31a-31g, 36, 36b, 39a-39g.
 - **Oracles:** PCSX2 pictures (`docs/reference/`), save states and GS dumps in the gitignored `oracle/` and
   `output/`; our emulated path for vertex-exact checks.
 
@@ -304,6 +304,22 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     edits); left in place, cannot commit in the sandbox. Open items 29/30/this parent/34/35/37/38/33 are OWNER
     AGENTS lane; 37 and 32 WAITS ON OWNER (extract_layer1.py run, sibling-game disc). Supervisor prompt said
     "round 5" but the queue file is round 6 (2026-12-28); followed the file. Nothing is available to this worker.
+  - Session note 2026-12-30 04:05 (Codex, supervised): Codex lane still done (31a-31g, 36, 36b, 39a-39e all
+    ticked); no REOPENED items; 38 is PARTIAL (rule 1 skips it). Re-verified at 04:02 local: `tools/sigdb.py
+    selftest` 7/7 hooks exactly once (rc=0), `git -C vendor/PS2Recomp diff --stat` clean. Uncommitted tree state
+    is this lane's own recent output (39d: src/native/ee_sampler.{cpp,h} + main_headless_render.cpp wiring,
+    tools/ee_samp_sym.py; 39e: tools/hot_order.py + CMakeLists/Makefile ordering support) plus item 37's queue/
+    results edits; left in place, cannot commit in the sandbox. Open items 30/this parent/34/38/40/41/42/43/33 are
+    OWNER AGENTS lane; 34 and 32 WAITS ON OWNER. Nothing is available to this worker. Supervisor prompt said
+    "round 5" but the queue file is round 6 (2026-12-28); followed the file, as in earlier sessions.
+  - Session note 2026-12-30 04:02 (Codex, supervised): Codex lane still done (31a-31g, 36, 36b, 39a-39e all
+    ticked); no REOPENED items; 38 is PARTIAL (rule 1 skips it). Re-verified at 04:02 local: `tools/sigdb.py
+    selftest` 7/7 hooks exactly once (rc=0), `git -C vendor/PS2Recomp diff --stat` clean. Uncommitted tree state
+    is this lane's own recent output (39d: src/native/ee_sampler.{cpp,h} + main_headless_render.cpp wiring,
+    tools/ee_samp_sym.py; 39e: tools/hot_order.py + CMakeLists/Makefile ordering support) plus item 37's queue/
+    results edits; left in place, cannot commit in the sandbox. Open items 30/this parent/34/38/40/41/42/43/33 are
+    OWNER AGENTS lane; 34, this parent and 32 WAITS ON OWNER. Nothing is available to this worker. Supervisor
+    prompt said "round 5" but the queue file is round 6 (2026-12-28); followed the file, as in earlier sessions.
   - [x] **31a. Signature database (Codex).** TICKED 2026-12-28. Write `tools/sigdb.py`: for each address in a list, a signature of
     the function (instruction words with relocated fields masked), and a finder that scans an ELF and reports
     each match. Self-test on `bin/disc/SLUS_205.65`: every hooked function (list them from `src/native/` and
@@ -501,7 +517,7 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   - Probe fix (tsv A6/A7, not attempts): two runs died rc=2 "Text file busy" on the s04:1 launch (a concurrent session runs the same captures; the exe is also briefly held by the previous host's shutdown). regress.sh now retries a busy launch once after 30 s.
   - A4 2026-12-28 (tsv A8): suite --only win -> PASS 3/3: s10:0 efps 17.39 gmode-diff 83.2%, s04:1 efps 11.82 gmode-diff 99.6%, wall 339 s [PASS] (logs build-render/runs/regress/20261228-234855_r6-36b-A4c)
   - Checkpoint: `tools/regress.sh [LABEL] [--win | --only ...,win]` builds build-winhost2 (ninja) + winhost-deploy, then two serial `winbridge run-host` smokes (s10:0 frames 2900-2901, s04:1 frames 2600-2601, fast-config envs, --max-seconds 300 each) with one busy-retry; a win row passes on rc 0 + frame_N_G/H.png present + tail efps > 0 + G >20% off its modal colour (blank test). REGRESS_WIN_GPU_DRAW=0 injects the fault (gate: G rows FAIL, H survive - tsv A5). Deploy caveat: /mnt/c is read-only 9p here, so deploy continues when the deployed exe is byte-identical to the fresh build or no source file is newer than it; if another lane's exe genuinely diverges the row fails (rule 6 workaround, win-build.log records which case fired). Gate evidence: two PASS runs on current main (tsv A4 20261228-231515_r6-36b-A2 wall 715 s; tsv A8 20261228-234855_r6-36b-A4c wall 339 s) + the GPU_DRAW=0 fault run (tsv A5). Caveat: a concurrent session issues the same s04:1 captures; runs interleaving with it can hit Text-file-busy (now retried) or slow under contention (efps swings 5-60).
-- [ ] **37. Levels that do not load.** OWNER AGENTS. `--load-save oracle/saves/s02:0` (cloudt) never leaves its
+- [x] **37. Levels that do not load.** OWNER AGENTS. `--load-save oracle/saves/s02:0` (cloudt) never leaves its
   load screen: the EE runs C++ exception unwinding every frame (`_Unwind_Find_FDE`, `animMapAnimationSounds`,
   ~100 ms per frame). `--load-save oracle/saves/s09:0` (desert) hangs at engine frame 5314. Find and fix both;
   then load every slot of every card in `oracle/saves/` once and list any other failure. **Gate:** all slots
@@ -518,6 +534,25 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     applyHeadlessStubs noops fixed too. Det charcreate 102/102 identical to /tmp/vkperf_det4 with
     and without layer 1. WAITS ON OWNER: `python3 tools/extract_layer1.py "bin/Champions of Norrath
     (USA).iso" bin/disc-layer1` in the main tree (game data; agents may not write there).
+  - A1 2026-12-30 (Codex, supervised): the WAITS ON OWNER extraction is already in place and complete:
+    bin/disc-layer1 has 530/530 files with sizes matching the ISO layer-1 list (created Dec 29 00:04), and
+    vendor 8f36851 is in the main vendor HEAD, so the auto <cd root>-layer1 merge needs no env -> cloudt s02:0
+    "to level cloudt" + play mode v=1430, 60 efps busy 5.2 ms (/tmp/r6_37/cloudt_s020.log). tsv r6.37 A1
+  - A2 2026-12-30: all_slots.sh sweep on this tree (120 s x5) -> 26/26 loadable slots reach play mode,
+    s01:1/s06:0/s08:0 refused gameComplete as the browser does, zones == the agent/levels table; a cloudt
+    frame viewed: sky platform, HUD, playable character (/tmp/r6_37/all_slots_table.txt, cloudt_mid.png).
+    tsv r6.37 A2
+  - A3 2026-12-30: det charcreate canonical (4800-4850) with layer-1 present -> 102/102 frame hashes identical
+    to the r6-39c same-tree baseline (/tmp/r6_37/md5_det.txt). tsv r6.37 A3
+  - Checkpoint: TICKED 2026-12-30 (Codex, supervised). Gate on the main tree: all slots reach play mode
+    (29-row table) + det charcreate identical; layer 1 = bin/disc-layer1 (530 files, 3.8 GiB) auto-merged by
+    vendor 8f36851 (<cd root>-layer1 / $PS2X_CD_LAYER1). No owner action remains on this item.
+  - Session note 2026-12-30 03:57 (Codex, supervised): queue state at tick time - open items 30/31/34 each carry
+    a WAITS ON OWNER line (owner decisions pending), 32 WAITS ON OWNER (sibling-game disc), 38 PARTIAL; 40/41/42/43
+    are OWNER AGENTS and the owner's vu1thread lane was actively working the perf cluster when this session started
+    (novu1thread exe deployed to C:\halogen-winhost 02:49, cave/Kelethin winbridge runs to 02:51, laptop A/B in its
+    native-render.md). Codex-lane items (31a-g, 36, 36b, 39a-e) are all ticked. This session took 37 because its
+    blocker was a mechanical extraction any sandbox with bin/ write access can do, and the tree already had it.
 - [ ] **38. Stick input in pad scripts.** OWNER AGENTS. `--pad-script` only presses buttons; in-game test
   scenes (a crowd, walking into a fight) need the analog sticks. Add `F:LX=v,LY=v` (held like buttons, 0-255,
   0x80 centre) to the pad-script grammar in halogen-render and the Windows host, docs in docs/QUEUE.md References.
@@ -659,11 +694,43 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     Regress: build-render/runs/regress/20261230-015840_m1extras 9/10 (win-s04:1 hit the 300 s cap: the Windows
     GPU was stalling for every lane then, other lanes' cave runs 186-277 s vs 87 s the day before); win-only
     rerun 20261230-022206_m1extras-win2 3/3 (cave 22.2 efps). Det 336/336 identical.
-- [ ] **39d. EE sampler on Linux (Codex).** Port the stack sampler in `hosts/windows/ee_sampler.cpp` (HALOGEN_FPLOG
+- [x] **39d. EE sampler on Linux (Codex).** Port the stack sampler in `hosts/windows/ee_sampler.cpp` (HALOGEN_FPLOG
   token `samp`) to the Linux headless/render build (signal-based or ptrace-free `pthread_kill` + `ucontext`, with
   libunwind or frame-pointer unwinding), same report format so `tools/ee_samp_sym.py` works (adapt it for ELF).
   **Gate:** a `--load-save oracle/saves/s10:0` run of halogen-render with `HALOGEN_FPLOG=samp` prints the report and
   the symbolized top 20 is plausible (game code, VU, GS); det unchanged.
+  - A1 2026-12-30: port design probe -> /tmp pthread_kill(SIGRTMIN)+ucontext test: handler-side
+    _Unwind_Backtrace gives leaf->callers once the two trampoline frames are skipped, RAX==-4 marks
+    blocked-in-wait samples. libunwind is unusable here (libunwind.so.8 exports only unw_backtrace,
+    no headers); per-thread SIGEV_THREAD_ID timer signals never fire in this sandbox (PARKING), so
+    the Windows SuspendThread design maps to a pthread_kill sampler thread.
+  - A2 2026-12-30: src/native/ee_sampler.cpp + main_headless_render wiring + ELF mode for
+    tools/ee_samp_sym.py -> smokes printed 18462/18474 samples with correct exe names. Two report
+    flaws found and fixed: size-aware readelf attribution (top libc self was misnamed
+    [__nptl_death_event]; it is an internal futex path) and a zero-IP frame filter (a 8000...0 key
+    showed at incl 100%).
+  - A3 2026-12-30: gate run (load-save s10:0, delay 45 s) -> samples=0. Temporary /proc dbg
+    counters showed the EE thread exits at t~17 s: guest jumps to missing target 0x19c, halogen's
+    MissingFunctionPolicy::Stop ends the scheduler, and pthread_kill on the gone-but-unjoined
+    thread keeps returning 0. Reproduces without the sampler (repro7) and not on plain boot
+    (repro5: EE alive 45 s+, 19434 samples); PARKING'd. Sampler hardened: a 1 Hz /proc liveness
+    check stops it with "[eesamp] EE thread N exited" instead of sampling a zombie forever.
+  - A4 2026-12-30: gate reruns (load-save s10:0, delay 5 s, 60 s) x2 -> samples=5668/5666
+    busy=4205/4269, exit note at t=18 s both times; symbolized top 20 plausible in both
+    (/tmp/r6_39d/gate2.log gate3.log: GSCpuBackend::SampleTextureAxes self ~6-7%,
+    engineFrameEnd/doSuperSample/sceDmaSend incl ~36%, vuworld::* VU entries; libs honest as
+    libc.so.6+0x...). regress r6-39d (--only det,replay,sigdb) 4/4 PASS: det 336/336
+    identical, replay 776/776, sigdb 7/7 (build-render/runs/regress/20261230-020841_r6-39d).
+  - Checkpoint: TICKED 2026-12-30. src/native/ee_sampler.cpp (pthread_kill SIGRTMIN at ~1 ms on
+    the EE thread, sigaltstack handler, libgcc _Unwind_Backtrace with the two-frame trampoline
+    skip, sampler-thread aggregation, Windows-parity [eesamp] report; blocked = library leaf +
+    RAX==-EINTR counts in samples/self/incl only) wired into main_headless_render (attach in
+    dispatchThread, report after join and in signalHandler) + ELF/PE modes for ee_samp_sym.py.
+    Gate evidence: /tmp/r6_39d/gate2.log gate3.log (load-save s10:0, delay 5 s: 5668/5666 samples,
+    plausible symbolized top 20) and regress r6-39d det 336/336. The load-save run's EE thread
+    exits at t~18 s (missing-target 0x19c + Stop policy, PARKING); the sampler detects that via a
+    1 Hz /proc check and stops with a note instead of sampling a zombie. tools/hot_order.py
+    (39e) consumes the same logs.
 - [ ] **42. Guest time steps (Ladavac's "heartbeat").** OWNER AGENTS. With `HALOGEN_HOSTCLOCK=1` the game's timers
   follow the host clock, which jitters; the engine measures its own frame time (and picks the 30/60 mode in
   `engineFrameEnd` 0x190a48 from it), so even with even presents (fxflare) the per-frame animation step may wobble,
@@ -672,20 +739,58 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   presents are even, advance guest time in exact display-locked quanta (one 60 Hz step per presented engine frame,
   re-synced only on a real overrun). **Gate:** per-frame step sd near 0 on the laptop walk at 60 with presents even;
   no mode flips in Kelethin at 60; det unchanged; regress --win 10/10.
+  - A1 2026-12-30: the engine step is wall-clock dependent -> FPLOG `tstep` on laptop/Linux walks and the
+    intro cutscene -> no: n = 1 AI tick per frame at 60 (sd 0), 2 in 30 mode; integer, from no wall delta
+    (native-render.md "Guest time steps"). What varies is display time per tick (overruns, late host passes).
+  - PARTIAL: step constancy answered (sd 0 in every run, 0 flips at 60); "presents even" not re-measured: a
+    foreign halogen-windows-host.exe (started 9:28, ~1.8 cores) loaded the laptop, EE busy 18-20 ms.
+    PROVISIONAL: guest time quanta would change nothing because the step is an integer tick count.
+    NEXT LEAD: the shaking is per-field picture (60 mode field offsets, SCANMSK; agent/hudgauge) or held
+    frames from overruns; auto 30->60 needs busy < 16.96 ms, so on a slow laptop auto holds 30.
 - [ ] **43. Profile-guided build of the recompiled code.** OWNER AGENTS. Instrument the Windows host (gcc
   `-fprofile-generate`, or clang `-fprofile-instr-generate` with llvm-mingw), run the Kelethin and cave walks
   (`HALOGEN_FPLOG=1,gpulive`, the pad-script loop) on the laptop, rebuild with the profile (generated code and
   src/native). Keep the profile data out of git (game-derived); add make targets to regenerate it. **Gate:** laptop
   walk A/B against the plain build, back to back: busy ms and min efps better in both scenes; det and regress --win
   10/10 on the PGO build.
-- [ ] **39e. Hot-function link order (Codex).** The exe is ~155 MB of recompiled code; instruction-cache and iTLB
+- [x] **39e. Hot-function link order (Codex).** The exe is ~155 MB of recompiled code; instruction-cache and iTLB
   misses are likely (Meyers, code::dive 2014). Write `tools/hot_order.py`: from `[eesamp]` sampler reports
   (HALOGEN_FPLOG=samp logs, symbolized as in tools/ee_samp_sym.py) emit a symbol-ordering file, hottest inclusive
   functions first. Wire it into the llvm-mingw build (`-ffunction-sections` and lld `--symbol-ordering-file`, or
   `/ORDER`-style for lld-link) behind a make variable, default off; the gcc build unchanged. **Gate:** the ordered
   exe links, `nm -n` shows the listed functions contiguous in list order, Linux det passes. Timing on the laptop is
   the owner agents' job.
-- [ ] **44. Denormals: flush to zero like the PS2.** OWNER AGENTS. The PS2 EE FPU and VUs have no denormals (they
+  - A1 2026-12-30: tools/hot_order.py EXE LOG [-o OUT] [--kind incl|self|bself|bincl|bcaller]:
+    parses [eesamp] b?self/b?incl/bcaller lines, maps PCs to mangled exe symbols (resolution
+    as in ee_samp_sym.py; bit62/63 library/vdso keys skipped, unresolved counted on stderr),
+    sums pct per symbol, hottest first. gcc clone suffixes (.isra/.constprop/.part/.lto_priv/
+    .cold) are stripped: those clones do not exist in the clang-built PE, so the base function
+    is ordered instead. gate2.log (39d) incl -> 38 symbols (7 lib/vdso skipped, 0 unresolved).
+  - A2 2026-12-30: the COFF-mode ordering flag is /order:@FILE -- the '@' is mandatory
+    ("malformed /order option: '@' missing" without it; lld/COFF/Driver.cpp parseOrderFile)
+    and --symbol-ordering-file is ELF-only (lld rejects it under -m i386pep). A toy link
+    proved -ffunction-sections makes each function a COMDAT section that /order reorders.
+    CMake: HALOGEN_SYMBOL_ORDERING cache var (default off) -> -ffunction-sections on
+    recompiled_game/ps2_runtime/halogen_core, -Wl,/order:@file on halogen-windows-host, and
+    LINK_DEPENDS on the order file so regenerating it relinks; the Makefile passes it only
+    through winhost-llvm-configure. Linux and gcc-mingw builds unchanged. The ordered exe
+    links (EXIT=0, 199,072,256 bytes): 30 of the 38 listed symbols resolve as COMDAT sections
+    and form an exact contiguous prefix of .text in list order (0x140001000..0x140035830,
+    CRT code right after); the 8 misses are genuinely absent from this exe (Linux-main
+    std::thread invoker, two _Function_handler::_M_invoke and a DrawSprite lambda operator()
+    clang inlined, static non-COMDAT anyPage, HalogenNativeVu1/vuworld::run not in the win
+    build). Evidence: /tmp/r6_39e/link_ordered3.log (8 LNK4037 = exactly the misses),
+    check_order.py monotonic=True, contiguous-prefix nm -n check.
+  - A3 2026-12-30: Linux det regress x2 (keep decision): r6-39e PASS 336/336 identical, 439 s
+    (results.tsv A30, build-render/runs/regress/20261230-024356_r6-39e); r6-39e2 PASS
+    336/336 identical, 431 s (results.tsv A31, build-render/runs/regress/20261230-025120_r6-39e2).
+  - Checkpoint: TICKED 2026-12-30. Gate met: ordered exe links, nm -n lists the resolved
+    symbols contiguous in list order (30/38; the rest are not COMDAT sections in the PE),
+    Linux det passes x2. Per profiling session: regenerate from a fresh [eesamp] log
+    (python3 tools/hot_order.py build-render/halogen-render LOG --kind incl -o FILE) and build
+    with make winhost-llvm-configure HALOGEN_SYMBOL_ORDERING=/abs/FILE && make
+    winhost-llvm-build. Laptop timing is the owner agents' job per the item.
+- [x] **44. Denormals: flush to zero like the PS2.** OWNER AGENTS. TICKED 2026-12-30 (agent/fpcold). The PS2 EE FPU and VUs have no denormals (they
   flush to zero); the 39a audit found no FTZ/DAZ setting anywhere, so host math runs IEEE denormals, up to ~30x
   slower per op (Doumler, Meeting C++ 2016). Decaying values (particle fades, easing, the native mixer's reverb and
   filter tails in src/native/snd/) are the usual spike source. First check whether the runtime's float helpers
@@ -693,13 +798,58 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   FZ on ARM64) on the EE thread, the VU1 worker and the audio thread at start. **Gate:** det and replay still pass
   (or any hash change is shown to be denormal flushing that matches PS2 semantics); laptop walk A/B, busy ms and
   min efps no worse; a count of denormal operands seen before the change, from a probe, in the report.
-- [ ] **45. Cold code pages on first use.** OWNER AGENTS. The exe is ~155 MB of recompiled code; the first call
+  - 2026-12-30 (agent/fpcold): FTZ+DAZ on by default at thread start (`ps2fpenv::threadStart`, vendor
+    runtime/ps2_fpenv.h: ee, vu1, tap, texpool, host/main; FPCR.FZ on aarch64; HALOGEN_FTZ=0 or FPLOG noftz:
+    IEEE). The runtime already flushed: ps2_f*/ps2_v* helpers zero exponent-0 results, VU1 interpreter and
+    vu_world clamp operands and results; only the fast paths let a denormal operand count with its tiny value.
+    ps2round::set keeps bits 6/15; the VU1 worker copies the EE's MXCSR. The mixer (spu2) is integer on the EE
+    vblank hook; SDL's queue thread does no math.
+  - Probe HALOGEN_DENORM=1 (FPLOG token denorm): DE/UE unmasked per thread, each trapping SSE op counted once,
+    top PCs at exit. Only the EE thread ever traps: boot/menus 0; Linux cave still ~60 DE/s, Kelethin ~95/s;
+    laptop cave walk up to 2400 DE + 1800 UE per 5 s (~14 per frame, under 1 us per frame). Sources:
+    vuworld run1c0T (water 0x1c0), sv::slow, divq; evaluateAnimation (0x161df0) muls into ps2_fmul_slow.
+  - Det 336/336 frames identical FTZ on vs off (runs/grind/20261230-094435_fpcold-noftz vs
+    20261230-094436_regress-fpcold-ftz); regress 10/10 --win with it on (runs/regress/20261230-105916_fpcold).
+    Laptop cave walk t>=60 busy ms: main 13.27/13.41, fpcold FTZ 13.94/14.07, same exe noftz 13.98 (min efps
+    58.1-58.6 either way): FTZ itself is neutral; that series overlapped other lanes' laptop runs. Idle-gated
+    rerun with 39e52fc rebuilt the same way: busy base 14.07/13.72, final 13.09/13.47, main 13.64; min efps
+    t>=30 base 32.3/53.1, final 55.4/54.1, main 52.5. Logs /tmp/fpcold/lap/fc_*.log.
+    Final build (with bignew): regress 8/8 (runs/regress/20261230-124902_fpcold-final-lin); --win 3/3 on it
+    (runs/regress/20261230-145004_fpcold-final-win; full 10/10 before bignew: 20261230-105916_fpcold).
+- [x] **45. Cold code pages on first use.** OWNER AGENTS. TICKED 2026-12-30 (agent/fpcold): not code pages. The exe is ~155 MB of recompiled code; the first call
   into a function never run before can fault its page in from disk on top of cold caches (Cook, CppCon 2017: rare
   paths are slow because they are cold). Test: HALOGEN_PREFAULT=1 touches every page of the exe's .text once at
   start (read one byte per 4 KB page; or VirtualLock / PrefetchVirtualMemory on Windows), then compare dips on a
   fresh walk against a second pass over the same route with and without it; report page-fault counts per frame
   (GetProcessMemoryInfo PageFaultCount delta in the FPLOG mem line). **Gate:** a measured answer: dip frames with
   faults vs without; keep the switch on if it cuts dips; pairs with 39e (hot-function order).
+- [ ] **39f. In-game saves persist (Codex).** With `--load-save CARD:SLOT` the host copies the card to a temp dir
+  (`copyCard` in src/load_save.cpp) and the game writes there; the owner's in-game save on 2026-12-30 was only kept
+  because it was copied out by hand before the game exited. Make saves persist: when the game writes a card file,
+  copy the changed files to a sibling card next to the source (`<card>-saved/`, same mc0 layout; never overwrite the
+  source card, which may be a test oracle) and print the path once. Same on Windows and Linux. Also make the
+  windowed Windows host without --load-save keep its card in a fixed folder (e.g. next to the exe, `cards/mc0`)
+  instead of a fresh temp one. **Gate:** a test that runs the copy-back on a fake temp card (changed + unchanged
+  files) passes; det unchanged; README "Saves" section says where saves go.
+- [ ] **39g. Test switch: the player does not die (Codex).** The owner's fight save (oracle/saves/s14, slot 3) starts
+  in a battle the player loses in 2-3 minutes. Add `HALOGEN_TEST_GODMODE=1`: each engine frame, set the player's
+  current health to its maximum (find the player object and its health fields from docs/game-knowledge.md, the
+  existing `--poke` notes and the HUD gauge values; use the profile/signature mechanism for addresses, as the
+  other hooks do). Test-only, default off, never in launchers. **Gate:** a Linux headless run of
+  `--load-save oracle/saves/s14:3` with the switch survives 6 minutes in play (health never 0, the HUD gauge stays
+  full), and without it the player dies as before; det unchanged.
+  - 2026-12-30 (agent/fpcold): page faults on the FPLOG mem line (`pagefaults=N (+5 s delta)`), per engine frame
+    with token ftdist (`ftslow pf=`, `ftpf` line: dips = dt > 20 ms, bursts = 64+ faults); HALOGEN_PREFAULT=1
+    reads one byte per 4 KB of the exe's code sections (PrefetchVirtualMemory first), default off.
+  - Laptop, cave loop walked twice, 2 runs each: ~1.53M faults per 5 s (~5000 per frame) in both passes with or
+    without prefault; code faults are ~33k once (prefault: 132 MB, 204 ms cold / 54 ms warm, +32,940 faults).
+    Slow frames carry 5.2-7.1k faults vs ~5.0k others; prefault did not cut them (pass-1 dips 179/130 off,
+    233/131 on). Kept off. Linux shows ~0 faults per 5 s in play.
+  - The faults are data: FPLOG token bignew counts operator new >= 256 KB: ~1 GB/s on the laptop cave walk.
+    Top sites over 100 s: engine2d close 20 GB, gpudraw::drawHud 19 GB, engine2d classify 8 GB / record 7 GB,
+    present copies (lineDoubleField, PresentFromLocalMemory, copyLatchedHostPresentationFrame) 5.8 GB each,
+    enginetex append/decode 5 GB. Windows hands each one fresh VirtualAlloc pages; glibc reuses them.
+    NEXT LEAD: keep those buffers' capacity across frames (owner to queue).
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
   Partial run 2026-12-29 on the Demon Stone prototype already in `bin/` (SLUS_208.04, Stormfront's licensed

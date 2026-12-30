@@ -725,12 +725,20 @@ namespace
             if (mi == g_meshes.end() || mi->second.tris.empty()) continue;
             for (const Mesh::MBatch &b : mi->second.mb) n240 += b.prog == 0x240u;
         }
+        static const bool skipLog = [] { const char *e = std::getenv("HALOGEN_FPLOG"); return e && std::strstr(e, "edskip"); }();
+        static uint64_t sk[6], skFrames = 0; // items: polysets, few rows, no mesh, no tris, drawn; frames
         for (const Item &it : g_items)
         {
-            if (it.kind != 1u || it.nrows < 4u || !it.qwc) continue;
+            if (it.kind == 1u) ++sk[0];
+            if (it.kind != 1u || it.nrows < 4u || !it.qwc) { sk[1] += it.kind == 1u; continue; }
             const uint64_t key = (static_cast<uint64_t>(it.qwc) << 32) | it.packet;
             auto mi = g_meshes.find(key);
-            if (mi == g_meshes.end() || mi->second.tris.empty()) continue;
+            if (mi == g_meshes.end() || mi->second.tris.empty())
+            {
+                ++sk[mi == g_meshes.end() ? 2 : 3];
+                continue;
+            }
+            ++sk[4];
             const Mesh &m = mi->second;
             uint32_t &sent = g_gpuSent[key];
             if (sent != m.gen)
@@ -849,6 +857,16 @@ namespace
             f.zA = a * k;
             f.zB = (d.m[3][2] - a * d.m[3][3]) * k;
             break;
+        }
+        if (skipLog && ++skFrames % 300u == 0u)
+        {
+            std::fprintf(stderr, "[enginedraw] edskip 300 captures: polysets=%llu fewrows=%llu nomesh=%llu notris=%llu"
+                         " drawn=%llu | refs %llu replaced %llu, obj refs %llu replaced %llu\n",
+                         (unsigned long long)sk[0], (unsigned long long)sk[1], (unsigned long long)sk[2],
+                         (unsigned long long)sk[3], (unsigned long long)sk[4], (unsigned long long)g_kindRefs[1],
+                         (unsigned long long)g_kindReplaced[1], (unsigned long long)g_kindRefs[2],
+                         (unsigned long long)g_kindReplaced[2]);
+            std::memset(sk, 0, sizeof(sk));
         }
         GpuFrame *pf = new GpuFrame(std::move(f));
         const uint64_t arg = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(pf));

@@ -18,9 +18,10 @@ dirs, with counts that add up. Section 9 reconciles the whole-repo grep line by 
   `stmxcsr/ldmxcsr`), already behind a portable `std::fegetround/fesetround` fallback. No
   other `__asm`/`asm(`/`__cpuid` in any scoped tree. Granite's one `int $0x03` is x86-guarded
   with a clang fallback.
-- **No `_mm_getcsr/_mm_setcsr`, no FTZ/DAZ manipulation anywhere.** Rounding mode is touched
-  only through `ps2round::set` (MXCSR RC bits) by `src/native/vu_world.cpp` and
-  `vendor/.../vu/ps2_vu1_core.cpp`.
+- **No FTZ/DAZ manipulation at audit time.** Rounding mode is touched only through
+  `ps2round::set` (MXCSR RC bits) by `src/native/vu_world.cpp` and
+  `vendor/.../vu/ps2_vu1_core.cpp`. Since item 44 (2026-12-30) `ps2fpenv::threadStart`
+  (vendor `runtime/ps2_fpenv.h`) sets FTZ+DAZ per thread (`_mm_setcsr`; FPCR.FZ on aarch64).
 - Generated code needs **no regeneration**: the emitter writes intrinsic *names* that sse2neon
   provides, and every generated file reaches them through `ps2_runtime.h` /
   `ps2_runtime_macros.h`, which already switch to `sse2neon.h` under `USE_SSE2NEON`.
@@ -250,9 +251,11 @@ pointed at Granite code directly.
   branch is `std::fegetround()/std::fesetround()` - already portable. The header comment says
   why the asm exists: mingw's `fesetround` ran CPUID per call (~9% of the EE thread), glibc's
   ~2%.
-- `_mm_getcsr/_mm_setcsr`: **not used anywhere** (repo-wide). FTZ/DAZ: never touched; both
-  architectures default to gradual underflow (x86 MXCSR.FTZ=0, ARM FPCR.FZ=0), so denormal
-  behaviour matches unless something sets it - nothing does.
+- `_mm_getcsr/_mm_setcsr`: not used at audit time. Item 44 added them in `ps2_fpenv.cpp`:
+  FTZ+DAZ on by default (HALOGEN_FTZ=0 restores gradual underflow). On aarch64 the same file
+  sets FPCR.FZ (bit 24), which flushes both inputs and results, as x86 FTZ+DAZ together do.
+  One difference remains: x86 detects tininess after rounding and ARM before, so a result
+  that rounds up to exactly 2^-126 is kept on x86 and flushed on ARM.
 - `__cpuid`: **not used in any source file.** The only mentions are prose (ps2_round.h
   comment about mingw, notes/ps2recomp-build.md).
 - ARM64 rounding plan: on aarch64 `std::fesetround` sets FPCR.RMode, and NEON arithmetic and
@@ -433,6 +436,53 @@ confirming the guard is what fixed it.
   build - clang targets are unaffected.
 - `ps2EntryRunner`, ps2xTest and parallel-gs were not in scope (parallel-gs is portable per
   section 7).
+
+## 11. Native macOS build and det on Apple Silicon (2026-12-30)
+
+MacBook Pro M1 Pro, macOS 15.8.2, Apple clang 17, cmake 4.5.2 + ninja 1.13.2. Configure:
+`cmake -S . -B build-render -G Ninja -DCMAKE_BUILD_TYPE=Release
+-DRECOMP_DIR=$PWD/output/champions-of-norrath-stable -DCMAKE_PREFIX_PATH=$VULKAN_SDK`
+(the LunarG SDK supplies SDL2 for the parallel-gs part of the graph). halogen-render and
+halogen-grind-replay build in about 3.5 minutes at -j7 (generated code at -O1 -fwrapv
+-fno-strict-aliasing, as on Linux).
+
+What macOS needed (Linux and Windows builds unchanged):
+- `-ffp-contract=off` on ARM. Apple clang fuses `a*b+c` into FMA by default; gcc on x86 has
+  no FMA without `-mfma`. Without it the Mac passes its own det check but differs from Linux
+  in 160 of 336 frames, from frame 1677 on. With it: 0 of 336 differ.
+- `SSE2NEON_PRECISE_MINMAX=1`: sse2neon's default `_mm_min_ps`/`_mm_max_ps` are NEON
+  FMIN/FMAX, which differ from MINPS/MAXPS on NaN and signed zero. The det windows match
+  without it (checked), but it is the x86 rule, so it stays on.
+- halogen-render on Darwin uses `src/platform_cpu.cpp` (no EGL/GL; `--dump-frames` already
+  writes the CPU frame), and no GNU `--start-group` (ld64 rejects it and does not need it).
+- `ps2_vu1_thread.cpp` `tid()`: Darwin's `pthread_t` is a pointer.
+- `src/native/ee_sampler.cpp` (SIGRTMIN, /proc, gettid) is a warning no-op off Linux.
+- grind ShadowMemory: Apple Silicon pages are 16 KB, so mprotect works per 16 KB host
+  page (four trace pages open together) and PROT_NONE touches arrive as SIGBUS. On
+  16 KB hosts an override touching a 4 KB page that shares a host page with a traced page
+  is not reported as "outside" (it reads zeros).
+- halogen-grind-replay: ld64 needs `-U` for the weak `HalogenNativeVu0/1` references.
+- tools/grind_det_check.sh and regress.sh: perl stand-in for `timeout` when it is missing;
+  hash lists sorted with `LC_ALL=C` so Mac and Linux lists compare byte for byte.
+
+Rounding and denormals: Darwin's `fesetround` writes FPCR.RMode (FE_TOWARDZERO =
+0xc00000) and scalar and NEON arithmetic honour it; FPCR starts at 0 on every thread
+(FZ off, gradual underflow), the same as x86's default MXCSR, so the `ps2round` fallback
+path is right and nothing sets FTZ on either side.
+
+Results. Linux column: the integ7s regress (39e52fc), which differs from this branch base (950b205) only by the EE sampler, off unless HALOGEN_FPLOG has samp:
+
+| check | Mac M1 Pro | Linux desktop |
+|---|---|---|
+| det, overrides vs generated | PASS 336/336 | PASS 336/336 |
+| det, Mac vs Linux hashes | md5 lists byte-identical, both modes | integ7s run 20261230-053908 |
+| sigdb | 7/7 | 7/7 |
+| det wall (both runs in parallel) | 338 s | 379 s |
+| replay | 776/776, 4.4 s | 776/776, 4.0 s |
+| smoke s10:0 efps / busy ms | 8.56 / 112.0 | 6.67 / 143.4 |
+| smoke s04:1 | 6.69 / 137.6 | 5.97 / 154.1 |
+| smoke s10:3 | 9.93 / 95.4 | 8.57 / 112.6 |
+| smoke s12:0 | 8.57 / 101.6 | 7.57 / 123.5 |
 
 ## Appendix A: per-file rows
 
