@@ -75,6 +75,10 @@ namespace gpf
         putVec(f, g.hud.grabs); // heat-shimmer copies and their prims (older files end before)
         putVec(f, g.hud.distort);
         putVec(f, g.hud.sprites3d); // EE-built z-tested sprites (older files end before)
+        putVec(f, g.hud.scratch); // blob shadow targets, their prims and draws (older files end before)
+        putVec(f, g.hud.scratchPrims);
+        putVec(f, g.hud.scratchDraws);
+        putVec(f, g.hud.scratchOf);
         std::fclose(f);
         return true;
     }
@@ -144,6 +148,14 @@ namespace gpf
                 g.hud.distort.clear();
             }
             else if (!getVec(f, g.hud.sprites3d)) g.hud.sprites3d.clear();
+            else if (!getVec(f, g.hud.scratch) || !getVec(f, g.hud.scratchPrims) || !getVec(f, g.hud.scratchDraws) ||
+                     !getVec(f, g.hud.scratchOf) || g.hud.scratchOf.size() != g.hud.scratchDraws.size())
+            {
+                g.hud.scratch.clear();
+                g.hud.scratchPrims.clear();
+                g.hud.scratchDraws.clear();
+                g.hud.scratchOf.clear();
+            }
         }
         std::fclose(f);
         return ok;

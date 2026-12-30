@@ -40,6 +40,12 @@ namespace engine2d
         std::vector<Prim> distort; // raw GS window x/y; z-tested, so v[k].q holds the GS Z (FST)
         // z-tested prims the EE sent (PATH2: face sprites, lamp and fire glows), raw like distort
         std::vector<Prim> sprites3d;
+        // Blob shadows: sprites into a small target (x/y local pixels), then z-tested prims sample it
+        struct Scratch { uint32_t fbp = 0, w = 0, h = 0, first = 0, count = 0; };
+        std::vector<Scratch> scratch;
+        std::vector<Prim> scratchPrims; // drawn into scratch[k] (first, count)
+        std::vector<Prim> scratchDraws; // raw GS window x/y; STQ, so the GS Z is v[k].u | v[k].v << 16
+        std::vector<uint32_t> scratchOf; // per scratchDraws entry: the scratch index it samples
     };
     // With HALOGEN_GPU_DRAW (and HALOGEN_GPU_2D unset or not 0): watch every GIF transfer
     void install(PS2Runtime &runtime);

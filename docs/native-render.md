@@ -309,9 +309,8 @@ Det charcreate with replace unset (9a7e5e6): 4800-4850 byte-identical to /tmp/fr
 ## 4. Next
 
 - GPU backend: section 5, "Next".
-- Fire heat-shimmer on the GPU: done (section 5, "Effects round 3"). Not done there: the 128x128
-  scratch targets FBP 439/479 (character blob shadows: sprites into them, then a subtractive quad
-  sampling them onto the floor, ALPHA 0xa1) are not drawn on the GPU.
+- Fire heat-shimmer on the GPU: done (section 5, "Effects round 3"). The character blob
+  shadows (128x128 scratch targets) are drawn since item 41 ("Blob shadows" below).
 - Cave black edge gaps (item c of the same round): not reproduced at presents 2600/2601.
 
 - Characters: modelDraw (0x16ae78; Bozos hook 0x16b21c after the pose is built). The 0x210/0x220
@@ -915,9 +914,8 @@ G (centre 4:3 crop of 1920x1080) | H. Before = main's exe (build-winhost2), afte
   at present 3901, env off | on: shine on the player's shoulder pads and hood (4210 pixels differ),
   `fx3_env_kel_linux_p3901_off_on_zoom.png`. Not checked against H on Windows (the bridge's env
   whitelist has no HALOGEN_GPU_DRAW_ENV, so only the default could be run there).
-- Not drawn yet: the character blob shadows (sprites into the 128x128 scratch targets FBP 439/479,
-  then quads with TEX0 on them and ALPHA 0xa1 = (Cd - Cs) * FIX, subtractive); z-tested PATH2 prims
-  without FST (Q holds the real Q there, no Z kept).
+- Not drawn yet: z-tested PATH2 prims without FST (Q holds the real Q there, no Z kept). The blob
+  shadows are drawn since item 41 (next section).
 - Gates: vertex check x 0.000 / y 0.000 (4:3) in every Windows run (geometry unchanged; the new
   draws take the GS's own vertices). Det charcreate with GPU draw off: 102 frames 4800-4850
   byte-identical to /tmp/vkperf_det4 (two runs: after the shimmer/sprite commit and on the final
@@ -926,6 +924,38 @@ G (centre 4:3 crop of 1920x1080) | H. Before = main's exe (build-winhost2), afte
   7.94 ms / 60.0 efps. The near-fire GS stalls seen in other runs (gs_wait 35-80% from present ~2400)
   hit main's exe too: paraLLEl-GS resolving the same copies, not the GPU draw.
 - engine2d: `HALOGEN_GPU_2D_ALL=1` (debug) keeps every prim in the raw list (`hud_N.bin`).
+
+### Blob shadows (item 41, 2026-12-30, agent/m1extras)
+
+- What the game does (Kelethin s10:0, `HALOGEN_GPU_2D_ALL=1` raw list of engine frame 3000):
+  modelDrawShadow (0x169848) builds a packet per character and sends it through drawAddToList.
+  Per shadow, in GS order: 2 untextured sprites clear a 128x128 CT16 target (FBP 503 here, 439/479
+  in other scenes; FBW 2, ZTST ALWAYS), then 9-121 sprites of a 32x32 blob texture (TBP 13696, FST,
+  ALPHA 0x68 = Cs + Cd) one per shadow bone, then 2 z-tested STQ triangles into the world target
+  with TEX0 on that target (CT16, 128x128, bilinear), vertex colour 19/128, ALPHA 0x80000000a1 =
+  (Cd - Cs) * 0x80 (subtractive), TEST 0x51001 (ZTST GEQUAL, colour only). 5 shadows per frame here.
+- Why they were missing: the tap dropped z-tested VU prims (only the first per target is kept), and
+  classify skipped prims into other targets and anything sampling a target drawn this frame.
+- Now: engine2d records which small targets (FBW <= 4) are drawn this frame and keeps the z-tested
+  prims that sample them; for STQ prims the GS Z goes into the unused U/V (no texture decode, the
+  texels are GS-drawn). classify groups them: `Frame::scratch` (one entry per target use, a new one
+  after the previous use was sampled), `scratchPrims` (local pixels), `scratchDraws` + `scratchOf`
+  (GPF tail). The renderer draws every target use into one atlas (cell 128 x
+  `HALOGEN_GPU_DRAW_SHADOW_SCALE`, default 2) in its own pass before the main pass, with the fx
+  program and the prims' own blend, then after the skinned draws the quads sample their cell
+  (fx shader: m.zw atlas tile, bit 5 = clip w 1/Q so S/T divide by Q per pixel as on the GS).
+  `setGsBlend` maps (Cd - Cs) * C to REVERSE_SUBTRACT with SRC_ALPHA on both sides.
+  `HALOGEN_GPU_DRAW_SHADOWS=0` turns it off (winbridge allowlist has it).
+- Pictures (Windows, fast config + GPU_DRAW, centre 4:3 crop of 1920x1080; off | on | H):
+  `/tmp/m1extras/shadow_s10_2901_off_on_H.png` (Kelethin present 2901), cave:
+  `/tmp/m1extras/shadow_s04_2601_off_on_H.png`. Linux GPF, off | on: `/tmp/m1extras/lin_shadow_off_on_2901.png`.
+- Cost (2026-12-30): the atlas is kept across frames and same-state scratch prims share a draw. Desktop
+  cave smoke (run-host s04:1 2600-2601, fast config + GPU_DRAW), interleaved SHADOWS 0/1/0/1: 60.0 / 59.9
+  / 60.0 / 60.0 efps, all 87.6 s with 4 PNGs; the first-cut exe 1 / 0: 60.0 / 60.0. Offscreen run-host
+  only renders the PNG presents, so the toggle cannot move efps there; the earlier 18-vs-42 pair and
+  the slow cave smokes were the desktop's GPU-stall state that night (all lanes). Laptop cave walk
+  (`HALOGEN_FPLOG=1,gpulive`, FPS_MODE=60, DRAW_DISTANCE=ps2, 150 s, t >= 30) 0/1/0/1: 39.53 / 39.66 /
+  38.86 / 38.76 efps (51514 shadow tris drawn in a run).
 
 ## Cave test (item 28, 2026-12-28, agent/cave)
 

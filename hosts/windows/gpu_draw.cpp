@@ -224,6 +224,10 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
     if (!prog || !color || !depth) return {};
 
     auto cmd = device.request_command_buffer();
+    // HALOGEN_GPU_DRAW_SHADOWS=0: no blob shadows (their targets are drawn before the main pass)
+    static const bool shadowsOn = [] { const char *v = std::getenv("HALOGEN_GPU_DRAW_SHADOWS"); return !v || std::atoi(v) != 0; }();
+    ScratchAtlas atlas;
+    if (shadowsOn && !frame.draws.empty()) atlas = drawScratch(device, *cmd, cache, frame);
     RenderPassInfo rp{};
     rp.num_color_attachments = 1;
     rp.color_attachments[0] = &color->get_view();
@@ -380,6 +384,7 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
                 cmd->draw_indexed(e->second.count);
             }
         }
+        if (atlas.img) stats().shadows += drawShadows(device, *cmd, frame, atlas, pj.sx, pj.sy, opt.near, offX, offY);
         if (grabs)
         { // the game draws the distortion after the 3D and before the particles and water
             RenderPassInfo rl = rp;

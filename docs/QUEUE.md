@@ -645,10 +645,20 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     1500 images, EE frames of 40 ms with no GS/decode work). regress --win 10/10; host pps (presents) is now the
     next laptop limit in the cave (52-53 vs main's 55 at efps 59 vs 51). 40(c) emit not done (7% of cave busy).
     Details: docs/native-render.md "Laptop dips".
-- [ ] **41. M1 extras: blob shadows and movie audio.** OWNER AGENTS. (a) Character blob shadows are missing in the
+- [x] **41. M1 extras: blob shadows and movie audio.** OWNER AGENTS. (a) Character blob shadows are missing in the
   enhanced picture (present in the original): draw them. (b) PSS movies play silent (IOP 0x80E0 / the movie audio
   stream): route it to the native mixer. **Gate:** shadows match the original picture in crops; the intro movie has
   sound; regress --win 10/10.
+  - 2026-12-30 (agent/m1extras): (a) modelDrawShadow draws blob sprites into a 128x128 CT16 target, then a
+    subtractive STQ quad (ALPHA 0xa1) samples it onto the floor; the tap dropped the quad and classify skipped
+    both. Now captured (`Frame::scratch*`) and drawn: targets into an atlas before the main pass, quads after
+    the skinned draws (`HALOGEN_GPU_DRAW_SHADOWS=0` off). Crops off | on | H: /tmp/m1extras/shadow_s10_2901_off_on_H.png,
+    /tmp/m1extras/shadow_s04_2601_off_on_H.png. (b) Stale premise: CoN has no PSS movies (0x80E0/0x8100 never
+    called); the intro is a .cut cutscene and its track (stream 0, vb 4195) and dialogue (stream 2, vb 4599)
+    already play through HELLO (native-iop.md "Cutscene audio", /tmp/m1extras/intro_cutscene_vb4000_4800.wav).
+    Regress: build-render/runs/regress/20261230-015840_m1extras 9/10 (win-s04:1 hit the 300 s cap: the Windows
+    GPU was stalling for every lane then, other lanes' cave runs 186-277 s vs 87 s the day before); win-only
+    rerun 20261230-022206_m1extras-win2 3/3 (cave 22.2 efps). Det 336/336 identical.
 - [ ] **39d. EE sampler on Linux (Codex).** Port the stack sampler in `hosts/windows/ee_sampler.cpp` (HALOGEN_FPLOG
   token `samp`) to the Linux headless/render build (signal-based or ptrace-free `pthread_kill` + `ucontext`, with
   libunwind or frame-pointer unwinding), same report format so `tools/ee_samp_sym.py` works (adapt it for ELF).
