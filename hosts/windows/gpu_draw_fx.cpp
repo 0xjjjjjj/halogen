@@ -69,10 +69,27 @@ ScratchAtlas drawScratch(Device &device, CommandBuffer &cmd, const MeshCache &ca
     at.cell = side * scale;
     at.grid = 1;
     while (at.grid * at.grid < h.scratch.size() && (at.grid + 1) * at.cell <= 4096u) ++at.grid;
-    ImageCreateInfo ci = ImageCreateInfo::render_target(at.grid * at.cell, at.grid * at.cell, VK_FORMAT_R8G8B8A8_UNORM);
-    ci.usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
-    at.img = device.create_image(ci);
-    if (!at.img) return at;
+    // One atlas kept across frames (grown when needed) instead of a new image per frame
+    static ImageHandle keep;
+    static bool fresh = true;
+    const uint32_t need = at.grid * at.cell;
+    if (!keep || keep->get_width() < need || keep->get_width() % at.cell)
+    {
+        const uint32_t dim = (std::max(need, 512u) + at.cell - 1u) / at.cell * at.cell;
+        ImageCreateInfo ci = ImageCreateInfo::render_target(dim, dim, VK_FORMAT_R8G8B8A8_UNORM);
+        ci.usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
+        ci.initial_layout = VK_IMAGE_LAYOUT_UNDEFINED;
+        keep = device.create_image(ci);
+        fresh = true;
+    }
+    if (!keep) return at;
+    at.img = keep;
+    at.grid = keep->get_width() / at.cell; // the shader maps tiles over the whole image
+    cmd.image_barrier(*at.img, fresh ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
+                      VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                      VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT);
+    fresh = false;
     using V = enginedraw::GpuFrame::FxVertex;
     std::vector<V> verts;
     struct Run { uint32_t first, count, prim, tile; };
@@ -109,7 +126,18 @@ ScratchAtlas drawScratch(Device &device, CommandBuffer &cmd, const MeshCache &ca
             else if (p.nv == 3u && p.type >= 3u && p.type <= 5u)
                 for (int j = 0; j < 3; ++j) verts.push_back(vtx(p, p.v[j]));
             else continue;
-            runs.push_back({first, uint32_t(verts.size()) - first, i, k});
+            const uint32_t n = uint32_t(verts.size()) - first;
+            if (!runs.empty() && runs.back().tile == k)
+            { // same state as the previous prim of this tile: one draw
+                const engine2d::Prim &q = h.scratchPrims[runs.back().prim];
+                if (q.tme == p.tme && q.texId == p.texId && q.abe == p.abe && q.alpha == p.alpha && q.test == p.test &&
+                    q.tcc == p.tcc && q.tfx == p.tfx && q.fst == p.fst && q.clamp == p.clamp && q.tex1 == p.tex1)
+                {
+                    runs.back().count += n;
+                    continue;
+                }
+            }
+            runs.push_back({first, n, i, k});
         }
     }
     RenderPassInfo rp{};
