@@ -290,7 +290,6 @@ void gpuFxTake(GpuFrame *f)
         f->fxTex.swap(g_fxT);
         f->fxStrip.swap(g_fxS);
         f->fxStripAdc.swap(g_fxSA);
-        for (GpuFrame::FxTex &x : f->fxTex) enginetex::resolveTex(x.texId, x.w, x.h); // after sync()
         static const bool check = [] { const char *e = std::getenv("HALOGEN_FX_STRIPS"); return e && std::atoi(e) == 2; }();
         if (check && gpuprof::level() >= 2)
         { // halogen-render has no gpuTake: expand a copy

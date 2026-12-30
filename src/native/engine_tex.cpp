@@ -1082,8 +1082,11 @@ namespace
         }
     }
 
+    std::atomic<std::thread::id> g_workerId{};
+    bool onWorker() { return std::this_thread::get_id() == g_workerId.load(std::memory_order_relaxed); }
     void loop(Worker &w)
     {
+        g_workerId.store(std::this_thread::get_id());
         std::unique_lock<std::mutex> lk(w.mu);
         for (;;)
         {
@@ -1222,7 +1225,7 @@ DrawState drawState(const uint8_t *direct, size_t n, const uint8_t *tag, uint64_
 
 void sync()
 {
-    if (!g_w) return;
+    if (!g_w || onWorker()) return; // an OpCall (finishGpu): everything before it has run
     gpuprof::Scope sc(gpuprof::TexWait);
     Worker &w = *g_w;
     publish(w);
