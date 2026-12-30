@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 
@@ -20,6 +21,13 @@ namespace
     uint64_t g_memoTex0 = ~0ull; // last TEX0 decoded this engine frame (EE thread) and its ticket
     GpuFrame::FxTex g_memo{};
     uint64_t g_fxKicks = 0, g_fxTris = 0;
+    uint64_t g_fxFrame = 0; // gpuFxTake calls (engine frames), for HALOGEN_FX_HUGE
+    uint64_t g_hugeDrawn = 0, g_hugeDropped = 0;
+    float hugePx() // HALOGEN_FX_HUGE=px: report fx prims at least this wide or tall (GS pixels)
+    {
+        static const float px = [] { const char *e = std::getenv("HALOGEN_FX_HUGE"); return e ? float(std::atof(e)) : 0.0f; }();
+        return px;
+    }
 
     uint64_t tex0Bits(const GSTex0Reg &t)
     {
@@ -53,7 +61,22 @@ void gpuFx(uint32_t kind, const uint8_t *gif, size_t bytes)
     std::vector<GpuFrame::FxBatch> &b = g_fxB;
     std::vector<GpuFrame::FxTex> &t = g_fxT;
     GpuFrame::FxVertex q[3]; // kicks since PRIM: list/sprite in order; strip the last 3; fan the first + last 2
+    bool qa[3] = {}; // ADC of each queued vertex (HALOGEN_FX_HUGE report)
     size_t qn = 0;
+    const float hugeMin = hugePx();
+    auto huge = [&](const GpuFrame::FxVertex *p, size_t n, const char *what, bool dropped) {
+        float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+        for (size_t i = 0; i < n; ++i)
+            x0 = std::min(x0, p[i].x), y0 = std::min(y0, p[i].y), x1 = std::max(x1, p[i].x), y1 = std::max(y1, p[i].y);
+        if (x1 - x0 < hugeMin && y1 - y0 < hugeMin) return;
+        if ((dropped ? ++g_hugeDropped : ++g_hugeDrawn) > (dropped ? 20u : 400u)) return;
+        std::fprintf(stderr, "[fxhuge] ef=%llu kind=%u %s prim=0x%llx adc=%d%d%d bb=%.0fx%.0f", (unsigned long long)g_fxFrame,
+                     kind, what, (unsigned long long)prim, qa[0], qa[1], qa[2], x1 - x0, y1 - y0);
+        for (size_t i = 0; i < n && i < 3; ++i)
+            std::fprintf(stderr, " (%.1f,%.1f z%.0f q%g rgba%02x%02x%02x%02x uv%.2f,%.2f)", p[i].x, p[i].y, p[i].z, p[i].q,
+                         p[i].rgba[0], p[i].rgba[1], p[i].rgba[2], p[i].rgba[3], p[i].u, p[i].v);
+        std::fprintf(stderr, "\n");
+    };
     const size_t base = v.size(), b0 = b.size();
     if (const size_t need = base + bytes / 16u * 3u; need > v.capacity()) // <= 3 vertices per GIF qword
         v.reserve(std::max(need, v.capacity() * 2u));
@@ -88,23 +111,36 @@ void gpuFx(uint32_t kind, const uint8_t *gif, size_t bytes)
         const uint32_t type = prim & 7u;
         if (type == 3u)
         {
+            qa[qn] = adc;
             q[qn++] = cur;
-            if (qn == 3u) { put(q, 3); qn = 0; }
+            if (qn == 3u && hugeMin > 0.0f) huge(q, 3, adc ? "list-adc-dropped" : "list", adc);
+            if (qn == 3u && !adc) put(q, 3);
+            if (qn == 3u) qn = 0;
         }
         else if (type == 4u || type == 5u)
         {
-            if (type == 5u && qn == 0u) q[0] = cur;
+            if (type == 5u && qn == 0u) q[0] = cur, qa[0] = adc;
             else
             {
-                if (type == 4u) q[0] = q[1];
-                q[1] = q[2];
-                q[2] = cur;
+                if (type == 4u) q[0] = q[1], qa[0] = qa[1];
+                q[1] = q[2], qa[1] = qa[2];
+                q[2] = cur, qa[2] = adc;
             }
-            if (++qn >= 3u && !adc) put(q, 3);
+            if (++qn >= 3u && !adc)
+            {
+                if (hugeMin > 0.0f) huge(q, 3, type == 4u ? "strip" : "fan", false);
+                put(q, 3);
+            }
         }
         else if (type == 6u)
         {
+            qa[qn] = adc;
             q[qn++] = cur;
+            if (qn == 2u && adc)
+            { // XYZ3: no drawing kick (the VU culls sprites so: their corners wrap across the screen)
+                if (hugeMin > 0.0f) huge(q, 2, "sprite-adc-dropped", true);
+                qn = 0;
+            }
             if (qn == 2u)
             { // sprite: corners from the two kicks, colour and depth of the second
                 GpuFrame::FxVertex a = q[1], c = q[1], d = q[1], e = q[1];
@@ -112,6 +148,7 @@ void gpuFx(uint32_t kind, const uint8_t *gif, size_t bytes)
                 c.x = q[0].x; c.u = q[0].u;
                 d.y = q[0].y; d.v = q[0].v;
                 const GpuFrame::FxVertex t[6] = {a, d, c, d, e, c};
+                if (hugeMin > 0.0f) huge(q, 2, "sprite", false);
                 put(t, 6);
                 qn = 0;
             }
@@ -204,6 +241,9 @@ void gpuFx(uint32_t kind, const uint8_t *gif, size_t bytes)
 void gpuFxTake(GpuFrame *f)
 {
     std::lock_guard<std::mutex> lk(g_fxMutex);
+    if (++g_fxFrame % 600u == 0u && hugePx() > 0.0f)
+        std::fprintf(stderr, "[fxhuge] ef=%llu totals: drawn %llu, ADC-dropped %llu\n", (unsigned long long)g_fxFrame,
+                     (unsigned long long)g_hugeDrawn, (unsigned long long)g_hugeDropped);
     const size_t nv = g_fxV.size(), nb = g_fxB.size(); // the next frame's lists start at this size
     if (f)
     {
