@@ -145,6 +145,120 @@ int main(int argc, char **argv)
         }
     }
 
+    if (std::getenv("HALOGEN_ED_LIST"))
+    { // one line per draw: mesh, triangles, texture, GS state, share of texels passing the alpha test
+        std::unordered_map<uint64_t, size_t> tris;
+        for (const auto &m : frame.meshes) tris[m.key] = m.idx.size() / 3u;
+        std::unordered_map<uint64_t, const enginetex::TexImage *> tex;
+        for (const auto &t : frame.textures) tex[t.id] = &t;
+        for (size_t i = 0; i < frame.draws.size(); ++i)
+        {
+            const auto &d = frame.draws[i];
+            const uint32_t atst = uint32_t(d.tex.test >> 1) & 0x7u, aref = uint32_t(d.tex.test >> 4) & 0xFFu;
+            double pass = -1.0;
+            if (auto it = tex.find(d.tex.texId); it != tex.end() && !it->second->rgba.empty())
+            {
+                size_t n = 0;
+                for (uint32_t c : it->second->rgba)
+                {
+                    const uint32_t a = c >> 24;
+                    const bool ok[8] = {false, true, a < aref, a <= aref, a == aref, a >= aref, a > aref, a != aref};
+                    n += (d.tex.test & 1u) ? ok[atst] : true;
+                }
+                pass = double(n) / double(it->second->rgba.size());
+            }
+            double ta = 0, va = 0; // mean texel alpha, mean vertex alpha (GS scale, 128 = 1.0)
+            if (auto it = tex.find(d.tex.texId); it != tex.end() && !it->second->rgba.empty())
+            {
+                for (uint32_t c : it->second->rgba) ta += c >> 24;
+                ta /= double(it->second->rgba.size());
+            }
+            size_t nv = 0;
+            for (const auto &m : frame.meshes)
+                if (m.key == d.mesh) nv = m.vtx.size() / m.stride;
+            for (size_t v = 0; v < nv && (d.colBase + v) * 4u + 3u < frame.colors.size(); ++v)
+                va += frame.colors[(d.colBase + v) * 4u + 3u];
+            if (nv) va /= double(nv);
+            std::printf("draw %zu ta=%.1f va=%.1f lit=%u mesh=%llx skin=%u tris=%zu tex=%llx %ux%u tbp=%llu psm=%llx test=%llx atst=%u "
+                        "aref=%u alpha=%llx prim=%x pass=%.3f\n", i, ta, va, d.lit, (unsigned long long)d.mesh, d.skinned,
+                        tris.count(d.mesh) ? tris[d.mesh] : 0u, (unsigned long long)d.tex.texId, d.tex.w, d.tex.h,
+                        (unsigned long long)(d.tex.tex0 & 0x3FFFu), (unsigned long long)((d.tex.tex0 >> 20) & 0x3Fu),
+                        (unsigned long long)d.tex.test, atst, aref, (unsigned long long)d.tex.alpha, d.tex.prim, pass);
+        }
+    }
+    if (std::getenv("HALOGEN_ED_LIST"))
+        for (const auto &e : frame.envDraws)
+            std::printf("env draw=%u tex=%llx %ux%u tbp=%llu psm=%llx test=%llx alpha=%llx prim=%x\n", e.draw,
+                        (unsigned long long)e.tex.texId, e.tex.w, e.tex.h, (unsigned long long)(e.tex.tex0 & 0x3FFFu),
+                        (unsigned long long)((e.tex.tex0 >> 20) & 0x3Fu), (unsigned long long)e.tex.test,
+                        (unsigned long long)e.tex.alpha, e.tex.prim);
+    if (const char *dir = std::getenv("HALOGEN_ED_TEXOUT"))
+        for (const auto &t : frame.textures)
+        { // each decoded texture as DIR/<id>.pam (RGBA, GS alpha doubled to 0-255)
+            char path[512];
+            std::snprintf(path, sizeof(path), "%s/%016llx.pam", dir, (unsigned long long)t.id);
+            if (FILE *o = std::fopen(path, "wb"))
+            {
+                std::fprintf(o, "P7\nWIDTH %u\nHEIGHT %u\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n", t.w, t.h);
+                for (uint32_t c : t.rgba)
+                {
+                    const uint8_t px[4] = {uint8_t(c), uint8_t(c >> 8), uint8_t(c >> 16),
+                                           uint8_t(std::min<uint32_t>((c >> 24) * 2u, 255u))};
+                    std::fwrite(px, 1, 4, o);
+                }
+                std::fclose(o);
+            }
+        }
+    if (const char *mk = std::getenv("HALOGEN_ED_MESH"))
+    { // CPU skinning of one mesh as gpu_draw_skin.vert does: per draw, w <= 0 count and NDC bounds
+        const uint64_t key = std::strtoull(mk, nullptr, 16);
+        const enginedraw::GpuFrame::MeshData *md = nullptr;
+        for (const auto &m : frame.meshes)
+            if (m.key == key) md = &m;
+        for (size_t i = 0; md && md->stride == 16 && i < frame.draws.size(); ++i)
+        {
+            const auto &d = frame.draws[i];
+            if (d.mesh != key || !d.skinned) continue;
+            const size_t nv = md->vtx.size() / 16u;
+            size_t bad = 0, oob = 0;
+            float lo[2] = {1e9f, 1e9f}, hi[2] = {-1e9f, -1e9f};
+            for (size_t v = 0; v < nv; ++v)
+            {
+                const float *x = &md->vtx[v * 16u];
+                float c[4] = {};
+                for (int k = 0; k < 4; ++k)
+                {
+                    const float wk = x[12] < 0.0f ? (k == 0 ? 1.0f : 0.0f) : x[12 + k] * d.palScale;
+                    if (wk == 0.0f) continue;
+                    const long b = long(d.palBase) + long(x[8 + k]);
+                    if (b < 0 || size_t(b + 4) * 4u > frame.palette.size()) { ++oob; continue; }
+                    const float *r = &frame.palette[size_t(b) * 4u];
+                    for (int j = 0; j < 4; ++j)
+                        c[j] += wk * (r[j] * x[0] / 16.0f + r[4 + j] * x[1] / 16.0f + r[8 + j] * x[2] / 16.0f + r[12 + j]);
+                }
+                if (c[3] <= 0.0f) { ++bad; continue; }
+                for (int j = 0; j < 2; ++j) lo[j] = std::min(lo[j], c[j] / c[3]), hi[j] = std::max(hi[j], c[j] / c[3]);
+            }
+            std::printf("mesh %llx draw %zu verts=%zu w<=0=%zu oob=%zu palBase=%d scale=%g x %.1f..%.1f y %.1f..%.1f\n",
+                        (unsigned long long)key, i, nv, bad, oob, d.palBase, d.palScale, lo[0], hi[0], lo[1], hi[1]);
+            for (size_t v = 0; v < nv && v < 8; ++v)
+            {
+                const float *x = &md->vtx[v * 16u];
+                std::printf("  v%zu pos %g %g %g rows %g %g %g %g w %g %g %g %g\n", v, x[0], x[1], x[2], x[8], x[9], x[10],
+                            x[11], x[12], x[13], x[14], x[15]);
+            }
+        }
+    }
+    std::fflush(stdout); // the Granite teardown at exit can crash and drop buffered lines
+    if (const char *r = std::getenv("HALOGEN_ED_DRAWS"))
+    { // keep only draws a-b (indices of the list above)
+        size_t a = 0, b = 0;
+        if (std::sscanf(r, "%zu-%zu", &a, &b) == 2 && a <= b && b < frame.draws.size())
+            {
+            frame.draws = std::vector<enginedraw::GpuFrame::Draw>(frame.draws.begin() + a, frame.draws.begin() + b + 1);
+            frame.envDraws.clear(); // env passes index the full list
+        }
+    }
     gpudraw::Options opt = gpudraw::optionsFromEnv();
     const char *outPath = argv[gpf ? 2 : 3];
     if (argc > (gpf ? 3 : 4)) std::sscanf(argv[gpf ? 3 : 4], "%ux%u", &opt.width, &opt.height);
