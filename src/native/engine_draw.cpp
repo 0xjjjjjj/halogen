@@ -9,6 +9,7 @@
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
 #include "runtime/ps2_vu1.h"
+#include "runtime/ps2_vu1_thread.h"
 
 #include <algorithm>
 #include <atomic>
@@ -19,6 +20,7 @@
 #include <string>
 #include <filesystem>
 #include <unordered_map>
+#include <thread>
 #include <vector>
 
 extern int g_vifLogFrame; // present-frame counter (main_headless_render.cpp)
@@ -97,8 +99,16 @@ namespace
     }
 
     struct Vertex { uint32_t pos; uint16_t u, v; }; // pos indexes Mesh::pos; UV in 10.4 texels
+    struct InFlight // kicks of this mesh posted to the VU1 thread and not emitted yet (survives rebuilds)
+    {
+        std::atomic<int> n{0};
+        InFlight() = default;
+        InFlight(const InFlight &) {}
+        InFlight &operator=(const InFlight &) { return *this; }
+    };
     struct Mesh
     {
+        mutable InFlight inFlight;
         uint32_t key = 0, qwc = 0, check = 0, offsetMode = 0, batches = 0, skipped = 0;
         uint32_t gen = 0;  // build number (GPU copy identity)
         uint32_t prog = 0; // 0x230 (world chunk) or 0x210 (model: bone-switch header per batch)
@@ -296,6 +306,14 @@ namespace
         const uint64_t key = (static_cast<uint64_t>(qwc) << 32) | addr; // one packet can be sent at several lengths
         auto it = g_meshes.find(key);
         if (it != g_meshes.end() && it->second.check == check) { ++g_hits; return it->second; }
+        if (it != g_meshes.end() && it->second.inFlight.n.load(std::memory_order_acquire) > 0)
+        { // a queued emit still reads it: wait for those kicks only (or the whole queue)
+            vu1thread::count(vu1thread::SyncMesh);
+            for (int i = 0; i < 200000 && it->second.inFlight.n.load(std::memory_order_acquire) > 0 && !vu1thread::idle(); ++i)
+                std::this_thread::yield();
+            if (it->second.inFlight.n.load(std::memory_order_acquire) > 0) vu1thread::sync(vu1thread::SyncMesh);
+            it->second.inFlight.n.store(0, std::memory_order_relaxed); // the rest were never kicked
+        }
         ++(it == g_meshes.end() ? g_newKey : g_changed);
         const uint8_t *p = g_ram + (addr & kRamMask);
         const uint32_t n = qwc * 16u, k = std::min(n, 64u);
@@ -344,8 +362,9 @@ namespace
     std::vector<Item> g_items;
 
     // Replace mode: the REF to a stored packet becomes CNT 0 + ITOP slot + MSCAL kNativePc.
-    struct Slot { const Mesh *mesh; int32_t row[3]; };
+    struct Slot { const Mesh *mesh; int32_t row[3]; uint32_t gen; };
     Slot g_slots[1024];
+    std::atomic<uint32_t> g_slotTaken[1024]; // gen of the slot's last emit (VU1 thread)
     uint32_t g_nextSlot = 0;
     bool g_replace = false;
     uint64_t g_eframe = 0, g_replaced = 0, g_emitted = 0, g_lit = 0, g_culled = 0, g_replacedObj = 0, g_variant = 0;
@@ -442,8 +461,12 @@ namespace
             const bool want = g_kinds & (1u << (kind - 1u));
             if (!g_replace || !replaceable(m) || m.prog != (kind == 1 ? 0x230u : 0x210u) || !want) continue;
             ++g_kindReplaced[kind];
-            const uint32_t id = g_nextSlot++ & 1023u;
+            const uint32_t id = g_nextSlot & 1023u;
+            if (g_slots[id].mesh && g_slotTaken[id].load(std::memory_order_acquire) != g_slots[id].gen)
+                vu1thread::sync(vu1thread::SyncSlots); // its last kick may be queued on the VU1 thread
+            g_slots[id].gen = ++g_nextSlot;
             g_slots[id].mesh = &m;
+            if (vu1thread::enabled()) m.inFlight.n.fetch_add(1, std::memory_order_relaxed);
             std::memcpy(g_slots[id].row, it.row, 12);
             const uint32_t tag[4] = {1u << 28, 0u, 0x04000000u | id, 0x14000000u | (kNativePc / 8u)};
             std::memcpy(rdram + r.at, tag, 16);
@@ -963,10 +986,17 @@ namespace
         g_ram = rdram;
         if (ctx->pc == g_waitFinishedAddr)
         {
+            vu1thread::sync(vu1thread::SyncFrameEnd); // the frame's kicks, as the PS2 waits for its DMA
             const uint64_t t0 = ftstat::on() ? gpuprof::now() : 0;
             endFrame();
             if (t0) ftstat::add(ftstat::FrameEndNs, gpuprof::now() - t0);
         }
+        g_waitFinished(rdram, ctx, rt);
+    }
+
+    void syncWaitHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
+    {
+        if (ctx->pc == g_waitFinishedAddr) vu1thread::sync(vu1thread::SyncFrameEnd);
         g_waitFinished(rdram, ctx, rt);
     }
 }
@@ -979,7 +1009,17 @@ void install(PS2Runtime &runtime)
     engine2d::install(runtime); // HUD capture, HALOGEN_GPU_DRAW only
     const char *mode = std::getenv("HALOGEN_ENGINE_DRAW");
     if (!mode && g_gpu) mode = "record"; // the GPU backend needs the draw list
-    if (!mode || (std::strcmp(mode, "record") != 0 && std::strcmp(mode, "replace") != 0)) return;
+    if (!mode || (std::strcmp(mode, "record") != 0 && std::strcmp(mode, "replace") != 0))
+    { // no engine draw: still bound the VU1 thread to the frame
+        const uint32_t waitAddr = profile::addr("drawWaitFinished", kDrawWaitFinished);
+        if (vu1thread::enabled() && waitAddr && runtime.hasFunction(waitAddr))
+        {
+            g_waitFinishedAddr = waitAddr;
+            g_waitFinished = runtime.lookupFunction(waitAddr);
+            runtime.registerFunction(waitAddr, syncWaitHook);
+        }
+        return;
+    }
     g_replace = std::strcmp(mode, "replace") == 0;
     if (const char *e = std::getenv("HALOGEN_ENGINE_DRAW_ENV")) g_env = std::atoi(e) != 0;
     g_dec240 = g_gpu && !(std::getenv("HALOGEN_GPU_DRAW_240") && std::atoi(std::getenv("HALOGEN_GPU_DRAW_240")) == 0);
@@ -1125,6 +1165,8 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
 {
     const Slot &s = g_slots[st.itop & 1023u];
     if (!s.mesh) return true;
+    g_slotTaken[st.itop & 1023u].store(s.gen, std::memory_order_release);
+    struct Done { const Mesh &m; ~Done() { m.inFlight.n.fetch_sub(1, std::memory_order_release); } } done{*s.mesh};
     const Mesh &m = *s.mesh;
     ++g_emitted;
     const uint32_t out = (st.top & 0x3FFu) == 0x27Bu ? 0x181u : 0x2FCu;
