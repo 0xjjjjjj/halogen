@@ -20,6 +20,7 @@
 #include <deque>
 #include <mutex>
 #include <thread>
+#include "runtime/ps2_fpenv.h"
 #include <chrono>
 
 namespace enginetex
@@ -590,7 +591,7 @@ namespace
     public:
         explicit DecodePool(unsigned n)
         {
-            for (unsigned i = 0; i < n; ++i) std::thread([this] { loop(); }).detach();
+            for (unsigned i = 0; i < n; ++i) std::thread([this] { ps2fpenv::threadStart("texpool"); loop(); }).detach();
             helpers_ = n;
         }
         unsigned helpers() const { return helpers_; }
@@ -1161,7 +1162,7 @@ bool enabled()
         {
             g_w = new Worker();
             g_w->cur.reserve(kBatch + 4096u);
-            g_w->th = std::thread([] { loop(*g_w); });
+            g_w->th = std::thread([] { ps2fpenv::threadStart("tap"); loop(*g_w); });
             g_w->th.detach();
             std::fprintf(stderr, "[enginetex] tap on a worker thread (HALOGEN_GPU_TEX_ASYNC=0: EE thread)\n");
         }
