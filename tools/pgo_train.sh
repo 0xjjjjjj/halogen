@@ -37,7 +37,7 @@ flock 9
 for walk in kel:s10:0 cave:s04:1; do
   name=${walk%%:*}; save=${walk#*:}
   echo "train $tag $name ($save) on $host"
-  run "$env&& $root\\$exe $disc\\SLUS_205.65 --cd-root $disc --load-save $saves\\$save --max-seconds $secs --pad-script $pad > $name.log 2>&1" || true
+  run "$env&& $root\\$exe $disc\\SLUS_205.65 --cd-root $disc --load-save $saves\\$save --png-dir png_$name --png-frames 2900-2901 --max-seconds $secs --pad-script $pad > $name.log 2>&1" || true
   logof "$name.log" 2>/dev/null | grep -a "presents=" || echo "$name: no end line (crash or hang: profile incomplete)"
 done
 mkdir -p "pgo-data/runs/$tag"
