@@ -45,6 +45,7 @@ namespace ftstat
         uint64_t endNs = 0, dtNs = 0, idleNs = 0; // stamp, since the previous frame, EE idle in it
         uint32_t vblanks = 0, mode30 = 0, lfvb = 0; // guest vblanks in the frame; fullFrameMode; fields
         uint64_t vbLateMaxNs = 0, paceOverMaxNs = 0;  // worst vblank lateness / pacing-wait oversleep
+        uint64_t faults = 0;                          // process page faults during the frame (item 45)
         uint64_t slot[Count] = {};
     };
     inline std::mutex g_mu;
