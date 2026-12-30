@@ -9,7 +9,7 @@ layout(push_constant) uniform PC
 {
     // x: bit0 tex, bit1 TCC, bits2-3 TFX, bit4 ATE, bit5/6 clamp U/V, bit7 unlit; y/z/w: ATST, AREF, AFAIL
     layout(offset = 96) ivec4 mode; // 96 + 32 = Granite's 128-byte push block (no room for more)
-    vec4 blend;                     // x: FIX / 128, y: 1 when the blend C is FIX
+    vec4 blend;                     // x: FIX / 128, y: 1 when the blend C is FIX, zw: crop origin (texels)
 } pc;
 void main()
 {
@@ -22,7 +22,7 @@ void main()
     if ((pc.mode.x & 1) != 0)
     {
         vec2 sz = vec2(textureSize(uTex, 0));
-        vec2 uv = vUv / sz;
+        vec2 uv = (vUv - pc.blend.zw) / sz;
         vec2 lo = 0.5 / sz, hi = 1.0 - lo;
         if ((pc.mode.x & 32) != 0) uv.x = clamp(uv.x, lo.x, hi.x);
         if ((pc.mode.x & 64) != 0) uv.y = clamp(uv.y, lo.y, hi.y);

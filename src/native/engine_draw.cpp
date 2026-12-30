@@ -113,6 +113,7 @@ namespace
         std::vector<Rec> recs;
         std::vector<MBatch> mb;
         std::vector<uint8_t> direct; // DIRECT data seen since the last batch, sent before the next
+        uint64_t uvRect = 0; // texels its UVs cover (enginetex::drawState): the texture decode is cropped to it
     };
 
     // Cheap identity check of a cached packet: size plus head and tail bytes.
@@ -317,6 +318,16 @@ namespace
         m.head.assign(p, p + k);
         m.tail.assign(p + n - k, p + n);
         decodeMesh(m, addr, qwc);
+        uint32_t u0 = ~0u, v0 = ~0u, u1 = 0, v1 = 0; // 10.4 texels; a UV of 128.0 is a 128-texel edge
+        for (const Vertex &v : m.verts)
+            u0 = std::min<uint32_t>(u0, v.u), v0 = std::min<uint32_t>(v0, v.v), u1 = std::max<uint32_t>(u1, v.u),
+            v1 = std::max<uint32_t>(v1, v.v);
+        if (!m.verts.empty())
+        {
+            u0 /= 16u, v0 /= 16u, u1 = std::max((u1 + 15u) / 16u, u0 + 1u), v1 = std::max((v1 + 15u) / 16u, v0 + 1u);
+            m.uvRect = u0 | uint64_t(v0) << 16 | uint64_t(std::min(u1, 0xFFFFu)) << 32 |
+                       uint64_t(std::min(v1, 0xFFFFu)) << 48;
+        }
         m.gen = static_cast<uint32_t>(++g_built);
         return m;
     }
@@ -459,6 +470,8 @@ namespace
     std::unordered_map<uint64_t, uint32_t> g_gpuSent; // mesh key -> build number already handed over
     bool g_gpuReady = false;
     std::vector<uint64_t> g_gpuForget; // evicted on the host (under g_gpuMutex), applied at capture
+    std::vector<uint64_t> g_gpuForgetTex; // textures the host failed to create (under g_gpuMutex)
+    std::atomic<uint64_t> g_memMeshes{0}, g_memMeshBytes{0}, g_memSent{0};
     std::string g_gpuDump;             // HALOGEN_GPU_DRAW_DUMP dir, present frames _DUMP_FRAMES=a-b
     int g_gd0 = 0, g_gd1 = -1;
     // _DUMP_AT=K: K engine frames into a run of >= 50 draws that began at present _DUMP_MIN or later,
@@ -591,12 +604,16 @@ namespace
         } ftScope;
         enginetex::sync(); // the tap worker has run this frame's uploads and draw states
         GpuFrame f;
+        static std::vector<uint64_t> forgetTex; // EE thread only
         {
             std::lock_guard<std::mutex> lk(g_gpuMutex);
             for (uint64_t k : g_gpuForget) g_gpuSent.erase(k);
             g_gpuForget.clear();
+            forgetTex.swap(g_gpuForgetTex);
             reuseBuffers(f, g_gpuSpare);
         }
+        enginetex::forget(forgetTex);
+        forgetTex.clear();
         f.frame = frame;
         // Per draw one RGBA per mesh vertex: the kick's VU colours, else 0x80 (record mode, 0x240 meshes)
         auto colours = [&f](const Mesh &m, const std::vector<uint8_t> *col, GpuFrame::Draw &d) {
@@ -774,6 +791,7 @@ namespace
             for (const engine2d::Prim &p : f.hud.prims) used.push_back(p.texId);
             for (const engine2d::Prim &p : f.hud.sprites3d) used.push_back(p.texId);
             enginetex::takeNew(used, f.textures);
+            enginetex::takeDropped(f.texDropped);
         }
         std::lock_guard<std::mutex> lk(g_gpuMutex);
         g_gpuOut = std::move(f);
@@ -821,8 +839,19 @@ namespace
         }
         if ((++frames & 0xFFu) == 0u)
         {
-            uint64_t tris = 0, skipped = 0;
-            for (auto &kv : g_meshes) { tris += kv.second.tris.size() / 3u; skipped += kv.second.skipped; }
+            uint64_t tris = 0, skipped = 0, bytes = 0;
+            for (auto &kv : g_meshes)
+            {
+                const Mesh &m = kv.second;
+                tris += m.tris.size() / 3u;
+                skipped += m.skipped;
+                bytes += sizeof(Mesh) + 64u + m.pos.capacity() * 2u + m.nrm.capacity() + m.tris.capacity() * 4u +
+                         m.verts.capacity() * sizeof(Vertex) + m.recs.capacity() * sizeof(Mesh::Rec) +
+                         m.head.capacity() + m.tail.capacity() + m.direct.capacity() +
+                         m.mb.capacity() * sizeof(Mesh::MBatch);
+                for (const Mesh::MBatch &b : m.mb) bytes += b.direct.capacity() + b.hdr.capacity();
+            }
+            g_memMeshes = g_meshes.size(), g_memMeshBytes = bytes, g_memSent = g_gpuSent.size();
             std::fprintf(stderr, "[enginedraw] ef=%d present=%d draws=%zu meshes=%zu built=%llu hits=%llu tris=%llu "
                          "skipped=%llu replaced=%llu obj=%llu emitted=%llu lit=%llu culled=%llu variant=%llu "
                          "newkey=%llu changed=%llu\n",
@@ -1130,7 +1159,7 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
         const Mesh::MBatch &b0 = m.mb[0];
         // 0x220: the first kick (second tag, PRIM CTXT 2, env UV) is the env map; the GPU mesh carries the
         // base UV, so take the base pass's state (first tag, context 1)
-        ts = enginetex::drawState(b0.direct.data(), b0.direct.size(), b0.tag);
+        ts = enginetex::drawState(b0.direct.data(), b0.direct.size(), b0.tag, m.uvRect);
         if (model && b0.prog == 0x220u && envPass()) envTs = enginetex::drawState(nullptr, 0, b0.tag + 16);
     }
     // Host GS idle (the Vulkan picture is shown): only the last 4 records per kick reach the GIF
@@ -1354,6 +1383,15 @@ int gpuDumpWindow()
     if (w == 1 && g_gdDone >= g_gdN && g_gdTail && presentNo() > g_gdTail) g_gdWindow = 2;
     return g_gdWindow.load();
 }
+
+void gpuForgetTex(const std::vector<uint64_t> &ids)
+{
+    if (ids.empty()) return;
+    std::lock_guard<std::mutex> lk(g_gpuMutex);
+    g_gpuForgetTex.insert(g_gpuForgetTex.end(), ids.begin(), ids.end());
+}
+
+MemStats memStats() { return {g_memMeshes.load(), g_memMeshBytes.load(), g_memSent.load()}; }
 
 void gpuForget(const std::vector<uint64_t> &keys)
 {

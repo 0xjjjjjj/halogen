@@ -59,6 +59,7 @@
 #endif
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <psapi.h>
 #endif
 
 using namespace Vulkan;
@@ -754,7 +755,8 @@ void usage(const char *prog)
               << "           [--load-save CARD:SLOT]  boot into slot 0-3 of folder card CARD (holds mc0/)\n"
               << "--pad-script: FRAME:TOKENS[/HOLD],... e.g. 900:START,1000:LY=0/120 (sticks LX LY RX RY\n"
               << "  0-255, 0x80 centre; hold default 40); --pad-script-engine keys FRAME to engine frames.\n"
-              << "HALOGEN_FPLOG=1: every 5 s, engine fps and where the host and EE threads spent it.\n"
+              << "HALOGEN_FPLOG=1: every 5 s, engine fps and where the host and EE threads spent it,\n"
+              << "and a mem line (process, VRAM, cache sizes); token gpulive: offscreen draws every frame.\n"
               << "Window mode (default): a live SDL game controller drives the pad (first\n"
               << "controller wins); --fps sets present pacing (default 60).\n"
               << "--png-dir: offscreen, no window; use --fps 30 to match reference-host stamps.\n"
@@ -781,6 +783,56 @@ bool parseRange(const std::string &r, uint64_t &lo, uint64_t &hi)
     lo = std::strtoull(r.substr(0, dash).c_str(), nullptr, 10);
     hi = std::strtoull(r.substr(dash + 1).c_str(), nullptr, 10);
     return lo <= hi;
+}
+
+// Every handed-over frame: upload, evict, and tell the engine what to resend (evicted or failed)
+void handOver(Device &device, gpudraw::MeshCache &c, const enginedraw::GpuFrame &gf, uint64_t maxAge)
+{
+    c.upload(device, gf);
+    std::vector<uint64_t> gone = c.evict(maxAge);
+    gone.insert(gone.end(), c.failedMeshes.begin(), c.failedMeshes.end());
+    c.failedMeshes.clear();
+    enginedraw::gpuForget(gone);
+    enginedraw::gpuForgetTex(c.failedTex);
+    c.failedTex.clear();
+}
+
+// FPLOG mem line: process memory, device-local VRAM, and the sizes of the renderer's caches
+void logMem(Device &device, const gpudraw::MeshCache &c, double t)
+{
+    double priv = 0, ws = 0;
+#ifdef _WIN32
+    PROCESS_MEMORY_COUNTERS_EX pm{};
+    pm.cb = sizeof(pm);
+    using Pmi = BOOL(WINAPI *)(HANDLE, PROCESS_MEMORY_COUNTERS *, DWORD); // kernel32 since Windows 7: no psapi
+    static const auto pmi = reinterpret_cast<Pmi>(
+        reinterpret_cast<void *>(GetProcAddress(GetModuleHandleA("kernel32.dll"), "K32GetProcessMemoryInfo")));
+    if (pmi && pmi(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS *>(&pm), sizeof(pm)))
+        priv = double(pm.PrivateUsage) / 1048576.0, ws = double(pm.WorkingSetSize) / 1048576.0;
+#endif
+    HeapBudget b[VK_MAX_MEMORY_HEAPS] = {};
+    device.get_memory_budget(b);
+    const auto &mp = device.get_memory_properties();
+    double vram = 0, vbudget = 0, tracked = 0;
+    for (uint32_t i = 0; i < mp.memoryHeapCount; ++i)
+        if (mp.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
+            vram += b[i].device_usage / 1048576.0, vbudget += b[i].budget_size / 1048576.0,
+                tracked += b[i].tracked_usage / 1048576.0;
+    const enginetex::MemStats et = enginetex::memStats();
+    const enginedraw::MemStats ed = enginedraw::memStats();
+    const auto mb = [](uint64_t v) { return double(v) / 1048576.0; };
+    std::fprintf(stderr,
+                 "[windows-host] mem t=%.1f private=%.0fMB ws=%.0fMB vram=%.0f/%.0fMB granite=%.0fMB"
+                 " | gpu meshes=%zu %.0fMB tex=%zu %.0fMB up=%zu %.0fMB dropped=%llu failed=%llu/%llu"
+                 " | tap images=%llu held=%.0fMB host=%.0fMB handed=%llu cache=%llu content=%llu swept=%llu capped=%llu/%llu"
+                 " queued=%.1fMB | ee meshes=%llu %.0fMB sent=%llu\n",
+                 t, priv, ws, vram, vbudget, tracked, c.entries.size(), mb(c.meshBytes), c.textures.size(),
+                 mb(c.texBytes), c.hudUp.size(), mb(c.upBytes), (unsigned long long)c.texDropped,
+                 (unsigned long long)c.meshFailed, (unsigned long long)c.texFailed, (unsigned long long)et.images,
+                 mb(et.heldBytes), mb(et.hostBytes), (unsigned long long)et.handed, (unsigned long long)et.cache,
+                 (unsigned long long)et.content, (unsigned long long)et.dropped, (unsigned long long)et.capped,
+                 (unsigned long long)et.capAge, mb(et.queuedBytes),
+                 (unsigned long long)ed.meshes, mb(ed.meshBytes), (unsigned long long)ed.sent);
 }
 
 // FPLOG ftdist: engine frame interval and EE busy distribution, then the slowest frames in full
@@ -1140,6 +1192,7 @@ int main(int argc, char **argv)
                 lastWait = wait;
                 lastWork = work;
                 lastIdle = idle;
+                if (device) logMem(*device, gpuMeshes, std::chrono::duration<double>(now - runStart).count());
                 logHostAudio("t");
                 if (ftstat::on())
                 { // per engine frame (EE side) and per host loop pass; the run line covers t >= 90 s
@@ -1350,8 +1403,7 @@ int main(int argc, char **argv)
                 if (enh) arrived = took;
                 if (took)
                 {
-                    gpuMeshes.upload(*device, gf);
-                    enginedraw::gpuForget(gpuMeshes.evict(gpuOpt.evictAge));
+                    handOver(*device, gpuMeshes, gf, gpuOpt.evictAge);
                 }
             }
             bool pacedFlip = false;
@@ -1410,6 +1462,10 @@ int main(int argc, char **argv)
                         std::fprintf(stderr, "[gpudraw] present=%llu: no engine frame after 20 s\n",
                                      static_cast<unsigned long long>(f));
                 }
+                // FPLOG token gpulive: every engine frame handed over and drawn, as in the window
+                static const bool gpuLive = fplTok && std::strstr(fplTok, "gpulive");
+                const bool liveFrame = gpuLive && enginedraw::gpuEnabled() && !(f + 60 >= pngLo && f <= pngHi);
+                if (liveFrame) took = enginedraw::gpuTake(gf);
                 if (took)
                 { // gf stays the newest: presents outpace engine frames
                     static int checks = 0;
@@ -1420,8 +1476,8 @@ int main(int argc, char **argv)
                         other.aspect = gpuOpt.aspect > 0.0f ? 0.0f : 4.0f / 3.0f;
                         gpudraw::vertexCheck(other, gf);
                     }
-                    gpuMeshes.upload(*device, gf);
-                    enginedraw::gpuForget(gpuMeshes.evict(gpuOpt.evictAge));
+                    handOver(*device, gpuMeshes, gf, gpuOpt.evictAge);
+                    if (liveFrame && !gf.draws.empty()) gpudraw::render(*device, gpuMeshes, gf, gpuOpt);
                 }
                 if (enginedraw::gpuEnabled() && f >= pngLo && f <= pngHi && !gf.draws.empty())
                 { // the newest engine frame drawn before this present, next to the scanout
