@@ -63,13 +63,27 @@ constexpr uint32_t kSubfontPrintu = 0x173408u, kSubfontPrintuEnd = 0x173954u; //
 constexpr uint32_t kGetField = 0x191300u, kGetFieldEnd = 0x19130cu; // engineGetField__Fv
 PS2Runtime::RecompiledFunction g_fontPrintu = nullptr, g_subfontPrintu = nullptr, g_getField = nullptr;
 int g_inFont = 0; // EE thread only
+bool g_fieldHold = false;
+constexpr uint32_t kFrameStartPacket = 0x18fac0u, kFrameStartPacketEnd = 0x18fdfcu; // frameStartPacket__FUibi
+PS2Runtime::RecompiledFunction g_frameStartPacket = nullptr;
 
 // Inside the woven font calls the field reads 1, the value the 30 fps mode sees there: field 0
 // adds a half-atlas v offset on top of the weave's own and samples the neighbouring glyph row.
 void getField(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 {
     g_getField(rdram, ctx, rt);
-    if (g_inFont) SET_GPR_S32(ctx, 2, 1);
+    if (g_inFont || g_fieldHold) SET_GPR_S32(ctx, 2, 1);
+}
+
+// Field hold (HALOGEN_FIELD_HOLD=0: off): a progressive picture shows every line of each frame, so
+// the per-field placement the 60 fps mode does for an interlaced TV only makes it shake. The HUD
+// drawers (textureDrawSuperColor, drawTexture, the halo, subfontPrintu: engineGetField's only
+// callers) snap y to the field's row parity, and frameStartPacket adds half a line of XYOFFSET on
+// field 1. Hold both at what the 30 fps mode draws: field 1 for the HUD, no half line for the 3D.
+void frameStartPacket(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
+{
+    if (g_fieldHold && ctx->pc == kFrameStartPacket) SET_GPR_S32(ctx, 6, 0); // $a2: the field
+    g_frameStartPacket(rdram, ctx, rt);
 }
 
 void weaveCall(PS2Runtime::RecompiledFunction fn, uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
@@ -90,13 +104,18 @@ void subfontPrintu(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 
 void installFontWeave(PS2Runtime &runtime)
 {
+    const char *h = std::getenv("HALOGEN_FIELD_HOLD");
+    g_fieldHold = !(h && *h == '0');
+    if (!runtime.hasFunction(kGetField) || !runtime.hasFunction(kFrameStartPacket)) return;
+    g_getField = runtime.lookupFunction(kGetField);
+    runtime.replaceFunctionRange(kGetField, kGetFieldEnd, getField);
+    g_frameStartPacket = runtime.lookupFunction(kFrameStartPacket);
+    runtime.replaceFunctionRange(kFrameStartPacket, kFrameStartPacketEnd, frameStartPacket); // inclusive
     const char *e = std::getenv("HALOGEN_FONT_WEAVE");
     if (e && *e == '0') return;
     if (!runtime.hasFunction(kFontPrintu) || !runtime.hasFunction(kSubfontPrintu)) return;
     g_fontPrintu = runtime.lookupFunction(kFontPrintu);
     g_subfontPrintu = runtime.lookupFunction(kSubfontPrintu);
-    g_getField = runtime.lookupFunction(kGetField);
-    runtime.replaceFunctionRange(kGetField, kGetFieldEnd, getField);
     runtime.replaceFunctionRange(kFontPrintu, kFontPrintuEnd, fontPrintu); // inclusive ends
     runtime.replaceFunctionRange(kSubfontPrintu, kSubfontPrintuEnd, subfontPrintu);
 }

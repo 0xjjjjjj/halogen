@@ -33,7 +33,18 @@ void classify(const std::vector<Prim> &all, Frame &out)
     }
     if (!fbw) return;
     out.fbp = target;
-    const Prim &w = all[first3d]; // the 3D's scissor is the image; HUD prims may clip tighter
+    // The image is the union of the target's scissors: in cutscenes the 3D is clipped to the
+    // letterbox band (42-373) and the bars and subtitles are drawn outside it, full height
+    struct { uint16_t scissor[4]; } w{{all[first3d].scissor[0], all[first3d].scissor[1], all[first3d].scissor[2],
+                                       all[first3d].scissor[3]}};
+    for (const Prim &p : all)
+        if (p.fbp == target && p.fbw == fbw)
+        {
+            w.scissor[0] = std::min(w.scissor[0], p.scissor[0]);
+            w.scissor[1] = std::max(w.scissor[1], p.scissor[1]);
+            w.scissor[2] = std::min(w.scissor[2], p.scissor[2]);
+            w.scissor[3] = std::max(w.scissor[3], p.scissor[3]);
+        }
     out.width = w.scissor[1] - w.scissor[0] + 1u;
     out.height = w.scissor[3] - w.scissor[2] + 1u;
     for (size_t i = 0; i < first3d; ++i)

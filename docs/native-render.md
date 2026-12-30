@@ -1627,3 +1627,17 @@ below 4:3 the hook calls the original unchanged. Top, bottom, near and far are n
 - **Next lead**: split the worker into a VU1 stage and a GS stage (GS frontend, tap feed, HUD tap)
   with a second ordered ring; gpuFx reads the GS state at its kick, so that read needs the GS
   stage to have reached the kick.
+
+## HUD gauge shake and cutscene HUD (2026-12-30, agent/hudgauge)
+
+- Gauge shake, 60 fps mode: `engineGetField` 0x191300 has four callers, all HUD drawers
+  (`textureDrawSuperColor` 0x16e860, `drawTexture` 0x16dc60, `textureDrawColorSpecialHalo`
+  0x16e050, `subfontPrintu`). With the field flag at 0x4844ac set (always, from `gameLoop`) they
+  snap y to the field's row parity: in s10:0 dumps a gauge layer (T4 sprite, tbp 14738) sat at
+  y 62..70 and 64..72 on alternate frames. `frameStartPacket` 0x18fac0 gets the field as its third
+  argument and sets XYOFFSET 1824 or 1824.5. `fps_mode.cpp` now holds both (field 1 for the HUD,
+  field 0 for the frame start), the values the 30 fps mode draws with. `HALOGEN_FIELD_HOLD=0`: off.
+- Cutscene letterbox and subtitles missing in G: the intro cutscene clips the 3D to scissor rows
+  42-373 and draws the black bars (y -16..42, 374..464) and the subtitles (rows 376-434) into the
+  same target outside that band. `classify` took the HUD window from the 3D's scissor (1280x332)
+  and cut them off; it now uses the union of the target's scissors (1280x448; Kelethin unchanged).
