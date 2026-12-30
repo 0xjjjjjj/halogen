@@ -126,6 +126,9 @@ void recordEngineFrame(const uint8_t *rdram, uint64_t ns)
     lastNs = ns;
     lastIdle = idle;
     lastVb = vb;
+    const uint64_t seq = ftstat::g_seq.load(std::memory_order_relaxed);
+    ftstat::g_busyRing[seq & 63u].store(r.dtNs - std::min(r.idleNs, r.dtNs), std::memory_order_relaxed);
+    ftstat::g_seq.store(seq + 1u, std::memory_order_release);
     if (r.dtNs) ftstat::push(r);
 }
 uint32_t g_drawWaitPc = 0; // the address the counter hook was installed at (item 31f)

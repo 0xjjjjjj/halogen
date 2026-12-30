@@ -459,16 +459,19 @@ namespace
     std::mutex g_gpuMutex;
     GpuFrame g_gpuOut;
     GpuFrame g_gpuSpare; // the frame the host last gave back (under g_gpuMutex): its buffers are reused
+    GpuFrame g_gpuReturned; // the host's previous frame, stripped into g_gpuSpare by finishGpu
     void reuseBuffers(GpuFrame &f, GpuFrame &old) // f fresh: take old's cleared vectors (capacity)
     {
         auto take = [](auto &dst, auto &src) { src.clear(); dst.swap(src); };
         take(f.draws, old.draws); take(f.palette, old.palette); take(f.colors, old.colors);
         take(f.fx, old.fx); take(f.fxBatches, old.fxBatches); take(f.fxTex, old.fxTex);
+        take(f.fxStrip, old.fxStrip); take(f.fxStripAdc, old.fxStripAdc);
         take(f.envDraws, old.envDraws); take(f.envUv, old.envUv);
         old = GpuFrame{};
     }
     std::unordered_map<uint64_t, uint32_t> g_gpuSent; // mesh key -> build number already handed over
     bool g_gpuReady = false;
+    bool g_gpuPending = false; // a capture the tap worker has not finished (under g_gpuMutex)
     std::vector<uint64_t> g_gpuForget; // evicted on the host (under g_gpuMutex), applied at capture
     std::vector<uint64_t> g_gpuForgetTex; // textures the host failed to create (under g_gpuMutex)
     std::atomic<uint64_t> g_memMeshes{0}, g_memMeshBytes{0}, g_memSent{0};
@@ -589,12 +592,61 @@ namespace
     bool gpuWanted()
     {
         std::lock_guard<std::mutex> lk(g_gpuMutex);
-        if (g_gpuReady || !g_gpuWant) return false;
+        if (g_gpuReady || g_gpuPending || !g_gpuWant) return false;
         g_gpuWant = false;
         return true;
     }
 
-    void captureGpu(uint64_t frame)
+    // The texture half of a capture, after the tap worker ran the frame's draw states: on the worker
+    // (HALOGEN_GPU_TEX_LATE, default on), so the EE never waits for a decode burst; else inline
+    void finishGpu(uint64_t arg)
+    {
+        GpuFrame *pf = reinterpret_cast<GpuFrame *>(static_cast<uintptr_t>(arg));
+        GpuFrame &f = *pf;
+        std::vector<uint64_t> forgetTex;
+        GpuFrame back;
+        {
+            std::lock_guard<std::mutex> lk(g_gpuMutex);
+            forgetTex.swap(g_gpuForgetTex);
+            std::swap(back, g_gpuReturned);
+        }
+        { // the host's previous frame: big vectors back for reuse, its textures and meshes freed here
+            GpuFrame keep;
+            reuseBuffers(keep, back);
+            std::lock_guard<std::mutex> lk(g_gpuMutex);
+            if (g_gpuSpare.draws.capacity() == 0) std::swap(g_gpuSpare, keep);
+        }
+        enginetex::forget(forgetTex);
+        for (GpuFrame::Draw &d : f.draws) enginetex::resolve(d.tex);
+        size_t ne = 0;
+        for (GpuFrame::EnvDraw &e : f.envDraws)
+        {
+            enginetex::resolve(e.tex);
+            if (e.tex.texId) f.envDraws[ne++] = e;
+        }
+        f.envDraws.resize(ne);
+        for (GpuFrame::FxTex &x : f.fxTex) enginetex::resolveTex(x.texId, x.w, x.h);
+        engine2d::take(f.hud);
+        {
+            std::vector<uint64_t> used;
+            used.reserve(f.fxTex.size() + f.envDraws.size() + f.draws.size() + f.hud.prims.size());
+            for (const GpuFrame::FxTex &t : f.fxTex) used.push_back(t.texId);
+            for (const GpuFrame::EnvDraw &e : f.envDraws) used.push_back(e.tex.texId);
+            for (const GpuFrame::Draw &d : f.draws) used.push_back(d.tex.texId);
+            for (const engine2d::Prim &p : f.hud.prims) used.push_back(p.texId);
+            for (const engine2d::Prim &p : f.hud.sprites3d) used.push_back(p.texId);
+            enginetex::takeNew(used, f.textures);
+            enginetex::takeDropped(f.texDropped);
+        }
+        gpuFxExpand(f); // strips into triangles off the EE and the host's render loop
+        std::lock_guard<std::mutex> lk(g_gpuMutex);
+        g_gpuOut = std::move(f);
+        g_gpuReady = true;
+        g_gpuPending = false;
+        delete pf;
+    }
+
+    void captureGpu(uint64_t frame, bool now = false)
     {
         gpuprof::Scope sc(gpuprof::Capture);
         struct FtScope
@@ -602,18 +654,15 @@ namespace
             uint64_t t0 = ftstat::on() ? gpuprof::now() : 0;
             ~FtScope() { if (t0) ftstat::add(ftstat::CaptureNs, gpuprof::now() - t0); }
         } ftScope;
-        enginetex::sync(); // the tap worker has run this frame's uploads and draw states
+        static const bool late = [] { const char *e = std::getenv("HALOGEN_GPU_TEX_LATE"); return !e || std::atoi(e); }();
+        if (!late || now) enginetex::sync(); // the tap worker has run this frame's uploads and draw states
         GpuFrame f;
-        static std::vector<uint64_t> forgetTex; // EE thread only
         {
             std::lock_guard<std::mutex> lk(g_gpuMutex);
             for (uint64_t k : g_gpuForget) g_gpuSent.erase(k);
             g_gpuForget.clear();
-            forgetTex.swap(g_gpuForgetTex);
             reuseBuffers(f, g_gpuSpare);
         }
-        enginetex::forget(forgetTex);
-        forgetTex.clear();
         f.frame = frame;
         // Per draw one RGBA per mesh vertex: the kick's VU colours, else 0x80 (record mode, 0x240 meshes)
         auto colours = [&f](const Mesh &m, const std::vector<uint8_t> *col, GpuFrame::Draw &d) {
@@ -644,7 +693,6 @@ namespace
             std::lock_guard<std::mutex> lk(g_gpuKickMutex);
             k240.swap(g_kick240);
         }
-        for (enginetex::DrawState &k : k240) enginetex::resolve(k);
         size_t n240 = 0, at240 = 0; // kicks the frame's 0x240 polysets should have made
         for (const Item &it : g_items)
         {
@@ -704,7 +752,6 @@ namespace
                 if (n && at240 + n <= k240.size()) d.tex = k240[at240];
                 at240 += n;
             }
-            enginetex::resolve(d.tex);
             colours(m, pk ? &pk->col : nullptr, d);
             f.draws.push_back(d);
         }
@@ -757,7 +804,6 @@ namespace
             d.palBase = static_cast<int32_t>(f.palette.size() / 4u) - k.lo;
             d.palScale = k.scale;
             d.tex = k.tex;
-            enginetex::resolve(d.tex);
             colours(m, &k.col, d);
             f.palette.insert(f.palette.end(), k.rows.begin(), k.rows.end());
             if (!k.env.empty() && k.env.size() == m.pos.size() / 3u * 2u)
@@ -766,14 +812,12 @@ namespace
                 e.draw = static_cast<uint32_t>(f.draws.size());
                 e.uvBase = static_cast<uint32_t>(f.envUv.size() / 2u);
                 e.tex = k.envTex;
-                enginetex::resolve(e.tex);
                 for (const Vertex &v : m.verts)
                     f.envUv.insert(f.envUv.end(), k.env.begin() + v.pos * 2u, k.env.begin() + v.pos * 2u + 2u);
                 if (e.tex.texId) f.envDraws.push_back(e);
             }
             f.draws.push_back(d);
         }
-        engine2d::take(f.hud);
         for (const GpuFrame::Draw &d : f.draws)
         { // GS Z = (clip.z / w + 2^65) mantissa >> 4 (XYZF2); clip.z = A * w + B, so Z = (A + B / w) / 2^46
             if (d.skinned || d.m[0][3] == 0.0f) continue;
@@ -782,20 +826,14 @@ namespace
             f.zB = (d.m[3][2] - a * d.m[3][3]) * k;
             break;
         }
+        GpuFrame *pf = new GpuFrame(std::move(f));
+        const uint64_t arg = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(pf));
+        if (!late || now) { finishGpu(arg); return; }
         {
-            static std::vector<uint64_t> used; // EE thread only
-            used.clear();
-            for (const GpuFrame::FxTex &t : f.fxTex) used.push_back(t.texId);
-            for (const GpuFrame::EnvDraw &e : f.envDraws) used.push_back(e.tex.texId);
-            for (const GpuFrame::Draw &d : f.draws) used.push_back(d.tex.texId);
-            for (const engine2d::Prim &p : f.hud.prims) used.push_back(p.texId);
-            for (const engine2d::Prim &p : f.hud.sprites3d) used.push_back(p.texId);
-            enginetex::takeNew(used, f.textures);
-            enginetex::takeDropped(f.texDropped);
+            std::lock_guard<std::mutex> lk(g_gpuMutex);
+            g_gpuPending = true;
         }
-        std::lock_guard<std::mutex> lk(g_gpuMutex);
-        g_gpuOut = std::move(f);
-        g_gpuReady = true;
+        enginetex::post(finishGpu, arg); // after this frame's ops, before frameDone's reset
     }
 
     void writeMeshes()
@@ -903,13 +941,14 @@ namespace
         { // HALOGEN_GPU_DRAW_DUMP: whole frames (every mesh) to DIR/gpu_PRESENT.gpf for ed_gpu
             dumped = presentNo();
             g_gpuSent.clear();
-            captureGpu(static_cast<uint64_t>(frame));
+            captureGpu(static_cast<uint64_t>(frame), true);
             GpuFrame out;
             {
                 std::lock_guard<std::mutex> lk(g_gpuMutex);
                 out = std::move(g_gpuOut);
                 g_gpuReady = false;
             }
+            gpuFxExpand(out);
             for (const GpuFrame::Draw &d : out.draws) // whole-frame dump: every texture its draws use
                 if (d.tex.texId) enginetex::find(d.tex.texId, out.textures);
             for (const engine2d::Prim &p : out.hud.prims)
@@ -1359,19 +1398,22 @@ const PS2Runtime *gpuRuntime() { return g_rt; }
 bool gpuTake(GpuFrame &out)
 {
     if (!g_gpu) return false;
+    GpuFrame next;
     {
         std::lock_guard<std::mutex> lk(g_gpuMutex);
         g_gpuWant = true; // under the lock: endFrame must not see want while the old frame is untaken
-        if (g_gpuReady)
-        {
-            std::swap(out, g_gpuOut); // the host's previous frame becomes the next capture's buffers
-            g_gpuSpare = std::move(g_gpuOut);
-            g_gpuOut = GpuFrame{};
-            g_gpuReady = false;
-            return true;
-        }
+        if (!g_gpuReady) return false;
+        next = std::move(g_gpuOut);
+        g_gpuOut = GpuFrame{};
+        g_gpuReady = false;
     }
-    return false;
+    {
+        std::lock_guard<std::mutex> lk(g_gpuMutex);
+        std::swap(g_gpuReturned, out); // finishGpu frees it on the tap worker (an unstripped one is freed here)
+    }
+    out = std::move(next);
+    gpuFxExpand(out); // already done by finishGpu unless the capture finished inline
+    return true;
 }
 }
 

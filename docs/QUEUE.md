@@ -636,6 +636,15 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   CppCon 2014): move the texture and mesh caches to a flat open-addressing table. Profile the dip
   frames (worst 1%), not averages. **Gate:** minimum efps 60 over a 10-minute walk in Kelethin and the cave on the
   laptop, regress --win 10/10.
+  - PARTIAL 2026-12-30 (agent/lap60, PROVISIONAL): dips were texture decode bursts (EE in captureGpu's sync for
+    30-95 ms, 40-110 decodes: ~17 overlapping crops of the 1024 atlas per change, a third duplicates). Fixes:
+    merged crops + source-block key + templated/threaded decode, capture resolved on the tap worker (finishGpu),
+    water strips expanded off the EE (40a), SSE run3ce0Hud (40b), host frame freed off the EE; sampler gained
+    slow-frame buckets (sself/sincl). Laptop walk efps mean/min per 5 s: Kelethin 55.6/44.4 -> 10 min 59.91/59.20;
+    cave 50.0/36.3 -> 10 min 59.29/48.1 (two windows 48-54 at a texture/streaming burst near ef 22000: 100 ->
+    1500 images, EE frames of 40 ms with no GS/decode work). regress --win 10/10; host pps (presents) is now the
+    next laptop limit in the cave (52-53 vs main's 55 at efps 59 vs 51). 40(c) emit not done (7% of cave busy).
+    Details: docs/native-render.md "Laptop dips".
 - [ ] **41. M1 extras: blob shadows and movie audio.** OWNER AGENTS. (a) Character blob shadows are missing in the
   enhanced picture (present in the original): draw them. (b) PSS movies play silent (IOP 0x80E0 / the movie audio
   stream): route it to the native mixer. **Gate:** shadows match the original picture in crops; the intro movie has
