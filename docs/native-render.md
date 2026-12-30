@@ -1454,6 +1454,11 @@ below 4:3 the hook calls the original unchanged. Top, bottom, near and far are n
   every row); the Vulkan HUD (`engine_2d` Prim::scanmsk, `gpu_draw_2d.frag`) now discards the masked
   rows and samples one texel row per GS row (`HALOGEN_HUD_SCANMSK=0`: old pass); the Windows host
   alternates paraLLEl's interlace phase every scanout instead of 0 (`HALOGEN_PGS_PHASE=0`: old).
-- Result, s10:0 frames 2900-2907 with `HALOGEN_FPS_MODE=30`: G and H name crops identical on all 8
-  frames and the U whole. In the 60 fps mode H is woven by paraLLEl's deinterlacer (combing on some
-  frames) and G still shows one field's half per frame: G would need a field weave of the HUD.
+- 60 fps mode (`fps_mode.cpp` font weave, `HALOGEN_FONT_WEAVE=0`: off): inside `_fontPrintu` and
+  `subfontPrintu` the mode mirror 0x484474 reads 1 and `engineGetField` reads 1 (field 0 adds a
+  second half-atlas v offset and samples the next glyph row), so text is woven every frame as in
+  the 30 fps mode. The G captures drop the field's half-line XYOFFSET (1824.5 vs 1824), which was
+  the one-pixel bob of the world and HUD.
+- Result, s10:0 frames 2900-2907, `HALOGEN_FPS_MODE=60` and `=30`: the G name crop is identical
+  frame to frame (60: only a passing world particle differs), the U whole, no vertical shift in the
+  world or HUD; H is crisp in both modes (identical at 30, small deinterlacer residue at 60).

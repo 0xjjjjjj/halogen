@@ -5,6 +5,7 @@
 
 #include "profile.h"
 #include "ps2_runtime.h"
+#include "ps2_runtime_macros.h"
 
 #include <atomic>
 #include <cstdio>
@@ -53,6 +54,52 @@ void frameEnd(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
     }
     g_orig(rdram, ctx, rt);
 }
+
+// Font weave: in the 60 fps (field) mode subfontPrintu draws one atlas half per field, crisp only
+// on an interlaced TV. Holding the mode mirror at 1 inside the two font calls makes _fontPrintu
+// draw both halves under SCANMSK, as in the 30 fps mode. HALOGEN_FONT_WEAVE=0: the game's own path.
+constexpr uint32_t kFontPrintu = 0x173958u, kFontPrintuEnd = 0x173c04u;       // reads the mirror at 0x1739b4
+constexpr uint32_t kSubfontPrintu = 0x173408u, kSubfontPrintuEnd = 0x173954u; // and at 0x17370c/0x173728
+constexpr uint32_t kGetField = 0x191300u, kGetFieldEnd = 0x19130cu; // engineGetField__Fv
+PS2Runtime::RecompiledFunction g_fontPrintu = nullptr, g_subfontPrintu = nullptr, g_getField = nullptr;
+int g_inFont = 0; // EE thread only
+
+// Inside the woven font calls the field reads 1, the value the 30 fps mode sees there: field 0
+// adds a half-atlas v offset on top of the weave's own and samples the neighbouring glyph row.
+void getField(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
+{
+    g_getField(rdram, ctx, rt);
+    if (g_inFont) SET_GPR_S32(ctx, 2, 1);
+}
+
+void weaveCall(PS2Runtime::RecompiledFunction fn, uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
+{
+    uint32_t saved;
+    std::memcpy(&saved, rdram + g_modeMirror, 4);
+    st32(rdram, g_modeMirror, 1u);
+    ++g_inFont;
+    fn(rdram, ctx, rt); // a yield returns here too; the resume pc is in the hooked range
+    --g_inFont;
+    st32(rdram, g_modeMirror, saved);
+}
+void fontPrintu(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt) { weaveCall(g_fontPrintu, rdram, ctx, rt); }
+void subfontPrintu(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
+{
+    weaveCall(g_subfontPrintu, rdram, ctx, rt);
+}
+
+void installFontWeave(PS2Runtime &runtime)
+{
+    const char *e = std::getenv("HALOGEN_FONT_WEAVE");
+    if (e && *e == '0') return;
+    if (!runtime.hasFunction(kFontPrintu) || !runtime.hasFunction(kSubfontPrintu)) return;
+    g_fontPrintu = runtime.lookupFunction(kFontPrintu);
+    g_subfontPrintu = runtime.lookupFunction(kSubfontPrintu);
+    g_getField = runtime.lookupFunction(kGetField);
+    runtime.replaceFunctionRange(kGetField, kGetFieldEnd, getField);
+    runtime.replaceFunctionRange(kFontPrintu, kFontPrintuEnd, fontPrintu); // inclusive ends
+    runtime.replaceFunctionRange(kSubfontPrintu, kSubfontPrintuEnd, subfontPrintu);
+}
 } // namespace
 
 int requested()
@@ -85,6 +132,7 @@ void install(PS2Runtime &runtime)
     g_switchToHalf = profile::addrOr("switchToHalfCounter", kSwitchToHalf);
     // T0 is reset every frame (0x190ca0); a 113+ ms frame must not wrap to "slack" and pick 60 fps
     g_eeHostTimerSaturate.store(true);
+    installFontWeave(runtime);
     const int want = requested();
     if (want == 0) return;
     g_mode = want == 30 ? 1u : 0u;

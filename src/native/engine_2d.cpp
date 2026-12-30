@@ -88,7 +88,7 @@ namespace
         p.clamp = c.clamp;
         p.tex1 = c.tex1;
         p.ofx = c.xyoffset.ofx / 16.0f;
-        p.ofy = c.xyoffset.ofy / 16.0f;
+        p.ofy = float(c.xyoffset.ofy >> 4); // drop the 60 fps half-line field offset
         p.scissor[0] = c.scissor.x0;
         p.scissor[1] = c.scissor.x1;
         p.scissor[2] = c.scissor.y0;
