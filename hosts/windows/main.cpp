@@ -1298,7 +1298,12 @@ int main(int argc, char **argv)
                 if (host.iface)
                 { // where paraLLEl blocks: count/ms per site (submit holds nextfc; pressure holds render+submit)
                     std::unique_lock<std::mutex> sl(host.gsMutex, std::defer_lock);
-                    if (feedThread) sl.lock();
+                    if (feedThread)
+                    { // as lockGs: a feeder that always has data re-takes an unfair mutex at once
+                        host.hostWants.store(true, std::memory_order_release);
+                        sl.lock();
+                        host.hostWants.store(false, std::memory_order_release);
+                    }
                     const StallStats st = host.iface->consume_stall_stats();
                     const FlushStats fs = host.iface->consume_flush_stats();
                     static double gpuLast[int(TimestampType::Count)] = {};
