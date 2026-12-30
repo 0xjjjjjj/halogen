@@ -849,6 +849,18 @@ void logMem(Device &device, const gpudraw::MeshCache &c, double t)
                  (unsigned long long)et.content, (unsigned long long)et.dropped, (unsigned long long)et.capped,
                  (unsigned long long)et.capAge, mb(et.queuedBytes),
                  (unsigned long long)ed.meshes, mb(ed.meshBytes), (unsigned long long)ed.sent);
+    // renderer draws in the last 5 s and those skipped: mesh not on the GPU, old build, no texture
+    static gpudraw::Stats last;
+    const gpudraw::Stats &s = gpudraw::stats();
+    std::fprintf(stderr,
+                 "[windows-host] skips t=%.1f frames=%llu draws=%llu nomesh=%llu oldgen=%llu notex=%llu"
+                 " fx batches=%llu notex=%llu drawn=%llu white=%llu untex=%llu\n",
+                 t, (unsigned long long)(s.frames - last.frames), (unsigned long long)(s.draws - last.draws),
+                 (unsigned long long)(s.noMesh - last.noMesh), (unsigned long long)(s.oldGen - last.oldGen),
+                 (unsigned long long)(s.noTex - last.noTex), (unsigned long long)(s.fxBatches - last.fxBatches),
+                 (unsigned long long)(s.fxNoTex - last.fxNoTex), (unsigned long long)(s.fxDraws - last.fxDraws),
+                 (unsigned long long)(s.white - last.white), (unsigned long long)(s.untex - last.untex));
+    last = s;
 }
 
 // FPLOG ftdist: engine frame interval and EE busy distribution, then the slowest frames in full

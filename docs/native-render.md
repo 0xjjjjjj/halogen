@@ -1688,3 +1688,64 @@ below 4:3 the hook calls the original unchanged. Top, bottom, near and far are n
   42-373 and draws the black bars (y -16..42, 374..464) and the subtitles (rows 376-434) into the
   same target outside that band. `classify` took the HUD window from the 3D's scissor (1280x332)
   and cut them off; it now uses the union of the target's scissors (1280x448; Kelethin unchanged).
+## Spell slowdown and Lesser Faydark voids (2026-12-30, agent/spellpop)
+
+Laptop (i7-9750H, RTX 2070 Max-Q), offscreen with `HALOGEN_FPLOG=1,gpulive`, FPS_MODE=60, efps per 5 s for
+t >= 30 s of 150 s. Casting is keyboard F (CIRCLE). The host's pad-script frame counter runs about twice
+the fplog present count, so 240 script frames are about 2 s.
+
+- **What the spell costs.** The cast is FrostStorm (`msg_run__15FrostStormSpell`, ice shards drawn as
+  models): one cast is about 5300 particles over about 8 s, so a cast every 2 s keeps about 30k alive,
+  about 1000 kicks of program 0xc0 (32 particles each) per engine frame. G and H agree on the picture
+  (`/tmp/spellpop/png_k1_m.png`). On main the 0xc0 loop took 18-20 us per kick on the laptop and 1.7-6.6
+  on the desktop under Linux.
+- **Cause: emulated TLS.** vu_world's flag accumulators (`g_sticky`, `g_di`, `g_diSticky`) became
+  `thread_local` with the VU1 thread; mingw GCC emulates TLS, so every scalar FMAC op called
+  `__emutls_get_address` and winpthreads (`pthread_getspecific`, a spin lock, `pthread_once`). The
+  sampler's new `samppc` token (leaf PCs) shows those functions on top. Now one gs-relative read of a
+  Windows TLS slot (`vuFlags()`); Linux keeps `thread_local`. 0xc0: 19.3 -> 5.7 us per kick. Every
+  native VU program on Windows gains (cave walk busy 13.2 -> 12.4 ms).
+- **0xc0 in SSE** (`run0c0Simd`, `sv::` ops; `HALOGEN_VU_SIMD=0` scalar, `=2` both and compared):
+  Linux 6.6 -> 1.7 us per kick; on Windows it only shows after the TLS fix. Checks: `HALOGEN_VU_SIMD=2`
+  196608 kicks, 0 differ; `HALOGEN_NATIVE_VU_CHECK` (skip 0x3ff8) on a casting run 4.72M kicks,
+  0 fallbacks, 0 mismatches.
+- **VU1 thread** (`HALOGEN_VU1_THREAD=1`, off by default since the desktop cave stalls) moves the
+  particle work off the EE thread and is the larger lever for casting and the fight.
+
+| run (s10:0 Kelethin unless noted) | main | TLS fix | TLS fix + VU1 thread |
+|---|---|---|---|
+| cast every 2 s, walking between | 28.06 / 21.56 | 54.88 / 41.98 | 59.61 / 58.40 |
+| mashing (CIRCLE every ~0.33 s, 15 s bursts, standing and walking) | 26.04 / 15.97 | 35.97 / 18.98 | 44.05 / 24.53 |
+| s14:3 fight, no input (wide) | 43.02 / 29.73 | 52.85 / 44.75 | 59.17 / 56.84 |
+| s14:3 fight, mashing (wide) | 29.77 / 19.57 | - | 52.55 / 38.10 |
+| s04:1 cave walk | 59.86 / 57.00 | 59.97 / 59.56 | 60.00 / 59.83 |
+
+efps mean / min. Rows 1, 2 and 5 use DRAW_DISTANCE=ps2. Wide on the laptop (TLS fix, thread off / on):
+Kelethin walk 59.72 / 59.00 (busy 12.6 ms); cave walk 59.90 / 57.75 (14.9 ms) / 59.81 / 58.40 (12.1 ms);
+the fight row above. Launcher advice: default wide plus `HALOGEN_VU1_THREAD=1` on the laptop.
+agent/fpcold's FTZ+DAZ exe on the 2 s casting run: 32.25 / 26.11 (denormals are not the
+cause). Mashing still misses the 55 gate: with the VU1 thread the worker is the limit. In a mashing
+profile (thread off, % of EE busy) 0xc0 is 11.6, `emit` 11.3 (the ice shard models), gpuFx 6.5, VIF1
+4.6, and about 17% sits between `VU1Interpreter::execute` and the native program: PATH1 submission of
+each kick's GIF output (arbiter, GS frontend, texture tap, HUD tap). No program falls back.
+
+**Lesser Faydark voids** (owner's screenshots, s14:3 fight; G shows the clear colour where H has ground):
+
+- Not the 4:3 cull: the voids happen with `HALOGEN_DRAW_DISTANCE=wide` too.
+- Not the engine's DMA budget: FPLOG token `dmabudget` hooks worldDrawWorld (0x17ab38), whose test at
+  +0x4dc stops the whole world walk when fewer than 3000 of the 35000 list units (8 bytes, buffers of
+  0x445c0 at 0x37f9e0, cap at gp-0x3588) are left. Over every fight and walk run it never stopped (at
+  least 22292 left).
+- Not the renderer's handover: the fplog `skips` line counts draws skipped for a missing or old mesh,
+  missing texture state, or drawn white for a texture not on the host yet: 0 in every run (window and
+  offscreen); the tap and mesh caches never failed an allocation (VRAM 1.65 of 7.3 GB).
+- Reproduced in the live window on a Faydark walk (screenshots `/tmp/spellpop/shots_w/`): the void
+  frames hold only a few polysets. Captured frames carry 4-12 polysets where normal ones carry about
+  104 (`edskip`), and worldDrawWorld itself drew 0 polysets for runs of 300-600 walks (`dmabudget`
+  polysets/under30 fields), at about twice the frame rate in those stretches, roughly every 30 s
+  along the walk. So the world chunks are missing from the engine's own draw list there, not lost in
+  our renderer. The deaths in the fight (HUD empty, fade to black, respawn) and zone changes fall in
+  those stretches; why the engine walks the world twice with nothing in it, and whether H shows the
+  same or keeps the previous frame (the GS framebuffer is not cleared by G's rules), is open.
+- Kelethin walk: no pop-in seen in G vs H over 300 consecutive desktop frames; on the laptop 0 white
+  draws and 0 mesh misses, 0-10 untextured draws per 5 s of about 60k.

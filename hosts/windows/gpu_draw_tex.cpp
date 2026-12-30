@@ -160,6 +160,8 @@ bool bindDrawState(CommandBuffer &cmd, const MeshCache &cache, const enginedraw:
     const struct { const enginetex::DrawState &st; } s{d.tex};
     auto t = cache.textures.find(s.st.texId);
     const bool textured = s.st.texId && t != cache.textures.end();
+    if (!s.st.texId) ++stats().untex;
+    else if (!textured) ++stats().white; // texture not on the host yet: drawn white this frame
     if (!textured) t = cache.textures.find(0);
     if (t == cache.textures.end() || !t->second) return false;
     const bool linear = bits(s.st.tex1, 5, 1) != 0;

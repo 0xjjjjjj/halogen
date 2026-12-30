@@ -209,6 +209,23 @@ Stats &stats()
 ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::GpuFrame &frame, const Options &opt)
 {
     ++stats().frames;
+    static const bool sparseLog = [] { const char *e = std::getenv("HALOGEN_FPLOG"); return e && std::strstr(e, "sparse"); }();
+    if (sparseLog)
+    { // FPLOG token sparse: a frame with under half the running mean of world draws, or no HUD
+        static double mean = 0.0;
+        static int logged = 0;
+        size_t world = 0, skin = 0;
+        for (const auto &d : frame.draws) ++(d.skinned ? skin : world);
+        if (mean > 40.0 && (double(world) < 0.5 * mean || frame.hud.prims.empty()) && logged < 200)
+        {
+            ++logged;
+            std::fprintf(stderr, "[gpudraw] sparse ef=%llu world=%zu (mean %.0f) skinned=%zu meshes=%zu hud=%zu fx=%zu"
+                         " clear=%08x fbp=%u scissor=%u-%u,%u-%u\n", (unsigned long long)frame.frame, world, mean, skin,
+                         frame.meshes.size(), frame.hud.prims.size(), frame.fxBatches.size(), frame.hud.clear,
+                         frame.fbp, frame.scissor[0], frame.scissor[1], frame.scissor[2], frame.scissor[3]);
+        }
+        mean = mean == 0.0 ? double(world) : mean * 0.98 + double(world) * 0.02;
+    }
     ResourceLayout vl{}, fl{};
     vl.input_mask = 0x27u;
     vl.output_mask = 0x7u;
@@ -292,7 +309,13 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
         for (const auto &d : frame.draws)
         {
             auto e = cache.entries.find(d.mesh);
-            if (d.skinned || e == cache.entries.end() || e->second.gen != d.gen) continue; // not handed over yet
+            if (d.skinned) continue;
+            ++stats().draws;
+            if (e == cache.entries.end() || e->second.gen != d.gen) // not handed over yet
+            {
+                ++(e == cache.entries.end() ? stats().noMesh : stats().oldGen);
+                continue;
+            }
             cmd->set_vertex_binding(0, *e->second.vbo, 0, 8 * sizeof(float));
             bindColours(d);
             cmd->set_index_buffer(*e->second.ibo, 0, VK_INDEX_TYPE_UINT32);
@@ -301,7 +324,7 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
             pc.row[3] = offX;
             pc.scale[3] = offY;
             cmd->push_constants(&pc, 0, sizeof(pc));
-            if (texProg && !bindDrawState(*cmd, cache, d)) continue;
+            if (texProg && !bindDrawState(*cmd, cache, d)) { ++stats().noTex; continue; }
             cmd->draw_indexed(e->second.count);
         }
         // Skinned draws (0x210 objects and characters): palette rows as one storage buffer
@@ -358,8 +381,13 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
             {
                 const auto &d = frame.draws[di];
                 auto e = cache.entries.find(d.mesh);
-                if (!d.skinned || e == cache.entries.end() || e->second.gen != d.gen || e->second.stride != 16)
+                if (!d.skinned) continue;
+                ++stats().draws;
+                if (e == cache.entries.end() || e->second.gen != d.gen || e->second.stride != 16)
+                {
+                    ++(e == cache.entries.end() ? stats().noMesh : stats().oldGen);
                     continue;
+                }
                 cmd->set_vertex_binding(0, *e->second.vbo, 0, 16 * sizeof(float));
                 bindColours(d);
                 cmd->set_index_buffer(*e->second.ibo, 0, VK_INDEX_TYPE_UINT32);
@@ -380,7 +408,7 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
                     }
                     cmd->set_vertex_attrib(2, 0, VK_FORMAT_R32G32_SFLOAT, 24);
                 }
-                if (texSkin && !bindDrawState(*cmd, cache, d)) continue;
+                if (texSkin && !bindDrawState(*cmd, cache, d)) { ++stats().noTex; continue; }
                 cmd->draw_indexed(e->second.count);
             }
         }
