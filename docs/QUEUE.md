@@ -68,7 +68,7 @@ Non-goals: a readable decompilation of the whole game (item 13b is stopped), onl
 other projects. Why the games slow down (research 2026-12-28): on PS2 the engine drops to a 30/25 fps mode when a
 frame does not fit (big battles, particles); under PCSX2 it is far worse in caves, near fires and chasms because
 the game reads the render target back to the CPU (PCSX2 Q2 2016 report) and thrashes textures.
-Lanes: the owner's agents do items 28-33; Codex does items 31a-31g, 36, 36b, 39a, 39b and 39c.
+Lanes: the owner's agents do items 28-33; Codex does items 31a-31g, 36, 36b, 39a-39d and 39e.
 - **Oracles:** PCSX2 pictures (`docs/reference/`), save states and GS dumps in the gitignored `oracle/` and
   `output/`; our emulated path for vertex-exact checks.
 
@@ -349,7 +349,8 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     Evidence in hand: wide cull live on the exe; no arc at 1920x1080 in every Kelethin viewpoint produced
     (save platform, north boardwalk at the hut). Owner: confirm the gate on that evidence, or supply the
     screenshot / the walk route to it.
-- [ ] **35. Laptop budget.** OWNER AGENTS. On sleeperblade (i7-9750H, RTX 2070 Max-Q; reach it with `ssh
+- [x] **35. Laptop budget.** TICKED 2026-12-29: Kelethin 10 ms, cave 17 ms per engine frame on the laptop at the 60
+  setting (round 6b: GS skip in enhanced mode, cavefx, memcrash, fxflare); 40 carries on to a locked 60. OWNER AGENTS. On sleeperblade (i7-9750H, RTX 2070 Max-Q; reach it with `ssh
   sleeperblade`, builds in C:\halogen-winhost) Kelethin needs ~48 ms of EE time per engine frame (desktop
   Windows ~20, desktop Linux ~11.5). Move the Windows-only work off the EE thread (paraLLEl-GS packet hand-off,
   Vulkan capture, texture decode) and cut what remains. **Gate:** Kelethin under 33 ms per engine frame on the
@@ -625,6 +626,44 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   - A1 2026-12-29: both blockers fixed -> offline compile proof, aarch64-w64-mingw32 clang (no aarch64-linux sysroot here) -> 93/93 sources (53 ps2xRuntime src/lib incl. Kernel, 27 ps2_iop, 13 src/native) compile with zero errors; control: vu_world.cpp without USE_SSE2NEON still hits the smmintrin error
   - A2 2026-12-29: x86 gate regress r6-39c (det,replay,sigdb,smoke) -> 8/8 PASS wall 710s (det 336/336, replay 776/776, sigdb 7/7; tsv row appended by regress); gcc Windows build-win re-configured + relinked OK, no sse2neon touched on x86
   - Checkpoint: TICKED 2026-12-29. Blocker 1: root CMakeLists.txt now reproduces the vendor ARM block (FetchContent sse2neon v1.9.1 shallow, include dir, USE_SSE2NEON, -march=armv8-a+fp+simd +crypto/crc when supported; Apple/MSVC use defaults) guarded on CMAKE_SYSTEM_PROCESSOR arm64/aarch64, so x86 is byte-identical (regress build + winhost reconfigure confirm). Blocker 2: vu_world.cpp include switched to USE_SSE2NEON ? "sse2neon.h" : <smmintrin.h>; audit lists no other unguarded x86 include in halogen trees. Proof detail, controls and the remaining-failures list (generated code not compiled here by design; _WIN32 target exercises Windows paths only; no aarch64-linux-gnu sysroot on this machine so target was aarch64-w64-mingw32 from llvm-mingw) in docs/port-arm64.md section 10. Not scored: gate is regress/build/compile, results.tsv only has regress's own row.
+- [ ] **40. Locked 60 on the laptop.** OWNER AGENTS. Walking (pad-script loop, `HALOGEN_FPLOG=1,gpulive`,
+  FPS_MODE=60, DRAW_DISTANCE=ps2) the laptop averages 53-58 efps with dips to 42-48 in Kelethin and ~32 in the cave
+  (15-22 ms busy). Leads from the sampler: (a) cave water strips are expanded to triangle lists on the EE in
+  `enginedraw::gpuFx` (~7.5 MB of vertices per frame): keep strips and expand on the host thread in gpuTake
+  (changes the GpuFrame/.gpf contract); (b) the HUD VU1 program run3ce0Hud, ~1.3 ms/frame in the cave: the same
+  register-held step as water 0x1c0; (c) `enginedraw::emit` per-vertex lighting, ~12% in Kelethin. Profile the dip
+  frames (worst 1%), not averages. **Gate:** minimum efps 60 over a 10-minute walk in Kelethin and the cave on the
+  laptop, regress --win 10/10.
+- [ ] **41. M1 extras: blob shadows and movie audio.** OWNER AGENTS. (a) Character blob shadows are missing in the
+  enhanced picture (present in the original): draw them. (b) PSS movies play silent (IOP 0x80E0 / the movie audio
+  stream): route it to the native mixer. **Gate:** shadows match the original picture in crops; the intro movie has
+  sound; regress --win 10/10.
+- [ ] **39d. EE sampler on Linux (Codex).** Port the stack sampler in `hosts/windows/ee_sampler.cpp` (HALOGEN_FPLOG
+  token `samp`) to the Linux headless/render build (signal-based or ptrace-free `pthread_kill` + `ucontext`, with
+  libunwind or frame-pointer unwinding), same report format so `tools/ee_samp_sym.py` works (adapt it for ELF).
+  **Gate:** a `--load-save oracle/saves/s10:0` run of halogen-render with `HALOGEN_FPLOG=samp` prints the report and
+  the symbolized top 20 is plausible (game code, VU, GS); det unchanged.
+- [ ] **42. Guest time steps (Ladavac's "heartbeat").** OWNER AGENTS. With `HALOGEN_HOSTCLOCK=1` the game's timers
+  follow the host clock, which jitters; the engine measures its own frame time (and picks the 30/60 mode in
+  `engineFrameEnd` 0x190a48 from it), so even with even presents (fxflare) the per-frame animation step may wobble,
+  which reads as shaking (Croteam, GDC 2018 "The Elusive Frame Timing"; notes in ~/notes/research/talks/). Log the
+  engine's per-frame time step and mode decision next to present timestamps over a walk; if the step varies while
+  presents are even, advance guest time in exact display-locked quanta (one 60 Hz step per presented engine frame,
+  re-synced only on a real overrun). **Gate:** per-frame step sd near 0 on the laptop walk at 60 with presents even;
+  no mode flips in Kelethin at 60; det unchanged; regress --win 10/10.
+- [ ] **43. Profile-guided build of the recompiled code.** OWNER AGENTS. Instrument the Windows host (gcc
+  `-fprofile-generate`, or clang `-fprofile-instr-generate` with llvm-mingw), run the Kelethin and cave walks
+  (`HALOGEN_FPLOG=1,gpulive`, the pad-script loop) on the laptop, rebuild with the profile (generated code and
+  src/native). Keep the profile data out of git (game-derived); add make targets to regenerate it. **Gate:** laptop
+  walk A/B against the plain build, back to back: busy ms and min efps better in both scenes; det and regress --win
+  10/10 on the PGO build.
+- [ ] **39e. Hot-function link order (Codex).** The exe is ~155 MB of recompiled code; instruction-cache and iTLB
+  misses are likely (Meyers, code::dive 2014). Write `tools/hot_order.py`: from `[eesamp]` sampler reports
+  (HALOGEN_FPLOG=samp logs, symbolized as in tools/ee_samp_sym.py) emit a symbol-ordering file, hottest inclusive
+  functions first. Wire it into the llvm-mingw build (`-ffunction-sections` and lld `--symbol-ordering-file`, or
+  `/ORDER`-style for lld-link) behind a make variable, default off; the gcc build unchanged. **Gate:** the ordered
+  exe links, `nm -n` shows the listed functions contiguous in list order, Linux det passes. Timing on the laptop is
+  the owner agents' job.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
   Partial run 2026-12-29 on the Demon Stone prototype already in `bin/` (SLUS_208.04, Stormfront's licensed
