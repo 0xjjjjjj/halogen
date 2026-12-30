@@ -631,7 +631,9 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   (15-22 ms busy). Leads from the sampler: (a) cave water strips are expanded to triangle lists on the EE in
   `enginedraw::gpuFx` (~7.5 MB of vertices per frame): keep strips and expand on the host thread in gpuTake
   (changes the GpuFrame/.gpf contract); (b) the HUD VU1 program run3ce0Hud, ~1.3 ms/frame in the cave: the same
-  register-held step as water 0x1c0; (c) `enginedraw::emit` per-vertex lighting, ~12% in Kelethin. Profile the dip
+  register-held step as water 0x1c0; (c) `enginedraw::emit` per-vertex lighting, ~12% in Kelethin. (d) per-draw
+  cache lookups use `std::unordered_map` (node-based buckets, a pointer chase into cold memory per lookup; Carruth,
+  CppCon 2014): move the texture and mesh caches to a flat open-addressing table. Profile the dip
   frames (worst 1%), not averages. **Gate:** minimum efps 60 over a 10-minute walk in Kelethin and the cave on the
   laptop, regress --win 10/10.
 - [ ] **41. M1 extras: blob shadows and movie audio.** OWNER AGENTS. (a) Character blob shadows are missing in the
