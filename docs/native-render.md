@@ -1542,3 +1542,58 @@ below 4:3 the hook calls the original unchanged. Top, bottom, near and far are n
 - Result, s10:0 frames 2900-2907, `HALOGEN_FPS_MODE=60` and `=30`: the G name crop is identical
   frame to frame (60: only a passing world particle differs), the U whole, no vertical shift in the
   world or HUD; H is crisp in both modes (identical at 30, small deinterlacer residue at 60).
+
+## VU1 thread (2026-12-30, agent/vu1thread)
+
+- **What runs where** (vendor `ps2_vu1_thread.cpp`, `ps2_memory.cpp` processPendingTransfersImpl,
+  off by default; `HALOGEN_VU1_THREAD=1` or FPLOG token `vu1thread` turns it on): a
+  D1 (VIF1) or D2 (GIF) kick still gathers its chain on the EE (normal-mode kicks copy their source
+  bytes), sets the DMAC registers and queues the completion as before; the bytes go to a 1024-kick
+  SPSC ring and one worker runs them in kick order: PATH3 submits, VIF1 unpack, VU1 (native and
+  interpreter), XGKICK/DIRECT, the GifArbiter, the GS frontend, the CPU GS, the enginetex tap feed,
+  engine-draw emit and the HUD tap. So PATH1/2/3 keep today's order and so do the paraLLEl feed,
+  the tap and the HUD capture. VIF0 stays on the EE. The worker spins briefly, then sleeps on a
+  condition variable; the EE wakes it only when it sleeps.
+- **Where CoN observes VU1/GIF work** (HALOGEN_VU1_THREAD_STATS=1 counts each and the waits;
+  Kelethin s10:0, 4760 engine frames): FINISH only through PATH2 (VIF1 DIRECT, ~6 per frame, all
+  with FINISHMSK clear: the engine's reloadDMA(-2) chain), LABEL only through PATH3 (~94 per frame),
+  no SIGNAL anywhere, nothing through PATH1, no MSKPATH3. The engine never reads VPU_STAT (no CFC2
+  vi29 in the game code). EE touches of VU1 memory, GS privileged reads, GIF_STAT and VIF1 register
+  writes happen with the worker idle in the level.
+- **Sync points** (the EE waits until the ring is empty): drawWaitFinished (frame end, also without
+  engine draw), the det vblank park, GS IMR/SIGLBLID/BUSDIR writes and every GS privileged read,
+  EE access to VU1 memory, VIF1 register writes, VIF1 FIFO, GIF_STAT reads, the kernel GS/DMA stubs
+  that call processPendingTransfers (sceGsSyncPath: ~2 per frame), syncCoreSubsystems, and any
+  GS/arbiter entry from another thread. Display register writes do not wait (only the display
+  reads them). A CSR write merges its other bits at once and posts its SIGNAL/FINISH clear, so it
+  runs after the kicks before it (the FINISH ack in reloadDMA was ~6 full waits per frame).
+- **FINISH interrupts stay on the EE**: at the post the EE walks the bytes (PATH3 GIF tags; the VIF1
+  stream with the interpreter's own sizing, STCYCL and IMAGE continuation carried across posts) and
+  raises one INTC GS interrupt per FINISH A+D write at the same point as inline; the worker only
+  sets CSR and counts it off (`finLate`: one the EE did not predict, raised at the next EE sync;
+  0 in every run, `finCredit` 0).
+- **engine_draw**: a mesh is rebuilt only after its own queued emits ran (`Mesh::inFlight`), a slot
+  is reused only after its last emit (`g_slotTaken`); vu_world's flag accumulators are thread_local
+  (VU0 programs run on the EE meanwhile). The VU1 MSCAL callback takes FBRST from the kick and no
+  longer writes the EE context from the worker.
+- **Checks**: det charcreate with the thread on: 336 frame hashes identical to main's det
+  (/home/j/git/halogen/build-render/runs/grind/20261229-225317_regress-r6-39c).
+- **Laptop** (i7-9750H, the 60 fps offscreen walk with `gpulive`, t >= 40 s of 100 s, base = the
+  deployed main exe, run back to back; busy ms / efps mean / efps min):
+
+  | scene | base | VU1 thread |
+  |---|---|---|
+  | Kelethin s10:0 (4 pairs) | 15.0-15.5 / 56.9-57.1 / 45.9-47.7 | 11.9-12.7 / 55.6-57.5 / 43.1-48.3 |
+  | cave s04:1 (last 2 pairs, CSR shadow) | 19.3, 17.7 / 52.9, 54.8 / 32.6, 31.1 | 17.5, 19.2 / 54.1, 52.8 / 33.9, 33.5 |
+
+  Kelethin moves ~6.4 ms per engine frame to the worker and the EE waits 1.7 ms at frame end. The
+  cave is worker-bound: 8.9 ms of worker time and 5.8 ms of frame-end wait per frame (stats run),
+  so heavy stretches gain nothing; the EE's own time also grows (two busy cores clock lower on
+  the laptop). efps is capped by the 60 fps pacing in most stretches.
+- **Why off by default**: desktop Windows cave (s04:1) with the GPU shared with the local LLM
+  (2026-12-30 night): with the thread on, paraLLEl feed stalls at t=30 and the run stays at 18-23
+  efps (2 of 2 runs, frame 2600 not reached in 300 s); with it off the same stalls clear (35 efps;
+  60 in a run minutes earlier). Not understood yet; Kelethin was unaffected.
+- **Next lead**: split the worker into a VU1 stage and a GS stage (GS frontend, tap feed, HUD tap)
+  with a second ordered ring; gpuFx reads the GS state at its kick, so that read needs the GS
+  stage to have reached the kick.

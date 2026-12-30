@@ -20,6 +20,7 @@
 void installNativeIop(PS2Runtime &runtime); // src/native/native_iop.cpp
 #include "ps2_runtime.h"
 #include "runtime/ee_scheduler.h"
+#include "runtime/ps2_vu1_thread.h"
 #include "runtime/gs/gs_cpu_backend.h"
 #include "Stubs/Pad.h"
 
@@ -132,10 +133,18 @@ void recordEngineFrame(const uint8_t *rdram, uint64_t ns)
     if (r.dtNs) ftstat::push(r);
 }
 uint32_t g_drawWaitPc = 0; // the address the counter hook was installed at (item 31f)
+} // namespace
+extern CoreState *g_observeCore;
+namespace
+{
 void countDrawWaitFinished(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 {
     if (ctx->pc == g_drawWaitPc)
     {
+        static bool announced = !vu1thread::enabled(); // the EE thread for the host sampler
+        if (!announced && g_observeCore && g_observeCore->ops.gs_transfer)
+            g_observeCore->ops.gs_transfer(g_observeCore->user, 0, nullptr, 0, 0);
+        announced = true;
         g_engineFrames.fetch_add(1, std::memory_order_relaxed);
         const uint64_t ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                          std::chrono::steady_clock::now().time_since_epoch()).count());
@@ -200,6 +209,7 @@ void gsGifTransferObserve(const uint8_t *data, uint32_t sizeBytes, uint32_t fram
     if (g_gsForward)
     {
         static bool first = true; // one empty call on the EE thread (host sampler)
+        if (vu1thread::onWorker()) first = false; // the EE announces itself at its first frame end
         if (first && g_observeCore && g_observeCore->ops.gs_transfer)
             g_observeCore->ops.gs_transfer(g_observeCore->user, 0, nullptr, 0, frame);
         first = false;
