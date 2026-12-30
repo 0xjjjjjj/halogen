@@ -685,7 +685,7 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   `/ORDER`-style for lld-link) behind a make variable, default off; the gcc build unchanged. **Gate:** the ordered
   exe links, `nm -n` shows the listed functions contiguous in list order, Linux det passes. Timing on the laptop is
   the owner agents' job.
-- [ ] **44. Denormals: flush to zero like the PS2.** OWNER AGENTS. The PS2 EE FPU and VUs have no denormals (they
+- [x] **44. Denormals: flush to zero like the PS2.** OWNER AGENTS. TICKED 2026-12-30 (agent/fpcold). The PS2 EE FPU and VUs have no denormals (they
   flush to zero); the 39a audit found no FTZ/DAZ setting anywhere, so host math runs IEEE denormals, up to ~30x
   slower per op (Doumler, Meeting C++ 2016). Decaying values (particle fades, easing, the native mixer's reverb and
   filter tails in src/native/snd/) are the usual spike source. First check whether the runtime's float helpers
@@ -693,13 +693,41 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   FZ on ARM64) on the EE thread, the VU1 worker and the audio thread at start. **Gate:** det and replay still pass
   (or any hash change is shown to be denormal flushing that matches PS2 semantics); laptop walk A/B, busy ms and
   min efps no worse; a count of denormal operands seen before the change, from a probe, in the report.
-- [ ] **45. Cold code pages on first use.** OWNER AGENTS. The exe is ~155 MB of recompiled code; the first call
+  - 2026-12-30 (agent/fpcold): FTZ+DAZ on by default at thread start (`ps2fpenv::threadStart`, vendor
+    runtime/ps2_fpenv.h: ee, vu1, tap, texpool, host/main; FPCR.FZ on aarch64; HALOGEN_FTZ=0 or FPLOG noftz:
+    IEEE). The runtime already flushed: ps2_f*/ps2_v* helpers zero exponent-0 results, VU1 interpreter and
+    vu_world clamp operands and results; only the fast paths let a denormal operand count with its tiny value.
+    ps2round::set keeps bits 6/15; the VU1 worker copies the EE's MXCSR. The mixer (spu2) is integer on the EE
+    vblank hook; SDL's queue thread does no math.
+  - Probe HALOGEN_DENORM=1 (FPLOG token denorm): DE/UE unmasked per thread, each trapping SSE op counted once,
+    top PCs at exit. Only the EE thread ever traps: boot/menus 0; Linux cave still ~60 DE/s, Kelethin ~95/s;
+    laptop cave walk up to 2400 DE + 1800 UE per 5 s (~14 per frame, under 1 us per frame). Sources:
+    vuworld run1c0T (water 0x1c0), sv::slow, divq; evaluateAnimation (0x161df0) muls into ps2_fmul_slow.
+  - Det 336/336 frames identical FTZ on vs off (runs/grind/20261230-094435_fpcold-noftz vs
+    20261230-094436_regress-fpcold-ftz); regress 10/10 --win with it on (runs/regress/20261230-105916_fpcold).
+    Laptop cave walk t>=60 busy ms: main 13.27/13.41, fpcold FTZ 13.94/14.07, same exe noftz 13.98 (min efps
+    58.1-58.6 either way): FTZ itself is neutral; that series overlapped other lanes' laptop runs. Idle-gated
+    rerun with 39e52fc rebuilt the same way: busy base 14.07/13.72, final 13.09/13.47, main 13.64; min efps
+    t>=30 base 32.3/53.1, final 55.4/54.1, main 52.5. Logs /tmp/fpcold/lap/fc_*.log.
+- [x] **45. Cold code pages on first use.** OWNER AGENTS. TICKED 2026-12-30 (agent/fpcold): not code pages. The exe is ~155 MB of recompiled code; the first call
   into a function never run before can fault its page in from disk on top of cold caches (Cook, CppCon 2017: rare
   paths are slow because they are cold). Test: HALOGEN_PREFAULT=1 touches every page of the exe's .text once at
   start (read one byte per 4 KB page; or VirtualLock / PrefetchVirtualMemory on Windows), then compare dips on a
   fresh walk against a second pass over the same route with and without it; report page-fault counts per frame
   (GetProcessMemoryInfo PageFaultCount delta in the FPLOG mem line). **Gate:** a measured answer: dip frames with
   faults vs without; keep the switch on if it cuts dips; pairs with 39e (hot-function order).
+  - 2026-12-30 (agent/fpcold): page faults on the FPLOG mem line (`pagefaults=N (+5 s delta)`), per engine frame
+    with token ftdist (`ftslow pf=`, `ftpf` line: dips = dt > 20 ms, bursts = 64+ faults); HALOGEN_PREFAULT=1
+    reads one byte per 4 KB of the exe's code sections (PrefetchVirtualMemory first), default off.
+  - Laptop, cave loop walked twice, 2 runs each: ~1.53M faults per 5 s (~5000 per frame) in both passes with or
+    without prefault; code faults are ~33k once (prefault: 132 MB, 204 ms cold / 54 ms warm, +32,940 faults).
+    Slow frames carry 5.2-7.1k faults vs ~5.0k others; prefault did not cut them (pass-1 dips 179/130 off,
+    233/131 on). Kept off. Linux shows ~0 faults per 5 s in play.
+  - The faults are data: FPLOG token bignew counts operator new >= 256 KB: ~1 GB/s on the laptop cave walk.
+    Top sites over 100 s: engine2d close 20 GB, gpudraw::drawHud 19 GB, engine2d classify 8 GB / record 7 GB,
+    present copies (lineDoubleField, PresentFromLocalMemory, copyLatchedHostPresentationFrame) 5.8 GB each,
+    enginetex append/decode 5 GB. Windows hands each one fresh VirtualAlloc pages; glibc reuses them.
+    NEXT LEAD: keep those buffers' capacity across frames (owner to queue).
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
   Partial run 2026-12-29 on the Demon Stone prototype already in `bin/` (SLUS_208.04, Stormfront's licensed
