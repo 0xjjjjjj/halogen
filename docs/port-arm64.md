@@ -24,7 +24,8 @@ dirs, with counts that add up. Section 9 reconciles the whole-repo grep line by 
 - Generated code needs **no regeneration**: the emitter writes intrinsic *names* that sse2neon
   provides, and every generated file reaches them through `ps2_runtime.h` /
   `ps2_runtime_macros.h`, which already switch to `sse2neon.h` under `USE_SSE2NEON`.
-- **Two real blockers for an Apple Silicon build of halogen itself:**
+- **Two real blockers for an Apple Silicon build of halogen itself** (both FIXED by item 39c,
+  2026-12-29, see section 10):
   1. The vendor's sse2neon wiring lives in `vendor/PS2Recomp/CMakeLists.txt`, but halogen's
      root CMake adds `vendor/PS2Recomp/ps2xIOP` and `.../ps2xRuntime` directly, so that file
      (FetchContent sse2neon v1.9.1, `USE_SSE2NEON`, NEON flags, aarch64 detection) never runs
@@ -388,6 +389,50 @@ Adding up:
 3,602 + 12,166 + 8 + 2 + 1 + 1 + 1 = **13,134** = the grep total. Every hit is
 accounted for: build input (sections 2-7), other generated-code copies (not built), prose,
 and one tool file.
+
+## 10. Item 39c: blockers fixed and the arm64 compile proof (2026-12-29)
+
+Both section-0 blockers are fixed; x86 behaviour is untouched (the new CMake block only
+fires when `CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64|ARM64"`).
+
+1. **Blocker 1 (CMake wiring):** the root `CMakeLists.txt` now reproduces the vendor ARM
+   block for ARM targets: FetchContent sse2neon v1.9.1 (shallow), `include_directories`,
+   `add_compile_definitions(USE_SSE2NEON)`, and `-march=armv8-a+fp+simd` (+ crypto/crc when
+   the compiler supports it) on non-Apple/non-MSVC; Apple and Windows-ARM64 use compiler
+   defaults, same as `vendor/PS2Recomp/CMakeLists.txt`. Note: an arm64 configure with
+   `FETCHCONTENT_FULLY_DISCONNECTED=ON` (as the winhost make targets use on x86) needs
+   `-DFETCHCONTENT_SOURCE_DIR_SSE2NEON=<dir>`.
+2. **Blocker 2 (`vu_world.cpp`):** the bare `#include <smmintrin.h>` became the same switch
+   the vendor headers use: `USE_SSE2NEON` -> `"sse2neon.h"`, else `<smmintrin.h>`. The audit
+   lists no other unguarded x86 include in halogen's own trees (section 2: src smmintrin
+   count 1; hosts 0).
+
+**Compile proof (no aarch64-linux-gnu sysroot or cross-gcc exists on this machine, so the
+target is `aarch64-w64-mingw32` from the llvm-mingw 2026-12-15 UCRT toolchain already in
+`~/opt`; clang 23.1.8, real AArch64 codegen - objects verify as "AArch64 COFF"):**
+93/93 sources compile with zero errors and zero x86-intrinsic errors under
+`-DUSE_SSE2NEON` + the fetched sse2neon v1.9.1 (fresh clone, byte-equal line count to the
+audit's copy): all 53 `ps2xRuntime/src/lib/*.cpp` incl. the 29 Kernel stubs and
+`game_overrides_champions_of_norrath.cpp`, all 27 `ps2_iop` sources (the CMake target list;
+tests excluded), and all 13 `src/native/*.cpp` (incl. `snd/`). Script: the session's
+`/tmp/arm64_proof/compile.sh` (flags mirror halogen's target includes/defines plus the
+raylib include dir from `build-render/_deps`).
+Control: the same `vu_world.cpp` without `-DUSE_SSE2NEON` still fails on ARM with
+"smmintrin.h ... only meant to be used on x86 and x64" - the old blocker-2 failure mode,
+confirming the guard is what fixed it.
+
+**What still is not proven (remaining-failures list):**
+- The generated code (~9,400 files) was deliberately not compiled here (the item scopes the
+  proof to runtime, IOP and `src/native`); section 3/0 argue it needs no regeneration and
+  compiles through the same header switch, but that is inference, not a compile.
+- The mingw target defines `_WIN32`, so Windows-only paths in the runtime/IOP are the ones
+  exercised; POSIX-only paths (Linux `#else` branches, `unistd.h`-style code paths) are
+  untested. An Apple Silicon build additionally needs the section-8 step-6 ladder on real
+  hardware (no Mac available), and the `_MSC_VER`-before-`USE_SSE2NEON` include order
+  (section 0 minor item; step 3 of section 8) stays open for a future Windows-ARM64 MSVC
+  build - clang targets are unaffected.
+- `ps2EntryRunner`, ps2xTest and parallel-gs were not in scope (parallel-gs is portable per
+  section 7).
 
 ## Appendix A: per-file rows
 

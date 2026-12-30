@@ -146,10 +146,36 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   - 2026-12-28 (agent/vu1rest): native 0x240 (chunks), 0x170, 0x80, 0x120, 0x70, 0xb0, 0x1a0, exact (check 0
     mismatches in 5 scenes), default list. Linux busy cave 26.4 -> 22.1, gnome hub 24.4 -> 13.3 (back to 60),
     Kelethin 9.6 -> 8.9 ms; left interpreted: 0x3cd0 overlay, 0x130/0x140, 0x1b0 (native-render.md).
-- [ ] **29. Lighting without readbacks.** OWNER AGENTS. Do the engine's light / colour-buffer passes that read the
+- [x] **29. Lighting without readbacks.** OWNER AGENTS. Do the engine's light / colour-buffer passes that read the
   render target natively (in the engine draw list and the Vulkan renderer) so no readback is needed. **Gate:** in
   item 28's cave, readbacks per frame go to 0 in enhanced mode, the picture matches original mode (halogen-score
   same present), det charcreate byte-identical with the feature off.
+  - Session note 2026-12-29 23:10 (Codex, supervised): supervisor directed work past the lane notes; taking item
+    29. The implementation (GPU-side heat shimmer, bb9fb90 + vkfx3) is in the tree; this session verifies the
+    gate on the current tree. Clause 1 evidence so far: [gpudraw] totals in two winbridge cave captures,
+    copies=44/44 and 39/39 resolved on the GPU (run-host-20261229-222125-287 / -220524-706).
+  - A1 2026-12-29: clause 2 (picture matches original mode) on the two existing winbridge cave captures ->
+    halogen-score G-vs-H same present p2600-2601 (G centre 4:3 crop scaled to 640x448) -> 0.9260/0.9265 and
+    0.9318/0.9362; pictures viewed (cave, two fires, HUD); tsv rows r6.29 A1/A1b
+  - A2 2026-12-29: clause 1 on a fresh enhanced-mode cave run (winbridge s04:1 p2600-2601, GPU_DRAW=1,
+    FPLOG=cave, run-host-20261229-231151-725) -> [cave] trx1=0.00 per frame in every window (TRXDIR=1
+    readbacks 0), trx2 up to 19.8/f in the cave view, [gpudraw] totals copies=42 resolved on the GPU=42;
+    same-present score of this run 0.9388/0.9393; no shimmer failure lines in the log
+  - A3 2026-12-29: clause 3 -> det charcreate (HALOGEN_GPU_DRAW_SHIMMER=0, canonical 4800-4850) on the
+    current build -> 102/102 byte-identical to the r6-39c same-tree baseline; pre-shimmer grind hashes are
+    identical across bb9fb90 (5f0ae084... at 22:39 and 00:20/00:59/03:52/11:27), so the feature moved no
+    det frame at landing; tsv row r6.29 A3
+  - Checkpoint: TICKED 2026-12-29. Clause 1: enhanced-mode cave run (winbridge s04:1, GPU_DRAW=1, FPLOG=cave,
+    run-host-20261229-231151-725) shows [cave] trx1=0.00/f in every window and [gpudraw] totals copies=42
+    resolved on the GPU=42 - the fire distortion's TRXDIR=2 copies (up to ~20/f) are vkCmdCopyImage image
+    copies, never host memory; TRXDIR=1 was already 0 in item 28's survey. Clause 2: same-present
+    halogen-score G-vs-H p2600-2601 over three cave captures 0.9260 / 0.9318 / 0.9388, pictures viewed
+    (orccave1: fires, barrels, HUD match). Clause 3: det charcreate with SHIMMER=0 102/102 == r6-39c
+    same-tree baseline, and the shimmer commit moved no det hash at landing. Rule-6 note: the Windows runs
+    use the exe deployed at 22:19 by the owner's integ8 lane (this sandbox cannot write /mnt/c); that tree's
+    hosts/+src/ equals HEAD's (only play.bat differs) and the uncommitted 39c edits are x86-inert, so the
+    deployed exe is behaviourally the current build. Implementation: bb9fb90 + agent/vkfx3 (native-render.md
+    "Effects round 3"), Cause-3 plan in native-render.md.
 - [ ] **30. Never drop to the 30 fps mode.** OWNER AGENTS. Find how the engine decides to run at half rate and keep
   every frame inside the budget. **Gate:** item 28's cave and battle hold 60 engine fps on Windows for 150 s.
   - 2026-12-28 agent/pace: T0 under HOSTCLOCK = max(wall, guest), held at 0xFFFF for CoN (the cave no longer
@@ -188,9 +214,53 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     Kelethin auto 59.99 / 60.00, =60 59.99 / 60.00; busy p99 cave 14.1-14.7 ms, Kelethin 7.5-7.7 ms; mode30 0
     (native-render.md "Lost frames on Windows"). Not verified in a window (offscreen only).
     Det charcreate 102/102 == /tmp/vkperf_det4; regress --win 10/10 (win s04:1 smoke 59.99 efps, was 29.6-30.2). [keep]
+  - A3 2026-12-29: cave 150 s hold on the deployed exe (winbridge s04:1, HOSTCLOCK=1, ENGINE_DRAW=replace,
+    GPU_DRAW=1, FPLOG=cave, 220 s, run-host-20261229-232807-878) -> 57-60 efps only to t=40; 37 efps with
+    mode30 flicker t=45-120; mode30=100 latch at t=125 (23 efps); 16.4 efps from t=180. Gate cave half
+    FAIL; a second run on the same exe (231151) shows mode30=100 @ 30.00 efps at t=90-100. tsv r6.30 A3
+  - A4 2026-12-29: battle1 half (run-host-20261229-232304-414, FPLOG=cave,1500,battle1) -> cave 57-60 to
+    the warp at ef=1500 (t=26), then battle1 collapses to 0.34-0.41 efps, gs_wait 99.8%; identical with
+    GPU_DRAW unset (run-host-20261229-231851-885) - PARKING:148 reconfirmed on the current exe.
+    Gate battle half FAIL. tsv r6.30 A4
+  - A5 2026-12-29: paraLLEl-only control, no GPU_DRAW and no ENGINE_DRAW=replace
+    (run-host-20261229-233355-945) -> the engine latches 30 fps mode honestly (busy 21.5 ms > 16.7 budget)
+    and holds a clean 30.00 efps, gs_wait 0.3%, tap images=0: no degradation on the original path; its
+    busy conflates the slow VU1 mesh path (no replace). tsv r6.30 A5
+  - Finding 2026-12-29 (Codex): enhanced-cave degradation narrowed. Onset t=40-45 (ef~2300-2500, lfvb
+    switches to VB2/3): the forward/tap path saturates - queued 0 -> ~95 MB, capped counter 118 -> 3700 -
+    and EE gs_wait goes 1 -> 70-90% while real EE work (busy x (1-gs_wait)) stays ~5-9 ms and hook counts
+    stay flat (addToList 143->150, waterPatch 43->44); efps steps 60 -> 37 -> 23 -> 16.4 and the mode30
+    latch at t=125 does not restore throughput. The engine's half-rate decision itself behaves as designed
+    (A5: clean 30 latch when over budget). Regression window: spike A2 measured 59.99/60.00 at t>=90 on
+    the pre-merge exe; the exe deployed 22:19 carries fxflare (20:52) + hudshimmer (21:36, font woven
+    every frame) + stall-stats (22:08) and degrades from t=45. Item 29's shimmer is not a contributor: the
+    Vulkan renderer drew 0 frames in these long runs ([gpudraw] totals frames=0, no capture reached frame
+    9000) - the cost is the EE forward/tap machinery plus hidden-warm paraLLEl.
+  - WAITS ON OWNER: bisecting the cave degradation needs a Windows exe this sandbox cannot produce: /mnt/c
+    is read-only and winbridge has no deploy path. Deploy to C:\halogen-winhost either a pre-hudshimmer
+    host exe or one with forward/tap-path logging around the cave onset (ef 1500-2500), then rerun A3's command (winbridge s04:1, HOSTCLOCK=1,
+    ENGINE_DRAW=replace, GPU_DRAW=1, FPLOG=cave, 220 s). The battle half is separately blocked by the
+    battle1 GS stall (PARKING:148), which has failed this gate on every build to date.
+  - A6 2026-12-29: replace-without-GPU_DRAW control (run-host-20261229-233857-770) -> not a valid control:
+    REGRESS_WIN_GPU_DRAW=0 is the regress fault config ("the G rows must FAIL"); the cave collapses at
+    t=35-45 - the same onset window as A3 - to ~1.4 efps, gs_wait 98%+, busy to 2.3 s, tap images=0:
+    tap saturation is not required for the replace-path collapse. tsv r6.30 A6
+  - Finding addendum 2026-12-29 (Codex): the cave scene load itself grows around ef~1500-2500 (original-mode
+    EE busy 6 -> 21 ms between t=20 and t=35, run 233355). Original mode absorbs it with a clean 30 latch;
+    the replace fast path fails to absorb it in both GPU_DRAW settings (A3: partial collapse + forward/tap
+    saturation; A6: total collapse). "Keep every frame inside the budget" reduces to making the replace /
+    forward path absorb the heavy cave state, or keeping the engine in an honest 30 mode without stalling.
 - [ ] **31. Engine hooks by signature.** OWNER AGENTS, with 31a by Codex. Replace hard-coded CoN addresses
   (draw hooks, load-save, VU1 program slots, IOP services) with a per-game profile resolved by signature at start-up.
   **Gate:** CoN runs with every hook resolved by signature; det charcreate byte-identical.
+  - Session note 2026-12-29 23:50 (Codex, supervised): gate evidence re-verified on the current tree:
+    `tools/sigdb.py selftest` 7/7 hooks exactly once (23:44 local); runtime profile `ok 23/23` from
+    profiles/SLUS_205.65.json (item 29 A3 det log /tmp/r6_29/run_det_a3.log); det charcreate 102/102
+    byte-identical same-tree (r6.29 A3) and regress det PASS 336/336 (build-render/runs/regress/
+    20261229-225255_r6-39c). The absolute pre-hudshimmer baseline has drifted since (hudshimmer's intended
+    render change, documented in r6.29 A3); hook resolution itself moved no det frame at landing (31f:
+    102/102 == vkperf_det4). WAITS ON OWNER: this parent is the OWNER AGENTS reservation - confirm the
+    tick on that evidence, or state what more you want before it is ticked.
   - Session note 2026-12-28 17:28 (Codex, supervised): Codex lane done, nothing open here. 31a/31b/31c ticked; re-verified at 17:28 local: `tools/sigdb.py selftest` 7/7 hooks exactly once, `git -C vendor/PS2Recomp diff --stat` = only the intended `[tmp] r6.31c` VU dump (`ps2_vu1_core.cpp`, +28, env-gated off by default), `docs/engine-signatures.md` present (77 lines). Remaining open items 29, 30, this parent, 34, 35, 33 are OWNER AGENTS lane and 32 WAITS ON OWNER, so no queue item is available to this worker.
   - Session note 2026-12-28 18:45 (Codex, supervised): Codex lane done. 31e TICKED (profile-applied hooks; all gate clauses: boot ok 10/10 via default discovery, det charcreate 102/102 identical x3 incl. the final binary, --load-save s10:0 kelethin HUD viewed, bad-profile logs "not found"/stays off). See 31e checkpoint and results.tsv r6.31e A1-A5. Remaining open items 29, 30, this parent, 34, 35, 33 are OWNER AGENTS lane and 32 WAITS ON OWNER; nothing for this worker. Note: tests/test_gen_recomp_stubs.py TestRealData fails 2/97 on a pinned stub count (PARKING) - not from this lane.
   - Session note 2026-12-28 18:52 (Codex, supervised): Codex lane done; `sigdb.py selftest` 7/7 at 18:47 local. Item 35's WAITS ON LAPTOP verified actionable-but-blocked: ssh sleeperblade OK, both exes staged (`halogen-windows-host.laptop.exe` / `.laptop0.exe`, 12-28 17:14), but the owner's `halogen-windows-host.exe` was running (PID 11140, checked 18:46) so `tools/laptop_run.sh` would skip; the gate requires measuring while the owner is not playing. Tree carries active uncommitted edits from other lanes (profile.cpp 18:13, draw_distance.cpp 18:30, QUEUE/results 18:44): do not build or edit over them.
@@ -264,6 +334,21 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     near 18) on tree/polyset AABBs, no radius. HALOGEN_DRAW_DISTANCE=wide widens the side planes by
     aspect/(4/3) in worldTransformFrustum (native-render.md "Widescreen world cull"); det identical unset.
     Owner's top-centre arc not reproduced yet (see Open there); winbridge needs HALOGEN_DRAW_DISTANCE listed.
+  - A1/A2 2026-12-29/30 (Codex, supervised): arc-repro walks on the Windows host. s10:0 + chained SUP presses
+    (present 3100-4260; the bridge rejects a `/HOLD` suffix, so 40-frame presses are chained), enhanced
+    (HOSTCLOCK=1 ENGINE_DRAW=replace GPU_DRAW=1). The wide hook IS in the Windows exe: host.log line 203
+    `[drawdist] wide: side planes x1.333 (view aspect 1.7778)` - the earlier "winbridge needs
+    HALOGEN_DRAW_DISTANCE listed" note was wrong, --env forwards freely. The walk went one node north of
+    save point 163 (minimap arrow vs recon2 f3060), then pinned at the railing in front of the hut with a
+    goblin fight locking movement (same as widecull's "fell into a fight"). Dumps /tmp/r6_34/walk1
+    (4200-4300) and walk2 (3500-3800, bridge caps a dump at 301 frames); viewed G 4200/4250/4300/3560/3760
+    + H 4250: mist and far tree silhouettes fade gradually to the top edge; no top-centre arc, no side bands.
+    results.tsv r6.34 A1/A2. det-identical-unset and CPU cost stand from the 2026-12-28 note above.
+  - WAITS ON OWNER: the gate's "no arc" clause is about the owner's 2026-12-28 screenshot, which is not on
+    this machine, and blind pad-script walks cannot reach that view (pinned at the railing + fight lock).
+    Evidence in hand: wide cull live on the exe; no arc at 1920x1080 in every Kelethin viewpoint produced
+    (save platform, north boardwalk at the hut). Owner: confirm the gate on that evidence, or supply the
+    screenshot / the walk route to it.
 - [ ] **35. Laptop budget.** OWNER AGENTS. On sleeperblade (i7-9750H, RTX 2070 Max-Q; reach it with `ssh
   sleeperblade`, builds in C:\halogen-winhost) Kelethin needs ~48 ms of EE time per engine frame (desktop
   Windows ~20, desktop Linux ~11.5). Move the Windows-only work off the EE thread (paraLLEl-GS packet hand-off,
@@ -527,7 +612,7 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     llvm-mingw variant would match literally). regress r6-39b 8/8 (det 336/336, replay 776/776, sigdb 7/7,
     4 smokes) and the gcc build-win relink both pass. Windows timing is the owner agents' job; winbridge
     run-host only runs the deployed exe, so the llvm exe was not smoke-run on Windows.
-- [ ] **39c. ARM64 build blockers from 39a (Codex).** Fix the two blockers in `docs/port-arm64.md`: (1) halogen's root
+- [x] **39c. ARM64 build blockers from 39a (Codex).** Fix the two blockers in `docs/port-arm64.md`: (1) halogen's root
   CMake adds `vendor/PS2Recomp/ps2xIOP` and `ps2xRuntime` directly, bypassing the vendor CMake that fetches sse2neon
   v1.9.1, defines `USE_SSE2NEON` and sets NEON flags on aarch64: bring that wiring into halogen's root CMake for
   `CMAKE_SYSTEM_PROCESSOR` aarch64/arm64 (Apple and Linux), x86 unchanged; (2) guard the unguarded `<smmintrin.h>` in
@@ -537,6 +622,9 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   what still fails. **Gate:** x86 Linux det (`tools/regress.sh` without --win) and the gcc Windows build pass unchanged;
   the arm64 compile of those targets has zero x86-intrinsic errors; remaining failures (if any) are listed in
   `docs/port-arm64.md`.
+  - A1 2026-12-29: both blockers fixed -> offline compile proof, aarch64-w64-mingw32 clang (no aarch64-linux sysroot here) -> 93/93 sources (53 ps2xRuntime src/lib incl. Kernel, 27 ps2_iop, 13 src/native) compile with zero errors; control: vu_world.cpp without USE_SSE2NEON still hits the smmintrin error
+  - A2 2026-12-29: x86 gate regress r6-39c (det,replay,sigdb,smoke) -> 8/8 PASS wall 710s (det 336/336, replay 776/776, sigdb 7/7; tsv row appended by regress); gcc Windows build-win re-configured + relinked OK, no sse2neon touched on x86
+  - Checkpoint: TICKED 2026-12-29. Blocker 1: root CMakeLists.txt now reproduces the vendor ARM block (FetchContent sse2neon v1.9.1 shallow, include dir, USE_SSE2NEON, -march=armv8-a+fp+simd +crypto/crc when supported; Apple/MSVC use defaults) guarded on CMAKE_SYSTEM_PROCESSOR arm64/aarch64, so x86 is byte-identical (regress build + winhost reconfigure confirm). Blocker 2: vu_world.cpp include switched to USE_SSE2NEON ? "sse2neon.h" : <smmintrin.h>; audit lists no other unguarded x86 include in halogen trees. Proof detail, controls and the remaining-failures list (generated code not compiled here by design; _WIN32 target exercises Windows paths only; no aarch64-linux-gnu sysroot on this machine so target was aarch64-w64-mingw32 from llvm-mingw) in docs/port-arm64.md section 10. Not scored: gate is regress/build/compile, results.tsv only has regress's own row.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
   Partial run 2026-12-29 on the Demon Stone prototype already in `bin/` (SLUS_208.04, Stormfront's licensed

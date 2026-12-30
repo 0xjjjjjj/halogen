@@ -10,6 +10,37 @@ if(NOT MSVC AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64|ARM64")
     add_compile_options(-msse4.1)
 endif()
 
+# --- ARM64: sse2neon shim (item 39c, mirrors vendor/PS2Recomp/CMakeLists.txt) ---
+# halogen adds ps2xIOP/ps2xRuntime as subdirectories directly, so the vendor top-level
+# CMakeLists (FetchContent sse2neon v1.9.1, USE_SSE2NEON, NEON flags) never runs in this
+# build graph; reproduce that wiring here for ARM targets. x86 path is unchanged.
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64|ARM64")
+    message(STATUS "ARM target detected, fetching sse2neon (halogen root wiring)")
+    include(FetchContent)
+    FetchContent_Declare(
+        sse2neon
+        GIT_REPOSITORY https://github.com/DLTcollab/sse2neon.git
+        GIT_TAG v1.9.1
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_MakeAvailable(sse2neon)
+
+    include_directories(${sse2neon_SOURCE_DIR})
+    add_compile_definitions(USE_SSE2NEON)
+
+    if(NOT APPLE AND NOT MSVC)
+        # Linux/other ARM64: NEON flags (Apple and Windows-ARM64 use compiler defaults,
+        # same as the vendor wiring)
+        add_compile_options(-march=armv8-a+fp+simd)
+        include(CheckCXXCompilerFlag)
+        check_cxx_compiler_flag("-march=armv8-a+fp+simd+crypto+crc" HALOGEN_ARM_CRYPTO_CRC)
+        if(HALOGEN_ARM_CRYPTO_CRC)
+            add_compile_options(-march=armv8-a+fp+simd+crypto+crc)
+            message(STATUS "Crypto and CRC extensions enabled")
+        endif()
+    endif()
+endif()
+
 # --- Vendor: ps2_runtime static library ---
 # Build ps2xRuntime as a subdirectory (brings in raylib via FetchContent)
 add_subdirectory(vendor/PS2Recomp/ps2xIOP)

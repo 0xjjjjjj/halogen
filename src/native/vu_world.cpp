@@ -11,7 +11,13 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+// SSE4.1 intrinsics; on ARM64 builds the same names come from sse2neon via
+// USE_SSE2NEON (item 39c, docs/port-arm64.md blocker 2).
+#if defined(USE_SSE2NEON)
+#include "sse2neon.h"
+#else
 #include <smmintrin.h>
+#endif
 
 extern const uint8_t *g_halogenVu1Code; // set by the vendor VU1 before each native call
 
