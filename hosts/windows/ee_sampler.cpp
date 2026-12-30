@@ -1,5 +1,6 @@
 // [tmp] HALOGEN_FPLOG=..samp..: EE-thread sampling profiler from t >= 60 s (item 35)
 #include "ee_sampler.h"
+#include "frame_stats.h"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -33,7 +34,32 @@ namespace
     std::atomic<HANDLE> g_ee{nullptr};
     std::atomic<bool> g_stop{false};
     std::unordered_map<uint64_t, uint64_t> g_self, g_incl, g_bself, g_bincl, g_bcaller;
-    uint64_t g_samples = 0, g_busy = 0;
+    std::unordered_map<uint64_t, uint64_t> g_sself, g_sincl; // busy samples of engine frames over 16.7 ms
+    uint64_t g_samples = 0, g_busy = 0, g_slowBusy = 0, g_slowFrames = 0, g_frames = 0;
+    // Busy samples of the engine frame in progress (ftstat::g_seq), folded in once its busy is known
+    std::vector<std::vector<uint64_t>> g_pend;
+    size_t g_npend = 0;
+    uint64_t g_pendSeq = ~0ull;
+    void foldPending(uint64_t seq)
+    {
+        if (g_pendSeq != ~0ull && seq > g_pendSeq && seq - g_pendSeq <= 64u)
+        {
+            ++g_frames;
+            const uint64_t busy = ftstat::g_busyRing[g_pendSeq & 63u].load(std::memory_order_relaxed);
+            if (busy > 16'700'000u)
+            {
+                ++g_slowFrames;
+                for (size_t i = 0; i < g_npend; ++i)
+                {
+                    ++g_slowBusy;
+                    ++g_sself[g_pend[i][0]];
+                    for (size_t k = 1; k < g_pend[i].size(); ++k) ++g_sincl[g_pend[i][k]];
+                }
+            }
+        }
+        g_npend = 0;
+        g_pendSeq = seq;
+    }
     std::thread g_thread;
 
     bool wanted()
@@ -88,6 +114,7 @@ namespace
             Sleep(1);
             HANDLE h = g_ee.load();
             if (!h || std::chrono::steady_clock::now() - t0 < std::chrono::seconds(60)) continue;
+            const uint64_t seq = ftstat::g_seq.load(std::memory_order_acquire); // the frame this sample is in
             if (SuspendThread(h) == DWORD(-1)) continue;
             CONTEXT c{};
             c.ContextFlags = CONTEXT_FULL;
@@ -126,6 +153,11 @@ namespace
             ++g_bself[leaf];
             if (caller) ++g_bcaller[caller];
             for (uint64_t k : keys) ++g_bincl[k];
+            if (seq != g_pendSeq) foldPending(seq);
+            if (g_pend.size() <= g_npend) g_pend.emplace_back();
+            std::vector<uint64_t> &pv = g_pend[g_npend++];
+            pv.assign(1, leaf); // leaf, then the unique stack
+            pv.insert(pv.end(), keys.begin(), keys.end());
         }
         if (tep) tep(1);
     }
@@ -168,5 +200,9 @@ namespace
         print("bself", g_bself, 100, g_busy);
         print("bincl", g_bincl, 200, g_busy);
         print("bcaller", g_bcaller, 60, g_busy);
+        std::fprintf(stderr, "[eesamp] slow frames=%llu of %llu busy samples=%llu\n",
+                     (unsigned long long)g_slowFrames, (unsigned long long)g_frames, (unsigned long long)g_slowBusy);
+        print("sself", g_sself, 60, g_slowBusy ? g_slowBusy : 1);
+        print("sincl", g_sincl, 120, g_slowBusy ? g_slowBusy : 1);
     }
 }

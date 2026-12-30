@@ -114,8 +114,8 @@ What the game sends (read from the recompiled EE code and HELLO.IRX, which has s
   GetSwitch (ENDX every 8 frames, soundFrame), 0x8050 SetAddr, 0x80B0 ProcBatch (the per-frame
   command buffer at EE 0x7dc280: 8-byte {u16 func, u16 entry, u32 value}, KON/KOFF masks;
   soundFlushCommandBuffer), 0x80D0/0x80F0 VoiceTrans (transferVAG: bank data staged in IOP RAM at
-  0xd1640 with `sceSdTransToIOP`, then copied to SPU2 RAM in 0x1000-byte pieces). PSS movie audio
-  uses 0x80E0 BlockTrans (not mixed yet).
+  0xd1640 with `sceSdTransToIOP`, then copied to SPU2 RAM in 0x1000-byte pieces). 0x80E0 BlockTrans
+  (PSS movie audio, audioDec) is never called in CoN: see "Cutscene audio" below.
 - Streams: HELLO.IRX owns core 1 voices 19-23 (stream 0 = 19+20, 1 = 21, 2 = 22+23), each with a
   4 KB SPU2 buffer at 0x5010 + s*0x1000 played as two 0x800 halves. Pitch 0x1000 (48 kHz) for
   stream 0, 0x7fe for 1 and 2. Its alarm (10 ms first, then 6 ms) refills one half per tick from
@@ -161,3 +161,18 @@ The mixer runs on the EE thread, 800.8 frames per guest vblank (NTSC), so a capt
   SQUARE gives no sound there. `HALOGEN_SND_TRACE=1` prints `[snd] kon/koff vb=.. core=.. mask=..`.
 - Windows host: sound on by default (HALOGEN_AUDIO=0 off; HALOGEN_DET runs stay silent).
 
+
+## Cutscene audio (item 41, 2026-12-30, agent/m1extras)
+
+- CoN has no PSS movies: no .pss/.ipu file on the disc, and playPss / VIMoviePlay / audioDec (the
+  0x80E0 BlockTrans + 0x8100 status path) have no callers (item 21). The "intro movie" is an
+  in-engine `.cut` cutscene whose sound goes through the HELLO streams, which are routed.
+- Evidence: det charcreate command with `HALOGEN_AUDIO_WAV` + `HALOGEN_SND_TRACE=1` (trace lines now
+  carry `vb=`), log `/tmp/m1extras/run_detcc2.log`. At vb 4005 (kelsel load) the game drops the
+  streams and fades them to 0; the cutscene picture runs from ~vb 4050 (f4100 viewed); at vb 4195
+  HELLO 0x40 queues the cutscene track on stream 0 (48 kHz stereo, reset-played) and the volume goes
+  back to 0x3fff; further adds at 4203/4371/4539 (one per ~2.8 s, the real-time rate). At vb 4599
+  the first dialogue line starts on stream 2 (0x1d800 bytes at 24 kHz, mono); the scripted START at
+  4600 skips the cutscene (0x60 drops at 4605). WAV RMS per 25 vblanks: 0 for 4050-4175 (load),
+  44-669 from 4200 (track), 2203 at 4600 (dialogue). Slice: `/tmp/m1extras/intro_cutscene_vb4000_4800.wav`,
+  spectrogram `/tmp/m1extras/spec_cut_3700_4555.png`. 0x80E0 / 0x8100 never appear in the trace.

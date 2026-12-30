@@ -309,9 +309,8 @@ Det charcreate with replace unset (9a7e5e6): 4800-4850 byte-identical to /tmp/fr
 ## 4. Next
 
 - GPU backend: section 5, "Next".
-- Fire heat-shimmer on the GPU: done (section 5, "Effects round 3"). Not done there: the 128x128
-  scratch targets FBP 439/479 (character blob shadows: sprites into them, then a subtractive quad
-  sampling them onto the floor, ALPHA 0xa1) are not drawn on the GPU.
+- Fire heat-shimmer on the GPU: done (section 5, "Effects round 3"). The character blob
+  shadows (128x128 scratch targets) are drawn since item 41 ("Blob shadows" below).
 - Cave black edge gaps (item c of the same round): not reproduced at presents 2600/2601.
 
 - Characters: modelDraw (0x16ae78; Bozos hook 0x16b21c after the pose is built). The 0x210/0x220
@@ -915,9 +914,8 @@ G (centre 4:3 crop of 1920x1080) | H. Before = main's exe (build-winhost2), afte
   at present 3901, env off | on: shine on the player's shoulder pads and hood (4210 pixels differ),
   `fx3_env_kel_linux_p3901_off_on_zoom.png`. Not checked against H on Windows (the bridge's env
   whitelist has no HALOGEN_GPU_DRAW_ENV, so only the default could be run there).
-- Not drawn yet: the character blob shadows (sprites into the 128x128 scratch targets FBP 439/479,
-  then quads with TEX0 on them and ALPHA 0xa1 = (Cd - Cs) * FIX, subtractive); z-tested PATH2 prims
-  without FST (Q holds the real Q there, no Z kept).
+- Not drawn yet: z-tested PATH2 prims without FST (Q holds the real Q there, no Z kept). The blob
+  shadows are drawn since item 41 (next section).
 - Gates: vertex check x 0.000 / y 0.000 (4:3) in every Windows run (geometry unchanged; the new
   draws take the GS's own vertices). Det charcreate with GPU draw off: 102 frames 4800-4850
   byte-identical to /tmp/vkperf_det4 (two runs: after the shimmer/sprite commit and on the final
@@ -926,6 +924,38 @@ G (centre 4:3 crop of 1920x1080) | H. Before = main's exe (build-winhost2), afte
   7.94 ms / 60.0 efps. The near-fire GS stalls seen in other runs (gs_wait 35-80% from present ~2400)
   hit main's exe too: paraLLEl-GS resolving the same copies, not the GPU draw.
 - engine2d: `HALOGEN_GPU_2D_ALL=1` (debug) keeps every prim in the raw list (`hud_N.bin`).
+
+### Blob shadows (item 41, 2026-12-30, agent/m1extras)
+
+- What the game does (Kelethin s10:0, `HALOGEN_GPU_2D_ALL=1` raw list of engine frame 3000):
+  modelDrawShadow (0x169848) builds a packet per character and sends it through drawAddToList.
+  Per shadow, in GS order: 2 untextured sprites clear a 128x128 CT16 target (FBP 503 here, 439/479
+  in other scenes; FBW 2, ZTST ALWAYS), then 9-121 sprites of a 32x32 blob texture (TBP 13696, FST,
+  ALPHA 0x68 = Cs + Cd) one per shadow bone, then 2 z-tested STQ triangles into the world target
+  with TEX0 on that target (CT16, 128x128, bilinear), vertex colour 19/128, ALPHA 0x80000000a1 =
+  (Cd - Cs) * 0x80 (subtractive), TEST 0x51001 (ZTST GEQUAL, colour only). 5 shadows per frame here.
+- Why they were missing: the tap dropped z-tested VU prims (only the first per target is kept), and
+  classify skipped prims into other targets and anything sampling a target drawn this frame.
+- Now: engine2d records which small targets (FBW <= 4) are drawn this frame and keeps the z-tested
+  prims that sample them; for STQ prims the GS Z goes into the unused U/V (no texture decode, the
+  texels are GS-drawn). classify groups them: `Frame::scratch` (one entry per target use, a new one
+  after the previous use was sampled), `scratchPrims` (local pixels), `scratchDraws` + `scratchOf`
+  (GPF tail). The renderer draws every target use into one atlas (cell 128 x
+  `HALOGEN_GPU_DRAW_SHADOW_SCALE`, default 2) in its own pass before the main pass, with the fx
+  program and the prims' own blend, then after the skinned draws the quads sample their cell
+  (fx shader: m.zw atlas tile, bit 5 = clip w 1/Q so S/T divide by Q per pixel as on the GS).
+  `setGsBlend` maps (Cd - Cs) * C to REVERSE_SUBTRACT with SRC_ALPHA on both sides.
+  `HALOGEN_GPU_DRAW_SHADOWS=0` turns it off (winbridge allowlist has it).
+- Pictures (Windows, fast config + GPU_DRAW, centre 4:3 crop of 1920x1080; off | on | H):
+  `/tmp/m1extras/shadow_s10_2901_off_on_H.png` (Kelethin present 2901), cave:
+  `/tmp/m1extras/shadow_s04_2601_off_on_H.png`. Linux GPF, off | on: `/tmp/m1extras/lin_shadow_off_on_2901.png`.
+- Cost (2026-12-30): the atlas is kept across frames and same-state scratch prims share a draw. Desktop
+  cave smoke (run-host s04:1 2600-2601, fast config + GPU_DRAW), interleaved SHADOWS 0/1/0/1: 60.0 / 59.9
+  / 60.0 / 60.0 efps, all 87.6 s with 4 PNGs; the first-cut exe 1 / 0: 60.0 / 60.0. Offscreen run-host
+  only renders the PNG presents, so the toggle cannot move efps there; the earlier 18-vs-42 pair and
+  the slow cave smokes were the desktop's GPU-stall state that night (all lanes). Laptop cave walk
+  (`HALOGEN_FPLOG=1,gpulive`, FPS_MODE=60, DRAW_DISTANCE=ps2, 150 s, t >= 30) 0/1/0/1: 39.53 / 39.66 /
+  38.86 / 38.76 efps (51514 shadow tris drawn in a run).
 
 ## Cave test (item 28, 2026-12-28, agent/cave)
 
@@ -1421,6 +1451,62 @@ stall, not engine work. The "before" runs were on a quiet machine (busy 12.5 ms)
 little besides the probe window; with other load (busy 13.3-13.9 ms, the 55.6-56.8 efps of main
 2ccb523) the late wakes are what pushed frames past their flip.
 
+### Laptop dips: texture decode bursts at capture (item 40, 2026-12-30, agent/lap60)
+
+`HALOGEN_FPLOG=..samp..` now also buckets busy samples by engine frame: `sself`/`sincl` are the
+samples of frames whose EE busy was over 16.7 ms (needs `ftdist`; `ftstat::g_seq`/`g_busyRing`),
+printed after `slow frames=N of M`. `tools/ee_samp_sym.py` names them like the other lists.
+
+Cause of the laptop dips (deployed main exe, `ftslow` lines, Kelethin s10:0 and cave s04:1 walks): frames
+of 40-110 ms with `texsync` 30-95 ms and 40-110 `decodes`, for tens of seconds while walking. The
+EE waited in captureGpu's `sync()` for the tap worker's decodes. `FPLOG dectrace` ([tmp], one line
+per decode) on a Linux Kelethin walk: 12958 decodes, 1.59 s; one TEX0 (T8 1024x1024 at TBP 0x3594,
+the game's atlas) was 37% of it: ~17 overlapping crops of up to 1016x509, all decoded again
+whenever any page of the atlas changed; a third of all decodes produced an image already held.
+`HALOGEN_GPU_TEX_KEEP=1` changed nothing (9491 distinct images in 95 s): not the sweep.
+
+- **Merged crops** (`mergeCrop`, `HALOGEN_GPU_TEX_MERGE=0` off): crops of >= 16K texels of one TEX0
+  share one image of their bounding box while it stays under 1.5x the larger of the two.
+- **Source-block key** (`srcKey`, `Tap::bySrc`): before a decode, a hash of the 256-byte blocks it
+  reads (in order) plus PSM/TBW/CSA, crop, CLUT and TEXA, without TBP; a hit reuses the image.
+- **Decode** (`decodeBand<P>`): templated per PSM, one block base per run, row bands on 3 helper
+  threads for >= 16K texels (`HALOGEN_GPU_TEX_THREADS`, 0 = worker only).
+  Linux walk: 12958 -> 7824 decodes, 1588 -> 905 ms; `HALOGEN_GPU_TEX_VERIFY=8` 272K textures, 0 differ.
+- **Late resolve** (`finishGpu`, `HALOGEN_GPU_TEX_LATE=0` off): captureGpu no longer syncs. It
+  builds the frame with tickets and posts `finishGpu` to the worker (after the frame's ops, before
+  frameDone's reset): forget, resolve draws/env/fx, engine2d::take, takeNew/takeDropped, publish.
+  `g_gpuPending` keeps a second capture from replacing an unfinished one. `sync()` is a no-op on
+  the worker. GPU dumps still finish inline.
+- **Water strips** (`HALOGEN_FX_STRIPS=0` off, `=2` checks): a PRE strip tag in the UV+XYZF2 fast
+  path is kept as strip vertices + ADC bytes (`GpuFrame::fxStrip`, batch kind | `kFxStrip`);
+  `gpuFxExpand` makes the triangle list in gpuTake on the host thread (and before a .gpf write, so
+  the dump contract is unchanged). Cave 3600 frames, 0 differ.
+- **HUD 0x3ce0 in SSE** (`run3ce0HudT<true>`, `HALOGEN_VU_SIMD=0/2` as for 0x1c0): the tile loop's
+  ADD/MUL/FTOI4/ITOF through `sv::`; cave 1.16M kicks vs scalar 0 differ; native check cave 1.57M,
+  Kelethin 3.93M kicks, 0 mismatches. Laptop cave share 11.6% -> 4.3% of EE busy.
+- gpuTake frees the host's previous frame (textures, meshes) on the host thread; the EE's
+  `reuseBuffers` used to (GpuFrame move-assign, 2% of cave busy in msvcrt).
+
+Laptop, FPLOG=1,gpulive(,ftdist), FPS_MODE=60, DRAW_DISTANCE=ps2, walk, efps per 5 s for t >= 30:
+
+| run | Kelethin mean / min | cave mean / min |
+|---|---|---|
+| main exe, 100 s | 55.61 / 44.39 | 50.01 / 36.26 |
+| decode + strips, 100 s | 58.03 / 43.50 (PNG window) | 58.62 / 54.23 |
+| all, 150 s, sampler on | 59.82 / 59.35 | 60.00 / 59.84 |
+| all, 10 min varied walk (`HALOGEN_FPLOG=1,gpulive,ftdist`) | 59.91 / 59.20 | 59.29 / 48.08 |
+| + worker frees/strips, 512 MB cap, 10 min, sampler on | - | 59.46 / 52.31 |
+| main exe, same cave walk, first 430 s | - | 50.90 / 27.32 |
+
+The 43.5 of the second row is the PNG capture (`pgsorig`: paraLLEl full for the PNG, a 1.5 s host GS
+queue stall); gate runs pass `--png-frames` past the end. Left on the laptop EE (cave, % of busy):
+msvcrt 9.6 (tap append copies 3.3, vector inserts 2.2), run1c0T 8.8, emit 7.3, VIF1 6.9, gpuFx 4.8,
+run3ce0Hud 4.3. Over the 10 min cave walk 3524 of 33817 frames were over 16.7 ms busy (the water-heavy
+part around ef 20000-30000) and their samples match the average (msvcrt 10.2, run1c0T 9.8, emit 7.8,
+VIF1 7.3, gpuFx 5.2): no single cause, the steady cost there. Host presents (pps) are the next laptop
+limit: cave 52.6 per s at efps 59.2 vs main's 55.1 at efps 51 (host pass p50 11.1 ms both). The mesh
+`unordered_map` is 0.3% of busy: a flat table would not show.
+
 ## Widescreen world cull (item 34, 2026-12-28, agent/widecull)
 
 The cull is a 6-plane frustum test, no radius. `worldInit` calls `worldSetFrustum(50, 1.33, 80, 1)`
@@ -1486,3 +1572,58 @@ below 4:3 the hook calls the original unchanged. Top, bottom, near and far are n
 - Result, s10:0 frames 2900-2907, `HALOGEN_FPS_MODE=60` and `=30`: the G name crop is identical
   frame to frame (60: only a passing world particle differs), the U whole, no vertical shift in the
   world or HUD; H is crisp in both modes (identical at 30, small deinterlacer residue at 60).
+
+## VU1 thread (2026-12-30, agent/vu1thread)
+
+- **What runs where** (vendor `ps2_vu1_thread.cpp`, `ps2_memory.cpp` processPendingTransfersImpl,
+  off by default; `HALOGEN_VU1_THREAD=1` or FPLOG token `vu1thread` turns it on): a
+  D1 (VIF1) or D2 (GIF) kick still gathers its chain on the EE (normal-mode kicks copy their source
+  bytes), sets the DMAC registers and queues the completion as before; the bytes go to a 1024-kick
+  SPSC ring and one worker runs them in kick order: PATH3 submits, VIF1 unpack, VU1 (native and
+  interpreter), XGKICK/DIRECT, the GifArbiter, the GS frontend, the CPU GS, the enginetex tap feed,
+  engine-draw emit and the HUD tap. So PATH1/2/3 keep today's order and so do the paraLLEl feed,
+  the tap and the HUD capture. VIF0 stays on the EE. The worker spins briefly, then sleeps on a
+  condition variable; the EE wakes it only when it sleeps.
+- **Where CoN observes VU1/GIF work** (HALOGEN_VU1_THREAD_STATS=1 counts each and the waits;
+  Kelethin s10:0, 4760 engine frames): FINISH only through PATH2 (VIF1 DIRECT, ~6 per frame, all
+  with FINISHMSK clear: the engine's reloadDMA(-2) chain), LABEL only through PATH3 (~94 per frame),
+  no SIGNAL anywhere, nothing through PATH1, no MSKPATH3. The engine never reads VPU_STAT (no CFC2
+  vi29 in the game code). EE touches of VU1 memory, GS privileged reads, GIF_STAT and VIF1 register
+  writes happen with the worker idle in the level.
+- **Sync points** (the EE waits until the ring is empty): drawWaitFinished (frame end, also without
+  engine draw), the det vblank park, GS IMR/SIGLBLID/BUSDIR writes and every GS privileged read,
+  EE access to VU1 memory, VIF1 register writes, VIF1 FIFO, GIF_STAT reads, the kernel GS/DMA stubs
+  that call processPendingTransfers (sceGsSyncPath: ~2 per frame), syncCoreSubsystems, and any
+  GS/arbiter entry from another thread. Display register writes do not wait (only the display
+  reads them). A CSR write merges its other bits at once and posts its SIGNAL/FINISH clear, so it
+  runs after the kicks before it (the FINISH ack in reloadDMA was ~6 full waits per frame).
+- **FINISH interrupts stay on the EE**: at the post the EE walks the bytes (PATH3 GIF tags; the VIF1
+  stream with the interpreter's own sizing, STCYCL and IMAGE continuation carried across posts) and
+  raises one INTC GS interrupt per FINISH A+D write at the same point as inline; the worker only
+  sets CSR and counts it off (`finLate`: one the EE did not predict, raised at the next EE sync;
+  0 in every run, `finCredit` 0).
+- **engine_draw**: a mesh is rebuilt only after its own queued emits ran (`Mesh::inFlight`), a slot
+  is reused only after its last emit (`g_slotTaken`); vu_world's flag accumulators are thread_local
+  (VU0 programs run on the EE meanwhile). The VU1 MSCAL callback takes FBRST from the kick and no
+  longer writes the EE context from the worker.
+- **Checks**: det charcreate with the thread on: 336 frame hashes identical to main's det
+  (/home/j/git/halogen/build-render/runs/grind/20261229-225317_regress-r6-39c).
+- **Laptop** (i7-9750H, the 60 fps offscreen walk with `gpulive`, t >= 40 s of 100 s, base = the
+  deployed main exe, run back to back; busy ms / efps mean / efps min):
+
+  | scene | base | VU1 thread |
+  |---|---|---|
+  | Kelethin s10:0 (4 pairs) | 15.0-15.5 / 56.9-57.1 / 45.9-47.7 | 11.9-12.7 / 55.6-57.5 / 43.1-48.3 |
+  | cave s04:1 (last 2 pairs, CSR shadow) | 19.3, 17.7 / 52.9, 54.8 / 32.6, 31.1 | 17.5, 19.2 / 54.1, 52.8 / 33.9, 33.5 |
+
+  Kelethin moves ~6.4 ms per engine frame to the worker and the EE waits 1.7 ms at frame end. The
+  cave is worker-bound: 8.9 ms of worker time and 5.8 ms of frame-end wait per frame (stats run),
+  so heavy stretches gain nothing; the EE's own time also grows (two busy cores clock lower on
+  the laptop). efps is capped by the 60 fps pacing in most stretches.
+- **Why off by default**: desktop Windows cave (s04:1) with the GPU shared with the local LLM
+  (2026-12-30 night): with the thread on, paraLLEl feed stalls at t=30 and the run stays at 18-23
+  efps (2 of 2 runs, frame 2600 not reached in 300 s); with it off the same stalls clear (35 efps;
+  60 in a run minutes earlier). Not understood yet; Kelethin was unaffected.
+- **Next lead**: split the worker into a VU1 stage and a GS stage (GS frontend, tap feed, HUD tap)
+  with a second ordered ring; gpuFx reads the GS state at its kick, so that read needs the GS
+  stage to have reached the kick.

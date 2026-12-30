@@ -666,13 +666,34 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   (15-22 ms busy). Leads from the sampler: (a) cave water strips are expanded to triangle lists on the EE in
   `enginedraw::gpuFx` (~7.5 MB of vertices per frame): keep strips and expand on the host thread in gpuTake
   (changes the GpuFrame/.gpf contract); (b) the HUD VU1 program run3ce0Hud, ~1.3 ms/frame in the cave: the same
-  register-held step as water 0x1c0; (c) `enginedraw::emit` per-vertex lighting, ~12% in Kelethin. Profile the dip
+  register-held step as water 0x1c0; (c) `enginedraw::emit` per-vertex lighting, ~12% in Kelethin. (d) per-draw
+  cache lookups use `std::unordered_map` (node-based buckets, a pointer chase into cold memory per lookup; Carruth,
+  CppCon 2014): move the texture and mesh caches to a flat open-addressing table. Profile the dip
   frames (worst 1%), not averages. **Gate:** minimum efps 60 over a 10-minute walk in Kelethin and the cave on the
   laptop, regress --win 10/10.
-- [ ] **41. M1 extras: blob shadows and movie audio.** OWNER AGENTS. (a) Character blob shadows are missing in the
+  - PARTIAL 2026-12-30 (agent/lap60, PROVISIONAL): dips were texture decode bursts (EE in captureGpu's sync for
+    30-95 ms, 40-110 decodes: ~17 overlapping crops of the 1024 atlas per change, a third duplicates). Fixes:
+    merged crops + source-block key + templated/threaded decode, capture resolved on the tap worker (finishGpu),
+    water strips expanded off the EE (40a), SSE run3ce0Hud (40b), host frame freed off the EE; sampler gained
+    slow-frame buckets (sself/sincl). Laptop walk efps mean/min per 5 s: Kelethin 55.6/44.4 -> 10 min 59.91/59.20;
+    cave 50.0/36.3 -> 10 min 59.29/48.1 (two windows 48-54 at a texture/streaming burst near ef 22000: 100 ->
+    1500 images, EE frames of 40 ms with no GS/decode work). regress --win 10/10; host pps (presents) is now the
+    next laptop limit in the cave (52-53 vs main's 55 at efps 59 vs 51). 40(c) emit not done (7% of cave busy).
+    Details: docs/native-render.md "Laptop dips".
+- [x] **41. M1 extras: blob shadows and movie audio.** OWNER AGENTS. (a) Character blob shadows are missing in the
   enhanced picture (present in the original): draw them. (b) PSS movies play silent (IOP 0x80E0 / the movie audio
   stream): route it to the native mixer. **Gate:** shadows match the original picture in crops; the intro movie has
   sound; regress --win 10/10.
+  - 2026-12-30 (agent/m1extras): (a) modelDrawShadow draws blob sprites into a 128x128 CT16 target, then a
+    subtractive STQ quad (ALPHA 0xa1) samples it onto the floor; the tap dropped the quad and classify skipped
+    both. Now captured (`Frame::scratch*`) and drawn: targets into an atlas before the main pass, quads after
+    the skinned draws (`HALOGEN_GPU_DRAW_SHADOWS=0` off). Crops off | on | H: /tmp/m1extras/shadow_s10_2901_off_on_H.png,
+    /tmp/m1extras/shadow_s04_2601_off_on_H.png. (b) Stale premise: CoN has no PSS movies (0x80E0/0x8100 never
+    called); the intro is a .cut cutscene and its track (stream 0, vb 4195) and dialogue (stream 2, vb 4599)
+    already play through HELLO (native-iop.md "Cutscene audio", /tmp/m1extras/intro_cutscene_vb4000_4800.wav).
+    Regress: build-render/runs/regress/20261230-015840_m1extras 9/10 (win-s04:1 hit the 300 s cap: the Windows
+    GPU was stalling for every lane then, other lanes' cave runs 186-277 s vs 87 s the day before); win-only
+    rerun 20261230-022206_m1extras-win2 3/3 (cave 22.2 efps). Det 336/336 identical.
 - [x] **39d. EE sampler on Linux (Codex).** Port the stack sampler in `hosts/windows/ee_sampler.cpp` (HALOGEN_FPLOG
   token `samp`) to the Linux headless/render build (signal-based or ptrace-free `pthread_kill` + `ucontext`, with
   libunwind or frame-pointer unwinding), same report format so `tools/ee_samp_sym.py` works (adapt it for ELF).
@@ -761,6 +782,21 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     (python3 tools/hot_order.py build-render/halogen-render LOG --kind incl -o FILE) and build
     with make winhost-llvm-configure HALOGEN_SYMBOL_ORDERING=/abs/FILE && make
     winhost-llvm-build. Laptop timing is the owner agents' job per the item.
+- [ ] **44. Denormals: flush to zero like the PS2.** OWNER AGENTS. The PS2 EE FPU and VUs have no denormals (they
+  flush to zero); the 39a audit found no FTZ/DAZ setting anywhere, so host math runs IEEE denormals, up to ~30x
+  slower per op (Doumler, Meeting C++ 2016). Decaying values (particle fades, easing, the native mixer's reverb and
+  filter tails in src/native/snd/) are the usual spike source. First check whether the runtime's float helpers
+  (ps2_runtime_macros.h, ps2_round.h, the VU float paths) already flush; then set FTZ+DAZ (MXCSR bits 15 and 6; FPCR
+  FZ on ARM64) on the EE thread, the VU1 worker and the audio thread at start. **Gate:** det and replay still pass
+  (or any hash change is shown to be denormal flushing that matches PS2 semantics); laptop walk A/B, busy ms and
+  min efps no worse; a count of denormal operands seen before the change, from a probe, in the report.
+- [ ] **45. Cold code pages on first use.** OWNER AGENTS. The exe is ~155 MB of recompiled code; the first call
+  into a function never run before can fault its page in from disk on top of cold caches (Cook, CppCon 2017: rare
+  paths are slow because they are cold). Test: HALOGEN_PREFAULT=1 touches every page of the exe's .text once at
+  start (read one byte per 4 KB page; or VirtualLock / PrefetchVirtualMemory on Windows), then compare dips on a
+  fresh walk against a second pass over the same route with and without it; report page-fault counts per frame
+  (GetProcessMemoryInfo PageFaultCount delta in the FPLOG mem line). **Gate:** a measured answer: dip frames with
+  faults vs without; keep the switch on if it cuts dips; pairs with 39e (hot-function order).
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
   Partial run 2026-12-29 on the Demon Stone prototype already in `bin/` (SLUS_208.04, Stormfront's licensed

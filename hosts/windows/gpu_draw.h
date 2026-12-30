@@ -60,6 +60,13 @@ namespace gpudraw
     uint32_t drawDistort(Vulkan::Device &device, Vulkan::CommandBuffer &cmd, const enginedraw::GpuFrame &frame,
                          const Vulkan::Image &color, const Vulkan::RenderPassInfo &rpLoad, float sx, float sy,
                          float near, float offX, float offY);
+    // Blob shadows: the game's small targets (engine2d::Frame::scratch) drawn into one atlas, outside a pass
+    struct ScratchAtlas { Vulkan::ImageHandle img; uint32_t grid = 0, cell = 0, tiles = 0; };
+    ScratchAtlas drawScratch(Vulkan::Device &device, Vulkan::CommandBuffer &cmd, const MeshCache &cache,
+                             const enginedraw::GpuFrame &frame);
+    // Then the z-tested prims that sample them (subtractive quads on the floor); returns the triangles drawn
+    uint32_t drawShadows(Vulkan::Device &device, Vulkan::CommandBuffer &cmd, const enginedraw::GpuFrame &frame,
+                         const ScratchAtlas &atlas, float sx, float sy, float near, float offX, float offY);
     // z-tested prims the EE built (engine2d::Frame::sprites3d: face sprites, glows), gpu_draw_fx.cpp
     void drawSprites3d(Vulkan::Device &device, Vulkan::CommandBuffer &cmd, const MeshCache &cache,
                        const enginedraw::GpuFrame &frame, float sx, float sy, float near, float offX, float offY);
@@ -73,7 +80,7 @@ namespace gpudraw
     void drawHud(Vulkan::Device &device, Vulkan::CommandBuffer &cmd, const MeshCache &cache,
                  const engine2d::Frame &hud, const Options &opt);
     // Totals over the run (printed at exit): heat-shimmer copies resolved on the GPU, 3D sprites drawn
-    struct Stats { uint64_t frames = 0, grabs = 0, gpuCopies = 0, sprites3d = 0; };
+    struct Stats { uint64_t frames = 0, grabs = 0, gpuCopies = 0, sprites3d = 0, shadows = 0; };
     Stats &stats();
     // RGBA8 copy of a TRANSFER_SRC image (waits for the GPU)
     bool readback(Vulkan::Device &device, const Vulkan::Image &img, std::vector<uint8_t> &rgba);

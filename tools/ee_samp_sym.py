@@ -74,12 +74,12 @@ def name(key, mod):
     return syms[i][1] if i >= 0 else "?%x" % rva
 
 
-shown = {"self": 0, "incl": 0, "bself": 0, "bincl": 0, "bcaller": 0}
+shown = {"self": 0, "incl": 0, "bself": 0, "bincl": 0, "bcaller": 0, "sself": 0, "sincl": 0}
 agg = {k: {} for k in shown}  # kind -> resolved name -> summed pct
 for line in open(log, errors="replace"):
-    m = re.match(r"\[eesamp\] (b?self|b?incl|bcaller) ([0-9.]+)% ([0-9a-f]+) ?(.*)", line.strip())
+    m = re.match(r"\[eesamp\] ([bs]?self|[bs]?incl|bcaller) ([0-9.]+)% ([0-9a-f]+) ?(.*)", line.strip())
     if not m:
-        if line.startswith("[eesamp] samples"):
+        if line.startswith("[eesamp] samples") or line.startswith("[eesamp] slow"):
             print(line.strip())
         continue
     kind, pct, key, mod = m.groups()

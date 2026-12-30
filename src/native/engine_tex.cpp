@@ -55,6 +55,9 @@ namespace
         struct Content { uint64_t id = 0, used = 0; };
         std::unordered_map<uint64_t, Entry> cache; // (tex0 bits, texa, clut) -> decoded id
         std::unordered_map<uint64_t, Content> byContent; // cache key + its pages' content -> id
+        std::unordered_map<uint64_t, Content> bySrc;     // PSM, crop, CLUT/TEXA + its blocks' bytes -> id
+        std::unordered_map<uint64_t, uint64_t> unionRect; // TEX0 (no TBP crop) -> merged crop x0,y0,x1,y1
+        uint64_t srcHits = 0;
         std::unordered_map<uint64_t, Live> images;
         std::unordered_set<uint64_t> handed; // ids already in a host frame
         std::vector<uint64_t> dropped;       // handed ids the sweep removed: the host frees them
@@ -501,6 +504,200 @@ namespace
         if (v1 > v0 && v1 <= h) oy = v0, h = v1 - v0;
     }
 
+    // Texel of a fixed PSM at address a (readAt without the switch) and its RGBA
+    template <uint32_t P> uint32_t texelRgba(const uint8_t *v, uint32_t a, const uint32_t *clut, uint32_t csa,
+                                             uint32_t ta0, uint32_t ta1, bool aem)
+    {
+        switch (P)
+        {
+        case CT32: { uint32_t w; std::memcpy(&w, v + (a & (kVram - 4u)), 4); return w; }
+        case CT24:
+        {
+            uint32_t w;
+            std::memcpy(&w, v + (a & (kVram - 4u)), 4);
+            w &= 0xFFFFFFu;
+            return w | (aem && !w ? 0u : ta0 << 24);
+        }
+        case CT16: case CT16S:
+        {
+            uint16_t c;
+            std::memcpy(&c, v + (a & (kVram - 2u)), 2);
+            const uint32_t r = (c & 0x1Fu) << 3, g = ((c >> 5) & 0x1Fu) << 3, b = ((c >> 10) & 0x1Fu) << 3;
+            uint32_t al = (c & 0x8000u) ? ta1 : ta0;
+            if (aem && !(c & 0x7FFFu)) al = 0;
+            return r | g << 8 | b << 16 | al << 24;
+        }
+        case T8: return clut[v[a & (kVram - 1u)]];
+        case T4: return clut[(csa + ((v[(a >> 1) & (kVram - 1u)] >> ((a & 1u) * 4u)) & 0xFu)) & 511u];
+        case T8H: return clut[v[(a + 3u) & (kVram - 1u)]];
+        case T4HL: return clut[(csa + (v[(a + 3u) & (kVram - 1u)] & 0xFu)) & 511u];
+        case T4HH: return clut[(csa + (v[(a + 3u) & (kVram - 1u)] >> 4)) & 511u];
+        default: return 0;
+        }
+    }
+
+    struct DecodeJob
+    {
+        const uint8_t *vram;
+        const BlockShape *b;
+        uint32_t bp, bw, ox, oy, w, h, csa;
+        const uint32_t *clut;
+        uint64_t texa;
+        uint32_t *out;
+    };
+    // Rows [y0, y1) of a decode: one block base per run of texels inside a block row (as decodeImpl's loop)
+    template <uint32_t P> void decodeBand(const DecodeJob &j, uint32_t y0, uint32_t y1)
+    {
+        const BlockShape &b = *j.b;
+        const uint32_t xm = (1u << b.xs) - 1u, ym = (1u << b.ys) - 1u, o0 = addr(P, 0, 1, 0, 0);
+        const uint32_t ta0 = uint32_t(bits(j.texa, 0, 8)), ta1 = uint32_t(bits(j.texa, 32, 8));
+        const bool aem = bits(j.texa, 15, 1) != 0;
+        for (uint32_t y = y0; y < y1; ++y)
+        {
+            const uint32_t Y = j.oy + y;
+            const uint32_t *off = b.off.data() + ((Y & ym) << b.xs);
+            uint32_t *o = j.out + size_t(y) * j.w;
+            for (uint32_t x = 0; x < j.w;)
+            {
+                const uint32_t X = j.ox + x, run = std::min(xm + 1u - (X & xm), j.w - x);
+                const uint32_t base = addr(P, j.bp, j.bw, X & ~xm, Y & ~ym) - o0;
+                for (uint32_t r = 0; r < run; ++r)
+                    o[x + r] = texelRgba<P>(j.vram, base + off[(X + r) & xm], j.clut, j.csa, ta0, ta1, aem);
+                x += run;
+            }
+        }
+    }
+    void decodeBandAny(const DecodeJob &j, uint32_t psm, uint32_t y0, uint32_t y1)
+    {
+        switch (psm)
+        {
+        case CT32: decodeBand<CT32>(j, y0, y1); break;
+        case CT24: decodeBand<CT24>(j, y0, y1); break;
+        case CT16: decodeBand<CT16>(j, y0, y1); break;
+        case CT16S: decodeBand<CT16S>(j, y0, y1); break;
+        case T8: decodeBand<T8>(j, y0, y1); break;
+        case T4: decodeBand<T4>(j, y0, y1); break;
+        case T8H: decodeBand<T8H>(j, y0, y1); break;
+        case T4HL: decodeBand<T4HL>(j, y0, y1); break;
+        case T4HH: decodeBand<T4HH>(j, y0, y1); break;
+        default: break;
+        }
+    }
+
+    // Helpers for big decodes (the tap's VRAM is only read meanwhile): HALOGEN_GPU_TEX_THREADS, default 3
+    class DecodePool
+    {
+    public:
+        explicit DecodePool(unsigned n)
+        {
+            for (unsigned i = 0; i < n; ++i) std::thread([this] { loop(); }).detach();
+            helpers_ = n;
+        }
+        unsigned helpers() const { return helpers_; }
+        void run(const DecodeJob &j, uint32_t psm, uint32_t parts)
+        {
+            {
+                std::lock_guard<std::mutex> lk(mu_);
+                job_ = j, psm_ = psm, parts_ = parts, next_ = 0, left_ = parts;
+                ++gen_;
+            }
+            cv_.notify_all();
+            work();
+            std::unique_lock<std::mutex> lk(mu_);
+            done_.wait(lk, [this] { return left_ == 0; });
+        }
+
+    private:
+        void work()
+        {
+            for (;;)
+            {
+                uint32_t i, parts, psm;
+                DecodeJob j;
+                {
+                    std::lock_guard<std::mutex> lk(mu_);
+                    if (next_ >= parts_) return;
+                    i = next_++, parts = parts_, psm = psm_, j = job_;
+                }
+                decodeBandAny(j, psm, j.h * i / parts, j.h * (i + 1u) / parts);
+                std::lock_guard<std::mutex> lk(mu_);
+                if (--left_ == 0) done_.notify_all();
+            }
+        }
+        void loop()
+        {
+            uint64_t seen = 0;
+            std::unique_lock<std::mutex> lk(mu_);
+            for (;;)
+            {
+                cv_.wait(lk, [&] { return gen_ != seen; });
+                seen = gen_;
+                lk.unlock();
+                work();
+                lk.lock();
+            }
+        }
+        std::mutex mu_;
+        std::condition_variable cv_, done_;
+        DecodeJob job_{};
+        uint32_t psm_ = 0, parts_ = 0, next_ = 0, left_ = 0;
+        uint64_t gen_ = 0;
+        unsigned helpers_ = 0;
+    };
+
+    void decodeFast(const uint8_t *vram, uint32_t psm, const BlockShape &b, uint32_t bp, uint32_t bw, uint32_t ox,
+                    uint32_t oy, uint32_t w, uint32_t h, const uint32_t *clut, uint32_t csa, uint64_t texa,
+                    uint32_t *out)
+    {
+        static DecodePool *pool = []
+        {
+            const char *v = std::getenv("HALOGEN_GPU_TEX_THREADS");
+            const int n = v ? std::atoi(v) : 3;
+            return n > 0 ? new DecodePool(unsigned(n)) : nullptr;
+        }();
+        const DecodeJob j{vram, &b, bp, bw, ox, oy, w, h, csa, clut, texa, out};
+        const uint32_t parts = pool && size_t(w) * h >= 16384u ? std::min(h / 8u, (pool->helpers() + 1u) * 2u) : 1u;
+        if (parts > 1u) pool->run(j, psm, parts);
+        else decodeBandAny(j, psm, 0, h);
+    }
+
+    // Big overlapping crops of one TEX0 (an atlas: ~20 per frame) share one image of their bounding box
+    void mergeCrop(Tap &t, uint64_t k, uint32_t &ox, uint32_t &oy, uint32_t &w, uint32_t &h)
+    {
+        static const bool on = [] { const char *v = std::getenv("HALOGEN_GPU_TEX_MERGE"); return !v || std::atoi(v); }();
+        if (!on || uint64_t(w) * h < 16384u) return;
+        uint64_t &u = t.unionRect[k];
+        const uint32_t x0 = uint32_t(u & 0xFFFFu), y0 = uint32_t(u >> 16 & 0xFFFFu);
+        const uint32_t x1 = uint32_t(u >> 32 & 0xFFFFu), y1 = uint32_t(u >> 48);
+        const uint64_t ua = uint64_t(x1 - x0) * (y1 - y0), ra = uint64_t(w) * h;
+        const uint32_t bx0 = u ? std::min(x0, ox) : ox, by0 = u ? std::min(y0, oy) : oy;
+        const uint32_t bx1 = u ? std::max(x1, ox + w) : ox + w, by1 = u ? std::max(y1, oy + h) : oy + h;
+        const uint64_t ba = uint64_t(bx1 - bx0) * (by1 - by0);
+        if (u && ba * 2u > std::max(ua, ra) * 3u) return; // little overlap: its own image
+        u = bx0 | uint64_t(by0) << 16 | uint64_t(bx1) << 32 | uint64_t(by1) << 48;
+        ox = bx0, oy = by0, w = bx1 - bx0, h = by1 - by0;
+    }
+
+    // Key of the bytes a decode reads: its 256-byte blocks in order, PSM/TBW/CSA, crop, CLUT and TEXA
+    uint64_t srcKey(const Tap &t, uint64_t tex0, uint64_t keyBits, uint64_t key, uint32_t ox, uint32_t oy, uint32_t w,
+                    uint32_t h)
+    {
+        const uint32_t psm = uint32_t(bits(tex0, 20, 6)), bp = uint32_t(bits(tex0, 0, 14));
+        const uint32_t bw = uint32_t(bits(tex0, 14, 6));
+        uint32_t xs, ys;
+        blockLog2(psm, xs, ys);
+        uint64_t hsh = (key ^ keyBits * 0x9E3779B97F4A7C15ull) ^ (keyBits & ~0x3FFFull) * 0xD6E8FEB86659FD93ull;
+        const uint8_t *v = t.vram.get();
+        for (uint32_t by = oy >> ys; by <= (oy + h - 1u) >> ys; ++by)
+            for (uint32_t bx = ox >> xs; bx <= (ox + w - 1u) >> xs; ++bx)
+            {
+                const uint32_t b = byteAddr(psm, addr(psm, bp, bw, bx << xs, by << ys));
+                if (b & 255u) return 0; // not a block start: no key
+                hsh = (hsh ^ hashBytes(v + b, 256)) * 0x100000001B3ull;
+            }
+        return hsh | 1u;
+    }
+
     uint64_t decodeImpl(Tap &t, uint64_t tex0, uint32_t &w, uint32_t &h, uint32_t &ox, uint32_t &oy,
                         uint64_t rect);
     // Verify mode: every texture a draw gets is decoded again per pixel from the reference VRAM
@@ -546,8 +743,9 @@ namespace
         w = 1u << tw;
         h = 1u << th;
         cropRect(rect, ox, oy, w, h);
-        const uint64_t keyBits = tex0 & ((1ull << 61) - 1ull) & ~(1ull << 34) & ~(3ull << 35); // drop CLD/TCC/TFX
         const bool pal = psm == T8 || psm == T4 || psm == T8H || psm == T4HL || psm == T4HH;
+        mergeCrop(t, tex0 ^ (pal ? t.clutHash : 0) ^ (t.texa << 1), ox, oy, w, h);
+        const uint64_t keyBits = tex0 & ((1ull << 61) - 1ull) & ~(1ull << 34) & ~(3ull << 35); // drop CLD/TCC/TFX
         uint64_t key = keyBits * 0x9E3779B97F4A7C15ull ^ (pal ? t.clutHash : 0) ^ (t.texa << 1) ^
                        ((uint64_t(ox) | uint64_t(oy) << 11 | uint64_t(w) << 22 | uint64_t(h) << 33) *
                         0xC2B2AE3D27D4EB4Full); // crops of one TEX0 are separate images
@@ -590,49 +788,57 @@ namespace
         }
         const uint32_t bp = uint32_t(bits(tex0, 0, 14)), bw = uint32_t(bits(tex0, 14, 6));
         const uint32_t csa = uint32_t(bits(tex0, 56, 5)) * 16u;
+        // Same bytes in the blocks it reads (a neighbour in its page changed, or it moved): same image
+        const uint64_t skey = srcKey(t, tex0, keyBits, key, ox, oy, w, h);
+        if (auto si = skey ? t.bySrc.find(skey) : t.bySrc.end(); si != t.bySrc.end())
+            if (auto li = t.images.find(si->second.id); li != t.images.end())
+            {
+                ++t.srcHits;
+                ++t.stamp;
+                si->second.used = t.frame;
+                li->second.used = t.frame;
+                t.byContent[ckey] = Tap::Content{si->second.id, t.frame};
+                t.cache[key] = Tap::Entry{si->second.id, t.stamp, std::move(pages), &li->second, t.frame};
+                return si->second.id;
+            }
         gpuprof::Scope sc(gpuprof::Decode);
+        const auto dt0 = std::chrono::steady_clock::now();
         auto img = std::make_shared<TexImage>();
         img->w = w;
         img->h = h;
         img->rgba.resize(size_t(w) * h);
         const BlockShape &shape = shapeOf(psm);
-        const uint32_t bxm = (1u << shape.xs) - 1u, bym = (1u << shape.ys) - 1u, o0 = addr(psm, 0, 1, 0, 0);
-        uint32_t blockKey = ~0u, base = 0;
-        const uint8_t *vram = t.vram.get();
-        for (uint32_t y = 0; y < h; ++y)
-            for (uint32_t x = 0; x < w; ++x)
-            {
-                const uint32_t X = ox + x, Y = oy + y; // TEX0 texel of this image texel
-                uint32_t v;
-                if (shape.ok)
-                { // block base once per block, then the in-block offset (shapeOf checked the split)
-                    const uint32_t key = (X >> shape.xs) | (Y >> shape.ys) << 16;
-                    if (key != blockKey)
-                    {
-                        blockKey = key;
-                        base = addr(psm, bp, bw, X & ~bxm, Y & ~bym) - o0;
-                    }
-                    v = readAt(vram, psm, base + shape.off[((Y & bym) << shape.xs) | (X & bxm)]);
-                }
-                else v = read(t, psm, bp, bw, X, Y);
-                uint32_t c;
-                if (psm == CT32) c = v;
-                else if (psm == CT24)
+        if (shape.ok) decodeFast(t.vram.get(), psm, shape, bp, bw, ox, oy, w, h, t.clut, csa, t.texa, img->rgba.data());
+        else // per-pixel addresses (shapeOf found no block split)
+            for (uint32_t y = 0; y < h; ++y)
+                for (uint32_t x = 0; x < w; ++x)
                 {
-                    const bool aem = bits(t.texa, 15, 1) != 0;
-                    c = v | (aem && !v ? 0u : uint32_t(bits(t.texa, 0, 8)) << 24);
+                    const uint32_t v = read(t, psm, bp, bw, ox + x, oy + y);
+                    uint32_t c;
+                    if (psm == CT32) c = v;
+                    else if (psm == CT24)
+                    {
+                        const bool aem = bits(t.texa, 15, 1) != 0;
+                        c = v | (aem && !v ? 0u : uint32_t(bits(t.texa, 0, 8)) << 24);
+                    }
+                    else if (psm == CT16 || psm == CT16S) c = ct16ToRgba(v, t.texa);
+                    else if (psm == T8 || psm == T8H) c = t.clut[v & 0xFFu];
+                    else c = t.clut[(csa + v) & 511u];
+                    img->rgba[size_t(y) * w + x] = c;
                 }
-                else if (psm == CT16 || psm == CT16S) c = ct16ToRgba(v, t.texa);
-                else if (psm == T8 || psm == T8H) c = t.clut[v & 0xFFu];
-                else c = t.clut[(csa + v) & 511u];
-                img->rgba[size_t(y) * w + x] = c;
-            }
         img->id = (hashBytes(reinterpret_cast<const uint8_t *>(img->rgba.data()), img->rgba.size() * 4u) ^
                    (w * 131u + h)) | 1u;
+        static const bool trace = [] { const char *f = std::getenv("HALOGEN_FPLOG"); return f && std::strstr(f, "dectrace"); }();
+        if (trace) // [tmp] item 40: what the decode bursts are
+            std::fprintf(stderr, "[dectrace] f=%llu tex0=%016llx o=%u,%u wh=%ux%u old=%d cache=%d dup=%d us=%.0f\n",
+                         (unsigned long long)t.frame, (unsigned long long)tex0, ox, oy, w, h,
+                         it != t.cache.end(), int(t.cache.size()), t.images.count(img->id) != 0,
+                         std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - dt0).count());
         ++t.decodes;
         ftstat::add(ftstat::Decodes, 1);
         ++t.stamp;
         t.byContent[ckey] = Tap::Content{img->id, t.frame};
+        if (skey) t.bySrc[skey] = Tap::Content{img->id, t.frame};
         auto li = t.images.find(img->id);
         if (li == t.images.end())
             li = t.images.emplace(img->id, Tap::Live{img, 0, uint32_t(img->rgba.size() * 4u)}).first;
@@ -648,8 +854,8 @@ namespace
 
 namespace
 {
-    // Sweep (tap thread): texels in RAM <= 2 s unused and 64 MB, host copies <= 10 s and 256 MB
-    constexpr uint64_t kAgeHeld = 120, kAgeHanded = 600, kCapHeld = 64ull << 20, kCapHost = 256ull << 20;
+    // Sweep (tap thread): texels in RAM <= 2 s unused and 64 MB, host copies <= 10 s and 512 MB
+    constexpr uint64_t kAgeHeld = 120, kAgeHanded = 600, kCapHeld = 64ull << 20, kCapHost = 512ull << 20;
     constexpr uint64_t kSweepEvery = 30;
     std::atomic<uint64_t> g_stat[9]; // images, held, host bytes, cache, content, dropped, handed, capped, age
 
@@ -673,6 +879,10 @@ namespace
         for (auto it = t.byContent.begin(); it != t.byContent.end();)
             if (gone.count(it->second.id) || t.frame - it->second.used > age) it = t.byContent.erase(it);
             else ++it;
+        for (auto it = t.bySrc.begin(); it != t.bySrc.end();)
+            if (gone.count(it->second.id) || t.frame - it->second.used > age) it = t.bySrc.erase(it);
+            else ++it;
+        if (t.unionRect.size() > 4096u) t.unionRect.clear();
     }
 
     void sweep(Tap &t)
@@ -872,8 +1082,11 @@ namespace
         }
     }
 
+    std::atomic<std::thread::id> g_workerId{};
+    bool onWorker() { return std::this_thread::get_id() == g_workerId.load(std::memory_order_relaxed); }
     void loop(Worker &w)
     {
+        g_workerId.store(std::this_thread::get_id());
         std::unique_lock<std::mutex> lk(w.mu);
         for (;;)
         {
@@ -1012,7 +1225,7 @@ DrawState drawState(const uint8_t *direct, size_t n, const uint8_t *tag, uint64_
 
 void sync()
 {
-    if (!g_w) return;
+    if (!g_w || onWorker()) return; // an OpCall (finishGpu): everything before it has run
     gpuprof::Scope sc(gpuprof::TexWait);
     Worker &w = *g_w;
     publish(w);

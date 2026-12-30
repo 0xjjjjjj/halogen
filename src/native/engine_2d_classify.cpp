@@ -13,6 +13,10 @@ void classify(const std::vector<Prim> &all, Frame &out)
     out.grabs.clear();
     out.distort.clear();
     out.sprites3d.clear();
+    out.scratch.clear();
+    out.scratchPrims.clear();
+    out.scratchDraws.clear();
+    out.scratchOf.clear();
     // Kelethin: the HUD goes into the world target (FRAME fbw 20) with ZTST ALWAYS after the 3D
     uint32_t target = 0, fbw = 0;
     size_t first3d = all.size();
@@ -45,6 +49,12 @@ void classify(const std::vector<Prim> &all, Frame &out)
     uint32_t grabDst = ~0u; // destination block of the last copy out of the target
     std::vector<uint32_t> drawnTo; // blocks of other targets drawn this frame (scratch: not decodable)
     auto drawn = [&](uint32_t tbp) { return std::find(drawnTo.begin(), drawnTo.end(), tbp) != drawnTo.end(); };
+    std::vector<uint8_t> sampled; // per scratch: a draw has sampled it (the next prim into it starts a new one)
+    auto lastScratch = [&](uint32_t fbp) {
+        for (size_t k = out.scratch.size(); k-- > 0;)
+            if (out.scratch[k].fbp == fbp) return int(k);
+        return -1;
+    };
     for (size_t i = first3d; i < all.size(); ++i)
     {
         const Prim &p = all[i];
@@ -71,6 +81,40 @@ void classify(const std::vector<Prim> &all, Frame &out)
             out.distort.push_back(p);
             ++out.grabs.back().count;
             continue;
+        }
+        if (p.fbp != target && p.fbw <= 4u && p.nv >= 2u)
+        { // blob shadows (modelDrawShadow): a clear and blob sprites into a 128x128 target
+            int k = lastScratch(p.fbp);
+            if (k < 0 || sampled[size_t(k)])
+            {
+                Frame::Scratch sc;
+                sc.fbp = p.fbp;
+                sc.w = p.scissor[1] + 1u;
+                sc.h = p.scissor[3] + 1u;
+                sc.first = static_cast<uint32_t>(out.scratchPrims.size());
+                k = int(out.scratch.size());
+                out.scratch.push_back(sc);
+                sampled.push_back(0);
+            }
+            Prim q = p;
+            for (uint32_t j = 0; j < q.nv; ++j)
+            {
+                q.v[j].x -= p.ofx;
+                q.v[j].y -= p.ofy;
+            }
+            out.scratchPrims.push_back(q);
+            ++out.scratch[size_t(k)].count;
+        }
+        if (zte && !always && p.tme && p.fbp == target && !p.fst && p.nv == 3u && (p.tbp0 & 31u) == 0u)
+        { // then a z-tested STQ quad samples it onto the floor (ALPHA 0xa1: subtractive)
+            const int k = lastScratch(p.tbp0 / 32u);
+            if (k >= 0 && out.scratch[size_t(k)].count)
+            {
+                out.scratchDraws.push_back(p);
+                out.scratchOf.push_back(uint32_t(k));
+                sampled[size_t(k)] = 1;
+                continue;
+            }
         }
         if (p.fbp != target && !drawn(p.fbp * 32u)) drawnTo.push_back(p.fbp * 32u);
         if (zte && !always && p.fbp == target && p.fbw == fbw && p.fst && p.nv >= 2u && (!p.tme || !drawn(p.tbp0)))

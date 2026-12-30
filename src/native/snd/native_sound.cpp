@@ -244,7 +244,8 @@ void helloHook(uint32_t function, const uint32_t w[4], uint32_t status[12])
     Stream *st = w[0] < kStreams ? &g_h.s[w[0]] : nullptr;
     const uint32_t fn = function & 0xFFF0u;
     if (g_trace && fn != 0x50u)
-        std::fprintf(stderr, "[snd] hello fn=0x%x w=%08x %08x %08x %08x\n", function, w[0], w[1], w[2], w[3]);
+        std::fprintf(stderr, "[snd] hello vb=%llu fn=0x%x w=%08x %08x %08x %08x\n",
+                     static_cast<unsigned long long>(g_n.vblanks), function, w[0], w[1], w[2], w[3]);
     switch (fn)
     {
     case 0x10:
@@ -360,7 +361,8 @@ void sdRemote(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
     const uint32_t cmd = arg(ctx, 5), a0 = arg(ctx, 6), a1 = arg(ctx, 7);
     const uint32_t a2 = arg(ctx, 8), a3 = arg(ctx, 9), a4 = arg(ctx, 10);
     if (g_trace && cmd != 0x8040u && cmd != 0x80F0u)
-        std::fprintf(stderr, "[snd] sd cmd=0x%x %08x %08x %08x %08x %08x\n", cmd, a0, a1, a2, a3, a4);
+        std::fprintf(stderr, "[snd] sd vb=%llu cmd=0x%x %08x %08x %08x %08x %08x\n",
+                     static_cast<unsigned long long>(g_n.vblanks), cmd, a0, a1, a2, a3, a4);
     switch (cmd)
     {
     case 0x8010: g_spu.setParam(a0, a1); break;

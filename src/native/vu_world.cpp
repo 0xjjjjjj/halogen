@@ -45,9 +45,8 @@ namespace
         const uint32_t e = (b >> 23) & 0xFFu;
         return e != 0u && e != 0xFFu && (b & 0x7FFFFFFFu) != 0x7F7FFFFFu;
     }
-    // Flag accumulators for a kick: plain statics, VU1 runs on the EE thread only (mingw
-    // thread_local is emulated TLS, a pthread_getspecific per access)
-    uint32_t g_sticky = 0, g_di = 0, g_diSticky = 0;
+    // Flag accumulators of the running program: VU0 runs on the EE thread, VU1 on the VU1 thread
+    thread_local uint32_t g_sticky = 0, g_di = 0, g_diSticky = 0;
     __attribute__((noinline)) float fin(float host, long double exact) // FMAC result rule of the interpreter
     {
         const long double m = std::fabs(exact);
@@ -1358,108 +1357,6 @@ namespace
         for (int c = 0; c < 4; ++c) if (lanes & (1u << c)) d[c] = t[c];
     }
     int32_t mtir(float v) { uint32_t b; std::memcpy(&b, &v, 4); return static_cast<int16_t>(b & 0xFFFFu); }
-    Fallback run3ce0Hud(VU1State &st, uint8_t *data, std::vector<uint8_t> &gif)
-    { // overlay 0x3ce0 (hash 0x724f...): a grid of tiles from 16-bit codes, UVs from a table at 1004
-        Mem m{data};
-        float (*vf)[4] = st.vf;
-        auto fv = [&](int r, int c) -> float & { return vf[r][c]; };
-        int32_t vi[16];
-        for (int k = 0; k < 16; ++k) vi[k] = st.vi[k];
-        auto w16 = [](int32_t v) { return static_cast<int32_t>(static_cast<int16_t>(v & 0xFFFF)); };
-        auto addv = [&](int d, int a, int b) { float t[4]; for (int c = 0; c < 4; ++c) t[c] = add(vf[a][c], vf[b][c]); std::memcpy(vf[d], t, 16); };
-        for (int c = 0; c < 4; ++c) vf[2][c] = sub(0.0f, 0.0f);
-        vi[1] = w16(vi[12]);
-        vf[3][2] = sub(0.0f, 0.0f); vf[3][3] = sub(0.0f, 0.0f);
-        vi[7] = 0xFF;
-        vi[2] = w16(vi[1] + 0x40);
-        vi[6] = 0x1F;
-        addv(1, 26, 2);
-        std::memcpy(vf[4], vf[2], 16);
-        addv(26, 26, 30);
-        vi[5] = 0xF;
-        vi[4] = vi[13];
-        vi[3] = vi[2];
-        { const float f = fromInt(vi[7]); vf[5][0] = vf[5][1] = vf[5][2] = f; }
-        addv(2, 26, 2);
-        float i = st.i;
-        do
-        {
-            ftoiV(vf[7], vf[1], 16.0);
-            m.ld(static_cast<uint32_t>(vi[1]), vf[8], 2);
-            vi[1] = w16(vi[1] + 1);
-            addv(1, 1, 31);
-            ftoiV(vf[6], vf[2], 16.0);
-            vi[4] = w16(vi[4] - 1);
-            addv(2, 2, 31);
-            fv(3, 0) = fv(8, 0);
-            vi[7] = mtir(fv(8, 1));
-            vi[8] = mtir(fv(8, 0));
-            { int32_t iv; std::memcpy(&iv, &fv(3, 0), 4); fv(3, 0) = static_cast<float>(iv); }
-            vi[7] &= vi[5];
-            vi[8] &= vi[6];
-            i = 0.03125f;
-            fv(8, 0) = mul(fv(3, 0), i);
-            fv(3, 0) = fromInt(w16(vi[8]));
-            fv(3, 1) = fromInt(w16(vi[7]));
-            i = 0.01f;
-            fv(8, 0) = add(fv(8, 0), i);
-            for (int c = 0; c < 4; ++c) { int32_t iv; std::memcpy(&iv, &fv(3, c), 4); fv(3, c) = static_cast<float>(iv); }
-            ftoiV(vf[8], vf[8], 1.0, 0x1u);
-            i = 10.0f;
-            for (int c = 0; c < 4; ++c) fv(3, c) = mul(fv(3, c), i);
-            vi[8] = mtir(fv(8, 1));
-            vi[7] = mtir(fv(8, 0));
-            addv(10, 3, 28);
-            addv(9, 3, 29);
-            fv(5, 3) = fromInt(w16(vi[8]));
-            m.ld(static_cast<uint32_t>(vi[2] + 515), vf[11], 4);
-            vi[10] = m.iw(static_cast<uint32_t>(vi[7] + 1004), 2);
-            addv(8, 10, 29);
-            vi[9] = m.iw(static_cast<uint32_t>(vi[7] + 1004), 1);
-            vi[8] = m.iw(static_cast<uint32_t>(vi[7] + 1004), 0);
-            vi[7] = m.iw(static_cast<uint32_t>(vi[7] + 1004), 3);
-            vi[10] = w16(vi[10] + vi[2]); vi[9] = w16(vi[9] + vi[2]);
-            vi[8] = w16(vi[8] + vi[2]); vi[7] = w16(vi[7] + vi[2]);
-            m.st(static_cast<uint32_t>(vi[2]), vf[11]); vi[2] = w16(vi[2] + 1);
-            vi[2] = w16(vi[2] + 1);
-            m.st(static_cast<uint32_t>(vi[2]), vf[7]); vi[2] = w16(vi[2] + 1);
-            ftoiV(vf[10], vf[10], 16.0);
-            m.st(static_cast<uint32_t>(vi[2]), vf[4]); vi[2] = w16(vi[2] + 1);
-            ftoiV(vf[7], vf[9], 16.0);
-            vi[2] = w16(vi[2] + 1);
-            ftoiV(vf[3], vf[3], 16.0);
-            m.st(static_cast<uint32_t>(vi[2]), vf[6]); vi[2] = w16(vi[2] + 1);
-            m.ld(static_cast<uint32_t>(vi[2] + 515), vf[4], 4);
-            m.st(static_cast<uint32_t>(vi[10] + 1), vf[10]);
-            ftoiV(vf[6], vf[1], 16.0);
-            m.st(static_cast<uint32_t>(vi[9] + 1), vf[7]);
-            m.st(static_cast<uint32_t>(vi[8] + 1), vf[3]);
-            m.st(static_cast<uint32_t>(vi[2]), vf[4]); vi[2] = w16(vi[2] + 1);
-            ftoiV(vf[7], vf[2], 16.0);
-            vi[2] = w16(vi[2] + 1);
-            ftoiV(vf[4], vf[8], 16.0);
-            m.st(static_cast<uint32_t>(vi[2]), vf[6]); vi[2] = w16(vi[2] + 1);
-            m.st(static_cast<uint32_t>(vi[2]), vf[5]); vi[2] = w16(vi[2] + 1);
-            vi[2] = w16(vi[2] + 1);
-            m.st(static_cast<uint32_t>(vi[2]), vf[7]); vi[2] = w16(vi[2] + 1);
-            m.st(static_cast<uint32_t>(vi[7] + 1), vf[4]);
-            std::memcpy(vf[4], vf[5], 16);
-        } while (vi[4] != 0);
-        m.st(static_cast<uint32_t>(vi[3] + 11), vf[27]);
-        if (vi[11] == 0)
-        {
-            vi[1] = w16(vi[3] + 11);
-            gifBytes(m, static_cast<uint32_t>(vi[1]), gif);
-        }
-        vi[11] = 0;
-        vi[12] = w16(vi[12] + 0x200);
-        for (int k = 1; k < 16; ++k) st.vi[k] = vi[k];
-        st.i = i;
-        setFlags(st, vf[8], 0xFu);
-        st.pc = 0x3FF8u; // after the E-bit pair at 0x3fe8 and its delay slot
-        return kHandled;
-    }
-
     Fallback run1d0(VU1State &st, uint8_t *data)
     { // 0x1338 via 0x1d0: copy bone matrices (3 rows each, 1.12 fixed + w/4) into qwords 0.., factor 1
         Mem m{data};
@@ -2203,6 +2100,147 @@ namespace
         st.pc = 0x0BB0u;
         return kHandled;
     }
+    template <bool Simd> Fallback run3ce0HudT(VU1State &st, uint8_t *data, std::vector<uint8_t> &gif)
+    { // overlay 0x3ce0 (hash 0x724f...): a grid of tiles from 16-bit codes, UVs from a table at 1004
+        Mem m{data};
+        float (*vf)[4] = st.vf;
+        auto fv = [&](int r, int c) -> float & { return vf[r][c]; };
+        int32_t vi[16];
+        for (int k = 0; k < 16; ++k) vi[k] = st.vi[k];
+        auto w16 = [](int32_t v) { return static_cast<int32_t>(static_cast<int16_t>(v & 0xFFFF)); };
+        auto addv = [&](int d, int a, int b) { float t[4]; for (int c = 0; c < 4; ++c) t[c] = add(vf[a][c], vf[b][c]); std::memcpy(vf[d], t, 16); };
+        auto addL = [&](int d, int a, int b) { // the loop's ADDs: one SSE op per register in the Simd form
+            if constexpr (Simd) sv::addV<0xF>(vf[d], sv::ld(vf[a]), sv::ld(vf[b]));
+            else addv(d, a, b);
+        };
+        auto ftoi4 = [&](int d, int r) {
+            if constexpr (Simd) sv::ftoi4V<0xF>(vf[d], sv::ld(vf[r]));
+            else ftoiV(vf[d], vf[r], 16.0);
+        };
+        for (int c = 0; c < 4; ++c) vf[2][c] = sub(0.0f, 0.0f);
+        vi[1] = w16(vi[12]);
+        vf[3][2] = sub(0.0f, 0.0f); vf[3][3] = sub(0.0f, 0.0f);
+        vi[7] = 0xFF;
+        vi[2] = w16(vi[1] + 0x40);
+        vi[6] = 0x1F;
+        addv(1, 26, 2);
+        std::memcpy(vf[4], vf[2], 16);
+        addv(26, 26, 30);
+        vi[5] = 0xF;
+        vi[4] = vi[13];
+        vi[3] = vi[2];
+        { const float f = fromInt(vi[7]); vf[5][0] = vf[5][1] = vf[5][2] = f; }
+        addv(2, 26, 2);
+        float i = st.i;
+        do
+        {
+            ftoi4(7, 1);
+            m.ld(static_cast<uint32_t>(vi[1]), vf[8], 2);
+            vi[1] = w16(vi[1] + 1);
+            addL(1, 1, 31);
+            ftoi4(6, 2);
+            vi[4] = w16(vi[4] - 1);
+            addL(2, 2, 31);
+            fv(3, 0) = fv(8, 0);
+            vi[7] = mtir(fv(8, 1));
+            vi[8] = mtir(fv(8, 0));
+            { int32_t iv; std::memcpy(&iv, &fv(3, 0), 4); fv(3, 0) = static_cast<float>(iv); }
+            vi[7] &= vi[5];
+            vi[8] &= vi[6];
+            i = 0.03125f;
+            fv(8, 0) = mul(fv(3, 0), i);
+            fv(3, 0) = fromInt(w16(vi[8]));
+            fv(3, 1) = fromInt(w16(vi[7]));
+            i = 0.01f;
+            fv(8, 0) = add(fv(8, 0), i);
+            if constexpr (Simd)
+                _mm_storeu_ps(vf[3], _mm_cvtepi32_ps(_mm_loadu_si128(reinterpret_cast<const __m128i *>(vf[3]))));
+            else
+                for (int c = 0; c < 4; ++c) { int32_t iv; std::memcpy(&iv, &fv(3, c), 4); fv(3, c) = static_cast<float>(iv); }
+            ftoiV(vf[8], vf[8], 1.0, 0x1u);
+            i = 10.0f;
+            if constexpr (Simd) sv::mulV<0xF>(vf[3], sv::ld(vf[3]), sv::bc(i));
+            else for (int c = 0; c < 4; ++c) fv(3, c) = mul(fv(3, c), i);
+            vi[8] = mtir(fv(8, 1));
+            vi[7] = mtir(fv(8, 0));
+            addL(10, 3, 28);
+            addL(9, 3, 29);
+            fv(5, 3) = fromInt(w16(vi[8]));
+            m.ld(static_cast<uint32_t>(vi[2] + 515), vf[11], 4);
+            vi[10] = m.iw(static_cast<uint32_t>(vi[7] + 1004), 2);
+            addL(8, 10, 29);
+            vi[9] = m.iw(static_cast<uint32_t>(vi[7] + 1004), 1);
+            vi[8] = m.iw(static_cast<uint32_t>(vi[7] + 1004), 0);
+            vi[7] = m.iw(static_cast<uint32_t>(vi[7] + 1004), 3);
+            vi[10] = w16(vi[10] + vi[2]); vi[9] = w16(vi[9] + vi[2]);
+            vi[8] = w16(vi[8] + vi[2]); vi[7] = w16(vi[7] + vi[2]);
+            m.st(static_cast<uint32_t>(vi[2]), vf[11]); vi[2] = w16(vi[2] + 1);
+            vi[2] = w16(vi[2] + 1);
+            m.st(static_cast<uint32_t>(vi[2]), vf[7]); vi[2] = w16(vi[2] + 1);
+            ftoi4(10, 10);
+            m.st(static_cast<uint32_t>(vi[2]), vf[4]); vi[2] = w16(vi[2] + 1);
+            ftoi4(7, 9);
+            vi[2] = w16(vi[2] + 1);
+            ftoi4(3, 3);
+            m.st(static_cast<uint32_t>(vi[2]), vf[6]); vi[2] = w16(vi[2] + 1);
+            m.ld(static_cast<uint32_t>(vi[2] + 515), vf[4], 4);
+            m.st(static_cast<uint32_t>(vi[10] + 1), vf[10]);
+            ftoi4(6, 1);
+            m.st(static_cast<uint32_t>(vi[9] + 1), vf[7]);
+            m.st(static_cast<uint32_t>(vi[8] + 1), vf[3]);
+            m.st(static_cast<uint32_t>(vi[2]), vf[4]); vi[2] = w16(vi[2] + 1);
+            ftoi4(7, 2);
+            vi[2] = w16(vi[2] + 1);
+            ftoi4(4, 8);
+            m.st(static_cast<uint32_t>(vi[2]), vf[6]); vi[2] = w16(vi[2] + 1);
+            m.st(static_cast<uint32_t>(vi[2]), vf[5]); vi[2] = w16(vi[2] + 1);
+            vi[2] = w16(vi[2] + 1);
+            m.st(static_cast<uint32_t>(vi[2]), vf[7]); vi[2] = w16(vi[2] + 1);
+            m.st(static_cast<uint32_t>(vi[7] + 1), vf[4]);
+            std::memcpy(vf[4], vf[5], 16);
+        } while (vi[4] != 0);
+        m.st(static_cast<uint32_t>(vi[3] + 11), vf[27]);
+        if (vi[11] == 0)
+        {
+            vi[1] = w16(vi[3] + 11);
+            gifBytes(m, static_cast<uint32_t>(vi[1]), gif);
+        }
+        vi[11] = 0;
+        vi[12] = w16(vi[12] + 0x200);
+        for (int k = 1; k < 16; ++k) st.vi[k] = vi[k];
+        st.i = i;
+        setFlags(st, vf[8], 0xFu);
+        st.pc = 0x3FF8u; // after the E-bit pair at 0x3fe8 and its delay slot
+        return kHandled;
+    }
+
+    // HALOGEN_VU_SIMD as for 0x1c0: 0 scalar, 1 SSE, 2 both from the same state and compared
+    Fallback run3ce0Hud(VU1State &st, uint8_t *data, std::vector<uint8_t> &gif)
+    {
+        static const int mode = [] { const char *e = std::getenv("HALOGEN_VU_SIMD"); return e ? std::atoi(e) : 1; }();
+        if (mode == 0) return run3ce0HudT<false>(st, data, gif);
+        if (mode == 1) return run3ce0HudT<true>(st, data, gif);
+        static std::vector<uint8_t> refData;
+        static std::vector<uint8_t> refGif;
+        static uint64_t kicks = 0, bad = 0;
+        refData.assign(data, data + kQwords * 16u);
+        refGif.assign(gif.begin(), gif.end());
+        VU1State ref = st;
+        const uint32_t s0 = g_sticky, d0 = g_di, ds0 = g_diSticky;
+        const Fallback rr = run3ce0HudT<false>(ref, refData.data(), refGif);
+        const uint32_t s1 = g_sticky, d1 = g_di, ds1 = g_diSticky;
+        g_sticky = s0; g_di = d0; g_diSticky = ds0;
+        const Fallback r = run3ce0HudT<true>(st, data, gif);
+        ++kicks;
+        const bool same = r == rr && s1 == g_sticky && d1 == g_di && ds1 == g_diSticky && refGif == gif &&
+                          std::memcmp(refData.data(), data, kQwords * 16u) == 0 &&
+                          std::memcmp(&ref, &st, offsetof(VU1State, cycles)) == 0;
+        if (!same && ++bad <= 8) std::fprintf(stderr, "[vusimd] 0x3ce0 kick %llu differs\n", (unsigned long long)kicks);
+        if ((kicks & 0x3FFu) == 0u) std::fprintf(stderr, "[vusimd] 0x3ce0 kicks %llu differ %llu\n",
+                                                (unsigned long long)kicks, (unsigned long long)bad);
+        return r;
+    }
+
     // HALOGEN_VU_SIMD=0: scalar 0x1c0; =2: both from the same state, compared (memory, GIF, registers)
     Fallback run1c0(VU1State &st, uint8_t *data, std::vector<uint8_t> &gif)
     {
