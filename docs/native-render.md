@@ -949,6 +949,13 @@ G (centre 4:3 crop of 1920x1080) | H. Before = main's exe (build-winhost2), afte
 - Pictures (Windows, fast config + GPU_DRAW, centre 4:3 crop of 1920x1080; off | on | H):
   `/tmp/m1extras/shadow_s10_2901_off_on_H.png` (Kelethin present 2901), cave:
   `/tmp/m1extras/shadow_s04_2601_off_on_H.png`. Linux GPF, off | on: `/tmp/m1extras/lin_shadow_off_on_2901.png`.
+- Cost (2026-12-30): the atlas is kept across frames and same-state scratch prims share a draw. Desktop
+  cave smoke (run-host s04:1 2600-2601, fast config + GPU_DRAW), interleaved SHADOWS 0/1/0/1: 60.0 / 59.9
+  / 60.0 / 60.0 efps, all 87.6 s with 4 PNGs; the first-cut exe 1 / 0: 60.0 / 60.0. Offscreen run-host
+  only renders the PNG presents, so the toggle cannot move efps there; the earlier 18-vs-42 pair and
+  the slow cave smokes were the desktop's GPU-stall state that night (all lanes). Laptop cave walk
+  (`HALOGEN_FPLOG=1,gpulive`, FPS_MODE=60, DRAW_DISTANCE=ps2, 150 s, t >= 30) 0/1/0/1: 39.53 / 39.66 /
+  38.86 / 38.76 efps (51514 shadow tris drawn in a run).
 
 ## Cave test (item 28, 2026-12-28, agent/cave)
 
