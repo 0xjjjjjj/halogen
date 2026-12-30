@@ -459,6 +459,7 @@ namespace
     std::mutex g_gpuMutex;
     GpuFrame g_gpuOut;
     GpuFrame g_gpuSpare; // the frame the host last gave back (under g_gpuMutex): its buffers are reused
+    GpuFrame g_gpuReturned; // the host's previous frame, stripped into g_gpuSpare by finishGpu
     void reuseBuffers(GpuFrame &f, GpuFrame &old) // f fresh: take old's cleared vectors (capacity)
     {
         auto take = [](auto &dst, auto &src) { src.clear(); dst.swap(src); };
@@ -603,9 +604,17 @@ namespace
         GpuFrame *pf = reinterpret_cast<GpuFrame *>(static_cast<uintptr_t>(arg));
         GpuFrame &f = *pf;
         std::vector<uint64_t> forgetTex;
+        GpuFrame back;
         {
             std::lock_guard<std::mutex> lk(g_gpuMutex);
             forgetTex.swap(g_gpuForgetTex);
+            std::swap(back, g_gpuReturned);
+        }
+        { // the host's previous frame: big vectors back for reuse, its textures and meshes freed here
+            GpuFrame keep;
+            reuseBuffers(keep, back);
+            std::lock_guard<std::mutex> lk(g_gpuMutex);
+            if (g_gpuSpare.draws.capacity() == 0) std::swap(g_gpuSpare, keep);
         }
         enginetex::forget(forgetTex);
         for (GpuFrame::Draw &d : f.draws) enginetex::resolve(d.tex);
@@ -629,6 +638,7 @@ namespace
             enginetex::takeNew(used, f.textures);
             enginetex::takeDropped(f.texDropped);
         }
+        gpuFxExpand(f); // strips into triangles off the EE and the host's render loop
         std::lock_guard<std::mutex> lk(g_gpuMutex);
         g_gpuOut = std::move(f);
         g_gpuReady = true;
@@ -1397,14 +1407,12 @@ bool gpuTake(GpuFrame &out)
         g_gpuOut = GpuFrame{};
         g_gpuReady = false;
     }
-    { // the host's previous frame: its big vectors go back for reuse, the rest is freed here, not on the EE
-        GpuFrame keep;
-        reuseBuffers(keep, out);
+    {
         std::lock_guard<std::mutex> lk(g_gpuMutex);
-        g_gpuSpare = std::move(keep);
+        std::swap(g_gpuReturned, out); // finishGpu frees it on the tap worker (an unstripped one is freed here)
     }
     out = std::move(next);
-    gpuFxExpand(out); // on the host thread, off the EE
+    gpuFxExpand(out); // already done by finishGpu unless the capture finished inline
     return true;
 }
 }

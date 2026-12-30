@@ -854,8 +854,8 @@ namespace
 
 namespace
 {
-    // Sweep (tap thread): texels in RAM <= 2 s unused and 64 MB, host copies <= 10 s and 256 MB
-    constexpr uint64_t kAgeHeld = 120, kAgeHanded = 600, kCapHeld = 64ull << 20, kCapHost = 256ull << 20;
+    // Sweep (tap thread): texels in RAM <= 2 s unused and 64 MB, host copies <= 10 s and 512 MB
+    constexpr uint64_t kAgeHeld = 120, kAgeHanded = 600, kCapHeld = 64ull << 20, kCapHost = 512ull << 20;
     constexpr uint64_t kSweepEvery = 30;
     std::atomic<uint64_t> g_stat[9]; // images, held, host bytes, cache, content, dropped, handed, capped, age
 
