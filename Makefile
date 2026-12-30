@@ -9,7 +9,7 @@ WINHOST_LLVM_BUILD := build-winhost-llvm
 WINHOST_DEPLOY ?= /mnt/c/halogen-winhost
 RECOMP_DIR ?= $(HOME)/git/halogen/output/champions-of-norrath-stable
 
-.PHONY: gpudraw-shaders winhost-configure winhost-build winhost-deploy winhost-llvm-configure winhost-llvm-build win-configure win-build win-package win-deploy win-run win-all clean-win render boot-check
+.PHONY: gpudraw-shaders winhost-configure winhost-build winhost-deploy winhost-llvm-configure winhost-llvm-build winhost-pgo-gen winhost-pgo-train winhost-pgo winhost-pgo-all win-configure win-build win-package win-deploy win-run win-all clean-win render boot-check
 
 LABEL ?= run
 SECONDS ?= 25
@@ -68,7 +68,7 @@ winhost-configure:
 		-DPS2X_ENABLE_FFMPEG=OFF -DPS2X_ENABLE_DEBUG_UI=OFF -DPS2X_ENABLE_LTO=OFF \
 		-DPS2X_ENABLE_SCCACHE=OFF -DPS2X_ENABLE_AGRESSIVE_LOGS=OFF \
 		-DFETCHCONTENT_SOURCE_DIR_RAYLIB=$(HOME)/git/halogen/build-render/_deps/raylib-src \
-		-DFETCHCONTENT_FULLY_DISCONNECTED=ON
+		-DFETCHCONTENT_FULLY_DISCONNECTED=ON $(WINHOST_CMAKE_EXTRA)
 
 # HALOGEN_GPU_DRAW shaders: GLSL to an embedded SPIR-V header (glslangValidator).
 gpudraw-shaders:
@@ -99,3 +99,22 @@ winhost-deploy:
 	cp hosts/windows/play.bat hosts/windows/play-original.bat hosts/windows/play-kelethin.bat \
 		hosts/windows/play-cave.bat $(WINHOST_DEPLOY)/
 	cp -r tests/fixtures/mc-empty $(WINHOST_DEPLOY)/tests/fixtures/
+
+# Profile-guided gcc build (item 43): instrument, train on the laptop, rebuild with pgo-data/profile.
+PGO_GEN_BUILD ?= build-winhost-pgogen
+PGO_BUILD ?= build-winhost-pgo
+PGO_PROFILE ?= $(CURDIR)/pgo-data/profile
+
+winhost-pgo-gen:
+	$(MAKE) winhost-configure WINHOST_BUILD=$(PGO_GEN_BUILD) WINHOST_CMAKE_EXTRA="-DHALOGEN_PGO=gen"
+	ninja -C $(PGO_GEN_BUILD) -j16 halogen-windows-host
+
+winhost-pgo-train:
+	PGO_GEN_BUILD=$(PGO_GEN_BUILD) tools/pgo_train.sh $(PGO_TAG)
+
+winhost-pgo:
+	$(MAKE) winhost-configure WINHOST_BUILD=$(PGO_BUILD) \
+		WINHOST_CMAKE_EXTRA="-DHALOGEN_PGO=use -DHALOGEN_PGO_DIR=$(realpath $(PGO_PROFILE))"
+	ninja -C $(PGO_BUILD) -j16 halogen-windows-host
+
+winhost-pgo-all: winhost-pgo-gen winhost-pgo-train winhost-pgo

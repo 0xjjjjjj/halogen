@@ -38,3 +38,6 @@ docs/reference/
 tools/native-raster/*.png
 /oracle/
 docs/engine-signatures.tsv
+
+# PGO profiles (item 43): game-derived, regenerate with make winhost-pgo-gen winhost-pgo-train
+/pgo-data/

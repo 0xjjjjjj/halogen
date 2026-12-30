@@ -66,6 +66,10 @@
 using namespace Vulkan;
 using namespace ParallelGS;
 
+#ifdef HALOGEN_PGO_GEN
+extern "C" void __gcov_dump(void); // libgcov (item 43 instrumented build)
+#endif
+
 extern std::atomic<int64_t> g_eeHostVblankPeriodNs; // vendor EeScheduler: host-clock vblank period
 extern std::atomic<int64_t> g_eeVblankNextNs;       // vendor EeScheduler: next vblank deadline (steady ns)
 extern std::atomic<uint64_t> g_eeVblankLateNs, g_eeVblankCount, g_eePaceOverNs, g_eePaceWaits;
@@ -1773,6 +1777,9 @@ int main(int argc, char **argv)
               << std::endl;
     // destroy removes the temp cards, then frees the runtime, which can hang: bound it at 5 s, then
     // leave without static destructors (they also race an EE thread that ignored requestStop).
+#ifdef HALOGEN_PGO_GEN
+    __gcov_dump(); // _Exit below skips atexit, where libgcov would write the profile
+#endif
     g_host = nullptr;
     std::atomic<bool> stopped{false};
     logHostAudio("end");

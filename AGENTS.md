@@ -38,6 +38,11 @@ task. After a compaction, re-read the queue's top item before continuing.
   | `build-headless` | `halogen-headless` | RelWithDebInfo |
   | `build-gui` | `halogen-gui` | default |
   | `build-mingw` | `halogen-gui.exe` (Windows cross-build) | Release |
+- **PGO Windows build (item 43):** `make winhost-pgo-gen` (instrumented, `build-winhost-pgogen`),
+  `make winhost-pgo-train` (walks on the desktop, or `PGO_HOST=sleeperblade`; gcda files to the gitignored
+  `pgo-data/profile`), `make winhost-pgo` (`build-winhost-pgo`). CMake switch `-DHALOGEN_PGO=gen|use`,
+  `HALOGEN_PGO_DIR`; empty is the plain build. Never commit `pgo-data/` (game-derived). Retrain after large
+  code changes: a stale profile is safe but loses gain.
 - **Runtime logs:** PS2Recomp's `RUNTIME_LOG` output (ELF loading lines, `Kernel/Stubs/CD.cpp` traces, DMA stub
   logs) only exists if the build was configured with
   `-DPS2X_ENABLE_RUNTIME_LOGS=ON`. Check `grep PS2X_ENABLE_RUNTIME_LOGS <builddir>/CMakeCache.txt` before

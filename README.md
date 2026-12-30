@@ -76,6 +76,15 @@ Windows (cross-built with mingw-w64 from Ubuntu, deployed to `C:\halogen-winhost
 make winhost-configure winhost-build winhost-deploy
 ```
 
+Profile-guided Windows build (gcc, item 43). The profile is game-derived and lives in the gitignored
+`pgo-data/`; regenerate it after code changes (stale functions fall back to the plain build's code):
+
+```bash
+make winhost-pgo-gen     # instrumented exe in build-winhost-pgogen
+make winhost-pgo-train   # Kelethin and cave walks (tools/pgo_train.sh; desktop, or PGO_HOST=sleeperblade)
+make winhost-pgo         # optimized exe in build-winhost-pgo (PGO_BUILD=... for another dir)
+```
+
 ## Play
 
 Windows: `play.bat` in the deploy folder (live window, controller, fast path). `play-original.bat`
