@@ -68,7 +68,7 @@ Non-goals: a readable decompilation of the whole game (item 13b is stopped), onl
 other projects. Why the games slow down (research 2026-12-28): on PS2 the engine drops to a 30/25 fps mode when a
 frame does not fit (big battles, particles); under PCSX2 it is far worse in caves, near fires and chasms because
 the game reads the render target back to the CPU (PCSX2 Q2 2016 report) and thrashes textures.
-Lanes: the owner's agents do items 28-33; Codex does items 31a-31g, 36, 36b, 39a-39d and 39e.
+Lanes: the owner's agents do items 28-33; Codex does items 31a-31g, 36, 36b, 39a-39g.
 - **Oracles:** PCSX2 pictures (`docs/reference/`), save states and GS dumps in the gitignored `oracle/` and
   `output/`; our emulated path for vertex-exact checks.
 
@@ -797,6 +797,21 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   fresh walk against a second pass over the same route with and without it; report page-fault counts per frame
   (GetProcessMemoryInfo PageFaultCount delta in the FPLOG mem line). **Gate:** a measured answer: dip frames with
   faults vs without; keep the switch on if it cuts dips; pairs with 39e (hot-function order).
+- [ ] **39f. In-game saves persist (Codex).** With `--load-save CARD:SLOT` the host copies the card to a temp dir
+  (`copyCard` in src/load_save.cpp) and the game writes there; the owner's in-game save on 2026-12-30 was only kept
+  because it was copied out by hand before the game exited. Make saves persist: when the game writes a card file,
+  copy the changed files to a sibling card next to the source (`<card>-saved/`, same mc0 layout; never overwrite the
+  source card, which may be a test oracle) and print the path once. Same on Windows and Linux. Also make the
+  windowed Windows host without --load-save keep its card in a fixed folder (e.g. next to the exe, `cards/mc0`)
+  instead of a fresh temp one. **Gate:** a test that runs the copy-back on a fake temp card (changed + unchanged
+  files) passes; det unchanged; README "Saves" section says where saves go.
+- [ ] **39g. Test switch: the player does not die (Codex).** The owner's fight save (oracle/saves/s14, slot 3) starts
+  in a battle the player loses in 2-3 minutes. Add `HALOGEN_TEST_GODMODE=1`: each engine frame, set the player's
+  current health to its maximum (find the player object and its health fields from docs/game-knowledge.md, the
+  existing `--poke` notes and the HUD gauge values; use the profile/signature mechanism for addresses, as the
+  other hooks do). Test-only, default off, never in launchers. **Gate:** a Linux headless run of
+  `--load-save oracle/saves/s14:3` with the switch survives 6 minutes in play (health never 0, the HUD gauge stays
+  full), and without it the player dies as before; det unchanged.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
   Partial run 2026-12-29 on the Demon Stone prototype already in `bin/` (SLUS_208.04, Stormfront's licensed
