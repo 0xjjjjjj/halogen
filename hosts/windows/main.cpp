@@ -31,6 +31,7 @@
 #include "draw_distance.h"
 #include "ee_sampler.h"
 #include "frame_pacer.h"
+#include "vblank_clock.h"
 #include "frame_stats.h"
 #include "gpu_draw.h"
 #include "halogen_gs_dump.h"
@@ -65,6 +66,7 @@ using namespace Vulkan;
 using namespace ParallelGS;
 
 extern std::atomic<int64_t> g_eeHostVblankPeriodNs; // vendor EeScheduler: host-clock vblank period
+extern std::atomic<int64_t> g_eeVblankNextNs;       // vendor EeScheduler: next vblank deadline (steady ns)
 extern std::atomic<uint64_t> g_eeVblankLateNs, g_eeVblankCount, g_eePaceOverNs, g_eePaceWaits;
 extern std::atomic<uint64_t> g_ipuMacroblocks; // vendor ps2_ipu.cpp: PSS movie macroblocks decoded
 
@@ -759,6 +761,7 @@ void usage(const char *prog)
               << "controller wins); --fps sets present pacing (default 60).\n"
               << "--png-dir: offscreen, no window; use --fps 30 to match reference-host stamps.\n"
               << "HALOGEN_PACE=0: window presents at --fps with the newest frame (no vsync loop, no hold).\n"
+              << "HALOGEN_VBLANK_CLOCK=0: the window loop paces on FIFO presents, not DXGI vblank waits.\n"
               << "HALOGEN_FPS_MODE=auto|60|30: the engine's frame mode (auto: the game's own logic).\n";
 }
 
@@ -1082,11 +1085,38 @@ int main(int argc, char **argv)
         std::sort(v.begin(), v.end());
         return v[std::min(v.size() - 1, size_t(p * double(v.size() - 1) + 0.5))];
     };
+    const auto sdOf = [](const std::vector<double> &v)
+    {
+        if (v.size() < 2) return 0.0;
+        double m = 0.0, q = 0.0;
+        for (double x : v) m += x;
+        m /= double(v.size());
+        for (double x : v) q += (x - m) * (x - m);
+        return std::sqrt(q / double(v.size() - 1));
+    };
     double periodMs = 1000.0 / 60.0; // measured refresh (window) or loop period (offscreen)
     auto lastTick = std::chrono::steady_clock::now(), lastFlip = lastTick;
     uint64_t paceEf = 0;
     constexpr double kField = 1000.0 / 60.0;
-    int64_t displayNs = 0; // guest vblank period locked to the measured refresh (window)
+    int64_t displayNs = 0; // guest vblank period locked to N measured refreshes (window)
+    uint32_t vbRefreshes = 0; // N: refreshes per guest vblank when locked (1 at 60 Hz, 4 at 240 Hz)
+    double vbPhaseMs = -1.0;  // EMA: guest vblank deadline to the next pass; the lock steers it to mid-refresh
+    int64_t vbCorrNs = 0;     // the lock's period correction
+    int64_t prevPassNs = 0;
+    uint32_t arrPhase[10] = {}; // FPLOG: drawWaitFinished stamps by tenth of the guest vblank period
+    uint32_t takePhase[10] = {}; // FPLOG: refreshes after the latest guest deadline at each take
+    std::vector<double> presMs; // FPLOG: wall ms between loop passes (refresh clock: refreshes)
+    halogen::host::VblankClock vclock;
+    uint32_t refreshes = 1;   // refreshes since the previous pass (refresh clock)
+    double refreshMs = 0.0;   // their mean length
+    uint32_t swW = 0, swH = 0; // swapchain size at the last present: new engine frames render to it
+    ImageHandle nextImg;      // the pending engine frame, drawn on arrival; shown at its flip
+    std::vector<double> renderMs; // FPLOG: CPU ms to draw each arriving engine frame
+    auto lastPresentAt = std::chrono::steady_clock::now();
+    if (windowed && pace && frameNs == 0 && !(std::getenv("HALOGEN_VBLANK_CLOCK") &&
+                                              std::atoi(std::getenv("HALOGEN_VBLANK_CLOCK")) == 0))
+        std::fprintf(stderr, "[windows-host] pace: refresh clock %s\n",
+                     vclock.open(window) ? "DXGI vblank" : "unavailable (FIFO present)");
     constexpr uint64_t kSimNs = 16666667; // offscreen simulated refresh
     uint64_t simT = 0;
     std::deque<std::pair<uint64_t, uint32_t>> simArrivals; // (engine frame stamp ns, frames)
@@ -1113,6 +1143,8 @@ int main(int argc, char **argv)
     uint64_t lastEf = 0, lastPr = 0, lastWait = 0, lastWork = 0, lastIdle = 0;
     while (halogen_core_step(core, &pad, steps * frameNs) == 0 && (!platform || platform->alive(wsi)))
     {
+        const bool fifoPaced = windowed && pace && frameNs == 0 && vclock.active(); // a pass per refresh
+        const auto passT0 = fifoPaced ? vclock.last() : clk::now(); // the refresh this pass belongs to
         if (host.profile)
         {
             const auto now = clk::now();
@@ -1176,12 +1208,26 @@ int main(int argc, char **argv)
                     char nv[96], pc[96];
                     pacer.naive.format(nv, sizeof(nv), periodMs);
                     pacer.paced.format(pc, sizeof(pc), periodMs);
+                    char hs[96];
+                    pacer.paced.hist(hs, sizeof(hs));
                     std::fprintf(stderr, "[windows-host] pace %s period=%.2fms hold=%u ef_int=%.2f naive %s | paced %s"
-                                 " %s p50/p99=%.1f/%.1fms drops=%llu\n",
+                                 " %s p50/p99=%.1f/%.1fms sd=%.2fms drops=%llu holds[%s] present p50/p99=%.2f/%.2fms"
+                                 " sd=%.2fms n=%zu vb=%u phase=%.2fms\n",
                                  !pace ? "off" : windowed ? "vsync" : "sim", periodMs, pacer.hold(),
                                  pacer.interval(), nv, pc, windowed ? "wall" : "loop", pctOf(flipMs, 0.5),
-                                 pctOf(flipMs, 0.99),
-                                 (unsigned long long)pacer.dropped());
+                                 pctOf(flipMs, 0.99), sdOf(flipMs), (unsigned long long)pacer.dropped(), hs,
+                                 pctOf(presMs, 0.5), pctOf(presMs, 0.99), sdOf(presMs), presMs.size(), vbRefreshes,
+                                 vbPhaseMs);
+                    presMs.clear();
+                    std::fprintf(stderr, "[windows-host] pace late passes=%llu (refresh run without a wait) render"
+                                 " p50/p99=%.2f/%.2fms\n", (unsigned long long)vclock.takeLateRuns(),
+                                 pctOf(renderMs, 0.5), pctOf(renderMs, 0.99));
+                    renderMs.clear();
+                    std::fprintf(stderr, "[windows-host] pace arrivals by tenth of a guest vblank after its deadline:");
+                    for (uint32_t &a : arrPhase) std::fprintf(stderr, " %u", a), a = 0;
+                    std::fprintf(stderr, " | takes by refresh after it:");
+                    for (uint32_t &a : takePhase) std::fprintf(stderr, " %u", a), a = 0;
+                    std::fprintf(stderr, "\n");
                     for (uint32_t h : pacer.naive.holds) naiveRun.add(h);
                     for (uint32_t h : pacer.paced.holds) pacedRun.add(h);
                     flipMsRun.insert(flipMsRun.end(), flipMs.begin(), flipMs.end());
@@ -1293,12 +1339,13 @@ int main(int argc, char **argv)
             drainGsLocked(host); // with the feed thread: only the tail queued since its last pass
             gifNs += uint64_t((clk::now() - d0).count());
         }
-        if (host.iface && presented)
+        if (host.iface && (presented || fifoPaced))
         {
             const auto v0 = clk::now();
-            if (!gsLock.owns_lock())
-                lockGs();
-            doVsync(*host.iface, regs, host);
+            if (!gsLock.owns_lock() && (presented || !fifoPaced))
+                lockGs(); // refresh clock: device work only, never a wait, under the lock
+            if (presented)
+                doVsync(*host.iface, regs, host);
             vsyncNs += uint64_t((clk::now() - v0).count());
             ScanoutResult local;
             {
@@ -1307,35 +1354,67 @@ int main(int argc, char **argv)
             }
             // One display refresh (window: a FIFO present; offscreen: a loop pass, simulated vsync)
             const auto tnow = clk::now();
-            tickMs.push_back(std::chrono::duration<double, std::milli>(tnow - lastTick).count());
+            const double passMsNow = fifoPaced && refreshMs > 0.0
+                                         ? refreshMs : std::chrono::duration<double, std::milli>(tnow - lastTick).count();
+            tickMs.push_back(passMsNow);
+            if (host.profile)
+                presMs.push_back(passMsNow);
             lastTick = tnow;
-            if (tickMs.size() >= 120)
+            if (tickMs.size() >= 240)
             {
                 if (windowed)
-                    periodMs = pctOf(tickMs, 0.5);
+                { // the mean when no pass stalled: FIFO return jitter (Optimus, DWM) averages out
+                    const double med = pctOf(tickMs, 0.5);
+                    double sum = 0.0;
+                    for (double t : tickMs) sum += t;
+                    periodMs = pctOf(tickMs, 1.0) < med * 3.0 ? sum / double(tickMs.size()) : med;
+                }
                 tickMs.clear();
-                if (windowed && frameNs == 0 && periodMs < 4.0)
+                SDL_DisplayMode dm{};
+                const double nominalMs = window && SDL_GetWindowDisplayMode(window, &dm) == 0 && dm.refresh_rate > 0
+                                             ? 1000.0 / dm.refresh_rate : 0.0;
+                if (windowed && frameNs == 0 && periodMs < (nominalMs > 0.0 ? nominalMs * 0.6 : 2.0))
                 { // FIFO is not blocking (driver override): back to sleep pacing
                     frameNs = 1000000000ull / 60;
                     frameStart = tnow;
-                    std::fprintf(stderr, "[windows-host] pace: present does not block (%.2f ms); 60 Hz sleep\n",
-                                 periodMs);
+                    std::fprintf(stderr, "[windows-host] pace: present does not block (%.2f ms, display %.2f ms);"
+                                 " 60 Hz sleep\n", periodMs, nominalMs);
                 }
                 if (windowed && frameNs == 0 && hostClock)
-                { // guest vblanks at the display's own rate (59.94/60.0x Hz, or half a 120 Hz panel)
-                    double f = periodMs;
-                    if (std::abs(f * 2.0 - kField) < kField * 0.015) f *= 2.0;
-                    displayNs = std::abs(f - kField) < kField * 0.015 ? int64_t(f * 1e6) : 0;
+                { // guest vblanks every N refreshes when N of them make 59.94/60.0x Hz (60, 120, 240 Hz)
+                    const double n = std::max(1.0, std::round(kField / periodMs)), f = periodMs * n;
+                    vbRefreshes = std::abs(f - kField) < kField * 0.015 ? uint32_t(n) : 0u;
+                    displayNs = vbRefreshes ? int64_t(f * 1e6) : 0;
                 }
             }
+            // Guest vblank deadlines (a regular grid) passed since the last pass: the flip refreshes
+            bool guestVb = presented;
+            const int64_t passNs = std::chrono::duration_cast<std::chrono::nanoseconds>(passT0.time_since_epoch()).count();
+            if (const int64_t vbNext = g_eeVblankNextNs.load(); hostClock && fifoPaced && vbNext)
+            {
+                const int64_t per = g_eeHostVblankPeriodNs.load() > 0 ? g_eeHostVblankPeriodNs.load() : 16666667;
+                const auto idx = [&](int64_t t) { return int64_t(std::floor(double(t - vbNext) / double(per))); };
+                guestVb = prevPassNs && idx(passNs) > idx(prevPassNs);
+                const double d = double(passNs - vbNext - idx(passNs) * per) / 1e6; // since the latest deadline
+                if (guestVb && displayNs && d >= 0.0 && d < periodMs)
+                { // phase lock: deadline at mid-refresh, so no jitter moves it across a pass
+                    vbPhaseMs = vbPhaseMs < 0.0 ? d : vbPhaseMs * 0.9 + d * 0.1;
+                    vbCorrNs = int64_t(std::clamp((vbPhaseMs - periodMs * 0.5) * 0.02, -0.002 * kField,
+                                                  0.002 * kField) * 1e6); // d over half: deadline early, lengthen
+                }
+            }
+            prevPassNs = passNs;
             if (hostClock && pace && windowed)
             {
-                const int64_t have = g_eeHostVblankPeriodNs.load();
-                if (std::abs(double(displayNs - have)) > 20000.0)
+                const int64_t want = displayNs ? displayNs + (fifoPaced ? vbCorrNs : 0) : 0;
+                static int64_t told = -1;
+                if (want != g_eeHostVblankPeriodNs.load())
+                    g_eeHostVblankPeriodNs.store(want);
+                if (std::abs(double(displayNs - told)) > 20000.0)
                 {
-                    g_eeHostVblankPeriodNs.store(displayNs);
-                    std::fprintf(stderr, "[windows-host] pace: refresh %.3f ms, guest vblank %.3f ms\n", periodMs,
-                                 displayNs ? double(displayNs) / 1e6 : kField);
+                    told = displayNs;
+                    std::fprintf(stderr, "[windows-host] pace: refresh %.3f ms, guest vblank %.3f ms (%u refreshes)\n",
+                                 periodMs, displayNs ? double(displayNs) / 1e6 : kField, vbRefreshes);
                 }
             }
             const uint64_t efNow = halogen_core_engine_frames(core);
@@ -1347,15 +1426,37 @@ int main(int argc, char **argv)
             if (gpuOn && (enh || classicWarm || mix < 1.0)) // warm: Vulkan frames stay current while hidden
             {
                 const bool took = enginedraw::gpuTake(gf);
+                if (took && host.profile && g_eeVblankNextNs.load())
+                { // where engine frames end within a guest vblank (the flip happens at its deadline)
+                    const double per = g_eeHostVblankPeriodNs.load() > 0 ? double(g_eeHostVblankPeriodNs.load()) : 16666667.0;
+                    const double ph = double(int64_t(halogen_core_engine_frame_ns(core)) - g_eeVblankNextNs.load()) / per;
+                    ++arrPhase[std::clamp(int((ph - std::floor(ph)) * 10.0), 0, 9)];
+                    const double tp = double(int64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                          passT0.time_since_epoch()).count()) - g_eeVblankNextNs.load()) / per;
+                    ++takePhase[std::clamp(int((tp - std::floor(tp)) * per / 1e6 / periodMs), 0, 9)];
+                }
                 if (enh) arrived = took;
                 if (took)
                 {
+                    if (!gsLock.owns_lock())
+                        lockGs();
                     gpuMeshes.upload(*device, gf);
                     enginedraw::gpuForget(gpuMeshes.evict(gpuOpt.evictAge));
+                    if (fifoPaced && enh && swW && !gf.draws.empty())
+                    { // drawn now, so its flip is a blit: the present never waits on the render
+                        gpudraw::Options opt = gpuOpt;
+                        opt.width = swW;
+                        opt.height = swH;
+                        const auto r0 = clk::now();
+                        nextImg = gpudraw::render(*device, gpuMeshes, gf, opt);
+                        renderMs.push_back(std::chrono::duration<double, std::milli>(clk::now() - r0).count());
+                    }
                 }
             }
             bool pacedFlip = false;
-            if (windowed)
+            if (windowed && fifoPaced && hostClock)
+                pacedFlip = pacer.tickVblank(arrived, newEf, guestVb, refreshes, vbRefreshes / 2u);
+            else if (windowed)
                 pacedFlip = pacer.tick(arrived, newEf);
             else
             { // simulated vsync: 60 Hz ticks of wall time, frames placed by the core's own stamps
@@ -1464,8 +1565,13 @@ int main(int argc, char **argv)
                 }
                 device->next_frame_context();
             }
-            else if (wsi.begin_frame())
+            else if (fifoPaced && !show && !(mix > 0.0 && mix < 1.0) && shownImg &&
+                     clk::now() - lastPresentAt < std::chrono::milliseconds(250))
+            { // the refresh clock: FIFO keeps the held picture up; no present, no wait
+            }
+            else if ((gsLock.owns_lock() || (lockGs(), true)) && wsi.begin_frame())
             {
+                lastPresentAt = clk::now();
                 if (drawdist::wide())
                 { // the cull follows the picture shown: the window's aspect, the PS2's when original (F9)
                     const auto &sc = device->get_swapchain_view().get_image();
@@ -1487,7 +1593,10 @@ int main(int argc, char **argv)
                     const uint32_t w = device->get_swapchain_view().get_image().get_width();
                     const uint32_t h = device->get_swapchain_view().get_image().get_height();
                     const bool resized = !shownImg || shownImg->get_width() != w || shownImg->get_height() != h;
-                    if ((show || resized || mix > 0.0) && !gf.draws.empty())
+                    swW = w, swH = h;
+                    if (show && !(mix > 0.0) && nextImg && nextImg->get_width() == w && nextImg->get_height() == h)
+                        shownImg = nextImg; // drawn when it arrived
+                    else if ((show || resized || mix > 0.0) && !gf.draws.empty())
                     {
                         gpudraw::Options opt = gpuOpt;
                         opt.width = w;
@@ -1523,7 +1632,7 @@ int main(int argc, char **argv)
         }
         if (gsLock.owns_lock())
             gsLock.unlock(); // the feed thread runs while this one steps and sleeps
-        if (windowed && frameNs == 0 && !presented)
+        if (windowed && frameNs == 0 && !presented && !(fifoPaced && host.iface))
             std::this_thread::sleep_for(std::chrono::milliseconds(2)); // nothing to present: no FIFO wait
 
         ++steps;
@@ -1536,7 +1645,14 @@ int main(int argc, char **argv)
             break;
         if (host.profile && ftstat::on())
             passMs.push_back(std::chrono::duration<double, std::milli>(clk::now() - loopMark).count());
-        if (frameNs)
+        if (fifoPaced)
+        { // the next refresh, no lock held
+            const auto v0 = vclock.last();
+            refreshes = vclock.wait(periodMs);
+            refreshMs = refreshes ? std::chrono::duration<double, std::milli>(vclock.last() - v0).count() / refreshes : 0.0;
+            refreshes = std::max(refreshes, 1u);
+        }
+        else if (frameNs)
         {
             frameStart += std::chrono::nanoseconds(frameNs);
             const auto now = std::chrono::steady_clock::now();
@@ -1566,9 +1682,11 @@ int main(int argc, char **argv)
         char nv[96], pc[96];
         naiveRun.format(nv, sizeof(nv), periodMs);
         pacedRun.format(pc, sizeof(pc), periodMs);
-        std::fprintf(stderr, "[windows-host] pace run %s period=%.2fms naive %s | paced %s %s p50/p99=%.1f/%.1fms\n",
-                     !pace ? "off" : windowed ? "vsync" : "sim", periodMs, nv, pc, windowed ? "wall" : "loop",
-                     pctOf(flipMsRun, 0.5), pctOf(flipMsRun, 0.99));
+        char hs[96];
+        pacedRun.hist(hs, sizeof(hs));
+        std::fprintf(stderr, "[windows-host] pace run %s period=%.2fms naive %s | paced %s %s p50/p99=%.1f/%.1fms"
+                     " sd=%.2fms holds[%s]\n", !pace ? "off" : windowed ? "vsync" : "sim", periodMs, nv, pc,
+                     windowed ? "wall" : "loop", pctOf(flipMsRun, 0.5), pctOf(flipMsRun, 0.99), sdOf(flipMsRun), hs);
     }
     if (host.profile && ftstat::on())
         printFtdist("run", ftRun, 12);
