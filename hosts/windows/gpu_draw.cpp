@@ -358,8 +358,13 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
             {
                 const auto &d = frame.draws[di];
                 auto e = cache.entries.find(d.mesh);
-                if (!d.skinned || e == cache.entries.end() || e->second.gen != d.gen || e->second.stride != 16)
+                if (!d.skinned) continue;
+                if (e == cache.entries.end() || e->second.gen != d.gen || e->second.stride != 16)
+                {
+                    ++(e == cache.entries.end() ? stats().skipNoMesh : stats().skipGen);
+                    stats().lastSkip = d.mesh;
                     continue;
+                }
                 cmd->set_vertex_binding(0, *e->second.vbo, 0, 16 * sizeof(float));
                 bindColours(d);
                 cmd->set_index_buffer(*e->second.ibo, 0, VK_INDEX_TYPE_UINT32);
@@ -380,8 +385,23 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
                     }
                     cmd->set_vertex_attrib(2, 0, VK_FORMAT_R32G32_SFLOAT, 24);
                 }
-                if (texSkin && !bindDrawState(*cmd, cache, d)) continue;
+                if (texSkin && !bindDrawState(*cmd, cache, d)) { ++stats().skipState; continue; }
                 cmd->draw_indexed(e->second.count);
+            }
+        }
+        {
+            static uint64_t lastLog = 0, lastSum = 0;
+            const Stats &st = stats();
+            const uint64_t sum = st.skipNoMesh + st.skipGen + st.skipState;
+            if (sum != lastSum && st.frames >= lastLog + 600u)
+            { // skinned draws the host could not draw: a mesh or state the engine thinks it handed over
+                lastLog = st.frames;
+                lastSum = sum;
+                std::fprintf(stderr, "[gpudraw] skinned skips: no mesh %llu, other build %llu, no state %llu, last %llx;"
+                             " failed meshes %llu textures %llu\n",
+                             static_cast<unsigned long long>(st.skipNoMesh), static_cast<unsigned long long>(st.skipGen),
+                             static_cast<unsigned long long>(st.skipState), static_cast<unsigned long long>(st.lastSkip),
+                             static_cast<unsigned long long>(cache.meshFailed), static_cast<unsigned long long>(cache.texFailed));
             }
         }
         if (atlas.img) stats().shadows += drawShadows(device, *cmd, frame, atlas, pj.sx, pj.sy, opt.near, offX, offY);

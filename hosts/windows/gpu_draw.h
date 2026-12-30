@@ -80,7 +80,9 @@ namespace gpudraw
     void drawHud(Vulkan::Device &device, Vulkan::CommandBuffer &cmd, const MeshCache &cache,
                  const engine2d::Frame &hud, const Options &opt);
     // Totals over the run (printed at exit): heat-shimmer copies resolved on the GPU, 3D sprites drawn
-    struct Stats { uint64_t frames = 0, grabs = 0, gpuCopies = 0, sprites3d = 0, shadows = 0; };
+    // skipNoMesh/skipGen: draws whose mesh the host lacks or holds at another build (lastSkip: its key)
+    struct Stats { uint64_t frames = 0, grabs = 0, gpuCopies = 0, sprites3d = 0, shadows = 0;
+                   uint64_t skipNoMesh = 0, skipGen = 0, skipState = 0, lastSkip = 0; };
     Stats &stats();
     // RGBA8 copy of a TRANSFER_SRC image (waits for the GPU)
     bool readback(Vulkan::Device &device, const Vulkan::Image &img, std::vector<uint8_t> &rgba);

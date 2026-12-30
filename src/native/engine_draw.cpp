@@ -400,7 +400,7 @@ namespace
         struct Ref { uint32_t at, addr, qwc; };
         static std::vector<Ref> refs;
         refs.clear();
-        for (int guard = 0; guard < 16; ++guard)
+        for (int guard = 0; guard < 64; ++guard) // models chain one REF per part: 16 tags cut long chains
         {
             const uint64_t tag = rd64(tagAt);
             const uint32_t qwc = tag & 0xFFFFu, id = (tag >> 28) & 7u, addr = (tag >> 32) & 0x7FFFFFFFu;
@@ -502,7 +502,7 @@ namespace
     int g_gd0 = 0, g_gd1 = -1;
     // _DUMP_AT=K: K engine frames into a run of >= 50 draws that began at present _DUMP_MIN or later,
     // dump _DUMP_N engine frames
-    int g_gdAt = -1, g_gdN = 6, g_gdLevel = 0, g_gdDone = 0, g_gdMin = 0;
+    int g_gdAt = -1, g_gdN = 6, g_gdLevel = 0, g_gdDone = 0, g_gdMin = 0, g_gdEvery = 0;
     std::atomic<int> g_gdWindow{0};
     int g_gdTail = 0; // presents of scanout after the last dump (host side, gpuDumpWindow)
 
@@ -960,7 +960,9 @@ namespace
                 g_gdWindow = 1;
             }
         }
-        if (g_gpu && !g_gpuDump.empty() &&
+        if (g_gdEvery > 0 && frame % g_gdEvery == 0) atDump = true; // _DUMP_EVERY=N: every Nth engine frame
+        const bool hostIdle = [] { std::lock_guard<std::mutex> lk(g_gpuMutex); return !g_gpuReady && !g_gpuPending; }();
+        if (g_gpu && !g_gpuDump.empty() && hostIdle && // a frame the host has not taken must not be replaced
             (atDump || (presentNo() >= g_gd0 && presentNo() <= g_gd1 && presentNo() != dumped)))
         { // HALOGEN_GPU_DRAW_DUMP: whole frames (every mesh) to DIR/gpu_PRESENT.gpf for ed_gpu
             dumped = presentNo();
@@ -989,6 +991,11 @@ namespace
             if (atDump) std::snprintf(name, sizeof(name), "/gpu_e%06d.gpf", frame);
             else std::snprintf(name, sizeof(name), "/gpu_%06d.gpf", presentNo());
             gpf::write((g_gpuDump + name).c_str(), out);
+            // the host never sees this frame: hand its meshes and textures over again
+            g_gpuSent.clear();
+            std::vector<uint64_t> texIds;
+            for (const enginetex::TexImage &t : out.textures) texIds.push_back(t.id);
+            enginetex::forget(texIds);
             std::fprintf(stderr, "[gpudump] ef=%d present=%d draws=%zu hud=%zu -> %s\n", frame, presentNo(),
                          out.draws.size(), out.hud.prims.size(), name + 1);
             if (atDump && ++g_gdDone >= g_gdN) g_gdTail = presentNo() + 12;
@@ -1074,6 +1081,7 @@ void install(PS2Runtime &runtime)
     if (const char *r = std::getenv("HALOGEN_GPU_DRAW_DUMP_AT")) g_gdAt = std::atoi(r);
     if (const char *r = std::getenv("HALOGEN_GPU_DRAW_DUMP_N")) g_gdN = std::max(1, std::atoi(r));
     if (const char *r = std::getenv("HALOGEN_GPU_DRAW_DUMP_MIN")) g_gdMin = std::atoi(r);
+    if (const char *r = std::getenv("HALOGEN_GPU_DRAW_DUMP_EVERY")) g_gdEvery = std::max(0, std::atoi(r));
     std::error_code dec;
     if (!g_gpuDump.empty()) std::filesystem::create_directories(g_gpuDump, dec);
     std::error_code ec;
