@@ -229,6 +229,7 @@ add_executable(halogen-render
     src/native/engine_fx.cpp  # GPU-frame effects (particles)
     src/native/engine_2d.cpp  # HUD capture for HALOGEN_GPU_DRAW
     src/native/engine_2d_classify.cpp
+    src/native/ee_sampler.cpp  # [tmp] item 39d: HALOGEN_FPLOG=samp EE sampler (Linux port)
     src/native/native_iop.cpp  # HALOGEN_NATIVE_IOP / HALOGEN_IOPSTAT (item 26)
     src/native/profile.cpp  # HALOGEN_PROFILE hook comparison (item 31d)
     src/native/snd/spu2.cpp  # native SPU2 mixer (item 33)
@@ -390,4 +391,28 @@ if(HALOGEN_HAVE_PARALLEL_GS)
         granite-volk
         SDL2::SDL2
     )
+endif()
+
+
+# [tmp] item 39e: hot-function link order. Default off. Configure with
+# HALOGEN_SYMBOL_ORDERING=<file> (make winhost-llvm-configure HALOGEN_SYMBOL_ORDERING=...)
+# to compile the big code targets with -ffunction-sections and let lld place the symbols
+# listed in <file> first, hottest first. tools/hot_order.py emits that list from an
+# [eesamp] sampler log (mangled names). The Linux and gcc-mingw builds never set it.
+set(HALOGEN_SYMBOL_ORDERING "" CACHE FILEPATH
+    "symbol order file for halogen-windows-host /order: (empty = off)")
+if(HALOGEN_SYMBOL_ORDERING AND TARGET halogen-windows-host)
+    foreach(_halo_order_tgt recompiled_game ps2_runtime halogen_core)
+        if(TARGET ${_halo_order_tgt})
+            target_compile_options(${_halo_order_tgt} PRIVATE -ffunction-sections)
+        endif()
+    endforeach()
+    # lld-link's /order takes the file behind an '@' (MSVC convention); the COFF-mode
+    # ld.lld clang invokes does not accept --symbol-ordering-file. Verified on a toy
+    # link: -Wl,/order:@file with -ffunction-sections reorders COMDAT function sections.
+    target_link_options(halogen-windows-host PRIVATE
+        "-Wl,/order:@${HALOGEN_SYMBOL_ORDERING}")
+    # relink automatically when the order file is regenerated
+    set_property(TARGET halogen-windows-host APPEND
+        PROPERTY LINK_DEPENDS ${HALOGEN_SYMBOL_ORDERING})
 endif()

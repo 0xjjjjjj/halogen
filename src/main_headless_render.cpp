@@ -33,6 +33,7 @@
 #include "native/profile.h"
 #include "native/fps_mode.h"
 #include "native/draw_distance.h"
+#include "native/ee_sampler.h"  // [tmp] item 39d: HALOGEN_FPLOG=samp EE sampler
 #include <algorithm>
 #include <chrono>
 #include <thread>
@@ -458,6 +459,7 @@ static void signalHandler(int sig)
     if (g_runtime) {
         g_runtime->requestStop();
     }
+    eesamp::report(); // [tmp] item 39d: the report must survive a fatal-signal exit too
     signal(sig, SIG_DFL);
     raise(sig);
 }
@@ -865,6 +867,7 @@ int main(int argc, char* argv[])
     try {
         // Run EE scheduler in a thread so we can extract frames on the main thread
         std::thread dispatchThread([&]() {
+            eesamp::attach(); // [tmp] item 39d: this thread is the EE; HALOGEN_FPLOG=samp arms it
             try {
                 runtime.eeScheduler().reset(rdram, ctx);
                 runtime.eeScheduler().run();
@@ -1352,6 +1355,7 @@ int main(int argc, char* argv[])
 
         // [tmp] item 2 (2026-12-15): final dispatcher-counter dump (only reached
         // if the run ends before the timeout).
+        eesamp::report(); // [tmp] item 39d: stop the sampler and print the top functions
         Rcc2Dump("join");
         Rcc2ArgDump("join"); // [tmp]
 
