@@ -3020,10 +3020,10 @@ bool HalogenNativeVu1(uint32_t startPC, VU1State &st, uint8_t *data, uint32_t da
     const vuworld::Fallback r = vuworld::run(startPC, st, data, dataSize, gif);
     if (vutime)
     { // FPLOG token vutime: wall time and kicks per program (EE thread), every 5 s
-        static std::map<uint32_t, std::pair<uint64_t, uint64_t>> per; // pc -> ns, kicks
+        static std::map<uint32_t, std::pair<uint64_t, uint64_t>> per; // pc -> ns, kicks (fallbacks: pc | 0x20000)
         static auto last = t0;
         const auto t1 = std::chrono::steady_clock::now();
-        auto &e = per[key];
+        auto &e = per[r == vuworld::kHandled ? key : key | 0x20000u];
         e.first += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
         ++e.second;
         if (t1 - last >= std::chrono::seconds(5))
