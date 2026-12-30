@@ -278,11 +278,13 @@ void doVsync(GSInterface &iface, const halogen_gs_regs &regs, WinHost &host)
         return; // idle: no scanout (nothing shows it); the flush still submits the uploads
 
     VSyncInfo info = {};
-    // Alternate the interlace phase every scanout so paraLLEl's deinterlacer weaves both fields:
-    // CoN's text uses one atlas half per field row. HALOGEN_PGS_PHASE=0: always 0 (old picture).
+    // The core's field hold (fps_mode.cpp, on unless HALOGEN_FIELD_HOLD=0) draws every frame as the
+    // same field, so the phase stays 0; alternating it then bobs the picture half a line per scanout.
+    // Without the hold it alternates so the deinterlacer weaves both fields; HALOGEN_PGS_PHASE=0: 0.
     static const bool alternate = [] {
         const char *e = std::getenv("HALOGEN_PGS_PHASE");
-        return !(e && *e == '0');
+        const char *h = std::getenv("HALOGEN_FIELD_HOLD");
+        return !(e && *e == '0') && (h && *h == '0');
     }();
     info.phase = alternate ? uint32_t(host.vsyncs.load() & 1u) : 0u;
     info.dst_layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
