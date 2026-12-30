@@ -464,6 +464,7 @@ namespace
         auto take = [](auto &dst, auto &src) { src.clear(); dst.swap(src); };
         take(f.draws, old.draws); take(f.palette, old.palette); take(f.colors, old.colors);
         take(f.fx, old.fx); take(f.fxBatches, old.fxBatches); take(f.fxTex, old.fxTex);
+        take(f.fxStrip, old.fxStrip); take(f.fxStripAdc, old.fxStripAdc);
         take(f.envDraws, old.envDraws); take(f.envUv, old.envUv);
         old = GpuFrame{};
     }
@@ -910,6 +911,7 @@ namespace
                 out = std::move(g_gpuOut);
                 g_gpuReady = false;
             }
+            gpuFxExpand(out);
             for (const GpuFrame::Draw &d : out.draws) // whole-frame dump: every texture its draws use
                 if (d.tex.texId) enginetex::find(d.tex.texId, out.textures);
             for (const engine2d::Prim &p : out.hud.prims)
@@ -1368,10 +1370,11 @@ bool gpuTake(GpuFrame &out)
             g_gpuSpare = std::move(g_gpuOut);
             g_gpuOut = GpuFrame{};
             g_gpuReady = false;
-            return true;
         }
+        else return false;
     }
-    return false;
+    gpuFxExpand(out); // on the host thread, off the EE
+    return true;
 }
 }
 

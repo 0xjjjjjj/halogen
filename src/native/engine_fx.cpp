@@ -2,6 +2,7 @@
 #include "engine_draw.h"
 
 #include "engine_tex.h"
+#include "gpu_prof.h"
 #include "ps2_runtime.h"
 
 #include <algorithm>
@@ -18,6 +19,8 @@ namespace
     std::vector<GpuFrame::FxVertex> g_fxV; // since the last engine frame end
     std::vector<GpuFrame::FxBatch> g_fxB;
     std::vector<GpuFrame::FxTex> g_fxT;
+    std::vector<GpuFrame::FxVertex> g_fxS; // strip vertices (kind | kFxStrip batches)
+    std::vector<uint8_t> g_fxSA;           // their ADC bits
     uint64_t g_memoTex0 = ~0ull; // last TEX0 decoded this engine frame (EE thread) and its ticket
     GpuFrame::FxTex g_memo{};
     uint64_t g_fxKicks = 0, g_fxTris = 0;
@@ -84,10 +87,9 @@ void gpuFx(uint32_t kind, const uint8_t *gif, size_t bytes)
     size_t pos = 0, start = base;
     uint64_t &lastTex0 = g_memoTex0;
     GpuFrame::FxTex &lastTex = g_memo;
-    auto flush = [&]() {
-        if (v.size() > start)
+    auto batch = [&](size_t first, size_t count, uint32_t k) {
         {
-            b.push_back({static_cast<uint32_t>(start), static_cast<uint32_t>(v.size() - start), kind,
+            b.push_back({static_cast<uint32_t>(first), static_cast<uint32_t>(count), k,
                          static_cast<uint32_t>(prim), alpha, test});
             GpuFrame::FxTex ft{};
             if (((prim >> 4) & 1u) && enginetex::enabled())
@@ -105,8 +107,12 @@ void gpuFx(uint32_t kind, const uint8_t *gif, size_t bytes)
             }
             t.push_back(ft);
         }
+    };
+    auto flush = [&]() {
+        if (v.size() > start) batch(start, v.size() - start, kind);
         start = v.size();
     };
+    static const bool strips = [] { const char *e = std::getenv("HALOGEN_FX_STRIPS"); return !e || std::atoi(e); }();
     auto kick = [&](bool adc) {
         const uint32_t type = prim & 7u;
         if (type == 3u)
@@ -166,7 +172,39 @@ void gpuFx(uint32_t kind, const uint8_t *gif, size_t bytes)
         const size_t qw = flg == 0u ? size_t(nloop) * nreg : flg == 1u ? (size_t(nloop) * nreg + 1u) / 2u : nloop;
         pos += 16u;
         if (pos + qw * 16u > bytes) break;
-        if ((lo >> 46) & 1u) setPrim((lo >> 47) & 0x7FFu);
+        const bool pre = (lo >> 46) & 1u;
+        if (pre) setPrim((lo >> 47) & 0x7FFu);
+        if (strips && pre && (prim & 7u) == 4u && flg == 0u && nreg == 2u && (hi & 0xFFu) == 0x43u && nloop >= 3u &&
+            hugeMin <= 0.0f)
+        { // a whole strip (the water): kept as strip vertices, gpuTake makes the triangles on the host
+            const uint8_t *g = gif + pos;
+            const size_t s0 = g_fxS.size();
+            g_fxS.resize(s0 + nloop);
+            g_fxSA.resize(s0 + nloop);
+            GpuFrame::FxVertex *sv = g_fxS.data() + s0;
+            uint8_t *sa = g_fxSA.data() + s0;
+            bool any = false;
+            for (uint32_t i = 0; i < nloop; ++i, g += 32)
+            {
+                uint32_t w[8];
+                std::memcpy(w, g, 32);
+                cur.u = (w[0] & 0x3FFFu) / 16.0f;
+                cur.v = (w[1] & 0x3FFFu) / 16.0f;
+                cur.x = (w[4] & 0xFFFFu) / 16.0f - 2048.0f;
+                cur.y = (w[5] & 0xFFFFu) / 16.0f - 2048.0f;
+                cur.z = static_cast<float>((w[6] >> 4) & 0xFFFFFFu);
+                sv[i] = cur;
+                sa[i] = uint8_t((w[7] >> 15) & 1u);
+                any |= i >= 2u && !sa[i];
+            }
+            q[1] = sv[nloop - 2u], qa[1] = sa[nloop - 2u]; // a tag without PRIM continues the strip
+            q[2] = sv[nloop - 1u], qa[2] = sa[nloop - 1u];
+            qn = nloop;
+            if (any) batch(s0, nloop, kind | GpuFrame::kFxStrip);
+            else g_fxS.resize(s0), g_fxSA.resize(s0); // no triangle: no batch (as the list path)
+            pos += qw * 16u;
+            continue;
+        }
         if (flg == 0u && nreg == 2u && (hi & 0xFFu) == 0x43u)
         { // UV then XYZF2 per vertex (the water strips): the loop below without the register dispatch
             const uint8_t *g = gif + pos;
@@ -250,14 +288,95 @@ void gpuFxTake(GpuFrame *f)
         f->fx.swap(g_fxV);
         f->fxBatches.swap(g_fxB);
         f->fxTex.swap(g_fxT);
+        f->fxStrip.swap(g_fxS);
+        f->fxStripAdc.swap(g_fxSA);
         for (GpuFrame::FxTex &x : f->fxTex) enginetex::resolveTex(x.texId, x.w, x.h); // after sync()
+        static const bool check = [] { const char *e = std::getenv("HALOGEN_FX_STRIPS"); return e && std::atoi(e) == 2; }();
+        if (check && gpuprof::level() >= 2)
+        { // halogen-render has no gpuTake: expand a copy
+            GpuFrame c;
+            c.fx = f->fx, c.fxBatches = f->fxBatches, c.fxStrip = f->fxStrip, c.fxStripAdc = f->fxStripAdc;
+            gpuFxExpand(c);
+        }
     }
     g_fxV.clear();
     g_fxB.clear();
     g_fxT.clear();
+    g_fxS.clear();
+    g_fxSA.clear();
     g_fxV.reserve(nv);
     g_fxB.reserve(nb);
     g_fxT.reserve(nb);
     g_memoTex0 = ~0ull; // tickets do not outlive the engine frame
+}
+}
+
+namespace enginedraw
+{
+// In place from the last batch back: every batch's new first is at or after its old one
+void gpuFxExpand(GpuFrame &f)
+{
+    if (f.fxStrip.empty()) return;
+    static const bool check = [] { const char *e = std::getenv("HALOGEN_FX_STRIPS"); return e && std::atoi(e) == 2; }();
+    std::vector<GpuFrame::FxVertex> ref; // HALOGEN_FX_STRIPS=2: the triangle list built the old way, compared
+    if (check)
+        for (const GpuFrame::FxBatch &b : f.fxBatches)
+            if (b.kind & GpuFrame::kFxStrip)
+            { // kick() for a strip from PRIM: q shifts, a triangle at every third-or-later kick without ADC
+                GpuFrame::FxVertex q[3]{};
+                for (uint32_t k = 0; k < b.count; ++k)
+                {
+                    q[0] = q[1], q[1] = q[2], q[2] = f.fxStrip[b.first + k];
+                    if (k + 1u >= 3u && !f.fxStripAdc[b.first + k]) ref.insert(ref.end(), q, q + 3);
+                }
+            }
+            else ref.insert(ref.end(), f.fx.begin() + b.first, f.fx.begin() + b.first + b.count);
+    std::vector<uint32_t> n(f.fxBatches.size());
+    size_t total = 0;
+    for (size_t i = 0; i < f.fxBatches.size(); ++i)
+    {
+        const GpuFrame::FxBatch &b = f.fxBatches[i];
+        if (b.kind & GpuFrame::kFxStrip)
+        {
+            uint32_t c = 0;
+            for (uint32_t k = 2; k < b.count; ++k) c += f.fxStripAdc[b.first + k] ? 0u : 3u;
+            n[i] = c;
+        }
+        else n[i] = b.count;
+        total += n[i];
+    }
+    f.fx.resize(total);
+    GpuFrame::FxVertex *fx = f.fx.data();
+    for (size_t i = f.fxBatches.size(); i-- > 0;)
+    {
+        GpuFrame::FxBatch &b = f.fxBatches[i];
+        total -= n[i];
+        if (b.kind & GpuFrame::kFxStrip)
+        { // the triangles kick() makes for a strip: vertex k >= 2 without ADC closes (k-2, k-1, k)
+            const GpuFrame::FxVertex *sv = f.fxStrip.data() + b.first;
+            const uint8_t *sa = f.fxStripAdc.data() + b.first;
+            GpuFrame::FxVertex *o = fx + total;
+            for (uint32_t k = 2; k < b.count; ++k)
+                if (!sa[k]) o[0] = sv[k - 2u], o[1] = sv[k - 1u], o[2] = sv[k], o += 3;
+            b.kind &= ~GpuFrame::kFxStrip;
+        }
+        else if (total != b.first) std::memmove(fx + total, fx + b.first, size_t(b.count) * sizeof(*fx));
+        b.first = uint32_t(total);
+        b.count = n[i];
+    }
+    f.fxStrip.clear();
+    f.fxStripAdc.clear();
+    if (check)
+    {
+        static uint64_t frames = 0, bad = 0;
+        bool same = ref.size() == f.fx.size();
+        for (size_t i = 0; same && i < ref.size(); ++i) same = std::memcmp(&ref[i], &f.fx[i], sizeof(ref[i])) == 0;
+        for (size_t i = 0; same && i + 1 < f.fxBatches.size(); ++i)
+            same = f.fxBatches[i].first + f.fxBatches[i].count == f.fxBatches[i + 1].first;
+        bad += !same;
+        if (++frames % 300u == 0u || (!same && bad <= 5u))
+            std::fprintf(stderr, "[fxstrip] check frames=%llu differ=%llu\n", (unsigned long long)frames,
+                         (unsigned long long)bad);
+    }
 }
 }
