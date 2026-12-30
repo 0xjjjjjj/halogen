@@ -659,6 +659,30 @@ widescreen; (3) program 0x240 chunks and the frame lag check (objects vs polyset
   22.5 efps while the det run shared the CPU). Det charcreate, features off: 102 frames 4800-4850
   byte-identical to /tmp/vkwin_det_a.
 
+### Bounded texture memory and the bindDrawState crash (2026-12-29, agent/memcrash)
+
+- **Crash:** APPCRASH c0000005 at exe+0x113bc is `mov 0x28(%rax)` in `bindDrawState`: `t->second`
+  null, a texture whose `create_image` had failed (VRAM full) stored in `MeshCache::textures`.
+- **Why VRAM filled:** the tap never dropped anything and the host kept every id it was handed. The
+  game declares TW=TH=10 (1024x1024) for small T8 textures in its 256-wide texture cache and for its
+  1024-wide atlas, so each texture streamed into a neighbouring page gave a new 4 MB decode, a new
+  id and a new host image (laptop: +150 MB/s, 4945 textures / 14 GB at 125 s, then failed creations;
+  decoded-but-never-handed texels also stayed in RAM, 19 GB commit at 205 s; 9-13 efps).
+- **Crop:** a mesh draw decodes only its UV rectangle (`Mesh::uvRect`, `drawState(..., uvRect)`);
+  `DrawState::ox/oy` is the crop origin, which the textured fragment shader subtracts (push
+  `blend.zw`). HUD and fx (ST coordinates) decode the declared size. `HALOGEN_GPU_TEX_CROP=0`: off.
+- **Sweep** (tap thread, every 30 frames): texels still in RAM go after 2 s unused or past 64 MB,
+  host copies after 10 s or past 256 MB (oldest first, never the last two frames; 512 MB measured
+  the same efps on the laptop, 55.4 vs 55.3); dropped ids go to
+  the host in `GpuFrame::texDropped`, freed before that frame's new textures. `HALOGEN_GPU_TEX_KEEP=1`:
+  never drop.
+- **Robust host:** no null handle enters `textures`/`hudUp`/`entries`; a failed texture or mesh is
+  handed back to the engine (`gpuForgetTex`, `gpuForget`) and resent when next drawn; draws without
+  a texture or buffers are skipped.
+- **FPLOG mem line** (`[windows-host] mem`): private/working set, device-local VRAM, host meshes and
+  textures, the tap's images/held/host bytes/drops, EE meshes. FPLOG token `gpulive`: offscreen runs
+  hand over and draw every engine frame like the window (otherwise only near `--png-frames`).
+
 ### Windows-host work off the EE thread (item 35, 2026-12-28, agent/offthread)
 
 - **Tap worker** (`src/native/engine_tex.cpp`, `HALOGEN_GPU_TEX_ASYNC=0` turns it off): the EE thread

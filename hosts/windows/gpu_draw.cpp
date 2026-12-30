@@ -131,6 +131,7 @@ std::vector<uint64_t> MeshCache::evict(uint64_t maxAge)
         if (it->second.used + maxAge < taken)
         {
             gone.push_back(it->first);
+            meshBytes -= it->second.bytes;
             it = entries.erase(it);
         }
         else ++it;
@@ -158,6 +159,20 @@ void MeshCache::upload(Device &device, const enginedraw::GpuFrame &frame)
         bi.size = md.idx.size() * sizeof(uint32_t);
         bi.usage = VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
         e.ibo = device.create_buffer(bi, md.idx.data());
+        auto old = entries.find(md.key);
+        if (old != entries.end())
+        {
+            meshBytes -= old->second.bytes;
+            entries.erase(old);
+        }
+        if (!e.vbo || !e.ibo)
+        { // out of device memory: no entry (its draws skip), the engine hands it over again
+            ++meshFailed;
+            failedMeshes.push_back(md.key);
+            continue;
+        }
+        e.bytes = uint32_t(md.vtx.size() * sizeof(float) + md.idx.size() * sizeof(uint32_t));
+        meshBytes += e.bytes;
         entries[md.key] = std::move(e);
         ++uploads;
     }
@@ -252,7 +267,7 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
         if (cols) cmd->set_vertex_binding(1, *cols, VkDeviceSize(d.colBase) * 4u, 4);
         else cmd->set_vertex_binding(1, *grey, 0, 0);
     };
-    if (!frame.draws.empty())
+    if (!frame.draws.empty() && (cols || grey)) // no colour buffer (out of memory): no 3D this frame
     {
         cmd->set_program(prog);
         cmd->set_opaque_state();
@@ -282,7 +297,7 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
             pc.row[3] = offX;
             pc.scale[3] = offY;
             cmd->push_constants(&pc, 0, sizeof(pc));
-            if (texProg) bindDrawState(*cmd, cache, d);
+            if (texProg && !bindDrawState(*cmd, cache, d)) continue;
             cmd->draw_indexed(e->second.count);
         }
         // Skinned draws (0x210 objects and characters): palette rows as one storage buffer
@@ -354,12 +369,14 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
                     env.tex = ed.tex;
                     cmd->set_vertex_attrib(2, 2, VK_FORMAT_R32G32_SFLOAT, 0);
                     cmd->set_vertex_binding(2, *envBuf, VkDeviceSize(ed.uvBase) * 8u, 8);
-                    bindDrawState(*cmd, cache, env);
-                    cmd->set_depth_test(true, false); // the base pass draws over it at the same depth
-                    cmd->draw_indexed(e->second.count);
+                    if (bindDrawState(*cmd, cache, env))
+                    {
+                        cmd->set_depth_test(true, false); // the base pass draws over it at the same depth
+                        cmd->draw_indexed(e->second.count);
+                    }
                     cmd->set_vertex_attrib(2, 0, VK_FORMAT_R32G32_SFLOAT, 24);
                 }
-                if (texSkin) bindDrawState(*cmd, cache, d);
+                if (texSkin && !bindDrawState(*cmd, cache, d)) continue;
                 cmd->draw_indexed(e->second.count);
             }
         }
