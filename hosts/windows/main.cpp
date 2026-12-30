@@ -1155,6 +1155,11 @@ int main(int argc, char **argv)
     double periodMs = 1000.0 / 60.0; // measured refresh (window) or loop period (offscreen)
     auto lastTick = std::chrono::steady_clock::now(), lastFlip = lastTick;
     uint64_t paceEf = 0;
+    uint64_t shownStampNs = 0; // FPLOG tstep: core stamp of the newest engine frame taken
+    FILE *flipCsv = nullptr;
+    if (const char *p = std::getenv("HALOGEN_TSTEP_CSV"))
+        if ((flipCsv = std::fopen((std::string(p) + ".flips.csv").c_str(), "w")))
+            std::fprintf(flipCsv, "flip_ns,frame_ns\n");
     constexpr double kField = 1000.0 / 60.0;
     int64_t displayNs = 0; // guest vblank period locked to N measured refreshes (window)
     uint32_t vbRefreshes = 0; // N: refreshes per guest vblank when locked (1 at 60 Hz, 4 at 240 Hz)
@@ -1500,6 +1505,7 @@ int main(int argc, char **argv)
                     ++takePhase[std::clamp(int((tp - std::floor(tp)) * per / 1e6 / periodMs), 0, 9)];
                 }
                 if (enh) arrived = took;
+                if (took) shownStampNs = halogen_core_engine_frame_ns(core);
                 if (took)
                 {
                     if (!gsLock.owns_lock())
@@ -1542,6 +1548,10 @@ int main(int argc, char **argv)
             { // window: the flips shown; offscreen: new frames per loop pass (the unpaced window)
                 flipMs.push_back(std::chrono::duration<double, std::milli>(tnow - lastFlip).count());
                 lastFlip = tnow;
+                if (flipCsv && windowed)
+                    std::fprintf(flipCsv, "%lld,%llu\n", (long long)std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                     tnow.time_since_epoch()).count(),
+                                 (unsigned long long)(enh ? shownStampNs : halogen_core_engine_frame_ns(core)));
             }
             if (!host.profile && pacer.naive.holds.size() > 4096)
                 pacer.naive.clear(), pacer.paced.clear(), flipMs.clear(); // stats only print with FPLOG
@@ -1741,6 +1751,7 @@ int main(int argc, char **argv)
         host.queueCap = 0; // the EE may still transfer while it stops: never wait for a drain now
     }
     host.queueDrained.notify_all();
+    if (flipCsv) std::fclose(flipCsv);
     if (host.profile)
     {
         for (uint32_t h : pacer.naive.holds) naiveRun.add(h);
