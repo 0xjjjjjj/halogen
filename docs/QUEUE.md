@@ -672,6 +672,14 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   presents are even, advance guest time in exact display-locked quanta (one 60 Hz step per presented engine frame,
   re-synced only on a real overrun). **Gate:** per-frame step sd near 0 on the laptop walk at 60 with presents even;
   no mode flips in Kelethin at 60; det unchanged; regress --win 10/10.
+  - A1 2026-12-30: the engine step is wall-clock dependent -> FPLOG `tstep` on laptop/Linux walks and the
+    intro cutscene -> no: n = 1 AI tick per frame at 60 (sd 0), 2 in 30 mode; integer, from no wall delta
+    (native-render.md "Guest time steps"). What varies is display time per tick (overruns, late host passes).
+  - PARTIAL: step constancy answered (sd 0 in every run, 0 flips at 60); "presents even" not re-measured: a
+    foreign halogen-windows-host.exe (started 9:28, ~1.8 cores) loaded the laptop, EE busy 18-20 ms.
+    PROVISIONAL: guest time quanta would change nothing because the step is an integer tick count.
+    NEXT LEAD: the shaking is per-field picture (60 mode field offsets, SCANMSK; agent/hudgauge) or held
+    frames from overruns; auto 30->60 needs busy < 16.96 ms, so on a slow laptop auto holds 30.
 - [ ] **43. Profile-guided build of the recompiled code.** OWNER AGENTS. Instrument the Windows host (gcc
   `-fprofile-generate`, or clang `-fprofile-instr-generate` with llvm-mingw), run the Kelethin and cave walks
   (`HALOGEN_FPLOG=1,gpulive`, the pad-script loop) on the laptop, rebuild with the profile (generated code and

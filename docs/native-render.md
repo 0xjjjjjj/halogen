@@ -1507,6 +1507,53 @@ VIF1 7.3, gpuFx 5.2): no single cause, the steady cost there. Host presents (pps
 limit: cave 52.6 per s at efps 59.2 vs main's 55.1 at efps 51 (host pass p50 11.1 ms both). The mesh
 `unordered_map` is 0.3% of busy: a flat table would not show.
 
+### Guest time steps: no heartbeat in the engine (item 42, 2026-12-30, agent/timestep)
+
+How CoN steps time: `gameLoop` (0x2cf048) calls `engineGetAIStepCount` (0x1913d8) once per engine
+frame and runs `coreGameStep(n)` (0x2cee28), n fixed AI ticks (AI, animation, physics). In the 60
+fps mode n = clamp(`nextFrameDrop` + 1, 1, 2), and `nextFrameDrop` (0x4843f0) is never written, so
+n = 1 always. In the 30 fps mode n = clamp(`lastFrameVBlankCount`, 1, 2), the previous frame's T0
+(576 kHz, mode 0x82 set in engineInit) rounded to fields of 0x2626 ticks; a 30 mode frame is at
+least 2 fields, so n = 2. No wall-clock delta reaches the simulation: the step is an integer and
+the T0 rounding has half a field of margin, so host jitter cannot make it wobble. The other
+time reads (COP0 Count in gameLoop and save code, `VITimer::GetTime` in splash fx, VIStation
+and UI text) are not in the frame step. `engineLastAITime` (0x4843e8) is a T0 delta written and never read.
+
+FPLOG token `tstep` (`fps_mode.cpp`): per engine frame the n the game used, the mode, the fields
+its picture follows the previous one (flip at the first vblank after the frame end, one field
+after the previous flip, two in 30 mode), T0 at the busy read (after `texturePackDown`, as
+0x190aec reads it), `lastFrameVBlankCount`, and each mode flip with its cause; a `5s` and a
+`run` line. `HALOGEN_TSTEP_CSV=path` writes the frames there and, in the window host, the
+paced flips (`path.flips.csv`: flip time, stamp of the engine frame shown), joined by stamp.
+
+Laptop, Kelethin s10:0 walk (item pad script), 150 s, HOSTCLOCK replace GPU_DRAW ps2 distance,
+another `halogen-windows-host.exe` (not ours, started 9:28) using ~1.8 cores all the while:
+
+| run | n per frame | fields per frame | mode flips | efps, EE busy |
+|---|---|---|---|---|
+| offscreen FPS_MODE=60 | 1 on 100%, sd 0 | 1: 87-91%, 2: 9-13% | 0 | 54, 18.3 ms |
+| offscreen auto | 2 on 100%, sd 0 | 2 on 99-100% | 1 (60->30 at vb 1381) | 30 |
+| window FPS_MODE=60 | 1 tick per flip on 5698 of 5703 | holds 3-7 refreshes (4: 29%) | 0 | 51, 19.5 ms |
+| window auto | 2 ticks per flip on 3527 of 3527 | holds 2-9 refreshes (8: 50%) | 1 (60->30 at vb 1390) | 30 |
+| offscreen intro cutscene (boot, auto, vb 4050-4800) | 1 on 743 of 743 | 1 on 742 (one 7-field load) | 0 (60 mode) | 59.5 |
+
+Linux NORASTER: Kelethin walk auto n = 1 on every play frame, 0 flips; the intro cutscene in the
+60 mode, n = 1, 648 of 649 frames 1 field. So the step never wobbles; what varies is how long
+each step stays on screen: a frame over a field (EE busy 18-20 ms here) shows one tick for two
+fields, and in the window the host loop also ran late (759-763 passes per 5 s without a wait, so
+holds of 3/5/6 refreshes around the 4). That is the opposite of Croteam's heartbeat (constant
+display, variable step) and exact guest quanta cannot fix it: there is no measured step to make
+exact, and a missed field is a real overrun. `HALOGEN_TIME_QUANTA` was not added.
+
+Mode flips (auto): 60->30 needs 31 frames in a row that found the flip queue free
+(`switchTo30Counter`, i.e. each ended after the vblank its predecessor flipped at); on the laptop
+that is the first half second of play (T0 busy p50 17-24 ms over the last 32 frames). 30->60
+needs T0 busy under one 16.96 ms field (0x2626), the slack summed past 0x7273 (about 3 fields)
+with no slower frame between; at a busy p50 of 18 ms that never happens, so auto holds 30. In the
+boot run the flips (vb 4950/5799, 9369/10050) are outside the cutscene: loads (busy p50 49-56 ms)
+and then a 17.4 ms stretch. The cutscene shaking and the HUD gauges are therefore not time
+steps; the per-field picture (field offsets in the 60 mode, SCANMSK) is agent/hudgauge's lead.
+
 ## Widescreen world cull (item 34, 2026-12-28, agent/widecull)
 
 The cull is a 6-plane frustum test, no radius. `worldInit` calls `worldSetFrustum(50, 1.33, 80, 1)`
