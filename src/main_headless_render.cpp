@@ -3,6 +3,7 @@
 //
 // Usage: halogen-render [--max-calls N] <elf_file> [--cd-root DIR] [--mc-root DIR] [--dump-frames DIR]
 
+#include "runtime/ps2_vu1_thread.h"
 #include "halogen_grind.h"
 #include "load_save.h"
 #include "native/engine_draw.h"
@@ -379,6 +380,7 @@ static void detVblankHook(uint64_t tick)
 {
     if (tick % g_detEvery != 0)
         return;
+    vu1thread::sync(vu1thread::SyncVblank); // the host reads the GS while the guest waits
     HalogenGifLogMark(tick);
     std::unique_lock<std::mutex> lock(g_detMu);
     g_detPosted = tick;

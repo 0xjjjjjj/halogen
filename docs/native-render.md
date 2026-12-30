@@ -1486,3 +1486,39 @@ below 4:3 the hook calls the original unchanged. Top, bottom, near and far are n
 - Result, s10:0 frames 2900-2907, `HALOGEN_FPS_MODE=60` and `=30`: the G name crop is identical
   frame to frame (60: only a passing world particle differs), the U whole, no vertical shift in the
   world or HUD; H is crisp in both modes (identical at 30, small deinterlacer residue at 60).
+
+## VU1 thread (2026-12-30, agent/vu1thread)
+
+- **What runs where** (vendor `ps2_vu1_thread.cpp`, `ps2_memory.cpp` processPendingTransfersImpl,
+  default on, `HALOGEN_VU1_THREAD=0` or FPLOG token `novu1thread`: every kick inline as before): a
+  D1 (VIF1) or D2 (GIF) kick still gathers its chain on the EE (normal-mode kicks copy their source
+  bytes), sets the DMAC registers and queues the completion as before; the bytes go to a 1024-kick
+  SPSC ring and one worker runs them in kick order: PATH3 submits, VIF1 unpack, VU1 (native and
+  interpreter), XGKICK/DIRECT, the GifArbiter, the GS frontend, the CPU GS, the enginetex tap feed,
+  engine-draw emit and the HUD tap. So PATH1/2/3 keep today's order and so do the paraLLEl feed,
+  the tap and the HUD capture. VIF0 stays on the EE. The worker spins briefly, then sleeps on a
+  condition variable; the EE wakes it only when it sleeps.
+- **Where CoN observes VU1/GIF work** (HALOGEN_VU1_THREAD_STATS=1 counts each and the waits;
+  Kelethin s10:0, 4760 engine frames): FINISH only through PATH2 (VIF1 DIRECT, ~6 per frame, all
+  with FINISHMSK clear: the engine's reloadDMA(-2) chain), LABEL only through PATH3 (~94 per frame),
+  no SIGNAL anywhere, nothing through PATH1, no MSKPATH3. The engine never reads VPU_STAT (no CFC2
+  vi29 in the game code). EE touches of VU1 memory, GS privileged reads, GIF_STAT and VIF1 register
+  writes happen with the worker idle in the level.
+- **Sync points** (the EE waits until the ring is empty): drawWaitFinished (frame end, also without
+  engine draw), the det vblank park, GS IMR/SIGLBLID/BUSDIR writes and every GS privileged read,
+  EE access to VU1 memory, VIF1 register writes, VIF1 FIFO, GIF_STAT reads, the kernel GS/DMA stubs
+  that call processPendingTransfers (sceGsSyncPath: ~2 per frame), syncCoreSubsystems, and any
+  GS/arbiter entry from another thread. Display register writes do not wait (only the display
+  reads them). A CSR write merges its other bits at once and posts its SIGNAL/FINISH clear, so it
+  runs after the kicks before it (the FINISH ack in reloadDMA was ~6 full waits per frame).
+- **FINISH interrupts stay on the EE**: at the post the EE walks the bytes (PATH3 GIF tags; the VIF1
+  stream with the interpreter's own sizing, STCYCL and IMAGE continuation carried across posts) and
+  raises one INTC GS interrupt per FINISH A+D write at the same point as inline; the worker only
+  sets CSR and counts it off (`finLate`: one the EE did not predict, raised at the next EE sync;
+  0 in every run, `finCredit` 0).
+- **engine_draw**: a mesh is rebuilt only after its own queued emits ran (`Mesh::inFlight`), a slot
+  is reused only after its last emit (`g_slotTaken`); vu_world's flag accumulators are thread_local
+  (VU0 programs run on the EE meanwhile). The VU1 MSCAL callback takes FBRST from the kick and no
+  longer writes the EE context from the worker.
+- **Checks**: det charcreate with the thread on: 336 frame hashes identical to main's det
+  (/home/j/git/halogen/build-render/runs/grind/20261229-225317_regress-r6-39c).
