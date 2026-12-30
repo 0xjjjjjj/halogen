@@ -61,7 +61,6 @@ typedef struct halogen_gs_regs {
   uint64_t synch1, synch2, syncv;
   uint64_t dispfb1, display1, dispfb2, display2;
   uint64_t extbuf, extdata, extwrite, bgcolor;
-  uint64_t csr; /* bit 13 FIELD: the field the guest's last vblank started (interlace phase) */
 } halogen_gs_regs;
 
 /* Core -> host events. Any pointer may be NULL where a platform has no use for
