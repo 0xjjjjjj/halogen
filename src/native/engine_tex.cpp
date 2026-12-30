@@ -972,7 +972,8 @@ namespace
     void (*g_gif)(const uint8_t *, size_t, int) = nullptr; // setGifObserver
     constexpr size_t kBatch = 64u << 10; // small: short frame-end wait
     constexpr uint64_t kMaxQueued = 96ull << 20; // backpressure: the EE waits past this
-    constexpr size_t kSpares = 64, kBigSpares = 16; // recycled buffers kept (batch size, big ops)
+    constexpr size_t kSpares = 64, kBigSpares = 96; // recycled buffers kept (batch size, big ops)
+    constexpr size_t kBigBytes = 64u << 20;         // and at most this much in big ones
 
     // OpFeedIdle: OpFeed for an idle host GS (the worker compacts what it forwards)
     enum Op : uint8_t { OpFeed = 1, OpDraw = 2, OpTex0 = 3, OpReset = 4, OpFeedIdle = 5, OpCall = 6 };
@@ -1092,7 +1093,7 @@ namespace
         }
     }
 
-    // Under w.mu: a buffer back to its pool (a full big pool keeps its biggest)
+    // Under w.mu: a buffer back to its pool (a full big pool keeps its biggest, within kBigBytes)
     void giveSpare(Worker &w, std::vector<uint8_t> &&b)
     {
         b.clear();
@@ -1101,10 +1102,13 @@ namespace
             if (b.capacity() == kBatch + 4096u && w.spare.size() < kSpares) w.spare.push_back(std::move(b));
             return;
         }
-        if (w.big.size() < kBigSpares) { w.big.push_back(std::move(b)); return; }
+        size_t held = 0;
+        for (const auto &x : w.big) held += x.capacity();
+        if (w.big.size() < kBigSpares && held + b.capacity() <= kBigBytes) { w.big.push_back(std::move(b)); return; }
+        if (w.big.empty()) return;
         auto small = std::min_element(w.big.begin(), w.big.end(),
                                       [](const auto &x, const auto &y) { return x.capacity() < y.capacity(); });
-        if (small->capacity() < b.capacity()) small->swap(b);
+        if (small->capacity() < b.capacity() && held - small->capacity() + b.capacity() <= kBigBytes) small->swap(b);
     }
 
     std::atomic<std::thread::id> g_workerId{};
