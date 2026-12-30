@@ -1421,6 +1421,62 @@ stall, not engine work. The "before" runs were on a quiet machine (busy 12.5 ms)
 little besides the probe window; with other load (busy 13.3-13.9 ms, the 55.6-56.8 efps of main
 2ccb523) the late wakes are what pushed frames past their flip.
 
+### Laptop dips: texture decode bursts at capture (item 40, 2026-12-30, agent/lap60)
+
+`HALOGEN_FPLOG=..samp..` now also buckets busy samples by engine frame: `sself`/`sincl` are the
+samples of frames whose EE busy was over 16.7 ms (needs `ftdist`; `ftstat::g_seq`/`g_busyRing`),
+printed after `slow frames=N of M`. `tools/ee_samp_sym.py` names them like the other lists.
+
+Cause of the laptop dips (deployed main exe, `ftslow` lines, Kelethin s10:0 and cave s04:1 walks): frames
+of 40-110 ms with `texsync` 30-95 ms and 40-110 `decodes`, for tens of seconds while walking. The
+EE waited in captureGpu's `sync()` for the tap worker's decodes. `FPLOG dectrace` ([tmp], one line
+per decode) on a Linux Kelethin walk: 12958 decodes, 1.59 s; one TEX0 (T8 1024x1024 at TBP 0x3594,
+the game's atlas) was 37% of it: ~17 overlapping crops of up to 1016x509, all decoded again
+whenever any page of the atlas changed; a third of all decodes produced an image already held.
+`HALOGEN_GPU_TEX_KEEP=1` changed nothing (9491 distinct images in 95 s): not the sweep.
+
+- **Merged crops** (`mergeCrop`, `HALOGEN_GPU_TEX_MERGE=0` off): crops of >= 16K texels of one TEX0
+  share one image of their bounding box while it stays under 1.5x the larger of the two.
+- **Source-block key** (`srcKey`, `Tap::bySrc`): before a decode, a hash of the 256-byte blocks it
+  reads (in order) plus PSM/TBW/CSA, crop, CLUT and TEXA, without TBP; a hit reuses the image.
+- **Decode** (`decodeBand<P>`): templated per PSM, one block base per run, row bands on 3 helper
+  threads for >= 16K texels (`HALOGEN_GPU_TEX_THREADS`, 0 = worker only).
+  Linux walk: 12958 -> 7824 decodes, 1588 -> 905 ms; `HALOGEN_GPU_TEX_VERIFY=8` 272K textures, 0 differ.
+- **Late resolve** (`finishGpu`, `HALOGEN_GPU_TEX_LATE=0` off): captureGpu no longer syncs. It
+  builds the frame with tickets and posts `finishGpu` to the worker (after the frame's ops, before
+  frameDone's reset): forget, resolve draws/env/fx, engine2d::take, takeNew/takeDropped, publish.
+  `g_gpuPending` keeps a second capture from replacing an unfinished one. `sync()` is a no-op on
+  the worker. GPU dumps still finish inline.
+- **Water strips** (`HALOGEN_FX_STRIPS=0` off, `=2` checks): a PRE strip tag in the UV+XYZF2 fast
+  path is kept as strip vertices + ADC bytes (`GpuFrame::fxStrip`, batch kind | `kFxStrip`);
+  `gpuFxExpand` makes the triangle list in gpuTake on the host thread (and before a .gpf write, so
+  the dump contract is unchanged). Cave 3600 frames, 0 differ.
+- **HUD 0x3ce0 in SSE** (`run3ce0HudT<true>`, `HALOGEN_VU_SIMD=0/2` as for 0x1c0): the tile loop's
+  ADD/MUL/FTOI4/ITOF through `sv::`; cave 1.16M kicks vs scalar 0 differ; native check cave 1.57M,
+  Kelethin 3.93M kicks, 0 mismatches. Laptop cave share 11.6% -> 4.3% of EE busy.
+- gpuTake frees the host's previous frame (textures, meshes) on the host thread; the EE's
+  `reuseBuffers` used to (GpuFrame move-assign, 2% of cave busy in msvcrt).
+
+Laptop, FPLOG=1,gpulive(,ftdist), FPS_MODE=60, DRAW_DISTANCE=ps2, walk, efps per 5 s for t >= 30:
+
+| run | Kelethin mean / min | cave mean / min |
+|---|---|---|
+| main exe, 100 s | 55.61 / 44.39 | 50.01 / 36.26 |
+| decode + strips, 100 s | 58.03 / 43.50 (PNG window) | 58.62 / 54.23 |
+| all, 150 s, sampler on | 59.82 / 59.35 | 60.00 / 59.84 |
+| all, 10 min varied walk (`HALOGEN_FPLOG=1,gpulive,ftdist`) | 59.91 / 59.20 | 59.29 / 48.08 |
+| + worker frees/strips, 512 MB cap, 10 min, sampler on | - | 59.46 / 52.31 |
+| main exe, same cave walk, first 430 s | - | 50.90 / 27.32 |
+
+The 43.5 of the second row is the PNG capture (`pgsorig`: paraLLEl full for the PNG, a 1.5 s host GS
+queue stall); gate runs pass `--png-frames` past the end. Left on the laptop EE (cave, % of busy):
+msvcrt 9.6 (tap append copies 3.3, vector inserts 2.2), run1c0T 8.8, emit 7.3, VIF1 6.9, gpuFx 4.8,
+run3ce0Hud 4.3. Over the 10 min cave walk 3524 of 33817 frames were over 16.7 ms busy (the water-heavy
+part around ef 20000-30000) and their samples match the average (msvcrt 10.2, run1c0T 9.8, emit 7.8,
+VIF1 7.3, gpuFx 5.2): no single cause, the steady cost there. Host presents (pps) are the next laptop
+limit: cave 52.6 per s at efps 59.2 vs main's 55.1 at efps 51 (host pass p50 11.1 ms both). The mesh
+`unordered_map` is 0.3% of busy: a flat table would not show.
+
 ## Widescreen world cull (item 34, 2026-12-28, agent/widecull)
 
 The cull is a 6-plane frustum test, no radius. `worldInit` calls `worldSetFrustum(50, 1.33, 80, 1)`
