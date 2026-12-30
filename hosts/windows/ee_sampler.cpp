@@ -75,7 +75,11 @@ namespace
         const uint64_t skip[5] = {key(reinterpret_cast<const void *>(opNew)),
                                   key(reinterpret_cast<const void *>(&__emutls_get_address)),
                                   key(reinterpret_cast<const void *>(&pthread_getspecific)),
+#ifdef __clang__ // llvm-mingw's clock_gettime is a header inline: its address duplicates libpthread's
+                                  key(nullptr),
+#else
                                   key(reinterpret_cast<const void *>(&clock_gettime)),
+#endif
                                   key(reinterpret_cast<const void *>(&ps2host::now))};
         std::vector<uint64_t> keys;
         keys.reserve(64); // no heap call while the EE is suspended (it may hold the heap lock)
