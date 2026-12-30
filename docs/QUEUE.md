@@ -68,7 +68,7 @@ Non-goals: a readable decompilation of the whole game (item 13b is stopped), onl
 other projects. Why the games slow down (research 2026-12-28): on PS2 the engine drops to a 30/25 fps mode when a
 frame does not fit (big battles, particles); under PCSX2 it is far worse in caves, near fires and chasms because
 the game reads the render target back to the CPU (PCSX2 Q2 2016 report) and thrashes textures.
-Lanes: the owner's agents do items 28-33; Codex does items 31a-31g, 36, 36b, 39a and 39b.
+Lanes: the owner's agents do items 28-33; Codex does items 31a-31g, 36, 36b, 39a, 39b and 39c.
 - **Oracles:** PCSX2 pictures (`docs/reference/`), save states and GS dumps in the gitignored `oracle/` and
   `output/`; our emulated path for vertex-exact checks.
 
@@ -527,6 +527,16 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     llvm-mingw variant would match literally). regress r6-39b 8/8 (det 336/336, replay 776/776, sigdb 7/7,
     4 smokes) and the gcc build-win relink both pass. Windows timing is the owner agents' job; winbridge
     run-host only runs the deployed exe, so the llvm exe was not smoke-run on Windows.
+- [ ] **39c. ARM64 build blockers from 39a (Codex).** Fix the two blockers in `docs/port-arm64.md`: (1) halogen's root
+  CMake adds `vendor/PS2Recomp/ps2xIOP` and `ps2xRuntime` directly, bypassing the vendor CMake that fetches sse2neon
+  v1.9.1, defines `USE_SSE2NEON` and sets NEON flags on aarch64: bring that wiring into halogen's root CMake for
+  `CMAKE_SYSTEM_PROCESSOR` aarch64/arm64 (Apple and Linux), x86 unchanged; (2) guard the unguarded `<smmintrin.h>` in
+  `src/native/vu_world.cpp` (and any other unguarded x86 include the audit lists) behind the same switch. No Mac is
+  available: prove the arm64 path by configuring and compiling the runtime, IOP and `src/native` (not the generated
+  code) with clang `--target=aarch64-linux-gnu` (or `arm64-apple-macos` with `-fsyntax-only` if no sysroot), and list
+  what still fails. **Gate:** x86 Linux det (`tools/regress.sh` without --win) and the gcc Windows build pass unchanged;
+  the arm64 compile of those targets has zero x86-intrinsic errors; remaining failures (if any) are listed in
+  `docs/port-arm64.md`.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
   Partial run 2026-12-29 on the Demon Stone prototype already in `bin/` (SLUS_208.04, Stormfront's licensed
