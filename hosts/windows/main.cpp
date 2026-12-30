@@ -303,8 +303,7 @@ void doVsync(GSInterface &iface, const halogen_gs_regs &regs, WinHost &host)
 // Live-controller support (item 18): the first connected SDL game controller
 // drives the pad. Buttons follow the standard gamecontroller layout; stick
 // axes map to the 0x80-centred bytes halogen_pad_state wants, with a ~30%
-// dead zone. Y is inverted so "stick up" reads above centre - an assumption
-// to verify on the first playtest; the guest stub only forwards the byte.
+// dead zone. Y is not inverted: SDL and the PS2 pad both put "up" at the low end (playtest 12-30).
 void rescanControllers(WinHost &host)
 {
     for (SDL_GameController *c : host.controllers)
@@ -368,9 +367,9 @@ void pollController(WinHost &host, halogen_pad_state &pad)
     if (host.controllers.empty())
     {
         pad.lx = stickFrom(klx);
-        pad.ly = stickFrom(-kly);
+        pad.ly = stickFrom(kly); // SDL and the PS2 pad agree: low Y is up
         pad.rx = stickFrom(krx);
-        pad.ry = stickFrom(-kry);
+        pad.ry = stickFrom(kry);
         return;
     }
     SDL_GameController *c = host.controllers.front();
@@ -414,9 +413,9 @@ void pollController(WinHost &host, halogen_pad_state &pad)
     // A held movement key wins over the stick on that axis.
     const auto ax = [&](SDL_GameControllerAxis a, int kv) { return kv ? kv : SDL_GameControllerGetAxis(c, a); };
     pad.lx = stick(ax(SDL_CONTROLLER_AXIS_LEFTX, klx));
-    pad.ly = stick(-ax(SDL_CONTROLLER_AXIS_LEFTY, kly));
+    pad.ly = stick(ax(SDL_CONTROLLER_AXIS_LEFTY, kly)); // SDL and the PS2 pad agree: low Y is up
     pad.rx = stick(ax(SDL_CONTROLLER_AXIS_RIGHTX, krx));
-    pad.ry = stick(-ax(SDL_CONTROLLER_AXIS_RIGHTY, kry));
+    pad.ry = stick(ax(SDL_CONTROLLER_AXIS_RIGHTY, kry));
 }
 
 // Sound (default on, HALOGEN_AUDIO=0 off): the core's 48 kHz mix into an SDL queue.
