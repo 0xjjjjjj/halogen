@@ -37,13 +37,16 @@ void classify(const std::vector<Prim> &all, Frame &out)
     // letterbox band (42-373) and the bars and subtitles are drawn outside it, full height
     struct { uint16_t scissor[4]; } w{{all[first3d].scissor[0], all[first3d].scissor[1], all[first3d].scissor[2],
                                        all[first3d].scissor[3]}};
+    // Clamped to the displayed frame: dialog windows set a scissor far past it, which shrank the HUD
+    const uint16_t maxX = uint16_t(std::max<uint32_t>(w.scissor[1], fbw * 64u - 1u));
+    const uint16_t maxY = std::max<uint16_t>(w.scissor[3], 447u);
     for (const Prim &p : all)
         if (p.fbp == target && p.fbw == fbw)
         {
             w.scissor[0] = std::min(w.scissor[0], p.scissor[0]);
-            w.scissor[1] = std::max(w.scissor[1], p.scissor[1]);
+            w.scissor[1] = std::min(maxX, std::max(w.scissor[1], p.scissor[1]));
             w.scissor[2] = std::min(w.scissor[2], p.scissor[2]);
-            w.scissor[3] = std::max(w.scissor[3], p.scissor[3]);
+            w.scissor[3] = std::min(maxY, std::max(w.scissor[3], p.scissor[3]));
         }
     out.width = w.scissor[1] - w.scissor[0] + 1u;
     out.height = w.scissor[3] - w.scissor[2] + 1u;
