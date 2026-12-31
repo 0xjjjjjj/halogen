@@ -51,10 +51,12 @@ namespace enginedraw
             enginetex::DrawState tex; // GS texture/test/blend state at the kick (HALOGEN_GPU_DRAW_TEX)
             uint32_t colBase = 0;     // first RGBA of this draw in `colors` (one per mesh vertex)
             uint32_t lit = 0;         // 1: colours are the VU's per-vertex output at the kick
+                                      // 2: the GPU lights it, colBase = its light rows in `palette`
         };
         std::vector<Draw> draws;
         std::vector<float> palette; // VU rows (vec4) of every skinned draw, copied at the kick
         std::vector<uint8_t> colors; // RGBAQ bytes (0x80 = 1.0) per draw and mesh vertex: the VU lighting
+        std::vector<uint32_t> cpuCol; // HALOGEN_GPU_LIGHT_CHECK: per draw, its CPU colBase (~0u: none)
         std::vector<enginetex::TexImage> textures; // decoded since the last frame handed over
         std::vector<uint64_t> texDropped; // texture ids the tap dropped: free before adding `textures`
         // Effects (particles, shadows, water, trails): GS-window vertices, Q = 1/w (native-render.md 5)
