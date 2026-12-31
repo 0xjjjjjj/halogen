@@ -3,6 +3,7 @@
 
 namespace eesamp
 {
-    void attach(); // on the EE thread: duplicate its handle and start sampling
+    // On the EE thread: duplicate its handle and start sampling; an announce retargets an earlier guess
+    void attach(bool announce = false);
     void report(); // stop and print the top functions (exe RVAs) to stderr
 }

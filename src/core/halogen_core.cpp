@@ -14,6 +14,7 @@
 #include "../native/fps_mode.h"
 #include "../native/frame_stats.h"
 #include "../native/draw_distance.h"
+#include "../native/tex_stream.h"
 #include "../native/engine_draw.h"
 #include "../native/profile.h"
 #include "../native/snd/native_sound.h"
@@ -332,6 +333,7 @@ extern "C" halogen_core *halogen_core_create(const halogen_core_config *config,
     enginedraw::install(runtime); // HALOGEN_ENGINE_DRAW / HALOGEN_GPU_DRAW; nothing without them
     fpsmode::install(runtime); // HALOGEN_FPS_MODE=60|30; nothing when unset
     drawdist::install(runtime); // HALOGEN_DRAW_DISTANCE; wide by default with HALOGEN_GPU_DRAW=1
+    texstream::install(runtime); // world texture streaming budget; FPLOG texstream
     caveprof::install(runtime); // HALOGEN_CAVELOG; last, it chains over the hooks above
     runtime.gs().setHostPresentationMode(config->present_no_pixels == 0, false);
     GSCpuBackend::SetHostRasterOff(config->present_no_pixels != 0); // the host draws the picture

@@ -168,13 +168,16 @@ namespace
 
 }
 
-    void attach()
+    void attach(bool announce)
     {
-        if (g_ee.load() || !wanted()) return;
+        static bool announced = false;
+        if (!wanted() || announced || (g_ee.load() && !announce)) return;
+        announced = announce;
         HANDLE h = nullptr;
         DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &h,
                         THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, 0);
-        g_ee.store(h);
+        // the tap worker's forwarded transfers can come first; the old handle stays open (one leak)
+        if (g_ee.exchange(h)) return;
         g_thread = std::thread(loop);
     }
 

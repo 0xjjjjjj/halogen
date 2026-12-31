@@ -240,6 +240,7 @@ add_executable(halogen-render
     src/native/cave_prof.cpp  # HALOGEN_CAVELOG (item 28)
     src/native/fps_mode.cpp  # HALOGEN_FPS_MODE (item 30)
     src/native/draw_distance.cpp  # HALOGEN_DRAW_DISTANCE (item 34)
+    src/native/tex_stream.cpp  # world texture streaming budget
     src/native/engine_fx.cpp  # GPU-frame effects (particles)
     src/native/engine_2d.cpp  # HUD capture for HALOGEN_GPU_DRAW
     src/native/engine_2d_classify.cpp
@@ -335,6 +336,7 @@ add_executable(halogen-reference-host
     src/native/cave_prof.cpp  # HALOGEN_CAVELOG (item 28)
     src/native/fps_mode.cpp  # HALOGEN_FPS_MODE (item 30)
     src/native/draw_distance.cpp  # HALOGEN_DRAW_DISTANCE (item 34)
+    src/native/tex_stream.cpp  # world texture streaming budget
     src/native/engine_fx.cpp
     src/native/engine_2d.cpp  # HUD capture for HALOGEN_GPU_DRAW
     src/native/engine_2d_classify.cpp
@@ -382,6 +384,7 @@ if(HALOGEN_HAVE_PARALLEL_GS)
     src/native/cave_prof.cpp  # HALOGEN_CAVELOG (item 28)
     src/native/fps_mode.cpp  # HALOGEN_FPS_MODE (item 30)
     src/native/draw_distance.cpp  # HALOGEN_DRAW_DISTANCE (item 34)
+    src/native/tex_stream.cpp  # world texture streaming budget
     src/native/engine_fx.cpp
     src/native/engine_2d.cpp  # HUD capture for HALOGEN_GPU_DRAW
     src/native/engine_2d_classify.cpp

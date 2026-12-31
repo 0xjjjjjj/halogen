@@ -130,7 +130,7 @@ void onGsTransfer(void *user, uint8_t path, const uint8_t *data, uint32_t size,
     auto *host = static_cast<WinHost *>(user);
     if (!data || !size)
     { // the core's EE thread announces itself before its transfers move to the tap worker
-        eesamp::attach();
+        eesamp::attach(true);
         return;
     }
     if (host->transfers.fetch_add(1, std::memory_order_relaxed) == 0) eesamp::attach();
