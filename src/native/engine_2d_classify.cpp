@@ -2,6 +2,7 @@
 #include "engine_2d.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace engine2d
 {
@@ -13,6 +14,7 @@ void classify(const std::vector<Prim> &all, Frame &out)
     out.grabs.clear();
     out.distort.clear();
     out.sprites3d.clear();
+    out.under.clear();
     out.scratch.clear();
     out.scratchPrims.clear();
     out.scratchDraws.clear();
@@ -37,21 +39,44 @@ void classify(const std::vector<Prim> &all, Frame &out)
     // letterbox band (42-373) and the bars and subtitles are drawn outside it, full height
     struct { uint16_t scissor[4]; } w{{all[first3d].scissor[0], all[first3d].scissor[1], all[first3d].scissor[2],
                                        all[first3d].scissor[3]}};
+    // Clamped to the displayed frame: dialog windows set a scissor far past it, which shrank the HUD
+    const uint16_t maxX = uint16_t(std::max<uint32_t>(w.scissor[1], fbw * 64u - 1u));
+    const uint16_t maxY = std::max<uint16_t>(w.scissor[3], 447u);
     for (const Prim &p : all)
         if (p.fbp == target && p.fbw == fbw)
         {
             w.scissor[0] = std::min(w.scissor[0], p.scissor[0]);
-            w.scissor[1] = std::max(w.scissor[1], p.scissor[1]);
+            w.scissor[1] = std::min(maxX, std::max(w.scissor[1], p.scissor[1]));
             w.scissor[2] = std::min(w.scissor[2], p.scissor[2]);
-            w.scissor[3] = std::max(w.scissor[3], p.scissor[3]);
+            w.scissor[3] = std::min(maxY, std::max(w.scissor[3], p.scissor[3]));
         }
     out.width = w.scissor[1] - w.scissor[0] + 1u;
     out.height = w.scissor[3] - w.scissor[2] + 1u;
+    auto toWindow = [&w](const Prim &p) { // buffer pixels relative to the window, scissor likewise
+        Prim q = p;
+        for (uint32_t k = 0; k < q.nv; ++k)
+        {
+            q.v[k].x -= p.ofx + w.scissor[0];
+            q.v[k].y -= p.ofy + w.scissor[2];
+        }
+        if (q.scanmsk >= 2u && (w.scissor[2] & 1u)) q.scanmsk ^= 1u; // SCANMSK parity is of the window row
+        q.scissor[0] = uint16_t(p.scissor[0] - std::min(p.scissor[0], w.scissor[0]));
+        q.scissor[1] = uint16_t(p.scissor[1] - std::min(p.scissor[1], w.scissor[0]));
+        q.scissor[2] = uint16_t(p.scissor[2] - std::min(p.scissor[2], w.scissor[2]));
+        q.scissor[3] = uint16_t(p.scissor[3] - std::min(p.scissor[3], w.scissor[2]));
+        return q;
+    };
     for (size_t i = 0; i < first3d; ++i)
     { // Kelethin: 20 untextured sprites (fog colour 39,53,56) cover the target before the 3D
         const Prim &p = all[i];
         const uint32_t rgb = uint32_t(p.v[1].rgba[0]) | uint32_t(p.v[1].rgba[1]) << 8 | uint32_t(p.v[1].rgba[2]) << 16;
-        if (p.fbp == target && p.fbw == fbw && p.type == 6u && !p.tme && p.nv >= 2u) out.clear = rgb | 0xFF000000u;
+        const bool tall = p.nv >= 2u && std::fabs(p.v[1].y - p.v[0].y) * 4.0f >= float(out.height) * 3.0f;
+        // only a full-height flat sprite is the clear (the status screen's green slot highlight is not)
+        if (p.fbp == target && p.fbw == fbw && p.type == 6u && !p.tme && tall) out.clear = rgb | 0xFF000000u;
+        // status screen: the backdrop, panels and grid go into the target before the 3D model
+        const bool z = ((p.test >> 16) & 1u) && ((p.test >> 17) & 3u) != 1u;
+        if (p.fbp == target && p.fbw == fbw && (p.tme || !tall) && p.nv >= 2u && !z && p.type != kCopy)
+            out.under.push_back(toWindow(p));
         // the previous frame's copy into the shown buffer, TFX MODULATE/HIGHLIGHT by 170 (1.33x, less in fades)
         if (p.fbp != target && p.tbw == fbw && p.type == 6u && p.tme && p.nv >= 2u && p.tfx != 1u && !out.post)
             out.post = rgb | 0xFF000000u;
@@ -134,18 +159,7 @@ void classify(const std::vector<Prim> &all, Frame &out)
             continue;
         }
         if (p.fbp != target || p.fbw != fbw || (zte && !always)) continue;
-        Prim q = p;
-        for (uint32_t k = 0; k < q.nv; ++k)
-        {
-            q.v[k].x -= p.ofx + w.scissor[0];
-            q.v[k].y -= p.ofy + w.scissor[2];
-        }
-        if (q.scanmsk >= 2u && (w.scissor[2] & 1u)) q.scanmsk ^= 1u; // SCANMSK parity is of the window row
-        q.scissor[0] = uint16_t(p.scissor[0] - std::min(p.scissor[0], w.scissor[0]));
-        q.scissor[1] = uint16_t(p.scissor[1] - std::min(p.scissor[1], w.scissor[0]));
-        q.scissor[2] = uint16_t(p.scissor[2] - std::min(p.scissor[2], w.scissor[2]));
-        q.scissor[3] = uint16_t(p.scissor[3] - std::min(p.scissor[3], w.scissor[2]));
-        out.prims.push_back(q);
+        out.prims.push_back(toWindow(p));
     }
 }
 }

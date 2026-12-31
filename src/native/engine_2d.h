@@ -40,6 +40,7 @@ namespace engine2d
         std::vector<Prim> distort; // raw GS window x/y; z-tested, so v[k].q holds the GS Z (FST)
         // z-tested prims the EE sent (PATH2: face sprites, lamp and fire glows), raw like distort
         std::vector<Prim> sprites3d;
+        std::vector<Prim> under; // 2D drawn into the target before the 3D (status-screen backdrop)
         // Blob shadows: sprites into a small target (x/y local pixels), then z-tested prims sample it
         struct Scratch { uint32_t fbp = 0, w = 0, h = 0, first = 0, count = 0; };
         std::vector<Scratch> scratch;

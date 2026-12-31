@@ -204,9 +204,10 @@ void drawFade(Device &device, CommandBuffer &cmd, const ImageView &under, const 
 }
 
 void drawHud(Device &device, CommandBuffer &cmd, const MeshCache &cache, const engine2d::Frame &hud,
-             const Options &opt)
+             const Options &opt, const std::vector<engine2d::Prim> *list)
 {
-    if (hud.prims.empty() || !hud.width || !hud.height) return;
+    const std::vector<engine2d::Prim> &prims = list ? *list : hud.prims;
+    if (prims.empty() || !hud.width || !hud.height) return;
     if (const char *s = std::getenv("HALOGEN_GPU_2D"); s && std::atoi(s) == 0) return;
     ResourceLayout vl{}, fl{};
     vl.input_mask = 0x3Fu;
@@ -269,7 +270,7 @@ void drawHud(Device &device, CommandBuffer &cmd, const MeshCache &cache, const e
         run.clear();
     };
     auto restore = [&]() { cmd.set_scissor({{0, 0}, {opt.width, opt.height}}); };
-    for (const auto &p : hud.prims)
+    for (const auto &p : prims)
     {
         float as = 1.0f;
         bool fix = false;
