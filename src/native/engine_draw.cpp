@@ -1076,6 +1076,7 @@ namespace
         if (g_gdEvery > 0 && frame % g_gdEvery == 0) everyDue = true;
         if (everyDue && hostIdle) atDump = true, everyDue = false;
         gvhListCapture(frame); // r6.39h: sparse GPF list (see below)
+        bool captured = false;
         if (g_gpu && !g_gpuDump.empty() && hostIdle && // a frame the host has not taken must not be replaced
             (atDump || (presentNo() >= g_gd0 && presentNo() <= g_gd1)) &&
             (atDump || presentNo() != dumped))
@@ -1120,13 +1121,21 @@ namespace
                          presentNo(), (unsigned long long)ms, out.draws.size(), out.hud.prims.size(), name + 1);
             if (atDump && ++g_gdDone >= g_gdN) g_gdTail = presentNo() + 12;
         }
-        else if (g_gpu && (gpuWanted() || gpuprof::level() >= 2)) captureGpu(static_cast<uint64_t>(frame));
+        else if (g_gpu && fxLive() && (gpuWanted() || gpuprof::level() >= 2))
+            captureGpu(static_cast<uint64_t>(frame)), captured = true;
         else if (g_gpu)
         {
             std::lock_guard<std::mutex> lk(g_gpuKickMutex);
             g_gpuKickN = 0;
             g_kick240.clear();
             gpuFxTake(nullptr);
+        }
+        if (g_gpu)
+        { // the next frame records fx unless no host has asked for a frame in 30 (dumps: always)
+            static uint32_t sinceWant = 0;
+            const bool asked = captured || g_gpuWant.load() || !g_gpuDump.empty() || gpuprof::level() >= 2;
+            sinceWant = asked ? 0u : sinceWant + 1u;
+            setFxLive(sinceWant < 30u);
         }
         if (g_polyTex.size() > 8192u) g_polyTex.clear(); // keys of meshes long gone
         else for (auto &kv : g_polyTex) kv.second.n = 0;
@@ -1242,8 +1251,8 @@ namespace
 {
     // 0x210 (run210 loop 0x1740): bone palette from the header, lights vf5-vf12, cap qword 1023.w
     void bones(const Mesh &m, const VU1State &st, const uint8_t *data, std::vector<float> &scr,
-               std::vector<float> &rgba, std::vector<float> &env)
-    {
+               std::vector<float> &rgba, std::vector<float> &env, const uint8_t *want = nullptr)
+    { // want: per vertex, 0 = its screen position is never read (trimmed GIF); null: every vertex
         auto row = [&](uint32_t a, float *v) { std::memcpy(v, data + (a & 0x3FFu) * 16u, 16); };
         float k1023[4], k1022[4];
         row(1023u, k1023);
@@ -1302,7 +1311,8 @@ namespace
                 for (int c = 0; c < 3; ++c) p[c] = static_cast<float>(m.pos[i * 3 + c]) / 16.0f;
                 for (int c = 0; c < 3; ++c) n[c] = static_cast<float>(m.nrm[i * 3 + c]) / 32768.0f;
                 float clip[4], nr[3], d[4];
-                for (int c = 0; c < 4; ++c)
+                const bool pos = !want || want[i];
+                for (int c = 0; c < 4 && pos; ++c)
                 {
                     float acc = M[0][c] * p[0];
                     acc = acc + M[1][c] * p[1];
@@ -1334,6 +1344,7 @@ namespace
                     acc = acc + st.vf[12][c] * d[3];
                     rgba[i * 4 + c] = std::min(st.vf[5][c] + acc, cap);
                 }
+                if (!pos) continue;
                 const float q = clip[3] != 0.0f ? 1.0f / clip[3] : 3.4e38f;
                 scr[i * 3] = clip[0] * q + bxy;
                 scr[i * 3 + 1] = clip[1] * q + bxy;
@@ -1390,9 +1401,20 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
     float base[4];
     std::memcpy(base, colour, 16);
     env.assign(model ? npos * 2u : 0u, 524480.0f);
-    if (model) bones(m, st, data, scr, rgba, env);
+    // Host GS idle: only the last 4 records per kick reach the GIF
+    const bool trim = g_gpu && enginetex::forwardIdle();
+    static std::vector<uint8_t> want; // model + trim: the vertices those records read
+    if (model && trim)
+    {
+        want.assign(npos, 0);
+        for (const Mesh::MBatch &b : m.mb)
+            for (uint32_t r = b.nloop > 4u ? b.nloop - 4u : 0u; r < b.nloop; ++r)
+                if (const int32_t pi = m.recs[b.rec0 + r].pos; pi >= 0 && size_t(pi) < npos) want[size_t(pi)] = 1;
+    }
+    if (model) bones(m, st, data, scr, rgba, env, model && trim ? want.data() : nullptr);
     enginetex::DrawState ts, envTs;
-    if (g_gpu && enginetex::enabled() && !m.mb.empty())
+    const bool gpuNow = g_gpu && fxLive(); // no capture this frame: no texture state, colours, palette
+    if (gpuNow && enginetex::enabled() && !m.mb.empty())
     {
         const Mesh::MBatch &b0 = m.mb[0];
         // 0x220: the first kick (second tag, PRIM CTXT 2, env UV) is the env map; the GPU mesh carries the
@@ -1400,8 +1422,6 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
         ts = enginetex::drawState(b0.direct.data(), b0.direct.size(), b0.tag, m.uvRect);
         if (model && b0.prog == 0x220u && envPass()) envTs = enginetex::drawState(nullptr, 0, b0.tag + 16);
     }
-    // Host GS idle (the Vulkan picture is shown): only the last 4 records per kick reach the GIF
-    const bool trim = g_gpu && enginetex::forwardIdle();
     auto project = [&](size_t i, const float *p) {
         float clip[4];
         for (int c = 0; c < 4; ++c)
@@ -1450,7 +1470,7 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
         }
         if (!trim) project(i, p);
     }
-    if (g_gpu)
+    if (gpuNow)
     { // GPU copy: RGBAQ bytes per stored vertex as the GS reads them (low byte of each lane)
         gpuprof::Scope sc(gpuprof::EmitCol);
         PolyKick *pk = nullptr; // world polyset: a reused slot (its col keeps its capacity), <= 64 a frame

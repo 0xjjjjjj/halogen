@@ -67,6 +67,7 @@ namespace enginedraw
         std::vector<FxTex> fxTex;
         // Strip batches (kind | kFxStrip) index these strip vertices; gpuTake expands them into fx
         static constexpr uint32_t kFxStrip = 0x80000000u;
+        static constexpr uint32_t kFxSprite = 0x40000000u; // fxStrip pairs: the 2 corners of each sprite
         std::vector<FxVertex> fxStrip;
         std::vector<uint8_t> fxStripAdc; // per strip vertex: 1 = ADC (no triangle ends at it)
         // 0x220 env-map pass of a skinned draw: drawn before it with envUv (texels) as its UV
@@ -85,6 +86,11 @@ namespace enginedraw
     void gpuKick240(const uint8_t *gif, size_t bytes); // native 0x240 kick: GS state for its mesh
     void gpuFxTake(GpuFrame *f); // moves the effects since the last frame end into f (null: drop)
     void gpuFxExpand(GpuFrame &f); // strip batches into fx triangles (host thread; before a dump)
+    // Host GS idle: drop the loops of a particle kick's geometry tags that only gpuFx reads
+    void gpuFxTrim(std::vector<uint8_t> &gif);
+    // gpuFx records only while the host takes frames (latched at engine frame ends, engine_draw.cpp)
+    void setFxLive(bool live);
+    bool fxLive();
     const PS2Runtime *gpuRuntime();
     // The host dropped these GPU meshes (MeshCache::evict): hand them over again when next drawn
     void gpuForget(const std::vector<uint64_t> &keys);

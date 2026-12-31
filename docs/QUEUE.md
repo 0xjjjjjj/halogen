@@ -1096,6 +1096,34 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   - NEXT LEAD: a laptop profile with FPLOG=1,gpulive,texstream,samp; worldpop measured 51-60 efps in the
     cutscene offscreen WITHOUT gpulive, so the window's per-frame render/handover is unmeasured. A save beside
     the boss arena would make the cutscene fire every run.
+- [ ] **48. Ice spell slowdown.** OWNER AGENTS. Owner playtest 2026-12-31 (laptop, s14:3): mashing the ice spell
+  (O / CIRCLE, keyboard F; FrostStorm) slows both pictures. **Gate:** mashing holds 60 efps on the laptop in both
+  renderers, VU1 thread off; regress --win 10/10. PARTIAL 2026-12-31 (agent/icespell): busy -20%, gate not met:
+  laptop mashing still runs 39-46 efps (busy 21-25 ms), about 2x the desktop's cost per frame.
+  - Measured (desktop Windows, offscreen, HOSTCLOCK replace FPS_MODE=60 wide, CLASSIC_WARM=0 as on the laptop,
+    thread off; pad: CIRCLE every 40 host frames, HALOGEN_TEST_GODMODE=2 keeps energy full): ~1000 kicks of 0xc0
+    per engine frame, 58k fx triangles. Main-branch profile: 0xc0 11%, emit 8%, gpuFx 10%, msvcrt copies 9%,
+    interpreted VU1 programs ~12% (the weapon swoosh overlay 0x3cf0: 36 kicks a frame at ~75 us each on Linux, 2.7
+    ms per frame), resetScheduler per kick ~1%. A third of the tap feed is PATH3 texture uploads (~42 a frame).
+  - Changes (all default on): PATH1 particle trim while the Vulkan picture is shown (gpuFxTrim, HALOGEN_FX_TRIM);
+    sprite corners expanded on the host (HALOGEN_FX_SPRITES=2 checks: 983k kicks, 0 differ); GS::getContextRgbaq
+    instead of the debug snapshot per kick; emit skips unread model screen positions under the trim; no gpuFx /
+    emit GPU copies while the host takes no frames (F9 original in the window); native VU1 0x3cf0, 0x130, 0xd0,
+    0x140, 0xa0 (NATIVE_VU_CHECK 1.57M + 1.05M kicks, 0 mismatches); VU1 resetScheduler only before
+    interpreting; SSE sticky flags in a local. Test switch HALOGEN_TEST_GODMODE=2 also refills energy (+0xc4/+0xc8).
+  - Desktop A/B, main exe vs this branch, back to back, GODMODE=1 (finite energy), casting window t 30-55 s
+    (efps mean/min, busy ms): enhanced (gpulive) 52.66/47.54 12.20 -> 55.09/49.89 10.32; original (GPU_PRESENT=0,
+    no takes, as the window after F9) 53.22/49.03 12.10 -> 53.68/50.49 10.90, whole 150 s busy 11.30 -> 8.83.
+    Sustained casting (GODMODE=2) busy 14.24 (trim only) -> 12.04. Desktop efps is GPU-bound (LLM in VRAM).
+  - Laptop A/B (i7-9750H), main exe vs halogen-windows-host.icespell.exe (5cd1b14), back to back, same pad, GODMODE=1,
+    150 s; casting never stopped in these runs (~830 0xc0 kicks per frame throughout). efps mean/min, busy ms:
+    enhanced (gpulive) t 30-55 36.72/29.37 27.23 -> 39.63/29.62 22.76; t >= 30 37.75/29.37 26.53 -> 45.72/29.62
+    21.27. Original (GPU_PRESENT=0, no takes) t 30-55 34.45/24.98 29.56 -> 42.18/29.73 23.66; t >= 30 35.42/24.98
+    28.31 -> 39.04/29.53 25.25. Logs /tmp/icespell/lap_ab2_*.log.
+  - Regress --win 10/10 (build-render/runs/regress/20261231-124418_icespell); det 336/336 identical to integ16.
+  - Left: 60 needs another ~8-10 ms per frame on the laptop. 0xc0 itself (exact VU flags, ~13% of busy), emit
+    lighting (~9%), the PATH3 texture copies (arbiter queue + tap batch, ~42 uploads a frame), interpreted 0x3cd0
+    and 0x210 fallbacks; the VU1 thread (off, fire smears) remains the larger lever.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
   Partial run 2026-12-29 on the Demon Stone prototype already in `bin/` (SLUS_208.04, Stormfront's licensed
