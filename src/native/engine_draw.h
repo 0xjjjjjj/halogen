@@ -88,6 +88,9 @@ namespace enginedraw
     void gpuFxExpand(GpuFrame &f); // strip batches into fx triangles (host thread; before a dump)
     // Host GS idle: drop the loops of a particle kick's geometry tags that only gpuFx reads
     void gpuFxTrim(std::vector<uint8_t> &gif);
+    // gpuFx records only while the host takes frames (latched at engine frame ends, engine_draw.cpp)
+    void setFxLive(bool live);
+    bool fxLive();
     const PS2Runtime *gpuRuntime();
     // The host dropped these GPU meshes (MeshCache::evict): hand them over again when next drawn
     void gpuForget(const std::vector<uint64_t> &keys);

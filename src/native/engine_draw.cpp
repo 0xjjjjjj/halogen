@@ -1055,6 +1055,7 @@ namespace
         if (g_gdEvery > 0 && frame % g_gdEvery == 0) everyDue = true;
         if (everyDue && hostIdle) atDump = true, everyDue = false;
         gvhListCapture(frame); // r6.39h: sparse GPF list (see below)
+        bool captured = false;
         if (g_gpu && !g_gpuDump.empty() && hostIdle && // a frame the host has not taken must not be replaced
             (atDump || (presentNo() >= g_gd0 && presentNo() <= g_gd1)) &&
             (atDump || presentNo() != dumped))
@@ -1099,13 +1100,21 @@ namespace
                          presentNo(), (unsigned long long)ms, out.draws.size(), out.hud.prims.size(), name + 1);
             if (atDump && ++g_gdDone >= g_gdN) g_gdTail = presentNo() + 12;
         }
-        else if (g_gpu && (gpuWanted() || gpuprof::level() >= 2)) captureGpu(static_cast<uint64_t>(frame));
+        else if (g_gpu && fxLive() && (gpuWanted() || gpuprof::level() >= 2))
+            captureGpu(static_cast<uint64_t>(frame)), captured = true;
         else if (g_gpu)
         {
             std::lock_guard<std::mutex> lk(g_gpuKickMutex);
             g_gpuKickN = 0;
             g_kick240.clear();
             gpuFxTake(nullptr);
+        }
+        if (g_gpu)
+        { // the next frame records fx unless no host has asked for a frame in 30 (dumps: always)
+            static uint32_t sinceWant = 0;
+            const bool asked = captured || g_gpuWant.load() || !g_gpuDump.empty() || gpuprof::level() >= 2;
+            sinceWant = asked ? 0u : sinceWant + 1u;
+            setFxLive(sinceWant < 30u);
         }
         if (g_polyTex.size() > 8192u) g_polyTex.clear(); // keys of meshes long gone
         else for (auto &kv : g_polyTex) kv.second.n = 0;

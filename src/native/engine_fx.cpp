@@ -6,6 +6,7 @@
 #include "ps2_runtime.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -355,8 +356,13 @@ void fxOut(size_t b0, std::vector<FxOut> &out)
 }
 
 // HALOGEN_FX_SPRITES=0: sprites through the generic loop; =2: both ways per kick, compared
+std::atomic<bool> g_fxLive{true};
+void setFxLive(bool live) { g_fxLive.store(live, std::memory_order_relaxed); }
+bool fxLive() { return g_fxLive.load(std::memory_order_relaxed); }
+
 void gpuFx(uint32_t kind, const uint8_t *gif, size_t bytes)
 {
+    if (!fxLive()) return; // no capture this engine frame (F9 original, window without takes)
     static const int mode = [] { const char *e = std::getenv("HALOGEN_FX_SPRITES"); return e ? std::atoi(e) : 1; }();
     if (mode != 2) return gpuFxImpl(kind, gif, bytes, mode != 0);
     static uint64_t kicks = 0, bad = 0;
