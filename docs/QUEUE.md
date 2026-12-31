@@ -1026,6 +1026,16 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     scored 0.53 vs 0.60 (g2 vs g1/t2).
     NEXT LEAD: an owner-made save near the boss arena (oracle/saves holds s01-s14, none obviously boss-side)
     would let phase 2 run without a new walk channel; otherwise the pad-contract extension above.
+  - OWNER ANSWERS 2026-12-31 (REOPENED for Codex):
+    1. The deployed desktop exe is whatever the last `regress.sh --win` built from the integration tree (the
+       01:26 swap was the owner's integ15 run). Not a fault. The gvh stage must not depend on which exe is there:
+       make it build and deploy the same way the win stage does, or skip with a clear message if stale.
+    2. winbridge now accepts the full --pad-script grammar (FRAME:TOK[=v][+TOK][/HOLD], LX=/LY= sticks, up to
+       255 entries) and passes HALOGEN_TEST_GODMODE. Use sticks for the boss walk (north-west from s14:3) and
+       run with godmode. The owner will also try to make a save beside the boss arena.
+    3. Discrimination is too thin: clean min 0.552 vs threshold 0.55 vs broken-models 0.540. Make the score
+       sharper before default-on, e.g. compare only the shared 4:3 area, mask HUD, and fail on the worst
+       tiles rather than the frame mean; a broken H must land far below every clean run.
 - [ ] **47. Bring-your-own-disc packaging.** OWNER AGENTS. A public build must never contain game-derived code:
   the exe today statically links the recompiled Champions of Norrath code (a derivative of the game), and
   bin/disc data is the owner's. Make the release ship only our code, and build the game part on the user's
