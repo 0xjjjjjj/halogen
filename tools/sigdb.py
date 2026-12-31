@@ -69,6 +69,7 @@ PROFILE_HOOKS = (
     ("sceSifCallRpc",        0x2D8270),  # src/native/native_iop.cpp kCallRpc
     ("engineFrameEnd",       0x190A48),  # src/native/fps_mode.cpp kFrameEnd
     ("worldTransformFrustum", 0x177A48), # src/native/draw_distance.cpp kTransform
+    ("HUDRunFrame",         0x1C3BC0),  # src/native/test_godmode.cpp kHudRunFrame (item 39g)
 )
 
 # Water: the VU1 program slot 0x1c0 (vendor ps2_vu1_core.cpp native-list
@@ -114,6 +115,7 @@ PROFILE_DATA = (
 SYMBOL_DATA = (
     ("_gp", 0x4879F0),   # $gp value start_skip_init installs
     ("_end", 0x8EC91C),  # SetupHeap base
+    ("player", 0x408600),  # `player`: 4 player records, stride 0x5db0 (item 39g)
 )
 
 PROFILE_GP_CON = 0x4879F0  # CoN's _gp, only used to decode "gp" forms on CoN

@@ -33,6 +33,7 @@
 #include "native/cave_prof.h"
 #include "native/profile.h"
 #include "native/fps_mode.h"
+#include "native/test_godmode.h"
 #include "native/draw_distance.h"
 #include "native/tex_stream.h"
 #include "native/ee_sampler.h"  // [tmp] item 39d: HALOGEN_FPLOG=samp EE sampler
@@ -501,7 +502,10 @@ static void printUsage(const char* prog)
               << "  --warp F:ZONE[:ENTRY] At frame F request level ZONE (e.g. faydark1),\n"
               << "                         as the debug warp menu does (newLevel).\n"
               << "  --load-save CARD:SLOT Boot into save SLOT (0-3) of folder card CARD\n"
-              << "                         (holds mc0/), run on a fresh temp copy of it.\n"
+              << "                         (holds mc0/), run on a fresh temp copy of it;\n"
+              << "                         writes sync to CARD-saved/ every 2 s and at exit.\n"
+              << "  --sync-saves SRC TMP   Copy files the game wrote in TMP into SRC-saved/\n"
+              << "                         (SRC is never modified) and exit.\n"
               << "  --dump-frames DIR Write each frame to PPM in this directory\n"
               << "  --help           Show this message\n"
               << std::endl;
@@ -557,7 +561,14 @@ int main(int argc, char* argv[])
     int loadSaveSlot = -1;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
-        if (arg == "--max-calls" && i + 1 < argc) {
+        if (arg == "--sync-saves" && i + 2 < argc) {
+            // Item 39f: standalone copy-back (also used by tests/test_save_sync.py):
+            // mirror the temp card folder into <SRC>-saved/ and exit.
+            const std::string src = argv[++i], tmp = argv[++i];
+            const std::string dest = halogen::load_save::syncSaved(src, tmp);
+            std::cout << "[render] sync-saves: " << (dest.empty() ? "FAILED" : dest) << std::endl;
+            return dest.empty() ? 1 : 0;
+        } else if (arg == "--max-calls" && i + 1 < argc) {
             g_maxCalls = std::strtoull(argv[++i], nullptr, 10);
         } else if (arg == "--cd-root" && i + 1 < argc) {
             cdRoot = argv[++i];
@@ -699,6 +710,7 @@ int main(int argc, char* argv[])
     }
     enginedraw::install(runtime); // HALOGEN_ENGINE_DRAW=record; after fplog so both hooks chain
     fpsmode::install(runtime); // HALOGEN_FPS_MODE=60|30; nothing when unset
+    godmode::install(runtime); // HALOGEN_TEST_GODMODE=1 / FPLOG health (item 39g)
     drawdist::install(runtime); // HALOGEN_DRAW_DISTANCE; wide by default with HALOGEN_GPU_DRAW=1
     texstream::install(runtime); // world texture streaming budget; FPLOG texstream
     caveprof::install(runtime); // HALOGEN_CAVELOG; last, it chains over the hooks above
@@ -940,7 +952,16 @@ int main(int argc, char* argv[])
                 }
             }
 
-            if (!loadSaveCard.empty()) halogen::load_save::poll(rdram, &runtime);
+            if (!loadSaveCard.empty()) {
+                halogen::load_save::poll(rdram, &runtime);
+                // Item 39f: mirror card writes to <card>-saved/ every 2 s (final sync at exit).
+                static auto lastSync = startTime;
+                const auto nowSync = std::chrono::steady_clock::now();
+                if (nowSync - lastSync >= std::chrono::seconds(2)) {
+                    lastSync = nowSync;
+                    halogen::load_save::syncSaved(loadSaveCard, mcRootArg);
+                }
+            }
 
             if (fplog) {
                 static auto lastT = startTime;
@@ -1368,6 +1389,9 @@ int main(int argc, char* argv[])
         runtime.requestStop();
         dispatchThread.join();
         ps2fpenv::report("end", 25);
+
+        // Item 39f: authoritative save copy-back once the game has stopped writing.
+        if (!loadSaveCard.empty()) halogen::load_save::syncSaved(loadSaveCard, mcRootArg);
 
         // [tmp] item 2 (2026-12-15): final dispatcher-counter dump (only reached
         // if the run ends before the timeout).

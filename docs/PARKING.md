@@ -177,3 +177,39 @@ MC init prompt: guest checks /BASLUS-20565 on the card at boot (Chdir -4 when ab
 - 2026-12-30 (agent/worldpop): Linux halogen-render on s14:3 (HOSTCLOCK replace FPS_MODE=60, NORASTER or GPU_DRAW, with or without --pad-script) stops at ef 1530-1750, 40 frames after play mode, busy 100-150 ms just before (/tmp/worldpop/lin1.log, lin3.log, lin5.log); s10:3 runs on. Not chased.
 - 2026-12-30 (agent/pgo, item 43): over ssh to sleeperblade (session 0, no desktop) the host run without --png-dir opens its window and dies with 0xc0000005 right after "picture: Vulkan renderer" (main exe too); all scripted runs must pass --png-dir.
 - 2026-12-30 (agent/pgo, item 43): gcc -fgcse-after-reload (on at -O3 and with -fprofile-use) runs for hours on register_functions.cpp (44 MB, unity_239); any -O3 trial on generated code needs -fno-gcse-after-reload.
+- Main checkout's vendor/PS2Recomp was stale on 2026-12-30: branch halogen-upstream-2026-12-20 @ 805792f lacks runtime/ps2_vu1_thread.h that src/native/engine_draw.cpp + src/main_headless_render.cpp include (halogen main merged agent/vu1thread 285feb2), so build-render failed with 'No such file'. Fixed by detaching the main worktree's vendor to 0a6aad6 (= integ/round7 tip, strict descendant of 805792f); AGENTS.md's 'required version' note predates round 7. (2026-12-30; item 39f build)
+- 2026-12-30 (Codex, r6.39g): s14:3 fight save stalls on Linux headless at ef ~1422-1562 (nondeterministic),
+  blocking the 39g gate. Characterized with [tmp] probes (src/main_headless_render.cpp HALOGEN_STALLPROBE block;
+  vendor EeScheduler.cpp eewait/eepulse/eeiter, env HALOGEN_EEITER / HALOGEN_EEWAITLOG): EE scheduler keeps
+  dispatching ~334 it/s with eeCycle at wall rate (the pacing condwait is routine hostclock wait, not a block);
+  thread 1 base pc pinned at 0x184158 (updateTrails__Fv 0x1840c0 spin loop; exits on (hd+2)&0x7f==tl or a fresh
+  entry; yields via eeCheckpointDue(46)); vblank IRQs keep arriving on thread 1 as invocation frames. Trail ring
+  at 0x780b00 (lui 0x78 + addiu 0xb00): 64 elems stride 0x410, per-elem cnt lh@+0x400, fr lhu@+0x402, hd@+0x404,
+  tl@+0x405, fl@+0x407, th lh@+0x408; entries at elem+6+idx*8 (128/elem, idx&0x7f). During the stall every elem
+  has hd!=tl with zero/stale entries and only one hd moved in 5 s: the producer never refills while the consumer
+  spins. Ruled out: godmode hook, ENGINE_DRAW=replace, native VU1, audio/SIF RPC (controls stall identically);
+  missing wakeup / blocked thread; infinite guest loop inside one dispatch (eeiter re-dispatches base pc every
+  iter). eeiter act histogram over 1509 iters: 889x0x184158, 310x0x0 (inv=1 completion path), 270x0x18e4a0
+  vblankHandler (inv=1), 40x0x2de4e0. Open: who writes the ring (address computed at runtime - no constant to
+  grep) and why hd barely moves while base stays 0x184158. Next lead: [tmp] DMA/VU1 write-path log of transfers
+  targeting [0x780000,0x790000). Logs: build-render/runs/r6-39g/ (run_r6_39g_iter.log = eeiter ring, key
+  artifact); disasm regenerable with llvm-objdump -d --triple=mipsel bin/disc/SLUS_205.65.
+  RESOLVED 2026-12-30 (r6.39g): the producer was never the bug. The hand-written updateTrails replacement
+  (src/game/lighting.cpp) ran plain-branch delay slots only on the taken path, so `move $t5,$t2`@0x184120
+  never executed on loop A's fall-through path and $t5 kept P_Update's caller garbage (0x6eb9bc); the gate
+  beq@0x184160 could not fire and the slot never cleared. With t5 correct (=tl) the consumer self-recovers
+  in <=64 iters even with stale entries (the A3 analysis above said as much). Fixed six delay slots; verified
+  by run a7 (utbad 0, utdpre==utdpost==2000, no thread-1 spin) and 480 s hostclock gate runs. Details in
+  docs/QUEUE.md item 39g.
+
+- 2026-12-30 (Codex, r6.39g side finding): s14:3 Linux headless WITHOUT HALOGEN_HOSTCLOCK=1 stalls at ef~851
+  (vb frozen at 929, repeated '[render] dispatch: PC=0x0000019c RA=0x19c SP=0x1fffc40', display thread keeps
+  re-extracting the same latched frame). Reproduces with AND without godmode (runs G1/D0, clean binary), so it
+  is not a 39g regression; the scene plays fine WITH HALOGEN_HOSTCLOCK=1 (a7 240 s; G1b/G2 480 s each). Likely
+  guest timer/vblank pacing on the no-hostclock path. Logs build-render/runs/r6-39g/run_r6_39g_g1.log and
+  run_r6_39g_d0.log.
+
+- 2026-12-30 (Codex, noticed during r6.39g): pytest tests/test_gen_recomp_stubs.py::TestRealData fails 2/5 - expects
+  329 stub files in output/champions-of-norrath-upstream, tree has 324. Pre-existing: no file under output/ changed
+  since 12-27 (ps2_recompiled_stubs.h was regenerated 12-25 by other-lane work); unrelated to r6-39g edits. Whoever
+  owns the stub-header regeneration should reconcile the test constant (or the 5 missing stubs).

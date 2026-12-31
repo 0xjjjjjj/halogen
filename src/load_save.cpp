@@ -9,9 +9,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <random>
 #include <string>
+
+using fs_path = std::filesystem::path;
 
 namespace halogen::load_save {
 namespace {
@@ -228,6 +231,70 @@ std::string copyCard(const std::string &card)
     }
     std::cerr << "[load-save] card " << card << " -> " << tmpl << " (" << files << " files)" << std::endl;
     return tmpl;
+}
+
+namespace {
+
+// Byte-compare two small files; missing/unreadable source counts as "different".
+bool sameFile(const fs_path &a, const fs_path &b, std::error_code &ec)
+{
+    std::ifstream fa(a, std::ios::binary), fb(b, std::ios::binary);
+    if (!fa || !fb) { ec = std::make_error_code(std::errc::no_such_file_or_directory); return false; }
+    char bufa[8192], bufb[8192];
+    for (;;) {
+        fa.read(bufa, sizeof(bufa)); fb.read(bufb, sizeof(bufb));
+        const std::streamsize na = fa.gcount(), nb = fb.gcount();
+        if (na != nb || std::memcmp(bufa, bufb, size_t(na)) != 0) { ec.clear(); return false; }
+        if (na == 0) { ec.clear(); return true; }
+    }
+}
+
+} // namespace
+
+std::string syncSaved(const std::string &card, const std::string &copy)
+{
+    namespace fs = std::filesystem;
+    static bool pathPrinted = false;
+    if (card.empty() || copy.empty()) return "";
+    std::string base = card;
+    while (!base.empty() && (base.back() == '/' || base.back() == '\\')) base.pop_back();
+    const fs::path dest(base + "-saved");
+    std::error_code ec;
+    fs::create_directories(dest, ec);
+    if (ec) {
+        std::cerr << "[load-save] cannot create " << dest.string() << ": " << ec.message() << std::endl;
+        return "";
+    }
+    size_t copied = 0, total = 0;
+    for (auto it = fs::recursive_directory_iterator(fs::path(copy),
+                                                    fs::directory_options::skip_permission_denied, ec);
+         !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        const fs::path rel = it->path().lexically_relative(copy);
+        const fs::path dst = dest / rel;
+        if (it->is_directory(ec)) {
+            fs::create_directories(dst, ec);
+        } else if (it->is_regular_file(ec)) {
+            ++total;
+            std::error_code cec;
+            if (sameFile(it->path(), dst, cec)) continue; // already identical in dest
+            const fs::path parent = dst.parent_path();
+            if (!fs::exists(parent, ec)) fs::create_directories(parent, ec);
+            if (ec) { std::cerr << "[load-save] " << dst.string() << ": " << ec.message() << std::endl; continue; }
+            fs::copy_file(it->path(), dst, fs::copy_options::overwrite_existing, cec);
+            if (cec)
+                std::cerr << "[load-save] " << it->path().string() << " -> " << dst.string() << ": "
+                          << cec.message() << std::endl;
+            else
+                ++copied;
+        }
+    }
+    if (!pathPrinted && !ec) {
+        std::cerr << "[load-save] saves persist: " << dest.string() << " (" << copied << "/" << total
+                  << " files written this sync)" << std::endl;
+        pathPrinted = true;
+    }
+    if (ec) return "";
+    return dest.string();
 }
 
 void removeCard(const std::string &copy)

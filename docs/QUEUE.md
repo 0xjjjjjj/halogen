@@ -320,6 +320,15 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     results edits; left in place, cannot commit in the sandbox. Open items 30/this parent/34/38/40/41/42/43/33 are
     OWNER AGENTS lane; 34, this parent and 32 WAITS ON OWNER. Nothing is available to this worker. Supervisor
     prompt said "round 5" but the queue file is round 6 (2026-12-28); followed the file, as in earlier sessions.
+  - Session note 2026-12-30 18:35 (Codex, supervised): Codex lane still done (31a-31g, 36, 36b, 39a-39g all
+    ticked); no REOPENED items; 38 and 40 are PARTIAL (rule 1 skips them). Re-verified at 18:31 local:
+    `tools/sigdb.py selftest` 7/7 hooks exactly once (rc=0), `git -C vendor/PS2Recomp diff --stat` clean at
+    0a6aad6. Uncommitted tree state is 39f/39g's own output (commit 950b205 carried only the queue/results docs;
+    the code edits - lighting.cpp delay slots, test_godmode.{cpp,h}, load_save sync, halogen_core wiring,
+    main_headless_render, hosts/windows/main.cpp, tests/test_save_sync.py - are still uncommitted); left in
+    place, cannot commit in the sandbox. Open items 30/this parent/34/42/43/44/45/33 are OWNER AGENTS lane;
+    38/40 PARTIAL; 34 and 32 WAITS ON OWNER. Nothing is available to this worker. Supervisor prompt said
+    "round 5" but the queue file is round 6 (2026-12-28); followed the file, as in earlier sessions.
   - [x] **31a. Signature database (Codex).** TICKED 2026-12-28. Write `tools/sigdb.py`: for each address in a list, a signature of
     the function (instruction words with relocated fields masked), and a finder that scans an ELF and reports
     each match. Self-test on `bin/disc/SLUS_205.65`: every hooked function (list them from `src/native/` and
@@ -848,7 +857,7 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     259-395); runs that drew ~430 draws per frame were 17-18.6 ms. No same-route A/B for those yet.
   - Regress 10/10 --win (runs/regress/20261230-190046_bufreuse4); det 336/336 identical to integ9c.
   - Final code (big pool bounded by bytes, 91f90c7) passed regress but was not laptop-timed: the laptop was busy.
-- [ ] **39f. In-game saves persist (Codex).** With `--load-save CARD:SLOT` the host copies the card to a temp dir
+- [x] **39f. In-game saves persist (Codex).** TICKED 2026-12-30. With `--load-save CARD:SLOT` the host copies the card to a temp dir
   (`copyCard` in src/load_save.cpp) and the game writes there; the owner's in-game save on 2026-12-30 was only kept
   because it was copied out by hand before the game exited. Make saves persist: when the game writes a card file,
   copy the changed files to a sibling card next to the source (`<card>-saved/`, same mc0 layout; never overwrite the
@@ -856,13 +865,91 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   windowed Windows host without --load-save keep its card in a fixed folder (e.g. next to the exe, `cards/mc0`)
   instead of a fresh temp one. **Gate:** a test that runs the copy-back on a fake temp card (changed + unchanged
   files) passes; det unchanged; README "Saves" section says where saves go.
-- [ ] **39g. Test switch: the player does not die (Codex).** The owner's fight save (oracle/saves/s14, slot 3) starts
+  - A1 2026-12-30: `load_save::syncSaved(card, copy)` byte-compares every file of the temp folder and copies the
+    differing ones to `<card>-saved/` (dirs created, source never written); prints the path once. Wired into
+    halogen_core_step (every 2 s) + destroy (final sync; temp copy kept if the sync fails), and into
+    halogen-render's loop (2 s) + after dispatchThread.join + a standalone `--sync-saves SRC TMP` mode.
+    Windows host without --mc-root/--load-save now uses `<exe dir>/cards/mc0` (seeded from the empty-card
+    fixture when found) instead of a fresh temp copy. README gained a "Saves" section.
+  - Checkpoint: TICKED 2026-12-30. Gate evidence: tests/test_save_sync.py 3/3 (changed+new files copied,
+    source digests unchanged, idempotent; runs the real binary); regress r6-39f det/replay/sigdb 4/4 PASS,
+    det 336/336 identical (build-render/runs/regress/20261230-101645_r6-39f); live `--load-save ../oracle/saves/s10:0`
+    100 s printed "[load-save] saves persist: ../oracle/saves/s10-saved (8/8 files)" and the folder matches the
+    source layout with the source untouched. Windows-side behavior verified by -fsyntax-only under llvm-mingw
+    (main.cpp, halogen_core.cpp, load_save.cpp clean); a winbridge play-through with an actual in-game save is
+    still the owner's to confirm on the laptop. Env fix needed to build at all: the main checkout's vendor was
+    stale (halogen-upstream-2026-12-20 @ 805792f, missing runtime/ps2_vu1_thread.h that src/ includes); detached
+    it to 0a6aad6 (= integ/round7 tip, a strict descendant) - see PARKING.
+- [x] **39g. Test switch: the player does not die (Codex).** TICKED 2026-12-30: The owner's fight save (oracle/saves/s14, slot 3) starts
   in a battle the player loses in 2-3 minutes. Add `HALOGEN_TEST_GODMODE=1`: each engine frame, set the player's
   current health to its maximum (find the player object and its health fields from docs/game-knowledge.md, the
   existing `--poke` notes and the HUD gauge values; use the profile/signature mechanism for addresses, as the
   other hooks do). Test-only, default off, never in launchers. **Gate:** a Linux headless run of
   `--load-save oracle/saves/s14:3` with the switch survives 6 minutes in play (health never 0, the HUD gauge stays
   full), and without it the player dies as before; det unchanged.
+  - A1 2026-12-30: godmode switch implemented -> src/native/test_godmode.cpp (HUDRunFrame 0x1c3bc0 hook via
+    profile::addr; player array 0x408600 stride 0x5db0, cur health float +0xac / max +0xb0;
+    HALOGEN_TEST_GODMODE=1 heals cur->max every engine frame; FPLOG containing "health" = passive logger)
+    -> build OK; live s14:3 probe run confirms the hook fires and reads the player
+    (`[godmode] v=2607 calls=1 heals=0 p0=1217.6/1516.0`); gate still unmeasurable - the scene stalls first (A2).
+  - A2 2026-12-30: what stalls s14:3 -> ruled out godmode, ENGINE_DRAW=replace, native VU1, audio/SIF RPC
+    (controls stall identically); [tmp] probes (HALOGEN_STALLPROBE dumps, eewait/eepulse logs, all-elem ring
+    dumps, eeiter ring) -> scheduler alive (~334 dispatch/s, eeCycle wall-locked), thread 1 pinned at pc=0x184158
+    (updateTrails 0x1840c0 spin loop, yields at eeCheckpointDue), vblank IRQs keep arriving; trail ring 0x780b00
+    frozen hd!=tl with zero/stale entries - producer never refills. Writer unidentified = the gap; full
+    characterization + next lead in PARKING (r6.39g). ef freeze nondet 1422-1562. Logs build-render/runs/r6-39g/.
+  - A3 2026-12-30: freeze mechanics from the disasm (/tmp/r6_39g_updtrails.asm, updateTrails 0x1840c0). Elem35
+    ring at 0x789930 (cnt 0x789d30, fr 0x789d32, hd 0x789d34, tl 0x789d35, fl 0x789d37, th 0x789d38, entries
+    0x789936+i*8). Spin = loop A: gate `beq $v0,$t5`@0x184160 -> clear cnt @0x184228; spacing `fr>=th`@0x184190
+    skips an elem; hd advances +2/pass (&0x7f). With ent[hd]=0, fr=23, th=11: 23>=11 forever and t5 never
+    matches, so hd wraps forever - on real hardware t5=tl=2 fires within <=64 iters (self-recovery), so the
+    freeze needs BOTH a stale producer AND a clobbered t5. In guest code r13($t5) is written ONLY at 0x184120
+    (`move $13,$10`, delay slot of the beq@0x18411c) and r10($t2) ONLY at 0x184114 (`lbu` tl) - always together,
+    so r13==r10<=255 is guaranteed; the frozen t5=0x6eb9bc (a .bss pointer) proves re-entry into the spin without
+    the move OR an external clobber of ctx->gpr[13]. No static reading explains it; A6 probes will name it.
+  - A4 2026-12-30: rwatch (every guest store in [0x780000,0x790000), run a4): after early init (n~4398-4410)
+    NOTHING ever writes elem35 entries/tl/th again (whole-run counts cnt=17, fr=8, hd=246544, tl=3 [pcs
+    0x1829b8/0x184010/0x184070], th=1); hd stores: 246371x pc=0x184164, 5x 0x184158, 1x 0x1829bc (P_StartTrail
+    init). Producer death and consumer spin are separate phenomena; why the producer stops is UNVERIFIED.
+  - A5 2026-12-30: gate probe at 0x789d34 (run a5, EXIT=124 timeout): n=1 pc=0x1829bc (init, t5=0x80); n=2-12
+    pc=0x1840d8 with t1==t2 incrementing 0x10->0x1a per store - NOT genuine loop A (genuine t1 reloads =th=0xb
+    each pass); n=13 t2=0x1b, t1 drops to 0xb; n>=14 pc=0x184158/0x184164, hd advances, ent[hd]=0, t5 frozen at
+    0x6eb9bc. Stale-pc mystery: a size=1 store to 0x789d34 can only come from the WRITE8 fast path (never
+    special/slow), yet early lines show yield-point pcs - unresolved; A6 (HALOGEN_UTPROBE: scheduler utgap/utcc/
+    utpre/utpost/utbad around updateTrails dispatches + caller-side utdpre/utdpost in dispatchGuestBranch;
+    gate probe extended with t0/r15/insn_count/branch_pc/size/value) discriminates inter-call vs intra-call
+    clobber and names the base register of the early stores.
+  - A6 2026-12-30: ROOT CAUSE found. The hand-written updateTrails override (src/game/lighting.cpp) ran
+    plain-branch delay slots only on taken paths; the generated code runs their side effects unconditionally.
+    Six branches fixed (0x1840f8 bnez, 0x184110 beqz, 0x18411c beq, 0x18414c bnez, 0x1841a8 beq, 0x184234
+    bgez). The freeze bug: on loop A's fall-through path `move $t5,$t2`@0x184120 never executed, so $t5 kept
+    P_Update's caller garbage 0x6eb9bc and the gate beq $v0,$t5 @0x184160 could not fire. Fix verified (run
+    a7, probes build, EXIT=124): utbad=0 (a6 hit its 400 cap), utdpre==utdpost==2000, zero th=1 pc=0x184158
+    spins, utdpost r13 now set (r13=0x1 vs a6's constant 0x6eb9bc). All [tmp] probes removed afterwards:
+    vendor/PS2Recomp diff empty; STALLPROBE/STALLFAST blocks gone from src/main_headless_render.cpp.
+  - Side finding (not a 39g regression): s14:3 without HALOGEN_HOSTCLOCK=1 stalls at ef~851 (vb frozen 929,
+    repeated dispatch PC=0x19c) WITH and WITHOUT godmode -> PARKING (r6.39g). All gates use HOSTCLOCK=1.
+  - G1b 2026-12-30: gate run 1, godmode ON + HOSTCLOCK=1, 480 s timeout (EXIT=124 = survived): heals=857,
+    final fplog t=476.9 vb=28610 p0=1516.0/1516.0; only 6/86 samples below max (min 1217.6 = initial load;
+    transient hits >=1436.0, each healed by the next engine frame), never near 0. G2 (second keep run, same
+    command): survived 480 s, heals=845, all 87 samples >=1217.6/1516.0, zero p0=0. Logs:
+    build-render/runs/r6-39g/run_r6_39g_g1b.log, run_r6_39g_g2.log.
+  - G3 2026-12-30: gate run without the switch (same command, no HALOGEN_TEST_GODMODE): "dies as before"
+    confirmed twice over - p0 decays 1217.6 -> 0.0 between v=4497 and v=4801 (death), stays 0 through
+    v=5716, the game reloads the player to 1217.6 at v=6548, and it dies again in the second life
+    (p0=0.0 at v=9924); heals=0 throughout (hook installed, inert). Log: build-render/runs/r6-39g/
+    run_r6_39g_g3.log.
+  - DET 2026-12-30: tools/grind_det_check.sh r6-39g PASS: 336/336 frame hashes identical, overrides vs
+    HALOGEN_GENERATED_ONLY=1 (build-render/runs/grind/20261230-175851_r6-39g) - the delay-slot fixes match
+    generated semantics, det unchanged. Scored sanity check: halogen-score --ref display F1 on frames 4800-4850
+    of the same dump: median 0.9307 p90 0.9343 (class-select screen visually matches the PCSX2 ref; range
+    differs from i60b's 5000-6066 baseline); logged in results.tsv.
+  - Checkpoint 2026-12-30: HALOGEN_TEST_GODMODE=1 heals player cur->max each engine frame (HUDRunFrame
+    0x1c3bc0 hook, src/native/test_godmode.cpp; inert unless the env is set). Two 480 s keep runs with the
+    switch never dropped below p0=1217.6/1516.0 (heals 857/845); without it p0 hits 0.0 twice and the game
+    reloads (runs/r6-39g/run_r6_39g_g1b/_g2/_g3.log). The s14:3 stall that blocked the gate was a hand-written
+    updateTrails bug (six plain-branch delay slots, src/game/lighting.cpp); det PASS 336/336. The no-hostclock
+    ef~851 stall is unrelated and parked.
   - 2026-12-30 (agent/fpcold): page faults on the FPLOG mem line (`pagefaults=N (+5 s delta)`), per engine frame
     with token ftdist (`ftslow pf=`, `ftpf` line: dips = dt > 20 ms, bursts = 64+ faults); HALOGEN_PREFAULT=1
     reads one byte per 4 KB of the exe's code sections (PrefetchVirtualMemory first), default off.

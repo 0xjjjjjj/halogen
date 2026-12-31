@@ -698,27 +698,24 @@ label_1840d8:
         goto label_184230;
     }
     SET_GPR_U64(ctx, 2, GPR_U64(ctx, 3) & 0x10);                // andi $v0,$v1,0x10
-    if (GPR_U64(ctx, 2) != GPR_U64(ctx, 0))                     // bnez $v0 -> label_184110
     {
-        SET_GPR_U64(ctx, 2, GPR_U64(ctx, 3) & 2);               // delay: andi $v0,$v1,0x2, always
-        goto label_184110;
+        const bool bnez1840f8 = GPR_U64(ctx, 2) != GPR_U64(ctx, 0); // bnez decision: read pre-delay
+        SET_GPR_U64(ctx, 2, GPR_U64(ctx, 3) & 2);               // delay: andi $v0,$v1,0x2, both paths
+        if (bnez1840f8)                                         // bnez $v0 -> label_184110
+            goto label_184110;
     }
     SET_GPR_ZE32(ctx, 2, g.ld16(GPR_U32(ctx, 8) + 0x402));      // lhu $v0,0x402($t0)
     SET_GPR_S32(ctx, 2, (int32_t)ADD32(GPR_U32(ctx, 2), 1));    // addiu $v0,$v0,0x1
     g.st16(GPR_U32(ctx, 8) + 0x402, (uint16_t)GPR_U32(ctx, 2)); // sh $v0,0x402($t0)
     SET_GPR_U64(ctx, 2, GPR_U64(ctx, 3) & 2);                   // andi $v0,$v1,0x2
 label_184110:
+    SET_GPR_ZE32(ctx, 10, g.ld8(GPR_U32(ctx, 8) + 0x405));      // delay: lbu $t2, both paths: head index
     if (GPR_U64(ctx, 2) == GPR_U64(ctx, 0))                     // beqz $v0 -> label_1841a0 (loop B)
-    {
-        SET_GPR_ZE32(ctx, 10, g.ld8(GPR_U32(ctx, 8) + 0x405));  // delay: lbu $t2, always: head index
         goto label_1841a0;
-    }
     SET_GPR_ZE32(ctx, 7, g.ld8(GPR_U32(ctx, 8) + 0x404));       // lbu $a3,0x404($t0): current index
+    SET_GPR_U64(ctx, 13, GPR_U64(ctx, 10));                     // delay: move $t5,$t2, both paths
     if (GPR_U64(ctx, 7) == GPR_U64(ctx, 10))                    // beq $a3,$t2 -> clear slot
-    {
-        SET_GPR_U64(ctx, 13, GPR_U64(ctx, 10));                 // delay: daddu $t5,$t2, always
         goto label_184228;
-    }
     SET_GPR_U64(ctx, 2, GPR_U64(ctx, 7) & 0xFF);                // andi $v0,$a3,0xFF
     SET_GPR_S32(ctx, 3, (int32_t)(int16_t)g.ld16(GPR_U32(ctx, 8) + 0x402)); // lh $v1,0x402($t0)
     SET_GPR_S32(ctx, 2, SLL32(GPR_U32(ctx, 2), 3));             // sll $v0,$v0,3
@@ -729,11 +726,9 @@ label_184110:
     SET_GPR_ZE32(ctx, 11, g.ld16(GPR_U32(ctx, 8) + 0x402));     // lhu $t3,0x402($t0)
     SET_GPR_S32(ctx, 3, (int32_t)SUB32(GPR_U32(ctx, 3), GPR_U32(ctx, 4))); // subu $v1,$v1,$a0
     SET_GPR_U64(ctx, 3, ((int64_t)GPR_S64(ctx, 3) < (int64_t)GPR_S64(ctx, 5)) ? 1 : 0); // slt $v1,$v1,$a1
+    SET_GPR_ZE32(ctx, 9, g.ld16(GPR_U32(ctx, 8) + 0x408));      // delay: lhu $t1, both paths
     if (GPR_U64(ctx, 3) != GPR_U64(ctx, 0))                     // bnez $v1 -> label_18421c
-    {
-        SET_GPR_ZE32(ctx, 9, g.ld16(GPR_U32(ctx, 8) + 0x408));  // delay: lhu $t1, always
         goto label_18421c;
-    }
 label_184158:
     for (;;)                                                    // loop A: forward walk
     {
@@ -763,11 +758,9 @@ label_184158:
 label_1841a0:
     SET_GPR_ZE32(ctx, 7, g.ld8(GPR_U32(ctx, 8) + 0x404));       // lbu $a3,0x404($t0)
     SET_GPR_U64(ctx, 9, GPR_U64(ctx, 10) & 0xFF);               // andi $t1,$t2,0xFF: head
+    SET_GPR_U64(ctx, 5, GPR_U64(ctx, 7));                       // delay: move $a1,$a3, both paths
     if (GPR_U64(ctx, 7) == GPR_U64(ctx, 9))                     // beq $a3,$t1 -> clear slot
-    {
-        SET_GPR_U64(ctx, 5, GPR_U64(ctx, 7));                   // delay: daddu $a1,$a3, always
         goto label_184228;
-    }
     SET_GPR_U64(ctx, 3, GPR_U64(ctx, 5) & 0xFF);                // andi $v1,$a1,0xFF
     SET_GPR_S32(ctx, 6, (int32_t)(int16_t)g.ld16(GPR_U32(ctx, 8) + 0x402)); // lh $a2,0x402($t0)
     SET_GPR_S32(ctx, 3, SLL32(GPR_U32(ctx, 3), 3));             // sll $v1,$v1,3
@@ -817,9 +810,9 @@ label_184228:
     SET_GPR_S32(ctx, 15, (int32_t)ADD32(GPR_U32(ctx, 15), -1)); // addiu $t7,$t7,-0x1
 label_184230:
     SET_GPR_S32(ctx, 14, (int32_t)ADD32(GPR_U32(ctx, 14), 0x410)); // addiu $t6,$t6,0x410
+    SET_GPR_S32(ctx, 8, (int32_t)ADD32(GPR_U32(ctx, 8), 0x410));   // delay: addiu $t0,$t0,0x410, both paths
     if ((int64_t)GPR_S64(ctx, 15) >= 0)                         // bgez $t7 -> next slot
     {
-        SET_GPR_S32(ctx, 8, (int32_t)ADD32(GPR_U32(ctx, 8), 0x410)); // delay: addiu $t0,$t0,0x410, always
         if (g.backedge(0x1840d8, 7))
             return;
         goto label_1840d8;

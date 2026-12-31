@@ -12,6 +12,7 @@
 #include "../load_save.h"
 #include "../native/cave_prof.h"
 #include "../native/fps_mode.h"
+#include "../native/test_godmode.h"
 #include "../native/frame_stats.h"
 #include "../native/draw_distance.h"
 #include "../native/tex_stream.h"
@@ -60,6 +61,8 @@ struct CoreState
     std::atomic<bool> dispatchDone{false};
     std::string error;
     std::string loadSaveCopy; // temp card copy for load_save_card, removed on destroy
+    std::string loadSaveCard; // the source card loadSaveCopy was copied from (item 39f: saves sync back)
+    std::chrono::steady_clock::time_point lastSaveSync{};
     std::string freshMcDir;   // temp empty-card copy, removed on destroy
     // GS traffic observed by the vendor's weak observe hook (any origin).
     std::mutex gsMutex;
@@ -289,6 +292,7 @@ extern "C" halogen_core *halogen_core_create(const halogen_core_config *config,
                 delete core;
                 return nullptr;
             }
+            st.loadSaveCard = config->load_save_card;
             paths.mcRoot = (std::filesystem::path(st.loadSaveCopy) / "mc0").string();
         }
         else if (config->mc_root && *config->mc_root)
@@ -332,6 +336,7 @@ extern "C" halogen_core *halogen_core_create(const halogen_core_config *config,
     }
     enginedraw::install(runtime); // HALOGEN_ENGINE_DRAW / HALOGEN_GPU_DRAW; nothing without them
     fpsmode::install(runtime); // HALOGEN_FPS_MODE=60|30; nothing when unset
+    godmode::install(runtime); // HALOGEN_TEST_GODMODE=1 / FPLOG health (item 39g); off by default
     drawdist::install(runtime); // HALOGEN_DRAW_DISTANCE; wide by default with HALOGEN_GPU_DRAW=1
     texstream::install(runtime); // world texture streaming budget; FPLOG texstream
     caveprof::install(runtime); // HALOGEN_CAVELOG; last, it chains over the hooks above
@@ -380,7 +385,17 @@ extern "C" void halogen_core_destroy(halogen_core *core)
     else if (st.dispatch.joinable())
         st.dispatch.detach();
     if (!st.loadSaveCopy.empty())
-        halogen::load_save::removeCard(st.loadSaveCopy);
+    {
+        // Item 39f: with --load-save, sync the game's writes into <card>-saved/ before
+        // deleting the temp copy; if the sync fails, keep the temp folder (path printed)
+        // instead of losing the saves.
+        const bool synced = st.loadSaveCard.empty() ||
+                            !halogen::load_save::syncSaved(st.loadSaveCard, st.loadSaveCopy).empty();
+        if (synced)
+            halogen::load_save::removeCard(st.loadSaveCopy);
+        else
+            st.log("load_save: sync failed; temp copy kept at " + st.loadSaveCopy);
+    }
     if (!st.freshMcDir.empty())
     {
         std::error_code ec;
@@ -396,6 +411,19 @@ extern "C" int halogen_core_step(halogen_core *core, const halogen_pad_state *pa
     CoreState &st = core->st;
     if (st.stopping)
         return 1;
+
+    // Item 39f: mirror card files the game writes to the temp copy into <card>-saved/
+    // every 2 s, so an in-game save survives even if the host is killed. The final,
+    // authoritative sync runs in destroy() before the temp copy is removed.
+    if (!st.loadSaveCard.empty() && !st.loadSaveCopy.empty())
+    {
+        const auto nowSync = std::chrono::steady_clock::now();
+        if (nowSync - st.lastSaveSync >= std::chrono::seconds(2))
+        {
+            st.lastSaveSync = nowSync;
+            halogen::load_save::syncSaved(st.loadSaveCard, st.loadSaveCopy);
+        }
+    }
 
     if (pad)
     {

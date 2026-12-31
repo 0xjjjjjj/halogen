@@ -10,6 +10,7 @@
   "sceSifCallRpc": 2982512,
   "engineFrameEnd": 1641032,
   "worldTransformFrustum": 1538632,
+  "HUDRunFrame": 1850304,
   "engineDisable30fps": 4736028,
   "fullFrameMode": 4735972,
   "trippleBufferMode": 4735968,
@@ -23,5 +24,6 @@
   "frustumPlanes": 7256496,
   "_gp": 4749808,
   "_end": 9357596,
+  "player": 4228608,
   "vuWaterProgram": 448
 }

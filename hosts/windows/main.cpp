@@ -1089,10 +1089,52 @@ int main(int argc, char **argv)
         }
     }
 
+    // Item 39f: a windowed run without --mc-root/--load-save keeps its card in a fixed
+    // folder next to the exe (cards/mc0, seeded from the empty-card fixture when present)
+    // instead of a fresh temp copy, so in-game saves persist across sessions.
+    std::string fixedCards;
+    if (mcRoot.empty() && loadSave.empty())
+    {
+        char mod[MAX_PATH] = {};
+        if (GetModuleFileNameA(nullptr, mod, MAX_PATH))
+        {
+            namespace fs = std::filesystem;
+            const fs::path cards = fs::path(mod).parent_path() / "cards";
+            std::error_code ec;
+            if (!fs::is_directory(cards / "mc0", ec))
+            {
+                fs::create_directories(cards / "mc0", ec);
+                for (const auto &candidate : {fs::path(), fs::path(".."), fs::path("../..")})
+                {
+                    const fs::path fixture = fs::current_path(ec) / candidate / "tests" / "fixtures" / "mc-empty" / "mc0";
+                    if (fs::is_directory(fixture, ec))
+                    {
+                        fs::copy(fixture, cards / "mc0",
+                                 fs::copy_options::recursive | fs::copy_options::skip_existing, ec);
+                        for (fs::directory_iterator it(cards / "mc0", fs::directory_options::skip_permission_denied, ec), end;
+                                 it != end && !ec; it.increment(ec))
+                            if (it->path().filename() == ".gitkeep")
+                                fs::remove(it->path(), ec);
+                        break;
+                    }
+                }
+            }
+            if (!ec)
+            {
+                fixedCards = cards.string();
+                std::cerr << "[windows-host] card folder: " << fixedCards << std::endl;
+            }
+            else
+                std::cerr << "[windows-host] cannot use " << cards.string() << ": " << ec.message()
+                          << "; falling back to a fresh temp card" << std::endl;
+        }
+    }
+
     halogen_core_config cfg{};
     cfg.elf_path = elf.c_str();
     cfg.cd_root = cdRoot.empty() ? nullptr : cdRoot.c_str();
-    cfg.mc_root = mcRoot.empty() ? nullptr : mcRoot.c_str();
+    cfg.mc_root = !mcRoot.empty() ? mcRoot.c_str()
+                  : !fixedCards.empty() ? fixedCards.c_str() : nullptr;
     cfg.max_frames = 0; // the host stops itself, after the last present is scanned out
     cfg.present_no_pixels = 1; // paraLLEl-GS draws the GS stream; the CPU frame would go unused
     std::string loadSaveCard; // CARD:SLOT; rfind keeps a drive colon in CARD
