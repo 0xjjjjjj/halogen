@@ -1,6 +1,7 @@
 // Native VU1 world programs 0x230 and 0x220: same memory writes and XGKICK bytes as the microcode.
 #include "vu_world.h"
 #include "engine_draw.h"
+#include "engine_tex.h"
 #include "cave_prof.h"
 #include "runtime/ps2_vu1.h"
 
@@ -3038,7 +3039,12 @@ bool HalogenNativeVu1(uint32_t startPC, VU1State &st, uint8_t *data, uint32_t da
         }
     }
     if (r == vuworld::kHandled && (startPC == 0xC0u || startPC == 0xB8u) && enginedraw::gpuEnabled())
+    {
         enginedraw::gpuFx(1u, gif.data(), gif.size()); // particles for the GPU frame
+        static const int trim = [] { const char *e = std::getenv("HALOGEN_FX_TRIM"); return e ? std::atoi(e) : 1; }();
+        if (trim == 2 || (trim == 1 && enginetex::forwardIdle()))
+            enginedraw::gpuFxTrim(gif); // HALOGEN_FX_TRIM=0: off, 2: also with paraLLEl drawing (tests)
+    }
     if (r == vuworld::kHandled && startPC == 0x1C0u && enginedraw::gpuEnabled() && !gif.empty())
         enginedraw::gpuFx(2u, gif.data(), gif.size()); // water patches (drawWater)
     if (r == vuworld::kHandled && startPC == 0x240u && enginedraw::gpuEnabled())
