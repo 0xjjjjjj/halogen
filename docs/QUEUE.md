@@ -762,6 +762,8 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   src/native). Keep the profile data out of git (game-derived); add make targets to regenerate it. **Gate:** laptop
   walk A/B against the plain build, back to back: busy ms and min efps better in both scenes; det and regress --win
   10/10 on the PGO build.
+  - PARKED 2026-12-31 (owner): laptop A/B vs current main showed no gain (busy 11.2-13.0 vs 11.5-11.8 ms, base
+    moved 1.5 ms); releases must use llvm-mingw (item 47), so a gcc PGO win would not ship. Redo on llvm-mingw if wanted.
 - [x] **39e. Hot-function link order (Codex).** The exe is ~155 MB of recompiled code; instruction-cache and iTLB
   - PARTIAL + PROVISIONAL 2026-12-30 (agent/pgo): gcc mingw PGO (`make winhost-pgo-gen winhost-pgo-train
     winhost-pgo`, see AGENTS). Profile lap2 (present-keyed training), laptop ABBA vs main 05:54: busy Kelethin
