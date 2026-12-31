@@ -37,6 +37,7 @@
 #include "native/draw_distance.h"
 #include "native/tex_stream.h"
 #include "native/ee_sampler.h"  // [tmp] item 39d: HALOGEN_FPLOG=samp EE sampler
+#include "halogen_gs_dump.h"    // r6.39h: shared PCSX2-format GS dump writer
 #include <algorithm>
 #include <chrono>
 #include <thread>
@@ -128,138 +129,58 @@ uint32_t gsDumpF1()
     }();
     return v;
 }
-struct GsDumpWriter
+// r6.39h (kept tooling): sparse frame list for the GS dump writer, env
+// HALOGEN_GSDUMP_FRAMES="a,b,c". When set, only transfers of the listed frames are
+// written and the window [F0,F1) is ignored; a Vsync closing each listed frame is
+// emitted at the first transfer of a later frame (and one closes the last listed
+// frame), so a paraLLEl replay yields exactly one PNG per listed frame, in list
+// order. The regress gvh stage pairs those PNGs with GPF dumps of the same stamps.
+const std::vector<uint64_t> &gsDumpFrameList()
 {
-    FILE *f = nullptr;
-    uint32_t lastFrame = 0xFFFFFFFFu;
-    uint64_t nTransfers = 0, nVsyncs = 0;
-
-    bool open(const char *path)
-    {
-        f = std::fopen(path, "wb");
-        if (!f)
-            return false;
-        const uint32_t magic = 0xFFFFFFFFu;
-        const uint32_t headerSize = 36 + 12; // DumpHeader + serial area
-        std::fwrite(&magic, 4, 1, f);
-        std::fwrite(&headerSize, 4, 1, f);
-        const uint32_t h[9] = {9, 425, 36, 12, 0, 0, 0, 0, 0}; // ver,state_size,ser_off,ser_sz,crc,shot*
-        std::fwrite(h, 4, 9, f);
-        const char serial[12] = {'S','L','U','S','-','2','0','5','6','5',0,0};
-        std::fwrite(serial, 1, 12, f);
-        // register-state block: v9 version u32 + 421 zero bytes (425 B total)
-        const uint32_t ver = 9;
-        std::fwrite(&ver, 4, 1, f);
-        static const char zero[421] = {0};
-        std::fwrite(zero, 1, 421, f);
-        // VRAM (4 MB) + gif paths (4 x 20 B), then internal_q, then priv (8192 B)
-        static std::vector<uint8_t> zeros;
-        if (zeros.empty())
-            zeros.assign(4u * 1024u * 1024u + 80u, 0);
-        std::fwrite(zeros.data(), 1, zeros.size(), f);
-        const float iq = 1.0f;
-        std::fwrite(&iq, 4, 1, f);
-        // PrivRegisterState (v9 layout: 16 B alignas(16) slots; the first 15
-        // mirror the guest GS display registers in declaration order). Zero priv
-        // gives paraLLEl a null scanout ("Unknown video format" per vsync, VRAM
-        // fallback only), so fill the slots from the live guest registers and
-        // re-emit them with type-3 packets when the game changes them.
-        buildPriv();
-        std::memcpy(lastPriv, privBlob, sizeof(lastPriv));
-        std::fwrite(privBlob, 1, 8192u, f);
-        if (g_runtime)
+    static const std::vector<uint64_t> v = [] {
+        std::vector<uint64_t> out;
+        const char *s = std::getenv("HALOGEN_GSDUMP_FRAMES");
+        if (s && *s)
         {
-            const GSRegisters &g = g_runtime->memory().gs();
-            std::cerr << "[tmp] item 4 priv v3: pmode=" << std::dec << g.pmode << " smode1=" << g.smode1
-                      << " smode2=" << g.smode2 << " dispfb1=" << g.dispfb1
-                      << " display1=" << g.display1 << " knownFormat=" << m_knownFormat
-                      << std::dec << std::endl;
-        }
-        return true;
-    }
-    // Fill privBlob[8192] from the guest GS registers (raw u64 per 16 B slot).
-    // paraLLEl's scanout only knows three video formats (gs_renderer.cpp:
-    // NTSC/PAL analog, progressive analog non-interlaced, progressive HDTV,
-    // selected by SMODE1 CMOD[14:13]/LC[9:3] and SMODE2 INT); anything else
-    // logs "Unknown video format" and yields no scanout. If the guest value
-    // does not decode to a known format, force SMODE1 := CMOD_NTSC|LC_ANALOG
-    // (0x4100) - a documented presentation-mapping choice, logged as forced=1.
-    void buildPriv()
-    {
-        std::memset(privBlob, 0, sizeof(privBlob));
-        m_knownFormat = false;
-        if (!g_runtime)
-            return;
-        const GSRegisters &g = g_runtime->memory().gs();
-        const uint64_t slots[15] = {g.pmode,    g.smode1,  g.smode2,  g.srfsh,
-                                    g.synch1,   g.synch2,  g.syncv,   g.dispfb1,
-                                    g.display1, g.dispfb2, g.display2, g.extbuf,
-                                    g.extdata,  g.extwrite, g.bgcolor};
-        for (int i = 0; i < 15; ++i)
-            std::memcpy(privBlob + 16 * i, &slots[i], 8);
-        const uint32_t cmod = (uint32_t)(g.smode1 >> 13) & 3u;
-        const uint32_t lc = (uint32_t)(g.smode1 >> 3) & 0x7fu;
-        const bool interlaced = (g.smode2 & 1u) != 0u;
-        m_knownFormat = (lc == 32u && (cmod == 2u || cmod == 3u ||
-                                       (cmod == 0u && !interlaced))) ||
-                        (lc == 22u && cmod == 0u);
-        if (!m_knownFormat)
-        {
-            const uint64_t smode1 = (2ull << 13) | (32ull << 3); // CMOD_NTSC|LC_ANALOG
-            std::memcpy(privBlob + 16, &smode1, 8);
-        }
-    }
-    uint8_t privBlob[8192];
-    uint8_t lastPriv[240] = {0};
-    uint64_t nPriv = 0;
-    bool m_knownFormat = false;
-    void packet(const uint8_t *data, uint32_t size, uint32_t frame)
-    {
-        if (frame < gsDumpF0() || frame >= gsDumpF1())
-            return;
-        if (lastFrame != 0xFFFFFFFFu && lastFrame != frame)
-        {
-            const uint8_t vs[2] = {1, 0}; // Vsync packet, field 0
-            std::fwrite(vs, 1, 2, f);
-            // std::dec: vendor logs leave std::hex sticky on stderr.
-            std::cerr << "[tmp] item 4 vs closed f=" << lastFrame << " next f=" << frame
-                      << " n=" << ++nVsyncs << std::dec << std::endl;
-            // Priv update for the opening frame: type 3 = byte + 8192 B, no
-            // size field (gs_dump_parser.cpp PrivRegisters case). Emitted only
-            // when the guest display registers moved since the last emit.
-            buildPriv();
-            if (g_runtime && std::memcmp(privBlob, lastPriv, sizeof(lastPriv)) != 0)
+            const char *p = s;
+            while (*p)
             {
-                const uint8_t pt = 3;
-                std::fwrite(&pt, 1, 1, f);
-                std::fwrite(privBlob, 1, 8192u, f);
-                std::memcpy(lastPriv, privBlob, sizeof(lastPriv));
-                const GSRegisters &g = g_runtime->memory().gs();
-                std::cerr << "[tmp] item 4 priv upd n=" << std::dec << ++nPriv << " pmode=" << g.pmode
-                          << " smode1=" << g.smode1 << " dispfb1=" << g.dispfb1
-                          << " display1=" << g.display1 << std::dec << std::endl;
+                out.push_back(static_cast<uint32_t>(std::strtoul(p, const_cast<char **>(&p), 10)));
+                if (*p == ',') ++p;
             }
+            std::sort(out.begin(), out.end());
         }
-        lastFrame = frame;
-        const uint32_t pad = (size + 15u) & ~15u;
-        uint8_t hdr[9];
-        hdr[0] = 0; // Transfer
-        hdr[1] = 0; // gif path 0 for everything
-        hdr[2] = (uint8_t)(pad & 0xff);
-        hdr[3] = (uint8_t)((pad >> 8) & 0xff);
-        hdr[4] = (uint8_t)((pad >> 16) & 0xff);
-        hdr[5] = (uint8_t)(pad >> 24);
-        std::fwrite(hdr, 1, 6, f);
-        std::fwrite(data, 1, size, f);
-        if (pad > size)
-        {
-            static const char zpad[15] = {0};
-            std::fwrite(zpad, 1, pad - size, f);
-        }
-        ++nTransfers;
-    }
-};
-GsDumpWriter g_gsDumpWriter;
+        return out;
+    }();
+    return v;
+}
+halogen::host::GsDumpWriter g_sharedGsDump;
+bool g_sharedGsOpen = false;
+
+// r6.39h: the dump writer is the shared one (hosts/shared/halogen_gs_dump.cpp,
+// the format the Windows host proved against paraLLEl): header + 4 MB VRAM +
+// gif paths + internal_q + priv state at open, priv updates on frame change.
+halogen_gs_regs gsRegsNow()
+{
+    halogen_gs_regs r{};
+    const GSRegisters &g = g_runtime->memory().gs();
+    r.pmode = g.pmode;
+    r.smode1 = g.smode1;
+    r.smode2 = g.smode2;
+    r.srfsh = g.srfsh;
+    r.synch1 = g.synch1;
+    r.synch2 = g.synch2;
+    r.syncv = g.syncv;
+    r.dispfb1 = g.dispfb1;
+    r.display1 = g.display1;
+    r.dispfb2 = g.dispfb2;
+    r.display2 = g.display2;
+    r.extbuf = g.extbuf;
+    r.extdata = g.extdata;
+    r.extwrite = g.extwrite;
+    r.bgcolor = g.bgcolor;
+    return r;
+}
 } // namespace
 
 extern int g_gsGifPath; // vendor gs_frontend.cpp: GIF path of the transfer being observed
@@ -271,17 +192,32 @@ void gsGifTransferObserve(const uint8_t *data, uint32_t sizeBytes, uint32_t fram
         return;
     static std::mutex mu;
     std::lock_guard<std::mutex> lk(mu);
-    if (frame < gsDumpF0() || frame >= gsDumpF1())
-        return;
-    if (!g_gsDumpWriter.f && !g_gsDumpWriter.open(path))
+    const std::vector<uint64_t> &list = gsDumpFrameList();
+    if (!list.empty())
     {
-        std::cerr << "[tmp] item 4: HALOGEN_GSDUMP open failed for " << path << std::endl;
-        g_gsDumpWriter.f = nullptr;
-        return;
+        if (!std::binary_search(list.begin(), list.end(), static_cast<uint64_t>(frame)))
+            return; // sparse mode: the writer's own list gate is the second opinion
     }
-    if (g_gsDumpWriter.nTransfers == 0 && g_gsDumpWriter.lastFrame == 0xFFFFFFFFu)
-        std::cerr << "[tmp] item 4: GS dump open f=" << frame << " -> " << path << std::endl;
-    g_gsDumpWriter.packet(data, sizeBytes, frame);
+    else if (frame < gsDumpF0() || frame >= gsDumpF1())
+        return;
+    halogen_gs_regs regs = gsRegsNow();
+    if (!g_sharedGsOpen)
+    {
+        // open at the first listed transfer: priv state at open must be the
+        // display registers of that frame, or paraLLEl replays it blind
+        g_sharedGsDump.setFrameList(list);
+        if (!g_sharedGsDump.open(path, &regs, false))
+        {
+            std::cerr << "[gvh] HALOGEN_GSDUMP open failed for " << path << std::dec << std::endl;
+            return;
+        }
+        g_sharedGsOpen = true;
+    }
+    g_sharedGsDump.setRegs(&regs);
+    int gpath = g_gsGifPath;
+    if (gpath < 0 || gpath > 3)
+        gpath = 0;
+    g_sharedGsDump.packet(data, sizeBytes, frame, gsDumpF0(), gsDumpF1(), (uint8_t)gpath);
 }
 // [tmp] item 2 (2026-12-15): dispatcher-side .text draw call counters; state and
 // hooks live in vendor ps2_runtime.cpp (PS2Runtime::dispatchGuestBranch).
@@ -454,6 +390,7 @@ static void signalHandler(int sig)
     const char* sigName = "UNKNOWN";
     switch (sig) {
         case SIGINT:  sigName = "SIGINT"; break;
+        case SIGTERM: sigName = "SIGTERM"; break;
         case SIGSEGV: sigName = "SIGSEGV"; break;
         case SIGABRT: sigName = "SIGABRT"; break;
         case SIGFPE:  sigName = "SIGFPE"; break;
@@ -464,6 +401,13 @@ static void signalHandler(int sig)
     std::cerr << "\n[render] FATAL: caught " << sigName << std::endl;
     if (g_runtime) {
         g_runtime->requestStop();
+    }
+    if (sig == SIGTERM || sig == SIGINT)
+    {
+        // timeout(1) / Ctrl-C: the main loop watches g_signalReceived, so the
+        // clean exit runs ~GsDumpWriter and closes an open GS dump with its
+        // final vsync (r6.39h). Crash signals still re-raise after the report.
+        return;
     }
     eesamp::report(); // [tmp] item 39d: the report must survive a fatal-signal exit too
     signal(sig, SIG_DFL);
@@ -659,6 +603,7 @@ int main(int argc, char* argv[])
 
     // Signal handlers
     signal(SIGINT, signalHandler);
+    signal(SIGTERM, signalHandler);
     signal(SIGSEGV, signalHandler);
     signal(SIGABRT, signalHandler);
     signal(SIGFPE, signalHandler);

@@ -213,3 +213,20 @@ MC init prompt: guest checks /BASLUS-20565 on the card at boot (Chdir -4 when ab
   329 stub files in output/champions-of-norrath-upstream, tree has 324. Pre-existing: no file under output/ changed
   since 12-27 (ps2_recompiled_stubs.h was regenerated 12-25 by other-lane work); unrelated to r6-39g edits. Whoever
   owns the stub-header regeneration should reconcile the test constant (or the 5 missing stubs).
+- 2026-12-31 (Codex, r6.39h): the deployed C:\halogen-winhost\halogen-windows-host.exe was replaced 01:26 by a
+  build from no tree in this checkout (md5 76d2b7... matches no local build-winhost*). Its s14:3 enhanced capture
+  is intermittent: run g3 got gpudraw totals frames=0 (no _G pngs, FAIL(score)), g4/g5 captured fine. The Codex
+  sandbox cannot write /mnt/c, so it cannot redeploy; win-host deploys need the owner or an unsandboxed session.
+- 2026-12-31 (Codex, r6.39h): build-winhost2/halogen-windows-host.exe (built 01:04, adds --png-frames comma-list/
+  range parsing, PngStampSet) was never deployed: `make winhost-deploy` fails in the sandbox (/mnt/c read-only).
+  List-form REGRESS_GVH_LIST support is unverified on any deployed exe.
+- 2026-12-31 (Codex, r6.39h): winbridge run-host's env whitelist rejects HALOGEN_TEST_GODMODE (rc 2 lists the
+  allowed keys, among them HALOGEN_ENGINE_DRAW_KINDS); Windows-host gvh runs therefore have no godmode.
+- 2026-12-31 (Codex, r6.39h): winbridge's pad-script validator accepts FRAME:BUTTON entries only ("pad_script must
+  look like 1000:CROSS,4600:START"): no stick/hold/combos, entry cap between 128 and 256; D-pad pulses do not move
+  the character in s14:3 (run-host w4). Blocks item 39h phase 2 (boss walk); overlaps open item 38.
+- 2026-12-31 (Codex, r6.39h A1 diagnostics): town.gs header_size=0x12c02e carries a serial + RGBA screenshot;
+  naive GS-stream walkers that trust it misalign at open-priv. cal5/cal6 dump replays scored degenerate scanouts
+  (0.317); the Linux-dump -> winbridge-replay route was abandoned after 7 calibrations.
+- 2026-12-31 (Codex, r6.39h A1 diagnostics): winbridge replay truncates log_tail and prints "Wrote" lines only for
+  pngFrame <= 5, so capture progress past the first frames is invisible from the result json.

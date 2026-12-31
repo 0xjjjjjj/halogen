@@ -475,3 +475,24 @@ date	item	attempt	run	median	p90	status	description
 2026-12-30	r6.36	A41	regress	PASS	425s	regress	suite PASS (4/4, --only det,replay,sigdb): efps none busy ms none; win: ; logs build-render/runs/regress/20261230-101645_r6-39f
 2026-12-30	r6.39f	A1	save-sync	PASS	-	keep	tests/test_save_sync.py 3/3 (halogen-render --sync-saves on fake cards: changed+new copied, source untouched, idempotent); regress r6-39f det/replay/sigdb 4/4 PASS det 336/336 identical; live load-save s10:0 100 s -> ../oracle/saves/s10-saved/mc0 8/8 files, source card untouched; win-host edits -fsyntax-only clean under llvm-mingw; vendor main checkout was stale (805792f), detached to integ/round7 tip 0a6aad6 to build
 2026-12-30	r6.39g	score	det4800-4850	0.9307	0.9343	note	--ref --emu display F1 on det-check overrides frames 4800-4850 (range differs from i60b baseline 5000-6066, whose 0.1295 was a stale-page display): class-select screen visually matches PCSX2 ref; same run DET CHECK PASS 336/336 hashes identical
+2026-12-31	r6.39h	score	cal5-shifted	0.3170	0.2046	note	diagnostic: cal5 dump (stamps 3300-7500, first vsync lost "Unknown video format" so png i paired list[i+1], gpf minus gpu_003300); G frames 3300-5100 black/uniform (dump misparse, pre-priv-packet), 5700+ content; logs /tmp/run_gvh_cal5.log /tmp/gvh_cal5.gs
+2026-12-31	r6.39h	score	cal6-honest	0.3174	0.2064	note	diagnostic: cal6 = cal5 + explicit post-open PrivRegisters packet (surgery); 8/8 png-stamp pairs, honest pairing; first 4 stamps degenerate in G but stamped-H frames also lack terrain (flat grey + particles + HUD), late stamps score ~0.3; logs /tmp/gvh_cal6.gs /tmp/gvh_cal6_png
+2026-12-31	r6.39h	A3	fight1	0.5928	0.5841	keep	gvh run-rc 0 pairs 4/4: PASS; logs build-render/runs/regress/20261231-010956_r6-39h-g1/gvh/fight1.score.txt
+2026-12-31	r6.39h	A4	regress	FAIL	112s	regress	suite FAIL (2/3, --only gvh): efps none busy ms none; win: ; logs build-render/runs/regress/20261231-010956_r6-39h-g1
+2026-12-31	r6.39h	A5	fight1	0.5343	0.5142	discard	gvh run-rc 0 pairs 4/4: FAIL(score); logs build-render/runs/regress/20261231-012054_r6-39h-g2/gvh/fight1.score.txt
+2026-12-31	r6.39h	A6	regress	FAIL	53s	regress	suite FAIL (1/2, --only gvh): efps none busy ms none; win: ; logs build-render/runs/regress/20261231-012054_r6-39h-g2
+2026-12-31	r6.39h	A7	fight1	-1.0000	-1.0000	discard	gvh run-rc 0 pairs 0/4: FAIL(score); logs build-render/runs/regress/20261231-013111_r6-39h-g3/gvh/fight1.score.txt
+2026-12-31	r6.39h	A8	regress	FAIL	102s	regress	suite FAIL (1/2, --only gvh): efps none busy ms none; win: ; logs build-render/runs/regress/20261231-013111_r6-39h-g3
+2026-12-31	r6.39h	A9	fight1	0.5653	0.5516	keep	gvh run-rc 0 pairs 4/4: PASS; logs build-render/runs/regress/20261231-013557_r6-39h-g4/gvh/fight1.score.txt
+2026-12-31	r6.39h	A10	regress	PASS	101s	regress	suite PASS (2/2, --only gvh): efps none busy ms none; win: ; logs build-render/runs/regress/20261231-013557_r6-39h-g4
+2026-12-31	r6.39h	A11	fight1	0.5700	0.5602	keep	gvh run-rc 0 pairs 4/4: PASS; logs build-render/runs/regress/20261231-013750_r6-39h-g5/gvh/fight1.score.txt
+2026-12-31	r6.39h	A12	regress	PASS	103s	regress	suite PASS (2/2, --only gvh): efps none busy ms none; win: ; logs build-render/runs/regress/20261231-013750_r6-39h-g5
+2026-12-31	r6.39h	A13	fight1	0.5715	0.5569	keep	gvh run-rc 0 pairs 4/4: PASS; logs build-render/runs/regress/20261231-013945_r6-39h-g6/gvh/fight1.score.txt
+2026-12-31	r6.39h	A14	regress	PASS	103s	regress	suite PASS (2/2, --only gvh): efps none busy ms none; win: ; logs build-render/runs/regress/20261231-013945_r6-39h-g6
+2026-12-31	r6.39h	A15	regress	FAIL	0s	regress	suite FAIL (1/2, --only gvh): efps none busy ms none; win: ; logs build-render/runs/regress/20261231-014147_r6-39h-b1
+2026-12-31	r6.39h	A16	fight1	0.5401	0.5352	discard	gvh run-rc 0 pairs 4/4: FAIL(score); logs build-render/runs/regress/20261231-014207_r6-39h-b2/gvh/fight1.score.txt
+2026-12-31	r6.39h	A17	regress	FAIL	101s	regress	suite FAIL (1/2, --only gvh): efps none busy ms none; win: ; logs build-render/runs/regress/20261231-014207_r6-39h-b2
+2026-12-31	r6.39h	A18	fight1	0.3237	0.2994	discard	gvh run-rc 0 pairs 4/4: FAIL(score); logs build-render/runs/regress/20261231-014406_r6-39h-b3/gvh/fight1.score.txt
+2026-12-31	r6.39h	A19	regress	FAIL	101s	regress	suite FAIL (1/2, --only gvh): efps none busy ms none; win: ; logs build-render/runs/regress/20261231-014406_r6-39h-b3
+2026-12-31	r6.36	A63	regress	PASS	383s	regress	suite PASS (2/2, --only det): efps none busy ms none; win: ; logs build-render/runs/regress/20261231-014601_r6-39h-det
+2026-12-31	r6.39h	A20	det	PASS	-	note	gvh gate element: det unchanged - regress r6-39h-det DET CHECK PASS 336/336 frame hashes identical (overrides vs HALOGEN_GENERATED_ONLY=1), wall 383s; logs build-render/runs/regress/20261231-014601_r6-39h-det

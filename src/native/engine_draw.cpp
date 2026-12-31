@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -507,6 +508,7 @@ namespace
     // _DUMP_AT=K: K engine frames into a run of >= 50 draws that began at present _DUMP_MIN or later,
     // dump _DUMP_N engine frames
     int g_gdAt = -1, g_gdN = 6, g_gdLevel = 0, g_gdDone = 0, g_gdMin = 0, g_gdEvery = 0;
+    std::vector<int> g_gdList; // r6.39h: HALOGEN_GPU_DRAW_DUMP_LIST present stamps
     std::atomic<int> g_gdWindow{0};
     int g_gdTail = 0; // presents of scanout after the last dump (host side, gpuDumpWindow)
 
@@ -905,6 +907,65 @@ namespace
         std::fclose(f);
     }
 
+    // r6.39h: sparse GPF list capture (HALOGEN_GPU_DRAW_DUMP_LIST). Consumes each
+    // stamp at the first observation where presentNo() has reached it. Called from
+    // endFrame and from the render loop's per-present probe: presents advance 2-3
+    // between engine-frame ends, so endFrame alone would skip half the stamps.
+    bool gvhListCapture(int frame)
+    {
+        if (g_gdList.empty() || !g_gpu || g_gpuDump.empty())
+            return false;
+        const bool idle = [] { std::lock_guard<std::mutex> lk(g_gpuMutex); return !g_gpuReady && !g_gpuPending; }();
+        if (!idle)
+            return false;
+        static size_t gdIdx = 0;
+        if (gdIdx >= g_gdList.size() || presentNo() < g_gdList[gdIdx])
+            return false;
+        // r6.39h: captures at the first frame end at or past the target. Presents run
+        // 2-3 ahead between frame ends, so the stamp can overshoot; presents inside one
+        // engine-frame image epoch show the same picture, so G and H still pair.
+        const int target = g_gdList[gdIdx];
+        ++gdIdx;
+        const int present = presentNo();
+        g_gpuSent.clear();
+        captureGpu(static_cast<uint64_t>(frame), true);
+        GpuFrame out;
+        {
+            std::lock_guard<std::mutex> lk(g_gpuMutex);
+            out = std::move(g_gpuOut);
+            g_gpuReady = false;
+        }
+        gpuFxExpand(out);
+        for (const GpuFrame::Draw &d : out.draws) // whole-frame dump: every texture its draws use
+            if (d.tex.texId) enginetex::find(d.tex.texId, out.textures);
+        for (const engine2d::Prim &p : out.hud.prims)
+            if (p.texId) enginetex::find(p.texId, out.textures);
+        for (const engine2d::Prim &p : out.hud.sprites3d)
+            if (p.texId) enginetex::find(p.texId, out.textures);
+        for (const engine2d::Prim &p : out.hud.under)
+            if (p.texId) enginetex::find(p.texId, out.textures);
+        for (const engine2d::Prim &p : out.hud.scratchPrims)
+            if (p.texId) enginetex::find(p.texId, out.textures);
+        for (const GpuFrame::FxTex &t : out.fxTex)
+            if (t.texId) enginetex::find(t.texId, out.textures);
+        for (const GpuFrame::EnvDraw &e : out.envDraws)
+            if (e.tex.texId) enginetex::find(e.tex.texId, out.textures);
+        char name[64];
+        std::snprintf(name, sizeof(name), "/gpu_%06d.gpf", present);
+        gpf::write((g_gpuDump + name).c_str(), out);
+        // the host never sees this frame: hand its meshes and textures over again
+        g_gpuSent.clear();
+        std::vector<uint64_t> texIds;
+        for (const enginetex::TexImage &t : out.textures) texIds.push_back(t.id);
+        enginetex::forget(texIds);
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch()).count();
+        std::fprintf(stderr, "[gpudump] ef=%d present=%d target=%d ms=%llu draws=%zu hud=%zu -> %s\n",
+                     frame, present, target, (unsigned long long)ms, out.draws.size(),
+                     out.hud.prims.size(), name + 1);
+        return true;
+    }
+
     void endFrame()
     {
         const int frame = static_cast<int>(++g_eframe); // engine frames: drawWaitFinished calls
@@ -988,8 +1049,10 @@ namespace
         static bool everyDue = false; // _DUMP_EVERY=N: every Nth engine frame, or the next one the host allows
         if (g_gdEvery > 0 && frame % g_gdEvery == 0) everyDue = true;
         if (everyDue && hostIdle) atDump = true, everyDue = false;
+        gvhListCapture(frame); // r6.39h: sparse GPF list (see below)
         if (g_gpu && !g_gpuDump.empty() && hostIdle && // a frame the host has not taken must not be replaced
-            (atDump || (presentNo() >= g_gd0 && presentNo() <= g_gd1 && presentNo() != dumped)))
+            (atDump || (presentNo() >= g_gd0 && presentNo() <= g_gd1)) &&
+            (atDump || presentNo() != dumped))
         { // HALOGEN_GPU_DRAW_DUMP: whole frames (every mesh) to DIR/gpu_PRESENT.gpf for ed_gpu
             dumped = presentNo();
             g_gpuSent.clear();
@@ -1024,8 +1087,11 @@ namespace
             std::vector<uint64_t> texIds;
             for (const enginetex::TexImage &t : out.textures) texIds.push_back(t.id);
             enginetex::forget(texIds);
-            std::fprintf(stderr, "[gpudump] ef=%d present=%d draws=%zu hud=%zu -> %s\n", frame, presentNo(),
-                         out.draws.size(), out.hud.prims.size(), name + 1);
+            const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                std::chrono::steady_clock::now().time_since_epoch())
+                                .count();
+            std::fprintf(stderr, "[gpudump] ef=%d present=%d ms=%llu draws=%zu hud=%zu -> %s\n", frame,
+                         presentNo(), (unsigned long long)ms, out.draws.size(), out.hud.prims.size(), name + 1);
             if (atDump && ++g_gdDone >= g_gdN) g_gdTail = presentNo() + 12;
         }
         else if (g_gpu && (gpuWanted() || gpuprof::level() >= 2)) captureGpu(static_cast<uint64_t>(frame));
@@ -1110,6 +1176,18 @@ void install(PS2Runtime &runtime)
     if (const char *r = std::getenv("HALOGEN_GPU_DRAW_DUMP_N")) g_gdN = std::max(1, std::atoi(r));
     if (const char *r = std::getenv("HALOGEN_GPU_DRAW_DUMP_MIN")) g_gdMin = std::atoi(r);
     if (const char *r = std::getenv("HALOGEN_GPU_DRAW_DUMP_EVERY")) g_gdEvery = std::max(0, std::atoi(r));
+    if (const char *r = std::getenv("HALOGEN_GPU_DRAW_DUMP_LIST"))
+    { // r6.39h: dump the GpuFrame of exactly these present stamps (comma list), for the gvh stage
+        const char *p = r;
+        while (*p)
+        {
+            g_gdList.push_back(std::atoi(p));
+            const char *c = std::strchr(p, ',');
+            if (!c) break;
+            p = c + 1;
+        }
+        std::sort(g_gdList.begin(), g_gdList.end());
+    }
     std::error_code dec;
     if (!g_gpuDump.empty()) std::filesystem::create_directories(g_gpuDump, dec);
     std::error_code ec;
@@ -1506,6 +1584,7 @@ int gpuDumpWindow()
     if (w == 1 && g_gdDone >= g_gdN && g_gdTail && presentNo() > g_gdTail) g_gdWindow = 2;
     return g_gdWindow.load();
 }
+
 
 void gpuForgetTex(const std::vector<uint64_t> &ids)
 {

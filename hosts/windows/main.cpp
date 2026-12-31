@@ -766,8 +766,9 @@ void usage(const char *prog)
 {
     std::cerr << "Usage: " << prog << " ELF [--cd-root DIR] [--mc-root DIR]\n"
               << "           [--max-frames N] [--max-seconds S] [--fps N] [--pad-script SPEC]\n"
-              << "           [--png-dir DIR [--png-frames A-B]] [--gs-dump PATH] [--dump-range A-B]\n"
+              << "           [--png-dir DIR [--png-frames SPEC]] [--gs-dump PATH] [--dump-range A-B]\n"
               << "           [--load-save CARD:SLOT]  boot into slot 0-3 of folder card CARD (holds mc0/)\n"
+              << "--png-frames SPEC: A-B, or comma list of stamps/ranges (3300,3900-3903,7500)\n"
               << "--pad-script: FRAME:TOKENS[/HOLD],... e.g. 900:START,1000:LY=0/120 (sticks LX LY RX RY\n"
               << "  0-255, 0x80 centre; hold default 40); --pad-script-engine keys FRAME to engine frames.\n"
               << "HALOGEN_FPLOG=1: every 5 s, engine fps and where the host and EE threads spent it,\n"
@@ -799,6 +800,51 @@ bool parseRange(const std::string &r, uint64_t &lo, uint64_t &hi)
     lo = std::strtoull(r.substr(0, dash).c_str(), nullptr, 10);
     hi = std::strtoull(r.substr(dash + 1).c_str(), nullptr, 10);
     return lo <= hi;
+}
+
+// r6.39h: --png-frames also takes a comma-separated list of stamps and/or A-B
+// ranges ("3300,3900-3903,7500") so one run captures scattered presents; the
+// capture/take loop below still runs over the whole envelope, only the writes
+// narrow to the listed frames. Empty set = every present (old behaviour).
+struct PngStampSet
+{
+    std::vector<uint64_t> stamps;
+    std::vector<std::pair<uint64_t, uint64_t>> ranges;
+    bool contains(uint64_t f) const
+    {
+        if (stamps.empty() && ranges.empty()) return true;
+        if (!stamps.empty() && std::binary_search(stamps.begin(), stamps.end(), f)) return true;
+        for (const auto &r : ranges)
+            if (f >= r.first && f <= r.second) return true;
+        return false;
+    }
+};
+
+bool parsePngSpec(const std::string &s, PngStampSet &out)
+{
+    size_t i = 0;
+    while (i <= s.size())
+    {
+        const size_t comma = s.find(',', i);
+        const std::string tok =
+            s.substr(i, comma == std::string::npos ? std::string::npos : comma - i);
+        if (!tok.empty())
+        {
+            if (tok.find('-') == std::string::npos)
+                out.stamps.push_back(std::strtoull(tok.c_str(), nullptr, 10));
+            else
+            {
+                uint64_t lo = 0, hi = 0;
+                if (!parseRange(tok, lo, hi)) return false;
+                out.ranges.emplace_back(lo, hi);
+            }
+        }
+        if (comma == std::string::npos) break;
+        i = comma + 1;
+    }
+    std::sort(out.stamps.begin(), out.stamps.end());
+    out.stamps.erase(std::unique(out.stamps.begin(), out.stamps.end()), out.stamps.end());
+    return true;
 }
 
 // Every handed-over frame: upload, evict, and tell the engine what to resend (evicted or failed)
@@ -948,6 +994,7 @@ int main(int argc, char **argv)
     std::string dumpPath, pngDir, loadSave;
     uint64_t maxFrames = 0;
     uint64_t pngLo = 0, pngHi = ~0ull;
+    PngStampSet pngSet;
     int fps = 60;
     bool fpsGiven = false;
     int maxSeconds = 0; // wall-clock stop, so a slow scene still ends with its log
@@ -965,7 +1012,20 @@ int main(int argc, char **argv)
         else if (a == "--load-save") loadSave = next();
         else if (a == "--png-frames")
         {
-            if (!parseRange(next(), pngLo, pngHi)) { usage(argv[0]); return 1; }
+            if (!parsePngSpec(next(), pngSet)) { usage(argv[0]); return 1; }
+            // envelope for the pgsOrig / window-mode logic: min..max of the spec
+            uint64_t lo = ~0ull, hi = 0;
+            if (!pngSet.stamps.empty())
+            {
+                lo = std::min(lo, pngSet.stamps.front());
+                hi = std::max(hi, pngSet.stamps.back());
+            }
+            for (const auto &r : pngSet.ranges)
+            {
+                lo = std::min(lo, r.first);
+                hi = std::max(hi, r.second);
+            }
+            if (lo <= hi) { pngLo = lo; pngHi = hi; }
         }
         else if (a == "--dump-range")
         {
@@ -1647,7 +1707,7 @@ int main(int argc, char **argv)
             if (offscreen)
             {
                 const uint64_t f = host.lastPresent;
-                if (f >= pngLo && f <= pngHi && local.image)
+                if (pngSet.contains(f) && local.image)
                 {
                     const auto p0 = clk::now();
                     char name[32];
@@ -1688,7 +1748,7 @@ int main(int argc, char **argv)
                     handOver(*device, gpuMeshes, gf, gpuOpt.evictAge);
                     if (liveFrame && !gf.draws.empty()) gpudraw::render(*device, gpuMeshes, gf, gpuOpt);
                 }
-                if (enginedraw::gpuEnabled() && f >= pngLo && f <= pngHi && !gf.draws.empty())
+                if (enginedraw::gpuEnabled() && pngSet.contains(f) && !gf.draws.empty())
                 { // the newest engine frame drawn before this present, next to the scanout
                     char name[32];
                     std::snprintf(name, sizeof(name), "frame_%06llu_G.png", static_cast<unsigned long long>(f));

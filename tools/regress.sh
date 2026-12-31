@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One-command regression suite (QUEUE round 6, item 36).
-# Usage: tools/regress.sh [LABEL] [--only det,replay,sigdb,smoke,win] [--win]
+# Usage: tools/regress.sh [LABEL] [--only det,replay,sigdb,smoke,win,gvh] [--win]
 #   --win adds the Windows-host smokes (item 36b): build+deploy halogen-windows-host
 #   (build-winhost2), then winbridge run-host for s10:0 (frames 2900-2901) and
 #   s04:1 (frames 2600-2601). Pass = rc 0, frame_N_G.png and frame_N_H.png exist,
@@ -210,6 +210,84 @@ PYEOF
   fi
 fi
 
+
+# --- gvh (item 39h): paraLLEl-GS scanout vs the enhanced draw-list render in the s14:3
+# fight, both from the same presents. Design deviation (2026-12-31): the frames come from
+# two winbridge run-host calls on the Windows host (frame_N_H.png = paraLLEl scanout,
+# frame_N_G.png = enhanced Vulkan render), not from Linux GS dumps + winbridge replay:
+# seven calibration runs of that route produced degenerate scanouts (item 39h notes and
+# the r6.39h cal5/cal6 rows in results.tsv). Phase 1 idles in the fight, phase 2 walks
+# northwest with a pad script. Opt-in (--only gvh) until stable over 3 runs; threshold
+# REGRESS_GVH_FAIL set from clean runs. winbridge's env whitelist has no
+# HALOGEN_TEST_GODMODE, so these runs have no godmode.
+gvh_res=()
+if want gvh; then
+  gv="$out/gvh"; mkdir -p "$gv"
+  gv_secs=${REGRESS_GVH_SECS:-260}
+  gvh_fail=${REGRESS_GVH_FAIL:-0.55}
+  # present stamps of the fixed capture sets (calibrated 2026-12-31; comma list or A-B
+  # ranges; override with REGRESS_GVH_LIST1 / REGRESS_GVH_LIST2). Phase 2's pad script
+  # walks NW from spawn (the worldpop pad). REGRESS_GVH_XENV: one extra NAME=VALUE env word for
+  # both runs; the broken-H gate uses HALOGEN_ENGINE_DRAW_KINDS=11 (drops the model draw
+  # class, default 15), which breaks the enhanced _G side of every pair.
+  gvh_xenv=${REGRESS_GVH_XENV:-}
+  gvh_list1=${REGRESS_GVH_LIST1:-"2900-2903"}
+  gvh_list2=${REGRESS_GVH_LIST2:-"10500-10503"}
+  # Phase 2's walk channel is blocked (2026-12-31): winbridge rejects stick and hold
+  # tokens ("pad_script must look like 1000:CROSS,4600:START", <=~128-255 entries), and
+  # D-pad UP/LEFT pulses do not move the character (run-host w4: same arena at present
+  # 8050 after a 5120-frame chained-hold script). WAITS ON OWNER under item 39h; the
+  # walk phase runs only when REGRESS_GVH_PAD2 carries a script that walks.
+  gvh_pad2=${REGRESS_GVH_PAD2:-}
+  gvh_run() { # $1 tag, $2 frame spec, rest: extra winbridge run-host args
+    local tag="$1" fr="$2"; shift 2
+    local xenv=()
+    [ -n "$gvh_xenv" ] && xenv=(--env "$gvh_xenv")
+    # no --fps here: the default 30 Hz present pacing keeps the enhanced capture and the
+    # paraLLEl scanout on the same engine moment (60 Hz pairs scored 0.53 vs 0.60, r6-39h-g2)
+    timeout $((gv_secs + 300)) ~/.local/bin/winbridge --timeout 900 run-host \
+      --load-save "$PWD/oracle/saves/s14:3" --frames "$fr" \
+      --env HALOGEN_HOSTCLOCK=1 --env HALOGEN_ENGINE_DRAW=replace \
+      --env HALOGEN_GPU_DRAW=1 --env HALOGEN_FPLOG=1 "${xenv[@]}" \
+      --max-seconds "$gv_secs" --out "$gv/$tag" "$@" > "$gv/$tag.json" 2>&1
+    echo "$?" > "$gv/$tag.rc"
+  }
+  gvh_phase() { # $1 tag, $2 frame spec, $3 run name for results.tsv
+    local tag="$1" fr="$2" rn="$3"
+    local rrc
+    rrc=$(cat "$gv/$tag.rc" 2>/dev/null || echo 1)
+    if [ "$rrc" != 0 ]; then gvh_res+=("$tag FAIL(run) rc $rrc"); return; fi
+    python3 tools/gvh_score.py --list "$fr" --dir "$gv/$tag" \
+      --json "$gv/$tag.score.json" > "$gv/$tag.score.txt" 2>&1
+    local med min npairs nwant
+    med=$(sed -nE 's/GVH median=([0-9.-]+) .*/\1/p' "$gv/$tag.score.txt" | tail -1)
+    min=$(sed -nE 's/GVH median=[0-9.-]+ min=([0-9.-]+) .*/\1/p' "$gv/$tag.score.txt" | tail -1)
+    npairs=$(sed -nE 's/.*pairs=([0-9]+)\/[0-9]+/\1/p' "$gv/$tag.score.txt" | tail -1)
+    nwant=$(sed -nE 's/.*pairs=[0-9]+\/([0-9]+)/\1/p' "$gv/$tag.score.txt" | tail -1)
+    local st=PASS detail="run-rc $rrc pairs ${npairs:-0}/${nwant:-?}"
+    [ "$rrc" != 0 ] && st="FAIL(run)"
+    python3 -c "import sys; m=float(sys.argv[1]); f=float(sys.argv[2]); sys.exit(0 if m>=f else 1)" \
+      "${med:--1}" "$gvh_fail" 2>/dev/null || st="FAIL(score)"
+    gvh_res+=("$tag $st median ${med:-nan} min ${min:-nan}")
+    local prev attempt
+    prev=$(grep -c "	r6.39h	" docs/results.tsv 2>/dev/null || true)
+    attempt="A$(( ${prev:-0} + 1 ))"
+    printf '%s\tr6.39h\t%s\t%s\t%s\t%s\t%s\tgvh %s: %s; logs %s\n' \
+      "$(date +%F)" "$attempt" "$rn" "${med:-nan}" "${min:-nan}" \
+      "$([ "$st" = PASS ] && echo keep || echo discard)" "$detail" "$st" "$gv/$tag.score.txt" \
+      >> docs/results.tsv
+    head -12 "$gv/$tag.score.txt" > "$gv/$tag.score.head"
+  }
+  gvh_run fight1 "$gvh_list1"
+  gvh_phase fight1 "$gvh_list1" fight1
+  if [ -n "$gvh_pad2" ]; then
+    gvh_run walk2 "$gvh_list2" --pad-script "$gvh_pad2"
+    gvh_phase walk2 "$gvh_list2" walk2
+  else
+    gvh_res+=("walk2 SKIP(no pad channel)")
+  fi
+fi
+
 # --- table
 t_end=$(date +%s); wall=$((t_end - t_start))
 echo
@@ -235,6 +313,14 @@ if want sigdb; then
   st=$([ "$rc" = 0 ] && echo PASS || echo FAIL)
   record sigdb "$st" "$(tail -1 "$out/sigdb.log")"
 fi
+if want gvh; then
+  for line in "${gvh_res[@]:-}"; do
+    [ -n "$line" ] || continue
+    s=${line%% *}; rest=${line#* }; st=${rest%% *}; detail=${rest#* }
+    case "$st" in SKIP*) printf "%-8s %-6s %s\n" "gvh-$s" "SKIP" "$detail"; continue;; esac
+    record "gvh-$s" "$st" "$detail"
+  done
+fi
 if want win; then
   for line in "${win_res[@]}"; do
     s=${line%% *}; rest=${line#* }; st=${rest%% *}; detail=${rest#* }
@@ -257,6 +343,7 @@ echo "== $npass/$ntot checks pass; wall ${wall}s; logs: $out"
 # --- results.tsv row (median column carries the suite state, p90 = wall seconds)
 row_item=r6.36
 if want win && ! want det && ! want replay && ! want sigdb && ! want smoke; then row_item=r6.36b; fi
+if want gvh && ! want det && ! want replay && ! want sigdb && ! want smoke && ! want win; then row_item=r6.39h; fi
 prev=$(grep -c "	${row_item}	" docs/results.tsv 2>/dev/null || true)
 attempt="A$(( ${prev:-0} + 1 ))"
 state=$([ "$npass" = "$ntot" ] && echo PASS || echo FAIL)

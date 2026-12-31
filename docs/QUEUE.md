@@ -329,6 +329,16 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     place, cannot commit in the sandbox. Open items 30/this parent/34/42/43/44/45/33 are OWNER AGENTS lane;
     38/40 PARTIAL; 34 and 32 WAITS ON OWNER. Nothing is available to this worker. Supervisor prompt said
     "round 5" but the queue file is round 6 (2026-12-28); followed the file, as in earlier sessions.
+  - Session note 2026-12-31 01:54 (Codex, supervised): Codex lane still done (31a-31g, 36, 36b, 39a-39g all
+    ticked); no REOPENED items; 38/40/42/43 are PARTIAL and 39h is PARTIAL with two WAITS ON OWNER decisions
+    (rule 1 skips them). Re-verified at 01:53 local: `tools/sigdb.py selftest` 7/7 hooks exactly once,
+    `git -C vendor/PS2Recomp diff --stat` clean at 21dd795. Uncommitted tree state is the previous 39h
+    session's own output (gvh stage: tools/gvh_score.py + tools/regress.sh, gs_dump/engine_draw/main_
+    headless_render/hosts-windows wiring, QUEUE/results/PARKING docs; det re-verified PASS 336/336 at 01:46,
+    results.tsv r6.39h A20); left in place, cannot commit in the sandbox. Open items 30/this parent/34/38/40/
+    42/43/46/47/33 are OWNER AGENTS lane; 34/32 and 39h's two decisions WAITS ON OWNER. Nothing is available
+    to this worker. Supervisor prompt said "round 5" but the queue file is round 6 (2026-12-28); followed the
+    file, as in earlier sessions.
   - [x] **31a. Signature database (Codex).** TICKED 2026-12-28. Write `tools/sigdb.py`: for each address in a list, a signature of
     the function (instruction words with relocated fields masked), and a finder that scans an ELF and reports
     each match. Self-test on `bin/disc/SLUS_205.65`: every hooked function (list them from `src/native/` and
@@ -771,7 +781,7 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     56.19 vs 55.78. Cave on lap3 and the second pairs still to run (owner was playing); -O2 generated code under
     PGO built (`.text.hot` 1.1 MB, exe .text 146 MB vs 165 MB at -O1) but not yet timed on the laptop.
     regress --win 10/10 on both PGO exes (det 336/336 identical).
-- [ ] **39e. Hot-function link order (Codex).** The exe is ~155 MB of recompiled code; instruction-cache and iTLB
+- [x] **39e. Hot-function link order (Codex).** The exe is ~155 MB of recompiled code; instruction-cache and iTLB
   misses are likely (Meyers, code::dive 2014). Write `tools/hot_order.py`: from `[eesamp]` sampler reports
   (HALOGEN_FPLOG=samp logs, symbolized as in tools/ee_samp_sym.py) emit a symbol-ordering file, hottest inclusive
   functions first. Wire it into the llvm-mingw build (`-ffunction-sections` and lld `--symbol-ordering-file`, or
@@ -973,6 +983,49 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   total and opt-in with `--only gvh` until it is stable over 3 runs, then on by default. **Gate:** 3 runs give
   the same pass with scores inside 0.01 of each other; a deliberately broken H (env that skips one draw class,
   e.g. models) fails it; det unchanged. Log rows in docs/results.tsv.
+  - Attempt log (per-run detail in the r6.39h rows of results.tsv; the two cal5/cal6 diagnostics carry
+    attempt=score there):
+    - A1 2026-12-30/31: Linux headless GS dump -> winbridge paraLLEl replay, both sides from one dump ->
+      7 calibrations (priv-packet surgery, GPU_DRAW=0, register decode; cal1-cal7) all degenerate scanouts
+      [0.3170/0.2046, 0.3174/0.2064 diagnostics] -> route abandoned, DISPROVED.
+    - A2 2026-12-31: pivot to winbridge run-host pairs from the same presents (frame_N_G.png enhanced vs
+      frame_N_H.png paraLLEl scanout; r6.29 precedent 0.9114/0.9414) -> works at fight stamps 2900-2903.
+    - A3 2026-12-31: fight1 g1 at default 30 Hz pacing -> PASS median 0.5928 min 0.5841; manual t2 0.6015,
+      spread 0.0087 < 0.01; threshold REGRESS_GVH_FAIL=0.55 [keep].
+    - A4 2026-12-31: g1 suite FAIL(2/3) only because walk2 had no pad channel (rc 2) -> walk2 is now
+      SKIP-neutral unless REGRESS_GVH_PAD2 carries a script.
+    - A5 2026-12-31: --fps 60 pairing median 0.5343 FAIL(score) [discard]; flag reverted (g2 suite FAIL(1/2)).
+    - A6 2026-12-31: boss-walk channel probes: winbridge pad validator accepts FRAME:BUTTON only (no
+      stick/hold/combos, ~128-255 entries); chained D-pad holds do not move the character (w4: same arena
+      as spawn at present 8050) -> phase 2 blocked on the owner.
+    - A7 2026-12-31: gate run g3 on the win-host exe swapped in at 01:26 (a build from no tree in this
+      checkout) -> s14:3 enhanced capture empty (gpudraw totals frames=0, pairs 0/4, FAIL(score)); the same
+      exe captured s10/s04 and g4-g6 fine -> intermittent on that build, not systematic.
+    - A8 2026-12-31: gate runs on that exe: g4 0.5653 / g5 0.5700 / g6 0.5715 (mins 0.5516/0.5602/0.5569),
+      spread 0.0062 < 0.01 [keep]; broken-H KINDS=11 first died client-side (b1: $gvh_xenv passed as a bare
+      word, argparse rc 2) -> gvh_run now passes it as --env; b2 FAIL(score) 0.5401 < 0.55 [gate works].
+  - Deviation (rule 6): the comparison runs on the Windows host through winbridge run-host (the Linux
+    GS-dump route is disproved), so it measures the Windows present path; no godmode (winbridge's env
+    whitelist lacks HALOGEN_TEST_GODMODE); contiguous frame ranges only (the deployed exe lacks PngStampSet
+    list parsing and /mnt/c is read-only, so the newer build-winhost2 exe cannot be deployed). walk2 runs
+    only with REGRESS_GVH_PAD2 set: until phase 2 unblocks, the gate measures the fight scene alone.
+  - WAITS ON OWNER (two shared-Windows-state decisions):
+    1. The deployed C:\halogen-winhost\halogen-windows-host.exe was replaced at 01:26 by a build from no tree in
+       this checkout and its s14:3 enhanced capture is intermittent (g3 empty). Decide which build should be
+       deployed (build-winhost2's 01:04 exe with --png-frames list parsing was never deployed; the sandbox cannot
+       write /mnt/c) so the stage has a reproducible target. Until then the stage stays opt-in, not default-on.
+    2. Extend the winbridge pad contract (stick/hold tokens or longer lists; overlaps open item 38) or provide
+       another walk channel so phase 2 can reach the boss scene; then set REGRESS_GVH_PAD2/LIST2 and re-gate.
+  - PARTIAL: fight-phase stage complete and gated on the current exe (3 clean runs within 0.0062; broken-H
+    fails both times, b2 0.5401 / b3 0.3237 < 0.55); the boss-scene walk is missing (pad channel blocked) and the swapped-in exe's
+    intermittent capture keeps the stage opt-in. Margin is thin: clean min-run 0.5516 vs threshold 0.55 - if a
+    clean run ever dips, re-set REGRESS_GVH_FAIL from fresh clean runs, never by tuning one frame.
+    All gate elements are met except the boss-scene walk and the default-on decision: det unchanged
+    (regress r6-39h-det 336/336 hashes identical, results.tsv A20).
+    PROVISIONAL: default 30 Hz present pacing keeps G and H on the same engine moment, because 60 Hz pairs
+    scored 0.53 vs 0.60 (g2 vs g1/t2).
+    NEXT LEAD: an owner-made save near the boss arena (oracle/saves holds s01-s14, none obviously boss-side)
+    would let phase 2 run without a new walk channel; otherwise the pad-contract extension above.
 - [ ] **47. Bring-your-own-disc packaging.** OWNER AGENTS. A public build must never contain game-derived code:
   the exe today statically links the recompiled Champions of Norrath code (a derivative of the game), and
   bin/disc data is the owner's. Make the release ship only our code, and build the game part on the user's
