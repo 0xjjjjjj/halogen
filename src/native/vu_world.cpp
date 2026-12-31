@@ -4,6 +4,7 @@
 #include "engine_tex.h"
 #include "cave_prof.h"
 #include "runtime/ps2_vu1.h"
+#include "runtime/ps2_vu1_thread.h"
 
 #include <cfenv>
 #include "runtime/ps2_round.h"
@@ -3322,8 +3323,12 @@ bool decode(const uint8_t *gif, size_t bytes, DrawList &out)
 }
 
 // Weak hook the vendor VU1 interpreter calls for programs named in HALOGEN_NATIVE_VU.
+std::atomic<void (*)()> vuworld::g_workerKickHook{nullptr};
+
 bool HalogenNativeVu1(uint32_t startPC, VU1State &st, uint8_t *data, uint32_t dataSize, std::vector<uint8_t> &gif)
 {
+    if (vuworld::g_workerKickHook.load(std::memory_order_relaxed) && vu1thread::onWorker())
+        if (void (*h)() = vuworld::g_workerKickHook.exchange(nullptr)) h();
     static uint64_t counts[vuworld::kFallbackCount]{};
     if (startPC == enginedraw::kNativePc) return enginedraw::emit(st, data, gif);
     static const bool verbose = std::getenv("HALOGEN_NATIVE_VU_STAT") != nullptr;

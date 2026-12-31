@@ -29,6 +29,7 @@
 #include "gs_interface.hpp"
 
 #include "draw_distance.h"
+#include "vu_world.h"
 #include "ee_sampler.h"
 #include "frame_pacer.h"
 #include "runtime/ps2_fpenv.h"
@@ -1216,6 +1217,7 @@ int main(int argc, char **argv)
         cfg.load_save_slot = loadSave[c + 1] - '0';
     }
     host.profile = std::getenv("HALOGEN_FPLOG") != nullptr;
+    if (host.profile && std::strstr(std::getenv("HALOGEN_FPLOG"), "sampvu")) vuworld::g_workerKickHook = eesamp::attachWorker;
     if (!(host.profile && std::strstr(std::getenv("HALOGEN_FPLOG"), "coarsetimer")))
         requestFineTimers(); // FPLOG token coarsetimer: the old default, for comparison
     const gpudraw::Options gpuOpt = gpudraw::optionsFromEnv(); // used with HALOGEN_GPU_DRAW=1 offscreen

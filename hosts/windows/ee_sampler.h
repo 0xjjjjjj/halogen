@@ -5,5 +5,6 @@ namespace eesamp
 {
     // On the EE thread: duplicate its handle and start sampling; an announce retargets an earlier guess
     void attach(bool announce = false);
+    void attachWorker(); // FPLOG token sampvu: on the VU1 worker, sample it instead of the EE
     void report(); // stop and print the top functions (exe RVAs) to stderr
 }
