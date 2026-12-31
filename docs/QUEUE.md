@@ -678,6 +678,14 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   src/native). Keep the profile data out of git (game-derived); add make targets to regenerate it. **Gate:** laptop
   walk A/B against the plain build, back to back: busy ms and min efps better in both scenes; det and regress --win
   10/10 on the PGO build.
+  - PARTIAL + PROVISIONAL 2026-12-30 (agent/pgo): gcc mingw PGO (`make winhost-pgo-gen winhost-pgo-train
+    winhost-pgo`, see AGENTS). Profile lap2 (present-keyed training), laptop ABBA vs main 05:54: busy Kelethin
+    13.15/12.37 vs 13.55/13.70 ms, cave 12.21/12.14 vs 13.04/12.97; min efps cave 53.8/55.3 vs 55.0/54.6, Kelethin
+    43.9/42.6 vs 55.6/55.7: the training walk had not reached that area (instrumented EE ~18 efps), so its GS-feed
+    blocks were size-optimized. Retrained engine-keyed (lap3): Kelethin vs main 17:39, busy 11.93 vs 12.74, min
+    56.19 vs 55.78. Cave on lap3 and the second pairs still to run (owner was playing); -O2 generated code under
+    PGO built (`.text.hot` 1.1 MB, exe .text 146 MB vs 165 MB at -O1) but not yet timed on the laptop.
+    regress --win 10/10 on both PGO exes (det 336/336 identical).
 - [ ] **39e. Hot-function link order (Codex).** The exe is ~155 MB of recompiled code; instruction-cache and iTLB
   misses are likely (Meyers, code::dive 2014). Write `tools/hot_order.py`: from `[eesamp]` sampler reports
   (HALOGEN_FPLOG=samp logs, symbolized as in tools/ee_samp_sym.py) emit a symbol-ordering file, hottest inclusive
