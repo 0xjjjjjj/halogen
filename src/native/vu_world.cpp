@@ -1318,6 +1318,34 @@ namespace
         return kHandled;
     }
 
+    Fallback run0a0(VU1State &st, uint8_t *data)
+    { // 0x2e0 via 0xa0: matrix and constants from TOP, [TOP+4].x blocks of 4 qwords copied to 0..
+        Mem m{data};
+        float (*vf)[4] = st.vf;
+        const int32_t top = static_cast<int32_t>(st.top & 0x3FFu);
+        const int32_t n = m.iw(static_cast<uint32_t>(top + 4), 0);
+        if (n <= 0) return kOtherPc; // the loop would run 64K times: leave it to the interpreter
+        int32_t vi1 = top;
+        for (int r : {1, 2, 3, 4, 5, 6, 7, 8, 11}) m.ld(static_cast<uint32_t>(vi1++), vf[r], 4);
+        ++vi1;
+        int32_t vi3 = 0;
+        for (int32_t k = 0; k < n; ++k)
+        {
+            for (int r : {31, 30, 29, 28}) m.ld(static_cast<uint32_t>(vi1++), vf[r], 4);
+            for (int r : {31, 30, 29, 28}) m.st(static_cast<uint32_t>(vi3++), vf[r]);
+        }
+        vf[5][2] = add(vf[0][2], 8388863.0f); // LOI raw 0x4b0000ff, 0x4b000000, 2, 1
+        vf[5][1] = add(vf[0][1], 8388608.0f);
+        vf[9][2] = sub(vf[1][2], vf[1][2]);
+        vf[9][0] = add(vf[0][0], 2.0f);
+        vf[9][1] = add(vf[0][1], 1.0f);
+        st.i = 1.0f;
+        st.vi[1] = static_cast<int16_t>(vi1 & 0xFFFF); st.vi[2] = 0; st.vi[3] = static_cast<int16_t>(vi3 & 0xFFFF);
+        st.vi[5] = 0; st.vi[8] = -1;
+        setFlags(st, vf[9], 0x4u);
+        st.pc = 0x03E0u;
+        return kHandled;
+    }
     Fallback run130(VU1State &st, uint8_t *data, std::vector<uint8_t> &gif)
     { // 0xd10 via 0x130: a polyline into a ribbon (normal * width / length), continued across kicks
         Mem m{data};
@@ -3115,6 +3143,7 @@ namespace
         {0xB0u, 0x1058u, 0x10B8u, 0xc413521e6108bf75ull}, {0x1A0u, 0x12A0u, 0x12D8u, 0x77698e07aca319baull},
         {0x3CF0u, 0x3CF0u, 0x3FF8u, 0xb6a83820d8023b42ull}, {0xD0u, 0x15A8u, 0x1670u, 0x76df74201ea31005ull},
         {0x140u, 0x0CB8u, 0x0D10u, 0xab13404b10e320c5ull}, {0x130u, 0x0D10u, 0x0F78u, 0xc06dc8dadb328dc6ull},
+        {0xA0u, 0x02E0u, 0x03E0u, 0x34152d086552f434ull},
     };
     uint64_t g_lastHash = 0; // hash of the program that codeKnown accepted
     constexpr size_t kKnownN = sizeof(kKnown) / sizeof(kKnown[0]);
@@ -3201,6 +3230,8 @@ Fallback run(uint32_t startPC, VU1State &st, uint8_t *data, uint32_t dataSize, s
         r = run0d0(st, data);
     else if (startPC == 0x130u)
         r = run130(st, data, gif);
+    else if (startPC == 0xA0u)
+        r = run0a0(st, data);
     else if (startPC == 0x140u)
         r = run140(st, data);
     else if (startPC == 0x230u)
