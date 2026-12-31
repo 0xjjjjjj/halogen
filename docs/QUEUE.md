@@ -68,7 +68,7 @@ Non-goals: a readable decompilation of the whole game (item 13b is stopped), onl
 other projects. Why the games slow down (research 2026-12-28): on PS2 the engine drops to a 30/25 fps mode when a
 frame does not fit (big battles, particles); under PCSX2 it is far worse in caves, near fires and chasms because
 the game reads the render target back to the CPU (PCSX2 Q2 2016 report) and thrashes textures.
-Lanes: the owner's agents do items 28-33; Codex does items 31a-31g, 36, 36b, 39a-39g.
+Lanes: the owner's agents do items 28-33; Codex does items 31a-31g, 36, 36b, 39a-39h.
 - **Oracles:** PCSX2 pictures (`docs/reference/`), save states and GS dumps in the gitignored `oracle/` and
   `output/`; our emulated path for vertex-exact checks.
 
@@ -962,6 +962,17 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     present copies (lineDoubleField, PresentFromLocalMemory, copyLatchedHostPresentationFrame) 5.8 GB each,
     enginetex append/decode 5 GB. Windows hands each one fresh VirtualAlloc pages; glibc reuses them.
     NEXT LEAD: keep those buffers' capacity across frames (owner to queue).
+- [ ] **39h. Regress check: original vs enhanced frames in the fight and boss scenes (Codex).** The owner keeps
+  finding scenes where the enhanced renderer (H, our Vulkan draw list) drops something the original (G,
+  paraLLEl-GS) shows: a model missing in the s14 fight, world voids, 4:3 patches, a floating robe. Add a
+  `gvh` stage to tools/regress.sh: Linux headless `--load-save oracle/saves/s14:3` with HALOGEN_HOSTCLOCK=1 and
+  HALOGEN_TEST_GODMODE=1, write PNGs from both renderers on the same frames (a fixed set, about 8, spread over
+  the first 3 minutes), plus a second run that walks northwest into the boss fight (an in-game movement pad
+  script; no menu scripts). Score each pair after scaling G to H's size and masking the HUD rectangles; report
+  per-frame score and the worst tiles; fail below a threshold you set from 3 clean runs. Keep it under 6 minutes
+  total and opt-in with `--only gvh` until it is stable over 3 runs, then on by default. **Gate:** 3 runs give
+  the same pass with scores inside 0.01 of each other; a deliberately broken H (env that skips one draw class,
+  e.g. models) fails it; det unchanged. Log rows in docs/results.tsv.
 - [ ] **47. Bring-your-own-disc packaging.** OWNER AGENTS. A public build must never contain game-derived code:
   the exe today statically links the recompiled Champions of Norrath code (a derivative of the game), and
   bin/disc data is the owner's. Make the release ship only our code, and build the game part on the user's
