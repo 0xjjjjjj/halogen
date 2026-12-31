@@ -493,7 +493,7 @@ namespace
         engine2d::Frame &h = f.hud, &oh = old.hud; // HUD lists: classify clears them, capacity stays
         take(h.prims, oh.prims); take(h.grabs, oh.grabs); take(h.distort, oh.distort);
         take(h.sprites3d, oh.sprites3d); take(h.scratch, oh.scratch); take(h.scratchPrims, oh.scratchPrims);
-        take(h.scratchDraws, oh.scratchDraws); take(h.scratchOf, oh.scratchOf);
+        take(h.scratchDraws, oh.scratchDraws); take(h.scratchOf, oh.scratchOf); take(h.under, oh.under);
         old = GpuFrame{};
     }
     std::unordered_map<uint64_t, uint32_t> g_gpuSent; // mesh key -> build number already handed over
