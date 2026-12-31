@@ -31,14 +31,15 @@ done
 want() { case ",$only," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
 
 t_start=$(date +%s)
-out="build-render/runs/regress/$(date +%Y%m%d-%H%M%S)_${label}"
+bd=${HALOGEN_BUILD_DIR:-build-render}  # one level deep: runs use ../ paths
+out="$bd/runs/regress/$(date +%Y%m%d-%H%M%S)_${label}"
 mkdir -p "$out"
 pids=()
 if want det || want replay || want smoke; then
 echo "== regress build (halogen-render halogen-grind-replay)"
-if ! cmake --build build-render -j8 --target halogen-render halogen-grind-replay > "$out/build.txt" 2>&1; then
+if ! cmake --build "$bd" -j8 --target halogen-render halogen-grind-replay > "$out/build.txt" 2>&1; then
   # Sandbox note: ccache's default dir (~/.cache) can be read-only; retry with /tmp.
-  if ! CCACHE_DIR=/tmp/ccache cmake --build build-render -j8 --target halogen-render halogen-grind-replay > "$out/build2.txt" 2>&1; then
+  if ! CCACHE_DIR=/tmp/ccache cmake --build "$bd" -j8 --target halogen-render halogen-grind-replay > "$out/build2.txt" 2>&1; then
     echo "BUILD FAIL"; grep -E 'error' "$out/build.txt" "$out/build2.txt" 2>/dev/null | head -15; exit 2
   fi
 fi
@@ -52,7 +53,7 @@ if want det; then
 fi
 # --- replay of every recorded override trace
 if want replay; then
-  ( cd build-render && timeout 1500 ./halogen-grind-replay --all ../oracle/traces \
+  ( cd "$bd" && timeout 1500 ./halogen-grind-replay --all ../oracle/traces \
       > "../$out/replay.log" 2>&1; echo $? > "../$out/replay.rc" ) &
   pids+=($!)
 fi
@@ -70,7 +71,7 @@ smoke_res=()
 if want smoke; then
   for s in s10:0 s04:1 s10:3 s12:0; do
     tag=${s/:/_}
-    ( cd build-render && timeout 75 env HALOGEN_HOSTCLOCK=1 HALOGEN_ENGINE_DRAW=replace HALOGEN_FPLOG=1 \
+    ( cd "$bd" && timeout 75 env HALOGEN_HOSTCLOCK=1 HALOGEN_ENGINE_DRAW=replace HALOGEN_FPLOG=1 \
         ./halogen-render ../bin/disc/SLUS_205.65 --max-calls 0 --load-save "../oracle/saves/$s" \
         > "../$out/smoke_$tag.log" 2>&1 )
   done
@@ -122,11 +123,11 @@ fi
 win_res=()
 if want win; then
   gpu_draw=${REGRESS_WIN_GPU_DRAW:-1}
-  winhost_build=build-winhost2
+  winhost_build=${REGRESS_WINHOST_BUILD:-build-winhost2}
   if [ ! -d "$winhost_build" ]; then
     for s in s10:0 s04:1; do win_res+=("$s FAIL(build) no $winhost_build"); done
   else
-    ninja -C "$winhost_build" halogen-windows-host > "$out/win-build.log" 2>&1 \
+    ninja -C "$winhost_build" ${REGRESS_WINHOST_TARGETS:-halogen-windows-host} > "$out/win-build.log" 2>&1 \
       && make winhost-deploy WINHOST_BUILD="$winhost_build" >> "$out/win-build.log" 2>&1
     brc=$?
     # Sandbox workaround (rule 6): /mnt/c may be read-only here even though the

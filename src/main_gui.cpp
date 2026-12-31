@@ -35,6 +35,7 @@ extern "C" bool IsAudioDeviceReady(void);
 #include <string>
 #include <thread>
 #include <vector>
+#include "halogen_game_module.h"
 
 using namespace Vulkan;
 using namespace ParallelGS;
@@ -413,6 +414,10 @@ static void printUsage(const char *prog)
 
 int main(int argc, char **argv)
 {
+#if defined(PS2X_GAME_MODULE_HOST)
+    if (!halogenLoadGameModule(argv[0]))
+        return 1;
+#endif
     GuestArgs gargs;
     for (int i = 1; i < argc; ++i)
     {

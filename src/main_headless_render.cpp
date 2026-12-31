@@ -51,6 +51,7 @@ void installNativeIop(PS2Runtime &runtime);
 #include "native/snd/native_sound.h"
 #include "runtime/ps2_fpenv.h"
 #include "runtime/ps2_prefault.h"
+#include "halogen_game_module.h"
 static PS2Runtime* g_runtime = nullptr;
 static uint64_t g_callCount = 0;
 static uint64_t g_maxCalls = 0;
@@ -551,6 +552,10 @@ static bool parsePadScript(const std::string &spec)
 // ---------------------------------------------------------------------------
 int main(int argc, char* argv[])
 {
+#if defined(PS2X_GAME_MODULE_HOST)
+    if (!halogenLoadGameModule(argv[0]))
+        return 1;
+#endif
     ps2fpenv::threadStart("main");
     ps2prefault::runIfEnabled();
     std::string elfPath, cdRoot, mcRootArg, frameDirStr, loadSaveCard;

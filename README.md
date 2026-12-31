@@ -85,6 +85,35 @@ make winhost-pgo-train   # Kelethin and cave walks (tools/pgo_train.sh; desktop,
 make winhost-pgo         # optimized exe in build-winhost-pgo (PGO_BUILD=... for another dir)
 ```
 
+## Bring your own disc (release builds)
+
+A public release holds only halogen's code; the recompiled game is built on the user's machine.
+
+- **Game module.** `-DHALOGEN_GAME_MODULE=ON` builds the generated code as `halogen-game.dll` / `.so` /
+  `.dylib` instead of linking it into each host. The module exports one C function,
+  `halogen_game_module_info()` (`include/halogen_game_module.h`): ABI version, C++ library,
+  `sizeof(R5900Context)` and `sizeof(PS2Runtime)`, and the dense function table. At startup the host
+  (`src/game_module/loader.cpp`) loads the module from `$HALOGEN_GAME_MODULE`, else next to the exe,
+  else the build directory, checks those fields and hands the table to the runtime; dispatch stays a
+  table load and an indirect call. Generated code calls back into the runtime (about 360
+  `PS2Runtime::`, `ps2_stubs::`, `ps2_syscalls::` functions) through symbols the exe exports:
+  `-rdynamic` on Linux, and on Windows a `.def` generated from `libps2_runtime.a`
+  (`tools/byod/gen_exports.py`) plus the exe's import library, which the module links. On Linux the
+  module exports only its entry (version script), so calls between generated functions bind directly.
+  The default (`OFF`) is the static build, unchanged. `halogen` and `halogen-headless` stay static-only.
+- **Windows toolchain.** The release exe is built with llvm-mingw (libc++), and the module must use the
+  same C++ library, so setup uses llvm-mingw only (pinned 20261215, SHA-256 checked); MSVC and gcc-mingw
+  are rejected. `make winhost-mod-configure winhost-mod-build` builds both in `build-winhost-mod`.
+- **Setup** (`tools/byod/halogen_setup.py`, Python standard library only; Windows releases carry the
+  embeddable Python): extracts both layers of an ISO (or takes an extracted folder), checks the ELF
+  against `tools/byod/games.json` (hashes only), runs the shipped `ps2_recomp` with the shipped config,
+  compiles the module (same flags as CMake: `-O1 -fwrapv -fno-strict-aliasing`, `-ffp-contract=off`
+  on ARM), and writes `play.bat` / `play.sh` and `cards/`.
+- **Release.** `make release-windows` (and `release-linux`; `release-macos` is a stub) assembles the
+  host, runtime headers, import library, recompiler, config, profile, setup and licences, then runs
+  `tools/release_check.py`, which fails on generated code, objects, disc or save files, game symbol
+  names, thousands of game function addresses (compiled game code) or byte runs shared with the ELF.
+
 ## Play
 
 Windows: `play.bat` in the deploy folder (live window, controller, fast path). `play-original.bat`
