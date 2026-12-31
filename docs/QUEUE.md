@@ -1090,12 +1090,22 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     fired) 7.5 vs 5.5 ms per frame, sampler: native VU1 + emit 5050 vs 2515 samples (the wide world:
     HALOGEN_DRAW_DISTANCE widens the cull with GPU_DRAW), tap feed 6%. The laptop is ~2.5x the desktop, so
     enhanced sits near or over 16.7 ms there. The cutscene fires in about half the runs of the pad_nw6 walk.
-  - WAITS ON LAPTOP: the laptop A/B (main vs branch exe through the cutscene) and a laptop sampler profile of
-    the cutscene in enhanced mode; the owner's session (one halogen-windows-host.exe) ran all through
-    2026-12-31 09:55-11:30, so no laptop run was made. Script: /tmp/bossground/blade_run.sh (private card copy).
-  - NEXT LEAD: a laptop profile with FPLOG=1,gpulive,texstream,samp; worldpop measured 51-60 efps in the
-    cutscene offscreen WITHOUT gpulive, so the window's per-frame render/handover is unmeasured. A save beside
-    the boss arena would make the cutscene fire every run.
+  - A3 2026-12-31: laptop A/B (offscreen, FPLOG=1,gpulive,texstream[,samp], s14:3 pad_nw6, 140-170 s,
+    efps mean/min over t >= 30 s; rows r6.49 A3). The cutscene fired in 3 of 16 runs; inside it main enhanced
+    ran 58.96/54.87 (busy 10.4), the branch 59.73/59.08 and with the VU1 thread 59.89/59.09 (busy 6.8): the slow part is
+    the fight on the way there (Goblins, busy 20-22 ms in both renderers; original mode 44-48 efps where
+    paraLLEl did not stall). Branch enhanced, thread off: 43.84/39.39, 54.52/39.49, 56.48/40.55, 56.39/44.67 (busy
+    13.9-20.8); thread on (HALOGEN_VU1_THREAD=1): 59.82/57.63, 59.88/59.26, 57.13/46.25, 59.77/56.92,
+    59.00/50.64, 59.62/53.20, 59.71/56.42 (busy 9.4-12.9). Laptop sampler, thread off: emit self 13.5% of busy, native
+    VU1 18% incl, interpreted VU1 12% (0x3cf0 overlay most of it). No smear: thread-on G/H pairs at stamps
+    2900-2903/6000-6003 score 0.4486 vs 0.4542 thread off, pictures aligned (/tmp/bossground/blade/pT_*).
+    Fix: play.bat turns the VU1 thread on in the fast path (8edb24e). Original mode (GPU_DRAW=0) with the
+    thread stalled paraLLEl for good at t 65 (gs_wait 98%, the known desktop-cave stall); without it
+    paraLLEl also stalled at t 15-30 but recovered, so play-original.bat stays off and F9 in a thread-on
+    window may hit that stall (open).
+  - NEXT LEAD: the paraLLEl feed stall with the VU1 thread (needed before F9 is safe); per-vertex lighting
+    of world polysets on the GPU (emit's biggest leaf); native 0x3cf0. A save beside the boss arena would
+    make the cutscene fire every run (3 of 16 here).
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
   Partial run 2026-12-29 on the Demon Stone prototype already in `bin/` (SLUS_208.04, Stormfront's licensed
