@@ -17,5 +17,10 @@ void poll(const uint8_t *rdram, PS2Runtime *rt);
 std::string copyCard(const std::string &card);
 // Delete a copyCard() folder (anything else is refused).
 void removeCard(const std::string &copy);
+// Mirror the files the game wrote to a copyCard() temp folder into <card>-saved/
+// next to the source card (same layout, source never touched). Copies every file
+// of the temp folder whose content differs from the destination; prints the
+// destination path once. Returns the destination, "" on failure.
+std::string syncSaved(const std::string &card, const std::string &copy);
 
 } // namespace halogen::load_save

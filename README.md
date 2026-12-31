@@ -103,6 +103,17 @@ build-render/halogen-render bin/disc/SLUS_205.65 --cd-root bin/disc --load-save 
 | `HALOGEN_CLASSIC_HOLD_MS` / `_FADE_MS` | Hold time of SELECT that switches pictures (500; 0: SELECT only reaches the game) and the crossfade length (200; 0: a cut). |
 | `HALOGEN_HUD_UPSCALE=1` | Enhanced HUD textures upscaled 4x (Scale2x twice) and drawn bilinear. |
 
+### Saves
+
+With `--load-save CARD:SLOT` the game runs on a temp copy of the card and writes there. The
+host mirrors every file the game writes into **`CARD-saved/`** next to the source card (same
+`mc0/` layout) every 2 s and once more when the game stops, and prints that path once; the
+source card itself is never modified (it may be a test oracle). On Windows and Linux alike.
+
+The windowed Windows host without `--mc-root` / `--load-save` keeps its card in **`cards/`
+next to the exe** (`cards/mc0`, seeded from the empty-card fixture when available), so saves
+made while playing persist between sessions instead of vanishing with a temp folder.
+
 ## Verification
 
 - **PCSX2 reference frames** (`docs/reference/`) score the picture.
