@@ -1790,10 +1790,11 @@ namespace
         setFlags(st, acc, 0xFu);
         return kHandled;
     }
+    Fallback boneXformFast(VU1State &st, Mem &m, int m0, int32_t outBase); // boneXform with sv:: ops
     Fallback run060(VU1State &st, uint8_t *data)
     { // 0x1460 via 0x60: bone matrices in place times the camera matrix vf1-vf4
         Mem m{data};
-        const Fallback r = boneXform(st, m, 1, 0);
+        const Fallback r = boneXformFast(st, m, 1, 0);
         if (r == kHandled) st.pc = 0x1570u;
         return r;
     }
@@ -1804,7 +1805,7 @@ namespace
         int32_t vi4 = static_cast<int16_t>(st.itop & 0x3FFu);
         const int regs[5] = {20, 21, 22, 23, 14};
         for (int k = 0; k < 5; ++k) m.ld(static_cast<uint32_t>(vi4++), st.vf[regs[k]], 4);
-        const Fallback r = boneXform(st, m, 20, 0x100);
+        const Fallback r = boneXformFast(st, m, 20, 0x100);
         if (r != kHandled) return r;
         m.ld(static_cast<uint32_t>(vi4), st.vf[20], 4);
         st.vi[4] = 0x100;
@@ -2036,45 +2037,65 @@ namespace
                     d[k] = Op == 0 ? add(as[k], bs[k]) : Op == 1 ? sub(as[k], bs[k])
                          : Op == 2 ? mul(as[k], bs[k]) : madd(cs[k], as[k], bs[k]);
         }
-        template <int LM> __attribute__((always_inline)) inline void addV(uint32_t &sk, float *d, __m128 a, __m128 b)
+        // N false: the inputs are known normal or +-0 (norm4 is then the identity)
+        template <bool N> __attribute__((always_inline)) inline __m128 nrm(__m128 v)
         {
-            const __m128 na = norm4(a), nb = norm4(b);
+            if constexpr (N) return norm4(v);
+            else return v;
+        }
+        // N false (DAZ on): lanes with an exponent-255 input take the slow path (norm4 would clamp them)
+        template <bool N> __attribute__((always_inline)) inline int inf4(__m128 a, __m128 b)
+        {
+            if constexpr (N) return 0;
+            else
+            {
+                const __m128i e = _mm_set1_epi32(0x7F800000);
+                const __m128i x = _mm_and_si128(_mm_castps_si128(a), e), y = _mm_and_si128(_mm_castps_si128(b), e);
+                return _mm_movemask_ps(_mm_castsi128_ps(_mm_or_si128(_mm_cmpeq_epi32(x, e), _mm_cmpeq_epi32(y, e))));
+            }
+        }
+        template <int LM, bool N = true> __attribute__((always_inline)) inline void addV(uint32_t &sk, float *d, __m128 a, __m128 b)
+        {
+            const __m128 na = nrm<N>(a), nb = nrm<N>(b);
             const __m128 r = _mm_add_ps(na, nb);
             const int z = _mm_movemask_ps(_mm_cmpeq_ps(na, _mm_xor_ps(nb, _mm_set1_ps(-0.0f))));
-            if (((normal4(r) | z) & LM) != LM) return slow<0>(d, a, b, b, LM);
+            if (((normal4(r) | z) & ~inf4<N>(a, b) & LM) != LM) return slow<0>(d, a, b, b, LM);
             sk |= ((_mm_movemask_ps(r) & LM) ? 2u : 0u) | ((z & LM) ? 1u : 0u);
             put<LM>(d, r);
         }
-        template <int LM> __attribute__((always_inline)) inline void subV(uint32_t &sk, float *d, __m128 a, __m128 b)
+        template <int LM, bool N = true> __attribute__((always_inline)) inline void subV(uint32_t &sk, float *d, __m128 a, __m128 b)
         {
-            const __m128 na = norm4(a), nb = norm4(b);
+            const __m128 na = nrm<N>(a), nb = nrm<N>(b);
             const __m128 r = _mm_sub_ps(na, nb);
             const int z = _mm_movemask_ps(_mm_cmpeq_ps(na, nb));
-            if (((normal4(r) | z) & LM) != LM) return slow<1>(d, a, b, b, LM);
+            if (((normal4(r) | z) & ~inf4<N>(a, b) & LM) != LM) return slow<1>(d, a, b, b, LM);
             sk |= ((_mm_movemask_ps(r) & LM) ? 2u : 0u) | ((z & LM) ? 1u : 0u);
             put<LM>(d, r);
         }
-        template <int LM> __attribute__((always_inline)) inline void mulV(uint32_t &sk, float *d, __m128 a, __m128 b)
+        template <int LM, bool N = true> __attribute__((always_inline)) inline void mulV(uint32_t &sk, float *d, __m128 a, __m128 b)
         {
-            const __m128 na = norm4(a), nb = norm4(b);
+            const __m128 na = nrm<N>(a), nb = nrm<N>(b);
             const __m128 r = _mm_mul_ps(na, nb); // a zero factor gives the signed zero fin would
             const __m128 zero = _mm_setzero_ps();
             const int z = _mm_movemask_ps(_mm_or_ps(_mm_cmpeq_ps(na, zero), _mm_cmpeq_ps(nb, zero)));
-            if (((normal4(r) | z) & LM) != LM) return slow<2>(d, a, b, b, LM);
+            if (((normal4(r) | z) & ~inf4<N>(a, b) & LM) != LM) return slow<2>(d, a, b, b, LM);
             sk |= ((_mm_movemask_ps(r) & LM) ? 2u : 0u) | ((z & LM) ? 1u : 0u);
             put<LM>(d, r);
         }
-        template <int LM> __attribute__((always_inline)) inline void maddV(uint32_t &sk, float *d, __m128 acc, __m128 a, __m128 b)
+        template <int LM, bool N = true>
+        __attribute__((always_inline)) inline void maddV(uint32_t &sk, float *d, __m128 acc, __m128 a, __m128 b)
         {
-            const __m128 nc = norm4(acc), na = norm4(a), nb = norm4(b);
+            const __m128 nc = norm4(acc), na = nrm<N>(a), nb = nrm<N>(b); // acc: the kept sum (keep)
             const __m128 zero = _mm_setzero_ps();
             const __m128 p = _mm_mul_ps(na, nb), r = _mm_add_ps(nc, p);
             const __m128 zp = _mm_or_ps(_mm_cmpeq_ps(na, zero), _mm_cmpeq_ps(nb, zero));
             const __m128 keep = _mm_andnot_ps(_mm_cmpeq_ps(nc, zero), zp); // zero product, acc != 0
             const int k = _mm_movemask_ps(keep);
-            if ((((normal4(p) & normal4(r)) | k) & LM) != LM) return slow<3>(d, a, b, acc, LM);
+            // zero product and zero acc: the exact zero sum, Z and the S of either (madd's fin and prodSticky)
+            const int zz = _mm_movemask_ps(_mm_and_ps(zp, _mm_cmpeq_ps(nc, zero)));
+            if ((((normal4(p) & normal4(r)) | k | zz) & ~inf4<N>(a, b) & LM) != LM) return slow<3>(d, a, b, acc, LM);
             const __m128 res = _mm_blendv_ps(r, nc, keep);
-            sk |= ((_mm_movemask_ps(_mm_or_ps(p, res)) & LM) ? 2u : 0u) | ((k & LM) ? 1u : 0u);
+            sk |= ((_mm_movemask_ps(_mm_or_ps(p, res)) & LM) ? 2u : 0u) | (((k | zz) & LM) ? 1u : 0u);
             put<LM>(d, res);
         }
         template <int LM> __attribute__((always_inline)) inline void ftoi4V(float *d, __m128 v)
@@ -2204,13 +2225,13 @@ namespace
             return _mm_cvtss_f32(_mm_shuffle_ps(v, v, _MM_SHUFFLE(C, C, C, C)));
         }
         // MINI/MAX as minf/maxf (normalized operands; equal picks b) and ITOF as itof (int / scale)
-        template <int LM> __attribute__((always_inline)) inline void minV(float *d, __m128 a, __m128 b)
+        template <int LM, bool N = true> __attribute__((always_inline)) inline void minV(float *d, __m128 a, __m128 b)
         {
-            put<LM>(d, _mm_min_ps(norm4(a), norm4(b)));
+            put<LM>(d, _mm_min_ps(nrm<N>(a), nrm<N>(b)));
         }
-        template <int LM> __attribute__((always_inline)) inline void maxV(float *d, __m128 a, __m128 b)
+        template <int LM, bool N = true> __attribute__((always_inline)) inline void maxV(float *d, __m128 a, __m128 b)
         {
-            put<LM>(d, _mm_max_ps(norm4(a), norm4(b)));
+            put<LM>(d, _mm_max_ps(nrm<N>(a), nrm<N>(b)));
         }
         template <int LM> __attribute__((always_inline)) inline void itofV(float *d, __m128 raw, float scale)
         {
@@ -2556,8 +2577,167 @@ namespace
         return kHandled;
     }
 
+    template <bool N> Fallback run180Simd(VU1State &st, uint8_t *data, std::vector<uint8_t> &gif)
+    { // run180 with the FMAC lane loops as sv:: ops (same order, same bits); 0x900: screen sprites, one bone matrix per entry, two corners (centre +- size), UV 4..26
+        Mem m{data};
+        float (*vf)[4] = st.vf;
+        float acc[4];
+        uint32_t sk = 0;
+        for (int c = 0; c < 4; ++c) acc[c] = st.acc[c];
+        int32_t vi4 = st.vi[4] & 0x100;
+        vi4 = (vi4 + 0x100) & 0x100;
+        int32_t vi2 = vi4 + 0x201, vi3 = vi2 + 0x32;
+        const int32_t vi7 = vi3 - 1;
+        int32_t vi5 = m.iw(static_cast<uint32_t>(vi2 - 1), 0);
+        const int32_t vi6 = static_cast<int16_t>((vi5 + vi2) & 0xFFFF);
+        for (int c = 0; c < 4; ++c) vf[28][c] = vf[29][c] = 0.0f;
+        for (int c = 0; c < 4; ++c) // ADDi vf0 + 4.0 / 26.0 (w lane adds vf0.w = 1), then FTOI4
+        {
+            const int32_t a4 = c == 3 ? 80 : 64, a26 = c == 3 ? 432 : 416;
+            std::memcpy(&vf[27][c], &a4, 4);
+            std::memcpy(&vf[26][c], &a26, 4);
+        }
+        g_sticky |= 1u;
+        int32_t vi13 = st.vi[13];
+        do
+        {
+            vi13 = m.iw(static_cast<uint32_t>(vi2), 3);
+            m.ld(static_cast<uint32_t>(vi2), vf[31], 4);
+            ++vi2;
+            for (int c = 0; c < 4; ++c) vf[31][c] = itof(vf[31][c], 16.0f);
+            vi13 = (vi13 & 0xFF) + 0x100;
+            for (int k = 0; k < 4; ++k) m.ld(static_cast<uint32_t>(vi13 + k), vf[1 + k], 4);
+            vf[31][3] = mul(vf[31][3], vf[20][0]);
+            sv::mulV<0xF, N>(sk, acc, sv::ld(vf[1]), sv::bc(vf[31][0]));
+            sv::maddV<0xF, N>(sk, acc, sv::ld(acc), sv::ld(vf[2]), sv::bc(vf[31][1]));
+            sv::maddV<0xF, N>(sk, acc, sv::ld(acc), sv::ld(vf[3]), sv::bc(vf[31][2]));
+            sv::maddV<0xF, N>(sk, vf[30], sv::ld(acc), sv::ld(vf[4]), sv::bc(1.0f));
+            sv::addV<0x3, N>(sk, vf[29], sv::ld(vf[30]), sv::bc(vf[31][3]));
+            sv::subV<0x3, N>(sk, vf[28], sv::ld(vf[30]), sv::bc(vf[31][3]));
+            m.st(static_cast<uint32_t>(vi3++), vf[27]);
+            m.st(static_cast<uint32_t>(vi3++), vf[29]);
+            m.st(static_cast<uint32_t>(vi3++), vf[26]);
+            m.st(static_cast<uint32_t>(vi3++), vf[28]);
+            vi2 = static_cast<int16_t>(vi2 & 0xFFFF);
+        } while ((vi2 & 0xFFFF) != (vi6 & 0xFFFF));
+        { uint32_t *q = m.q(static_cast<uint32_t>(vi7)); std::memcpy(q + 1, &vf[14][1], 12); }
+        vi5 |= st.vi[9];
+        { const uint32_t v = static_cast<uint16_t>(vi5 & 0xFFFF); std::memcpy(m.q(static_cast<uint32_t>(vi7)), &v, 4); }
+        gifBytes(m, static_cast<uint32_t>(vi7), gif);
+        std::memcpy(st.acc, acc, 16);
+        st.i = 26.0f;
+        st.vi[1] = 0x100; st.vi[2] = static_cast<int16_t>(vi2); st.vi[3] = static_cast<int16_t>(vi3);
+        st.vi[4] = vi4; st.vi[5] = static_cast<int16_t>(vi5 & 0xFFFF); st.vi[6] = vi6; st.vi[7] = vi7;
+        st.vi[13] = vi13; st.vi[14] = 0x100; st.vi[15] = 0xFF;
+        g_sticky |= sk;
+        setFlags(st, vf[28], 0xCu);
+        st.pc = 0x0A48u;
+        return kHandled;
+    }
+
+    // boneXform with the lane loops as sv:: ops (same order, same bits); N false: no input norm4 (DAZ)
+    template <bool N> Fallback boneXformSimd(VU1State &st, Mem &m, int m0, int32_t outBase)
+    {
+        float (*vf)[4] = st.vf;
+        const int32_t count = m.iw(1023u, 2);
+        if (count <= 0) return kOtherPc;
+        uint32_t sk = 0;
+        float acc[4];
+        int32_t vi1 = 0, vi2 = outBase, vi3 = count;
+        m.ld(static_cast<uint32_t>(vi1++), vf[28], 4);
+        m.ld(static_cast<uint32_t>(vi1++), vf[29], 4);
+        m.ld(static_cast<uint32_t>(vi1++), vf[30], 4);
+        const __m128 c0 = sv::ld(vf[m0]), c1 = sv::ld(vf[m0 + 1]), c2 = sv::ld(vf[m0 + 2]), c3 = sv::ld(vf[m0 + 3]);
+        auto col = [&](float *d, int lane) {
+            sv::mulV<0xF, N>(sk, acc, c0, sv::bc(vf[28][lane]));
+            sv::maddV<0xF, N>(sk, acc, sv::ld(acc), c1, sv::bc(vf[29][lane]));
+            sv::maddV<0xF, N>(sk, d, sv::ld(acc), c2, sv::bc(vf[30][lane]));
+        };
+        auto tail = [&]() {
+            sv::mulV<0xF, N>(sk, acc, c0, sv::bc(vf[28][3]));
+            m.ld(static_cast<uint32_t>(vi1++), vf[28], 4);
+            sv::maddV<0xF, N>(sk, acc, sv::ld(acc), c1, sv::bc(vf[29][3]));
+            m.ld(static_cast<uint32_t>(vi1++), vf[29], 4);
+            sv::maddV<0xF, N>(sk, acc, sv::ld(acc), c2, sv::bc(vf[30][3]));
+            m.ld(static_cast<uint32_t>(vi1++), vf[30], 4);
+            sv::maddV<0xF, N>(sk, vf[27], sv::ld(acc), c3, sv::bc(1.0f));
+            sv::mulV<0xF, N>(sk, acc, c0, sv::bc(vf[28][0]));
+        };
+        col(vf[24], 0); col(vf[25], 1); col(vf[26], 2);
+        vi1 += 1;
+        tail();
+        do
+        {
+            sv::maddV<0xF, N>(sk, acc, sv::ld(acc), c1, sv::bc(vf[29][0]));
+            m.st(static_cast<uint32_t>(vi2++), vf[24]);
+            sv::maddV<0xF, N>(sk, vf[24], sv::ld(acc), c2, sv::bc(vf[30][0]));
+            m.st(static_cast<uint32_t>(vi2++), vf[25]);
+            m.st(static_cast<uint32_t>(vi2++), vf[26]);
+            m.st(static_cast<uint32_t>(vi2++), vf[27]);
+            col(vf[25], 1);
+            vi3 -= 1;
+            col(vf[26], 2);
+            vi1 += 1;
+            tail();
+        } while (vi3 != 0);
+        std::memcpy(st.acc, acc, 16);
+        st.vi[1] = static_cast<int16_t>(vi1); st.vi[2] = static_cast<int16_t>(vi2); st.vi[3] = 0;
+        g_sticky |= sk;
+        setFlags(st, acc, 0xFu);
+        return kHandled;
+    }
+    bool daz0c0();
+    // HALOGEN_VU_SIMD: 0 scalar boneXform, 1 sv:: ops, 2 both from the same state and compared
+    Fallback boneXformFast(VU1State &st, Mem &m, int m0, int32_t outBase)
+    {
+        static const int mode = [] { const char *e = std::getenv("HALOGEN_VU_SIMD"); return e ? std::atoi(e) : 1; }();
+        if (mode == 0) return boneXform(st, m, m0, outBase);
+        if (mode == 1) return daz0c0() ? boneXformSimd<false>(st, m, m0, outBase) : boneXformSimd<true>(st, m, m0, outBase);
+        static std::vector<uint8_t> refData;
+        static uint64_t kicks = 0, bad = 0;
+        refData.assign(m.d, m.d + kQwords * 16u);
+        VU1State ref = st;
+        Mem rm{refData.data()};
+        const uint32_t s0 = g_sticky;
+        const Fallback rr = boneXform(ref, rm, m0, outBase);
+        const uint32_t s1 = g_sticky;
+        g_sticky = s0;
+        const Fallback r = daz0c0() ? boneXformSimd<false>(st, m, m0, outBase) : boneXformSimd<true>(st, m, m0, outBase);
+        ++kicks;
+        const bool same = r == rr && s1 == g_sticky && std::memcmp(refData.data(), m.d, kQwords * 16u) == 0 &&
+                          std::memcmp(&ref, &st, offsetof(VU1State, cycles)) == 0;
+        if (!same && ++bad <= 8) std::fprintf(stderr, "[vusimd] bones kick %llu differs\n", (unsigned long long)kicks);
+        if ((kicks & 0x3FFFu) == 0u) std::fprintf(stderr, "[vusimd] bones kicks %llu differ %llu\n",
+                                                 (unsigned long long)kicks, (unsigned long long)bad);
+        return r;
+    }
+    // HALOGEN_VU_SIMD: 0 scalar run180, 1 sv:: ops, 2 both from the same state and compared
+    Fallback run180Fast(VU1State &st, uint8_t *data, std::vector<uint8_t> &gif)
+    {
+        static const int mode = [] { const char *e = std::getenv("HALOGEN_VU_SIMD"); return e ? std::atoi(e) : 1; }();
+        if (mode == 0) return run180(st, data, gif);
+        if (mode == 1) return daz0c0() ? run180Simd<false>(st, data, gif) : run180Simd<true>(st, data, gif);
+        static std::vector<uint8_t> refData, refGif;
+        static uint64_t kicks = 0, bad = 0;
+        refData.assign(data, data + kQwords * 16u);
+        refGif.assign(gif.begin(), gif.end());
+        VU1State ref = st;
+        const uint32_t s0 = g_sticky;
+        const Fallback rr = run180(ref, refData.data(), refGif);
+        const uint32_t s1 = g_sticky;
+        g_sticky = s0;
+        const Fallback r = daz0c0() ? run180Simd<false>(st, data, gif) : run180Simd<true>(st, data, gif);
+        ++kicks;
+        const bool same = r == rr && s1 == g_sticky && refGif == gif && std::memcmp(refData.data(), data, kQwords * 16u) == 0 &&
+                          std::memcmp(&ref, &st, offsetof(VU1State, cycles)) == 0;
+        if (!same && ++bad <= 8) std::fprintf(stderr, "[vusimd] 0x180 kick %llu differs\n", (unsigned long long)kicks);
+        if ((kicks & 0x3FFFu) == 0u) std::fprintf(stderr, "[vusimd] 0x180 kicks %llu differ %llu\n",
+                                                 (unsigned long long)kicks, (unsigned long long)bad);
+        return r;
+    }
     // 0xc0 particle loop with the FMAC ops in SSE (sv::); run0c0Ref is the reference order
-    Fallback run0c0Simd(VU1State &st, uint8_t *data, std::vector<uint8_t> &gif)
+    // N false: the FMAC ops skip norm4 of their inputs (daz0c0: same bits)
+    template <bool N> Fallback run0c0Simd(VU1State &st, uint8_t *data, std::vector<uint8_t> &gif)
     { // run0c0Ref with the FMAC lane loops as sv:: ops (same order, same bits)
         Mem m{data};
         uint32_t sk = 0; // the SSE ops' sticky bits, into g_sticky once at the end
@@ -2595,48 +2775,48 @@ namespace
         do
         {
             float v21w = vf[21][3];
-            sv::mulV<0xF>(sk, vf[24], sv::ld(vf[9]), sv::bc(v21w));
+            sv::mulV<0xF, N>(sk, vf[24], sv::ld(vf[9]), sv::bc(v21w));
             m.ld(static_cast<uint32_t>(vi3++), vf[31], 4);
-            sv::addV<0xF>(sk, vf[29], sv::ld(vf[29]), sv::ld(vf[28]));
+            sv::addV<0xF, N>(sk, vf[29], sv::ld(vf[29]), sv::ld(vf[28]));
             vi12 = m.iw(static_cast<uint32_t>(vi3), 3);
             sv::minV<0xF>(vf[17], sv::ld(vf[17]), sv::bc(vf[5][2]));
             m.ld(static_cast<uint32_t>(vi3++), vf[30], 4);
-            sv::maddV<0xF>(sk, acc, sv::ld(acc), sv::ld(vf[4]), sv::bc(1.0f));
+            sv::maddV<0xF, N>(sk, acc, sv::ld(acc), sv::ld(vf[4]), sv::bc(1.0f));
             m.ld(static_cast<uint32_t>(vi12 + 2), vf[20], 4);
             sv::itofV<0xF>(vf[31], sv::ld(vf[31]), 1.0f);
             const bool reject = vi1 != 0;
-            sv::maddV<0xF>(sk, vf[27], sv::ld(acc), sv::ld(vf[3]), sv::bc(vf[29][2]));
+            sv::maddV<0xF, N>(sk, vf[27], sv::ld(acc), sv::ld(vf[3]), sv::bc(vf[29][2]));
             m.ld(static_cast<uint32_t>(vi12 + 3), vf[19], 4);
             sv::itofV<0xF>(vf[30], sv::ld(vf[30]), 4096.0f);
             vf[26][3] = fromInt(reject ? static_cast<int16_t>(st.vi[8] & 0xFFFF) : 0);
-            sv::addV<0x7>(sk, vf[26], sv::ld(vf[21]), sv::ld(vf[24]));
+            sv::addV<0x7, N>(sk, vf[26], sv::ld(vf[21]), sv::ld(vf[24]));
             vf[22][3] = vf[29][3];
             vf[31][3] = sub(vf[5][3], vf[31][3]);
             m.ld(static_cast<uint32_t>(vi12), vf[29], 4);
             clipW(vf[27]);
             q = divq(1.0f, vf[27][3]);
-            sv::mulV<0x7>(sk, vf[22], sv::ld(vf[27]), sv::ld(vf[6]));
-            sv::subV<0x3>(sk, vf[18], sv::ld(vf[21]), sv::ld(vf[24]));
+            sv::mulV<0x7, N>(sk, vf[22], sv::ld(vf[27]), sv::ld(vf[6]));
+            sv::subV<0x3, N>(sk, vf[18], sv::ld(vf[21]), sv::ld(vf[24]));
             vi2 += 5;
-            sv::mulV<0xF>(sk, vf[30], sv::ld(vf[30]), sv::bc(vf[31][3]));
+            sv::mulV<0xF, N>(sk, vf[30], sv::ld(vf[30]), sv::bc(vf[31][3]));
             vf[29][2] = mul(vf[29][2], vf[31][3]);
             vi1 = (clip & 0x3Fu) != 0u ? 1 : 0;
-            sv::mulV<0xF>(sk, acc, sv::ld(vf[20]), sv::bc(1.0f));
+            sv::mulV<0xF, N>(sk, acc, sv::ld(vf[20]), sv::bc(1.0f));
             m.ld(static_cast<uint32_t>(vi12 + 1), vf[28], 4);
             m.st(static_cast<uint32_t>(vi2), vf[17]);
-            sv::maddV<0xF>(sk, vf[17], sv::ld(acc), sv::ld(vf[19]), sv::bc(vf[31][3]));
-            sv::addV<0x7>(sk, vf[23], sv::ld(vf[31]), sv::ld(vf[30]));
+            sv::maddV<0xF, N>(sk, vf[17], sv::ld(acc), sv::ld(vf[19]), sv::bc(vf[31][3]));
+            sv::addV<0x7, N>(sk, vf[23], sv::ld(vf[31]), sv::ld(vf[30]));
             sqm(vi2 + 6, vf[29], 0x3u);
-            sv::mulV<0xC>(sk, vf[29], sv::ld(vf[29]), sv::bc(vf[31][3]));
+            sv::mulV<0xC, N>(sk, vf[29], sv::ld(vf[29]), sv::bc(vf[31][3]));
             m.st(static_cast<uint32_t>(vi2 - 3), vf[18]);
-            sv::mulV<0xF>(sk, vf[21], sv::ld(vf[22]), sv::bc(q));
+            sv::mulV<0xF, N>(sk, vf[21], sv::ld(vf[22]), sv::bc(q));
             sqm(vi2 + 8, vf[28], 0x3u);
             sv::maxV<0xF>(vf[17], sv::ld(vf[17]), sv::bc(vf[5][1]));
-            sv::mulV<0xF>(sk, acc, sv::ld(vf[1]), sv::bc(vf[23][0]));
+            sv::mulV<0xF, N>(sk, acc, sv::ld(vf[1]), sv::bc(vf[23][0]));
             vf[28][2] = vf[23][2];
-            sv::maddV<0xF>(sk, acc, sv::ld(acc), sv::ld(vf[2]), sv::bc(vf[23][1]));
+            sv::maddV<0xF, N>(sk, acc, sv::ld(acc), sv::ld(vf[2]), sv::bc(vf[23][1]));
             m.st(static_cast<uint32_t>(vi2 - 1), vf[26]);
-            sv::addV<0x7>(sk, vf[21], sv::ld(vf[21]), sv::ld(vf[7]));
+            sv::addV<0x7, N>(sk, vf[21], sv::ld(vf[21]), sv::ld(vf[7]));
         } while ((vi3 & 0xFFFF) != (vi4 & 0xFFFF));
         m.st(static_cast<uint32_t>(vi7), vf[8]);
         gifBytes(m, static_cast<uint32_t>(vi7), gif);
@@ -2651,13 +2831,31 @@ namespace
         st.pc = 0x0538u;
         return kHandled;
     }
+    // DAZ on (FTZ+DAZ, the default): SSE reads a denormal input as the signed zero norm4 makes of it, and an
+    // exponent-255 input makes a non-normal result that takes the exact slow path, so norm4 can be skipped
+    bool daz0c0()
+    {
+        static const bool on = [] { const char *e = std::getenv("HALOGEN_VU_DAZ"); return !e || std::atoi(e); }();
+#if defined(__x86_64__) || defined(_M_X64)
+        return on && (_mm_getcsr() & 0x40u) != 0u;
+#else
+        return false;
+#endif
+    }
+    uint64_t g_raw0c0[2]; // kicks run without / with the input norms (vutime line)
+    Fallback run0c0Fast(VU1State &st, uint8_t *data, std::vector<uint8_t> &gif)
+    {
+        const bool c = daz0c0();
+        ++g_raw0c0[c ? 0 : 1];
+        return c ? run0c0Simd<false>(st, data, gif) : run0c0Simd<true>(st, data, gif);
+    }
     // HALOGEN_VU_SIMD as for 0x1c0: 0 scalar, 1 SSE, 2 both from the same state and compared
     Fallback run0c0(VU1State &st, uint8_t *data, std::vector<uint8_t> &gif)
     {
         static const int mode = [] { const char *e = std::getenv("HALOGEN_VU_SIMD"); return e ? std::atoi(e) : 1; }();
         if (st.vi[5] != 0) return run0c0Scalar(st, data, gif);
         if (mode == 0) return run0c0Ref(st, data, gif);
-        if (mode == 1) return run0c0Simd(st, data, gif);
+        if (mode == 1) return run0c0Fast(st, data, gif);
         static std::vector<uint8_t> refData;
         static std::vector<uint8_t> refGif;
         static uint64_t kicks = 0, bad = 0;
@@ -2668,14 +2866,15 @@ namespace
         const Fallback rr = run0c0Ref(ref, refData.data(), refGif);
         const uint32_t s1 = g_sticky, d1 = g_di, ds1 = g_diSticky;
         g_sticky = s0; g_di = d0; g_diSticky = ds0;
-        const Fallback r = run0c0Simd(st, data, gif);
+        const Fallback r = run0c0Fast(st, data, gif);
         ++kicks;
         const bool same = r == rr && s1 == g_sticky && d1 == g_di && ds1 == g_diSticky && refGif == gif &&
                           std::memcmp(refData.data(), data, kQwords * 16u) == 0 &&
                           std::memcmp(&ref, &st, offsetof(VU1State, cycles)) == 0;
         if (!same && ++bad <= 8) std::fprintf(stderr, "[vusimd] 0xc0 kick %llu differs\n", (unsigned long long)kicks);
-        if ((kicks & 0xFFFFu) == 0u) std::fprintf(stderr, "[vusimd] 0xc0 kicks %llu differ %llu\n",
-                                                 (unsigned long long)kicks, (unsigned long long)bad);
+        if ((kicks & 0xFFFFu) == 0u) std::fprintf(stderr, "[vusimd] 0xc0 kicks %llu differ %llu (raw %llu)\n",
+                                                 (unsigned long long)kicks, (unsigned long long)bad,
+                                                 (unsigned long long)g_raw0c0[0]);
         return r;
     }
     // HALOGEN_VU_SIMD as for 0x1c0: 0 scalar, 1 SSE, 2 both from the same state and compared
@@ -3200,7 +3399,7 @@ Fallback run(uint32_t startPC, VU1State &st, uint8_t *data, uint32_t dataSize, s
     else if (startPC == 0x10u)
         r = run010(st, data);
     else if (startPC == 0x180u)
-        r = run180(st, data, gif);
+        r = run180Fast(st, data, gif);
     else if (startPC == 0x1D0u)
         r = run1d0(st, data);
     else if (startPC == 0x60u)
@@ -3350,7 +3549,8 @@ bool HalogenNativeVu1(uint32_t startPC, VU1State &st, uint8_t *data, uint32_t da
             for (const auto &kv : per)
                 std::fprintf(stderr, " %x %.0f %llu", kv.first, double(kv.second.first) / 1e6,
                              static_cast<unsigned long long>(kv.second.second));
-            std::fprintf(stderr, "\n");
+            std::fprintf(stderr, " c0raw %llu/%llu\n", static_cast<unsigned long long>(vuworld::g_raw0c0[0]),
+                         static_cast<unsigned long long>(vuworld::g_raw0c0[0] + vuworld::g_raw0c0[1]));
             per.clear();
             last = t1;
         }
