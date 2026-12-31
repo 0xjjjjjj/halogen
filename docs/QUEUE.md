@@ -823,6 +823,22 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   fresh walk against a second pass over the same route with and without it; report page-fault counts per frame
   (GetProcessMemoryInfo PageFaultCount delta in the FPLOG mem line). **Gate:** a measured answer: dip frames with
   faults vs without; keep the switch on if it cuts dips; pairs with 39e (hot-function order).
+- [ ] **46. Keep per-frame buffers' capacity.** OWNER AGENTS. PROVISIONAL 2026-12-30 (agent/bufreuse). Item 45 found
+  ~1 GB/s of fresh >= 256 KB allocations on the laptop (Windows faults each one in). Now reused: engine2d rotates three
+  prim lists (close/take); the GpuFrame HUD vectors go back through reuseBuffers; drawHud's vertex run, the line-double
+  scratch, halogen_core_step's present pixels and finishGpu's id list persist; the vendor Present takes the replaced
+  frame's buffer back (gsPresentSpareGive/Take); the tap worker keeps batch buffers and big-op buffers in two pools
+  (big: powers of two, <= 64 MB); decodes go through a kept buffer and only a new image allocates. The counting
+  operator new is opt-in at build time (`-DPS2X_BIGNEW=ON`; FPLOG bignew prints "not built in" otherwise).
+  - Laptop, FPS_MODE=60, t>=30, fpcold exe (same base) vs bufreuse, back to back: page faults per 5 s cave
+    1.43-1.53M -> 86-128k, Kelethin 582-584k -> 48-74k, fight 286-303k -> 31-92k; bignew cave 6.6-7.0 GB/5 s ->
+    0.13-0.42, Kelethin 2.9 -> 0.06-0.09, fight 1.5-1.7 -> 0.25-0.27 (left: new textures in decodeImpl, a few
+    fresh big tap buffers). Host step 8-10% -> 3%. Cave busy 17.4-18.4 vs 17.4-18.7 ms, efps and min alike.
+    Kelethin and the fight do not take the same route twice (HOSTCLOCK; even --pad-script-engine): runs that drew
+    the same (draws ~285) match base (busy 14.88 vs 14.84-15.56, efps 59.5/55.6 vs 59.6/56.0, dt>20 158 vs
+    259-395); runs that drew ~430 draws per frame were 17-18.6 ms. No same-route A/B for those yet.
+  - Regress 10/10 --win (runs/regress/20261230-190046_bufreuse4); det 336/336 identical to integ9c.
+  - Final code (big pool bounded by bytes, 91f90c7) passed regress but was not laptop-timed: the laptop was busy.
 - [ ] **39f. In-game saves persist (Codex).** With `--load-save CARD:SLOT` the host copies the card to a temp dir
   (`copyCard` in src/load_save.cpp) and the game writes there; the owner's in-game save on 2026-12-30 was only kept
   because it was copied out by hand before the game exited. Make saves persist: when the game writes a card file,

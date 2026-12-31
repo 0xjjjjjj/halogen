@@ -805,12 +805,11 @@ namespace
             }
         gpuprof::Scope sc(gpuprof::Decode);
         const auto dt0 = std::chrono::steady_clock::now();
-        auto img = std::make_shared<TexImage>();
-        img->w = w;
-        img->h = h;
-        img->rgba.resize(size_t(w) * h);
+        // Decoded into a kept buffer; a new image takes it, a repeat (same texels) leaves it for the next
+        thread_local std::vector<uint32_t> texels;
+        texels.assign(size_t(w) * h, 0u);
         const BlockShape &shape = shapeOf(psm);
-        if (shape.ok) decodeFast(t.vram.get(), psm, shape, bp, bw, ox, oy, w, h, t.clut, csa, t.texa, img->rgba.data());
+        if (shape.ok) decodeFast(t.vram.get(), psm, shape, bp, bw, ox, oy, w, h, t.clut, csa, t.texa, texels.data());
         else // per-pixel addresses (shapeOf found no block split)
             for (uint32_t y = 0; y < h; ++y)
                 for (uint32_t x = 0; x < w; ++x)
@@ -826,31 +825,39 @@ namespace
                     else if (psm == CT16 || psm == CT16S) c = ct16ToRgba(v, t.texa);
                     else if (psm == T8 || psm == T8H) c = t.clut[v & 0xFFu];
                     else c = t.clut[(csa + v) & 511u];
-                    img->rgba[size_t(y) * w + x] = c;
+                    texels[size_t(y) * w + x] = c;
                 }
-        img->id = (hashBytes(reinterpret_cast<const uint8_t *>(img->rgba.data()), img->rgba.size() * 4u) ^
-                   (w * 131u + h)) | 1u;
+        const uint64_t id = (hashBytes(reinterpret_cast<const uint8_t *>(texels.data()), texels.size() * 4u) ^
+                             (w * 131u + h)) | 1u;
         static const bool trace = [] { const char *f = std::getenv("HALOGEN_FPLOG"); return f && std::strstr(f, "dectrace"); }();
         if (trace) // [tmp] item 40: what the decode bursts are
             std::fprintf(stderr, "[dectrace] f=%llu tex0=%016llx o=%u,%u wh=%ux%u old=%d cache=%d dup=%d us=%.0f\n",
                          (unsigned long long)t.frame, (unsigned long long)tex0, ox, oy, w, h,
-                         it != t.cache.end(), int(t.cache.size()), t.images.count(img->id) != 0,
+                         it != t.cache.end(), int(t.cache.size()), t.images.count(id) != 0,
                          std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - dt0).count());
         ++t.decodes;
         ftstat::add(ftstat::Decodes, 1);
         ++t.stamp;
-        t.byContent[ckey] = Tap::Content{img->id, t.frame};
-        if (skey) t.bySrc[skey] = Tap::Content{img->id, t.frame};
-        auto li = t.images.find(img->id);
+        t.byContent[ckey] = Tap::Content{id, t.frame};
+        if (skey) t.bySrc[skey] = Tap::Content{id, t.frame};
+        auto li = t.images.find(id);
         if (li == t.images.end())
-            li = t.images.emplace(img->id, Tap::Live{img, 0, uint32_t(img->rgba.size() * 4u)}).first;
+        {
+            auto img = std::make_shared<TexImage>();
+            img->id = id;
+            img->w = w;
+            img->h = h;
+            if (texels.capacity() > 2u * texels.size()) img->rgba = texels; // no oversized image
+            else img->rgba.swap(texels);
+            li = t.images.emplace(id, Tap::Live{img, 0, uint32_t(img->rgba.size() * 4u)}).first;
+        }
         li->second.used = t.frame;
-        t.cache[key] = Tap::Entry{img->id, t.stamp, std::move(pages), &li->second, t.frame};
+        t.cache[key] = Tap::Entry{id, t.stamp, std::move(pages), &li->second, t.frame};
         if ((t.decodes & 0x3FFu) == 1u)
             std::fprintf(stderr, "[enginetex] decodes=%llu hits=%llu content=%llu images=%zu\n",
                          static_cast<unsigned long long>(t.decodes), static_cast<unsigned long long>(t.hits),
                          static_cast<unsigned long long>(t.contentHits), t.images.size());
-        return img->id;
+        return id;
     }
 }
 
@@ -945,7 +952,8 @@ namespace
         std::mutex mu;
         std::condition_variable wake, done;
         std::deque<std::vector<uint8_t>> full;  // published batches, in order
-        std::vector<std::vector<uint8_t>> spare; // recycled buffers
+        std::vector<std::vector<uint8_t>> spare; // recycled batch-size buffers
+        std::vector<std::vector<uint8_t>> big;   // recycled buffers of big ops (never used for batches)
         std::vector<uint8_t> cur;                 // EE side: not published yet
         uint64_t published = 0, processed = 0, queuedBytes = 0;
         uint32_t ticket = 1;         // EE side: next ticket (0 is never handed out)
@@ -965,6 +973,8 @@ namespace
     void (*g_gif)(const uint8_t *, size_t, int) = nullptr; // setGifObserver
     constexpr size_t kBatch = 64u << 10; // small: short frame-end wait
     constexpr uint64_t kMaxQueued = 96ull << 20; // backpressure: the EE waits past this
+    constexpr size_t kSpares = 64, kBigSpares = 96; // recycled buffers kept (batch size, big ops)
+    constexpr size_t kBigBytes = 64u << 20;         // and at most this much in big ones
 
     // OpFeedIdle: OpFeed for an idle host GS (the worker compacts what it forwards)
     enum Op : uint8_t { OpFeed = 1, OpDraw = 2, OpTex0 = 3, OpReset = 4, OpFeedIdle = 5, OpCall = 6 };
@@ -1085,6 +1095,24 @@ namespace
         }
     }
 
+    // Under w.mu: a buffer back to its pool (a full big pool keeps its biggest, within kBigBytes)
+    void giveSpare(Worker &w, std::vector<uint8_t> &&b)
+    {
+        b.clear();
+        if (b.capacity() <= kBatch + 4096u)
+        {
+            if (b.capacity() == kBatch + 4096u && w.spare.size() < kSpares) w.spare.push_back(std::move(b));
+            return;
+        }
+        size_t held = 0;
+        for (const auto &x : w.big) held += x.capacity();
+        if (w.big.size() < kBigSpares && held + b.capacity() <= kBigBytes) { w.big.push_back(std::move(b)); return; }
+        if (w.big.empty()) return;
+        auto small = std::min_element(w.big.begin(), w.big.end(),
+                                      [](const auto &x, const auto &y) { return x.capacity() < y.capacity(); });
+        if (small->capacity() < b.capacity() && held - small->capacity() + b.capacity() <= kBigBytes) small->swap(b);
+    }
+
     std::atomic<std::thread::id> g_workerId{};
     bool onWorker() { return std::this_thread::get_id() == g_workerId.load(std::memory_order_relaxed); }
     void loop(Worker &w)
@@ -1102,13 +1130,45 @@ namespace
             b.clear();
             lk.lock();
             w.queuedBytes -= sz;
-            if (w.spare.size() < 8) w.spare.push_back(std::move(b));
+            giveSpare(w, std::move(b));
             ++w.processed;
             w.done.notify_all();
         }
     }
 
-    void publish(Worker &w)
+    // Under w.mu, w.cur empty: a batch buffer, or the smallest big one that holds `need`, else fresh
+    void takeSpare(Worker &w, size_t need)
+    {
+        constexpr size_t kCap = kBatch + 4096u;
+        if (need <= kCap)
+        {
+            if (w.cur.capacity() >= kCap) return;
+            if (!w.spare.empty())
+            {
+                w.cur.swap(w.spare.back());
+                w.spare.pop_back();
+            }
+            else w.cur.reserve(kCap);
+            return;
+        }
+        size_t best = w.big.size();
+        for (size_t i = 0; i < w.big.size(); ++i)
+            if (w.big[i].capacity() >= need && (best == w.big.size() || w.big[i].capacity() < w.big[best].capacity()))
+                best = i;
+        if (w.cur.capacity()) giveSpare(w, std::move(w.cur));
+        w.cur = std::vector<uint8_t>();
+        if (best < w.big.size())
+        {
+            w.cur.swap(w.big[best]);
+            w.big.erase(w.big.begin() + std::ptrdiff_t(best));
+            return;
+        }
+        size_t cap = size_t(1) << 19; // powers of two: a slightly bigger op reuses one
+        while (cap < need) cap *= 2u;
+        w.cur.reserve(cap);
+    }
+
+    void publish(Worker &w, size_t need = 0)
     {
         if (w.cur.empty()) return;
         std::unique_lock<std::mutex> lk(w.mu);
@@ -1121,13 +1181,8 @@ namespace
         w.queuedBytes += w.cur.size();
         w.full.push_back(std::move(w.cur));
         ++w.published;
-        if (!w.spare.empty())
-        {
-            w.cur = std::move(w.spare.back());
-            w.spare.pop_back();
-        }
-        else w.cur = std::vector<uint8_t>();
-        if (w.cur.capacity() < kBatch + 4096u) w.cur.reserve(kBatch + 4096u);
+        w.cur = std::vector<uint8_t>();
+        takeSpare(w, need);
         w.wake.notify_one();
     }
 
@@ -1137,7 +1192,13 @@ namespace
         const uint32_t hdr[2] = {op, uint32_t(na + nb)};
         const uint8_t *h = reinterpret_cast<const uint8_t *>(hdr);
         const uint8_t *pa = static_cast<const uint8_t *>(a), *pb = static_cast<const uint8_t *>(b);
-        if (!w.cur.empty() && w.cur.size() + 8u + na + nb > w.cur.capacity()) publish(w); // no regrow copy
+        const size_t need = 8u + na + nb;
+        if (!w.cur.empty() && w.cur.size() + need > w.cur.capacity()) publish(w, need); // no regrow copy
+        else if (need > w.cur.capacity())
+        { // a big op into an empty batch: a recycled big buffer, not fresh pages
+            std::lock_guard<std::mutex> lk(w.mu);
+            takeSpare(w, need);
+        }
         w.cur.insert(w.cur.end(), h, h + 8); // insert, not resize: resize zero-fills first
         if (na) w.cur.insert(w.cur.end(), pa, pa + na);
         if (nb) w.cur.insert(w.cur.end(), pb, pb + nb);
