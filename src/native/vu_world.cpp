@@ -2035,35 +2035,35 @@ namespace
                     d[k] = Op == 0 ? add(as[k], bs[k]) : Op == 1 ? sub(as[k], bs[k])
                          : Op == 2 ? mul(as[k], bs[k]) : madd(cs[k], as[k], bs[k]);
         }
-        template <int LM> __attribute__((always_inline)) inline void addV(float *d, __m128 a, __m128 b)
+        template <int LM> __attribute__((always_inline)) inline void addV(uint32_t &sk, float *d, __m128 a, __m128 b)
         {
             const __m128 na = norm4(a), nb = norm4(b);
             const __m128 r = _mm_add_ps(na, nb);
             const int z = _mm_movemask_ps(_mm_cmpeq_ps(na, _mm_xor_ps(nb, _mm_set1_ps(-0.0f))));
             if (((normal4(r) | z) & LM) != LM) return slow<0>(d, a, b, b, LM);
-            g_sticky |= ((_mm_movemask_ps(r) & LM) ? 2u : 0u) | ((z & LM) ? 1u : 0u);
+            sk |= ((_mm_movemask_ps(r) & LM) ? 2u : 0u) | ((z & LM) ? 1u : 0u);
             put<LM>(d, r);
         }
-        template <int LM> __attribute__((always_inline)) inline void subV(float *d, __m128 a, __m128 b)
+        template <int LM> __attribute__((always_inline)) inline void subV(uint32_t &sk, float *d, __m128 a, __m128 b)
         {
             const __m128 na = norm4(a), nb = norm4(b);
             const __m128 r = _mm_sub_ps(na, nb);
             const int z = _mm_movemask_ps(_mm_cmpeq_ps(na, nb));
             if (((normal4(r) | z) & LM) != LM) return slow<1>(d, a, b, b, LM);
-            g_sticky |= ((_mm_movemask_ps(r) & LM) ? 2u : 0u) | ((z & LM) ? 1u : 0u);
+            sk |= ((_mm_movemask_ps(r) & LM) ? 2u : 0u) | ((z & LM) ? 1u : 0u);
             put<LM>(d, r);
         }
-        template <int LM> __attribute__((always_inline)) inline void mulV(float *d, __m128 a, __m128 b)
+        template <int LM> __attribute__((always_inline)) inline void mulV(uint32_t &sk, float *d, __m128 a, __m128 b)
         {
             const __m128 na = norm4(a), nb = norm4(b);
             const __m128 r = _mm_mul_ps(na, nb); // a zero factor gives the signed zero fin would
             const __m128 zero = _mm_setzero_ps();
             const int z = _mm_movemask_ps(_mm_or_ps(_mm_cmpeq_ps(na, zero), _mm_cmpeq_ps(nb, zero)));
             if (((normal4(r) | z) & LM) != LM) return slow<2>(d, a, b, b, LM);
-            g_sticky |= ((_mm_movemask_ps(r) & LM) ? 2u : 0u) | ((z & LM) ? 1u : 0u);
+            sk |= ((_mm_movemask_ps(r) & LM) ? 2u : 0u) | ((z & LM) ? 1u : 0u);
             put<LM>(d, r);
         }
-        template <int LM> __attribute__((always_inline)) inline void maddV(float *d, __m128 acc, __m128 a, __m128 b)
+        template <int LM> __attribute__((always_inline)) inline void maddV(uint32_t &sk, float *d, __m128 acc, __m128 a, __m128 b)
         {
             const __m128 nc = norm4(acc), na = norm4(a), nb = norm4(b);
             const __m128 zero = _mm_setzero_ps();
@@ -2073,7 +2073,7 @@ namespace
             const int k = _mm_movemask_ps(keep);
             if ((((normal4(p) & normal4(r)) | k) & LM) != LM) return slow<3>(d, a, b, acc, LM);
             const __m128 res = _mm_blendv_ps(r, nc, keep);
-            g_sticky |= ((_mm_movemask_ps(_mm_or_ps(p, res)) & LM) ? 2u : 0u) | ((k & LM) ? 1u : 0u);
+            sk |= ((_mm_movemask_ps(_mm_or_ps(p, res)) & LM) ? 2u : 0u) | ((k & LM) ? 1u : 0u);
             put<LM>(d, res);
         }
         template <int LM> __attribute__((always_inline)) inline void ftoi4V(float *d, __m128 v)
@@ -2442,6 +2442,7 @@ namespace
     template <bool Simd> Fallback run3ce0HudT(VU1State &st, uint8_t *data, std::vector<uint8_t> &gif)
     { // overlay 0x3ce0 (hash 0x724f...): a grid of tiles from 16-bit codes, UVs from a table at 1004
         Mem m{data};
+        uint32_t sk = 0; // the SSE ops' sticky bits, into g_sticky once at the end
         float (*vf)[4] = st.vf;
         auto fv = [&](int r, int c) -> float & { return vf[r][c]; };
         int32_t vi[16];
@@ -2449,7 +2450,7 @@ namespace
         auto w16 = [](int32_t v) { return static_cast<int32_t>(static_cast<int16_t>(v & 0xFFFF)); };
         auto addv = [&](int d, int a, int b) { float t[4]; for (int c = 0; c < 4; ++c) t[c] = add(vf[a][c], vf[b][c]); std::memcpy(vf[d], t, 16); };
         auto addL = [&](int d, int a, int b) { // the loop's ADDs: one SSE op per register in the Simd form
-            if constexpr (Simd) sv::addV<0xF>(vf[d], sv::ld(vf[a]), sv::ld(vf[b]));
+            if constexpr (Simd) sv::addV<0xF>(sk, vf[d], sv::ld(vf[a]), sv::ld(vf[b]));
             else addv(d, a, b);
         };
         auto ftoi4 = [&](int d, int r) {
@@ -2498,7 +2499,7 @@ namespace
                 for (int c = 0; c < 4; ++c) { int32_t iv; std::memcpy(&iv, &fv(3, c), 4); fv(3, c) = static_cast<float>(iv); }
             ftoiV(vf[8], vf[8], 1.0, 0x1u);
             i = 10.0f;
-            if constexpr (Simd) sv::mulV<0xF>(vf[3], sv::ld(vf[3]), sv::bc(i));
+            if constexpr (Simd) sv::mulV<0xF>(sk, vf[3], sv::ld(vf[3]), sv::bc(i));
             else for (int c = 0; c < 4; ++c) fv(3, c) = mul(fv(3, c), i);
             vi[8] = mtir(fv(8, 1));
             vi[7] = mtir(fv(8, 0));
@@ -2548,6 +2549,7 @@ namespace
         vi[12] = w16(vi[12] + 0x200);
         for (int k = 1; k < 16; ++k) st.vi[k] = vi[k];
         st.i = i;
+        g_sticky |= sk;
         setFlags(st, vf[8], 0xFu);
         st.pc = 0x3FF8u; // after the E-bit pair at 0x3fe8 and its delay slot
         return kHandled;
@@ -2557,6 +2559,7 @@ namespace
     Fallback run0c0Simd(VU1State &st, uint8_t *data, std::vector<uint8_t> &gif)
     { // run0c0Ref with the FMAC lane loops as sv:: ops (same order, same bits)
         Mem m{data};
+        uint32_t sk = 0; // the SSE ops' sticky bits, into g_sticky once at the end
         
         float (*vf)[4] = st.vf;
         float acc[4];
@@ -2591,48 +2594,48 @@ namespace
         do
         {
             float v21w = vf[21][3];
-            sv::mulV<0xF>(vf[24], sv::ld(vf[9]), sv::bc(v21w));
+            sv::mulV<0xF>(sk, vf[24], sv::ld(vf[9]), sv::bc(v21w));
             m.ld(static_cast<uint32_t>(vi3++), vf[31], 4);
-            sv::addV<0xF>(vf[29], sv::ld(vf[29]), sv::ld(vf[28]));
+            sv::addV<0xF>(sk, vf[29], sv::ld(vf[29]), sv::ld(vf[28]));
             vi12 = m.iw(static_cast<uint32_t>(vi3), 3);
             sv::minV<0xF>(vf[17], sv::ld(vf[17]), sv::bc(vf[5][2]));
             m.ld(static_cast<uint32_t>(vi3++), vf[30], 4);
-            sv::maddV<0xF>(acc, sv::ld(acc), sv::ld(vf[4]), sv::bc(1.0f));
+            sv::maddV<0xF>(sk, acc, sv::ld(acc), sv::ld(vf[4]), sv::bc(1.0f));
             m.ld(static_cast<uint32_t>(vi12 + 2), vf[20], 4);
             sv::itofV<0xF>(vf[31], sv::ld(vf[31]), 1.0f);
             const bool reject = vi1 != 0;
-            sv::maddV<0xF>(vf[27], sv::ld(acc), sv::ld(vf[3]), sv::bc(vf[29][2]));
+            sv::maddV<0xF>(sk, vf[27], sv::ld(acc), sv::ld(vf[3]), sv::bc(vf[29][2]));
             m.ld(static_cast<uint32_t>(vi12 + 3), vf[19], 4);
             sv::itofV<0xF>(vf[30], sv::ld(vf[30]), 4096.0f);
             vf[26][3] = fromInt(reject ? static_cast<int16_t>(st.vi[8] & 0xFFFF) : 0);
-            sv::addV<0x7>(vf[26], sv::ld(vf[21]), sv::ld(vf[24]));
+            sv::addV<0x7>(sk, vf[26], sv::ld(vf[21]), sv::ld(vf[24]));
             vf[22][3] = vf[29][3];
             vf[31][3] = sub(vf[5][3], vf[31][3]);
             m.ld(static_cast<uint32_t>(vi12), vf[29], 4);
             clipW(vf[27]);
             q = divq(1.0f, vf[27][3]);
-            sv::mulV<0x7>(vf[22], sv::ld(vf[27]), sv::ld(vf[6]));
-            sv::subV<0x3>(vf[18], sv::ld(vf[21]), sv::ld(vf[24]));
+            sv::mulV<0x7>(sk, vf[22], sv::ld(vf[27]), sv::ld(vf[6]));
+            sv::subV<0x3>(sk, vf[18], sv::ld(vf[21]), sv::ld(vf[24]));
             vi2 += 5;
-            sv::mulV<0xF>(vf[30], sv::ld(vf[30]), sv::bc(vf[31][3]));
+            sv::mulV<0xF>(sk, vf[30], sv::ld(vf[30]), sv::bc(vf[31][3]));
             vf[29][2] = mul(vf[29][2], vf[31][3]);
             vi1 = (clip & 0x3Fu) != 0u ? 1 : 0;
-            sv::mulV<0xF>(acc, sv::ld(vf[20]), sv::bc(1.0f));
+            sv::mulV<0xF>(sk, acc, sv::ld(vf[20]), sv::bc(1.0f));
             m.ld(static_cast<uint32_t>(vi12 + 1), vf[28], 4);
             m.st(static_cast<uint32_t>(vi2), vf[17]);
-            sv::maddV<0xF>(vf[17], sv::ld(acc), sv::ld(vf[19]), sv::bc(vf[31][3]));
-            sv::addV<0x7>(vf[23], sv::ld(vf[31]), sv::ld(vf[30]));
+            sv::maddV<0xF>(sk, vf[17], sv::ld(acc), sv::ld(vf[19]), sv::bc(vf[31][3]));
+            sv::addV<0x7>(sk, vf[23], sv::ld(vf[31]), sv::ld(vf[30]));
             sqm(vi2 + 6, vf[29], 0x3u);
-            sv::mulV<0xC>(vf[29], sv::ld(vf[29]), sv::bc(vf[31][3]));
+            sv::mulV<0xC>(sk, vf[29], sv::ld(vf[29]), sv::bc(vf[31][3]));
             m.st(static_cast<uint32_t>(vi2 - 3), vf[18]);
-            sv::mulV<0xF>(vf[21], sv::ld(vf[22]), sv::bc(q));
+            sv::mulV<0xF>(sk, vf[21], sv::ld(vf[22]), sv::bc(q));
             sqm(vi2 + 8, vf[28], 0x3u);
             sv::maxV<0xF>(vf[17], sv::ld(vf[17]), sv::bc(vf[5][1]));
-            sv::mulV<0xF>(acc, sv::ld(vf[1]), sv::bc(vf[23][0]));
+            sv::mulV<0xF>(sk, acc, sv::ld(vf[1]), sv::bc(vf[23][0]));
             vf[28][2] = vf[23][2];
-            sv::maddV<0xF>(acc, sv::ld(acc), sv::ld(vf[2]), sv::bc(vf[23][1]));
+            sv::maddV<0xF>(sk, acc, sv::ld(acc), sv::ld(vf[2]), sv::bc(vf[23][1]));
             m.st(static_cast<uint32_t>(vi2 - 1), vf[26]);
-            sv::addV<0x7>(vf[21], sv::ld(vf[21]), sv::ld(vf[7]));
+            sv::addV<0x7>(sk, vf[21], sv::ld(vf[21]), sv::ld(vf[7]));
         } while ((vi3 & 0xFFFF) != (vi4 & 0xFFFF));
         m.st(static_cast<uint32_t>(vi7), vf[8]);
         gifBytes(m, static_cast<uint32_t>(vi7), gif);
@@ -2642,6 +2645,7 @@ namespace
         st.vi[1] = vi1; st.vi[2] = static_cast<int16_t>(vi2); st.vi[3] = static_cast<int16_t>(vi3);
         st.vi[4] = static_cast<int16_t>(vi4); st.vi[7] = static_cast<int16_t>(vi7);
         st.vi[12] = vi12;
+        g_sticky |= sk;
         setFlags(st, vf[21], 0xEu);
         st.pc = 0x0538u;
         return kHandled;
