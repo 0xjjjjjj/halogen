@@ -1,6 +1,7 @@
 // Native VU1 world programs 0x230 and 0x220: same memory writes and XGKICK bytes as the microcode.
 #include "vu_world.h"
 #include "engine_draw.h"
+#include "engine_tex.h"
 #include "cave_prof.h"
 #include "runtime/ps2_vu1.h"
 
@@ -1317,6 +1318,301 @@ namespace
         return kHandled;
     }
 
+    Fallback run0a0(VU1State &st, uint8_t *data)
+    { // 0x2e0 via 0xa0: matrix and constants from TOP, [TOP+4].x blocks of 4 qwords copied to 0..
+        Mem m{data};
+        float (*vf)[4] = st.vf;
+        const int32_t top = static_cast<int32_t>(st.top & 0x3FFu);
+        const int32_t n = m.iw(static_cast<uint32_t>(top + 4), 0);
+        if (n <= 0) return kOtherPc; // the loop would run 64K times: leave it to the interpreter
+        int32_t vi1 = top;
+        for (int r : {1, 2, 3, 4, 5, 6, 7, 8, 11}) m.ld(static_cast<uint32_t>(vi1++), vf[r], 4);
+        ++vi1;
+        int32_t vi3 = 0;
+        for (int32_t k = 0; k < n; ++k)
+        {
+            for (int r : {31, 30, 29, 28}) m.ld(static_cast<uint32_t>(vi1++), vf[r], 4);
+            for (int r : {31, 30, 29, 28}) m.st(static_cast<uint32_t>(vi3++), vf[r]);
+        }
+        vf[5][2] = add(vf[0][2], 8388863.0f); // LOI raw 0x4b0000ff, 0x4b000000, 2, 1
+        vf[5][1] = add(vf[0][1], 8388608.0f);
+        vf[9][2] = sub(vf[1][2], vf[1][2]);
+        vf[9][0] = add(vf[0][0], 2.0f);
+        vf[9][1] = add(vf[0][1], 1.0f);
+        st.i = 1.0f;
+        st.vi[1] = static_cast<int16_t>(vi1 & 0xFFFF); st.vi[2] = 0; st.vi[3] = static_cast<int16_t>(vi3 & 0xFFFF);
+        st.vi[5] = 0; st.vi[8] = -1;
+        setFlags(st, vf[9], 0x4u);
+        st.pc = 0x03E0u;
+        return kHandled;
+    }
+    Fallback run130(VU1State &st, uint8_t *data, std::vector<uint8_t> &gif)
+    { // 0xd10 via 0x130: a polyline into a ribbon (normal * width / length), continued across kicks
+        Mem m{data};
+        float (*vf)[4] = st.vf;
+        float acc[4];
+        for (int c = 0; c < 4; ++c) acc[c] = st.acc[c];
+        auto s16 = [](int32_t v) { return static_cast<int32_t>(static_cast<int16_t>(v & 0xFFFF)); };
+        for (int r : {25, 27, 26})
+            for (int c = 0; c < 4; ++c) vf[r][c] = sub(vf[0][c], vf[0][c]);
+        int32_t vi3 = static_cast<int32_t>(st.itop & 0x3FFu);
+        int32_t vi2 = vi3 + 0x8B;
+        int32_t vi7 = vi2 - 1;
+        const int32_t vi11 = 0x80 - (vi3 & 0x1FF), vi4 = s16(vi3 + vi11);
+        const int32_t vi9 = st.vi[9], vi12 = st.vi[12];
+        int32_t vi5 = 0, vi10 = st.vi[10], vi1 = 0;
+        if (vi12 != 0)
+        { // continuation: the last 4 qwords of the previous kick start this ribbon
+            vi5 = 1;
+            for (int r : {31, 30, 29, 28}) m.st(static_cast<uint32_t>(vi2++), vf[r]);
+        }
+        uint32_t clip = st.clip;
+        float q = st.q;
+        do
+        {
+            m.ld(static_cast<uint32_t>(vi3++), vf[31], 4);
+            for (int c = 0; c < 3; ++c) vf[31][c] = itof(vf[31][c], 16.0f);
+            vf[31][3] = itof(vf[31][3], 1.0f);
+            for (int c = 0; c < 3; ++c) vf[31][c] = mul(vf[31][c], 8.0f);
+            for (int c = 0; c < 4; ++c) acc[c] = mul(vf[1][c], vf[31][0]);
+            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[2][c], vf[31][1]);
+            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[3][c], vf[31][2]);
+            for (int c = 0; c < 4; ++c) vf[30][c] = madd(acc[c], vf[4][c], 1.0f);
+            { // CLIPw vf30, vf30w
+                const float w = norm(vf[30][3]);
+                uint32_t wb;
+                std::memcpy(&wb, &w, 4);
+                const int32_t limit = (wb & 0x7F800000u) ? static_cast<int32_t>(wb & 0x7FFFFFFFu) : 0x7FFFFF;
+                uint32_t f = 0;
+                for (int c = 0; c < 3; ++c)
+                    for (int sgn = 0; sgn < 2; ++sgn)
+                    {
+                        const float x = norm(vf[30][c]);
+                        uint32_t b;
+                        std::memcpy(&b, &x, 4);
+                        b ^= sgn ? 0x80000000u : 0u;
+                        int32_t o;
+                        std::memcpy(&o, &b, 4);
+                        if (o > limit) f |= 1u << (2 * c + sgn);
+                    }
+                clip = ((clip << 6) | f) & 0xFFFFFFu;
+            }
+            q = divq(1.0f, vf[30][3]);
+            vi1 = (clip & 0x3Fu) != 0u ? 1 : 0;
+            const float wv = fromInt(s16(vi1 != 0 ? vi9 : vi10)); // MFIR.w: ADC (vi9) or the count
+            vf[27][3] = wv;
+            vf[25][3] = wv;
+            for (int c = 0; c < 4; ++c) vf[30][c] = mul(vf[30][c], q);
+            for (int c = 0; c < 4; ++c) vf[29][c] = sub(vf[30][c], vf[20][c]);
+            std::memcpy(vf[20], vf[30], 16);
+            for (int c = 0; c < 4; ++c) vf[28][c] = mul(vf[29][c], vf[29][c]);
+            for (int c = 0; c < 4; ++c) vf[28][c] = add(vf[28][c], vf[28][1]);
+            const float rq = rsqrtq(vf[9][3], vf[28][0]); // RSQRT: its Q is read after the WAITQ
+            vf[26][0] = add(vf[0][0], vf[29][1]);
+            vi10 = s16(vi10 - 1);
+            vf[26][1] = sub(vf[0][1], vf[29][0]);
+            for (int c = 0; c < 4; ++c) vf[26][c] = mul(vf[26][c], q);
+            q = rq;
+            for (int c = 0; c < 4; ++c) vf[26][c] = mul(vf[26][c], q);
+            vf[26][0] = add(vf[26][0], vf[26][0]);
+            for (int c = 0; c < 3; ++c) vf[30][c] = mul(vf[30][c], vf[6][c]);
+            for (int c = 0; c < 3; ++c) vf[30][c] = add(vf[30][c], vf[7][c]);
+            for (int c = 0; c < 3; ++c) vf[27][c] = add(vf[30][c], vf[26][c]);
+            for (int c = 0; c < 3; ++c) vf[25][c] = sub(vf[30][c], vf[26][c]);
+            vf[31][3] = sub(vf[5][3], vf[31][3]);
+            for (int c = 0; c < 4; ++c) vf[31][c] = mul(vf[31][c], vf[9][2]);
+            vf[31][0] = add(vf[9][0], vf[31][3]);
+            ++vi5;
+            vf[31][1] = add(vf[9][1], 0.0f);
+            m.st(static_cast<uint32_t>(vi2++), vf[31]);
+            vf[31][1] = add(vf[31][1], vf[11][3]);
+            m.st(static_cast<uint32_t>(vi2++), vf[27]);
+            m.st(static_cast<uint32_t>(vi2++), vf[31]);
+            m.st(static_cast<uint32_t>(vi2++), vf[25]);
+        } while ((vi3 & 0xFFFF) != (vi4 & 0xFFFF));
+        m.st(static_cast<uint32_t>(vi7), vf[8]);
+        vi5 |= vi9;
+        { const uint32_t v = static_cast<uint16_t>(vi5 & 0xFFFF); std::memcpy(m.q(static_cast<uint32_t>(vi7)), &v, 4); }
+        if (vi12 == 0)
+        { // first kick: the state tag and two registers go first
+            vi7 -= 3;
+            m.st(static_cast<uint32_t>(vi7), vf[11]);
+            m.st(static_cast<uint32_t>(vi7 + 1), vf[12]);
+            m.st(static_cast<uint32_t>(vi7 + 2), vf[13]);
+        }
+        gifBytes(m, static_cast<uint32_t>(vi7), gif);
+        const int keep[4] = {31, 30, 29, 28}; // LQ -4..-1(vi2): the ribbon's last 4 qwords
+        for (int k = 0; k < 4; ++k) m.ld(static_cast<uint32_t>(vi2 - 4 + k), vf[keep[k]], 4);
+        std::memcpy(st.acc, acc, 16);
+        st.q = q;
+        st.clip = clip;
+        st.i = 8.0f;
+        st.vi[1] = vi1; st.vi[2] = s16(vi2); st.vi[3] = s16(vi3); st.vi[4] = vi4; st.vi[5] = s16(vi5);
+        st.vi[7] = s16(vi7); st.vi[10] = vi10; st.vi[11] = s16(vi11); st.vi[12] = 1;
+        setFlags(st, vf[31], 0x4u);
+        st.pc = 0x0F60u; // E at 0xf50, its delay slot at 0xf58
+        return kHandled;
+    }
+    Fallback run0d0(VU1State &st, uint8_t *data)
+    { // 0x15a8 via 0xd0: the 3x4 rows at TOP+1.. times the matrix at [TOP].x into qwords 0-3
+        Mem m{data};
+        float (*vf)[4] = st.vf;
+        float acc[4];
+        g_sticky = 0u; // no prologue SUB
+        const int32_t vi1 = static_cast<int32_t>(st.top & 0x3FFu), vi2 = m.iw(static_cast<uint32_t>(vi1), 0);
+        m.ld(static_cast<uint32_t>(vi1 + 1), vf[31], 4);
+        m.ld(static_cast<uint32_t>(vi1 + 2), vf[30], 4);
+        m.ld(static_cast<uint32_t>(vi1 + 3), vf[29], 4);
+        for (int r = 0; r < 4; ++r) m.ld(static_cast<uint32_t>(vi2 + r), vf[27 - r], 4);
+        for (int l = 0; l < 4; ++l)
+        { // MULA/MADDA/MADD by lane l of vf31/vf30/vf29 (w: + vf24 * vf0w); results vf23..vf20
+            for (int c = 0; c < 4; ++c) acc[c] = mul(vf[27][c], vf[31][l]);
+            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[26][c], vf[30][l]);
+            float *d = vf[23 - l];
+            if (l < 3)
+                for (int c = 0; c < 4; ++c) d[c] = madd(acc[c], vf[25][c], vf[29][l]);
+            else
+            {
+                for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[25][c], vf[29][l]);
+                for (int c = 0; c < 4; ++c) d[c] = madd(acc[c], vf[24][c], 1.0f);
+            }
+        }
+        for (int r = 0; r < 4; ++r) m.st(static_cast<uint32_t>(r), vf[23 - r]);
+        std::memcpy(st.acc, acc, 16);
+        st.vi[1] = vi1; st.vi[2] = vi2;
+        setFlags(st, vf[20], 0xFu);
+        st.pc = 0x1670u;
+        return kHandled;
+    }
+    Fallback run140(VU1State &st, uint8_t *data)
+    { // 0xcb8 via 0x140: constants from qwords 0-5, vf20 = 0, vi9 = 0x8000, vi10 += vi9
+        Mem m{data};
+        float (*vf)[4] = st.vf;
+        m.ld(0u, vf[8], 4);
+        m.ld(1u, vf[11], 4);
+        m.ld(2u, vf[12], 4);
+        m.ld(3u, vf[13], 4);
+        m.ld(4u, vf[9], 4);
+        std::memcpy(&vf[5][3], m.q(5u) + 3, 4);
+        for (int c = 0; c < 4; ++c) vf[20][c] = sub(vf[0][c], vf[0][c]);
+        st.vi[10] = static_cast<int16_t>((m.iw(5u, 1) + 0x8000) & 0xFFFF);
+        st.vi[12] = 0;
+        st.vi[9] = static_cast<int16_t>(0x8000);
+        setFlags(st, vf[20], 0xFu);
+        st.pc = 0x0D10u;
+        return kHandled;
+    }
+    Fallback run3cf0(VU1State &st, uint8_t *data, std::vector<uint8_t> &gif)
+    { // 0x3cf0 overlay (weapon swooshes): point pairs into a strip; ADC from the last 4 CLIPs
+        Mem m{data};
+        float (*vf)[4] = st.vf;
+        float acc[4];
+        for (int c = 0; c < 4; ++c) acc[c] = st.acc[c];
+        g_sticky = 0u; // no prologue SUB here: the sticky bits come from the loop's own ops
+        auto doClip = [](uint32_t &clip, const float *v) { // CLIPw v, v.w
+            uint32_t wb;
+            const float w = norm(v[3]);
+            std::memcpy(&wb, &w, 4);
+            const int32_t limit = (wb & 0x7F800000u) ? static_cast<int32_t>(wb & 0x7FFFFFFFu) : 0x7FFFFF;
+            uint32_t f = 0;
+            for (int c = 0; c < 3; ++c)
+                for (int sgn = 0; sgn < 2; ++sgn)
+                {
+                    uint32_t b;
+                    const float x = norm(v[c]);
+                    std::memcpy(&b, &x, 4);
+                    b ^= sgn ? 0x80000000u : 0u;
+                    int32_t o;
+                    std::memcpy(&o, &b, 4);
+                    if (o > limit) f |= 1u << (2 * c + sgn);
+                }
+            clip = ((clip << 6) | f) & 0xFFFFFFu;
+        };
+        auto sqXY = [&](int32_t a, const float *v) { std::memcpy(m.q(static_cast<uint32_t>(a)), v, 8); };
+        auto s16 = [](int32_t v) { return static_cast<int32_t>(static_cast<int16_t>(v & 0xFFFF)); };
+        int32_t vi2 = static_cast<int32_t>(st.itop & 0x3FFu);
+        int32_t vi3 = vi2 & 0x200;
+        int32_t vi4 = vi3 + 0x8B;
+        int32_t vi5 = vi4 - 1;
+        vi3 += 0x80;
+        uint32_t clip = 0; // FCSET 0
+        const int32_t vi9 = st.vi[9], vi12 = st.vi[12];
+        int32_t vi6 = 0, vi10 = st.vi[10], vi1 = st.vi[1];
+        if (vi12 != 0)
+        { // continuation: the last 5 qwords of the previous kick start this strip
+            for (int r : {27, 31, 30, 29, 28}) m.st(static_cast<uint32_t>(vi4++), vf[r]);
+            vi6 = 1;
+        }
+        float q = st.q;
+        do
+        {
+            m.ld(static_cast<uint32_t>(vi2++), vf[15], 4);
+            m.ld(static_cast<uint32_t>(vi2++), vf[14], 4);
+            for (int c = 0; c < 3; ++c) vf[15][c] = itof(vf[15][c], 16.0f);
+            vf[12][3] = vf[14][3];
+            vf[10][3] = itof(vf[15][3], 1.0f);
+            for (int c = 0; c < 3; ++c) vf[14][c] = itof(vf[14][c], 16.0f);
+            for (int c = 0; c < 3; ++c) vf[15][c] = mul(vf[15][c], 8.0f);
+            for (int c = 0; c < 3; ++c) vf[14][c] = mul(vf[14][c], 8.0f);
+            for (int c = 0; c < 4; ++c) acc[c] = mul(vf[1][c], vf[15][0]);
+            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[2][c], vf[15][1]);
+            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[3][c], vf[15][2]);
+            for (int c = 0; c < 4; ++c) vf[15][c] = madd(acc[c], vf[4][c], 1.0f);
+            for (int c = 0; c < 4; ++c) acc[c] = mul(vf[1][c], vf[14][0]);
+            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[2][c], vf[14][1]);
+            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[3][c], vf[14][2]);
+            doClip(clip, vf[15]);
+            q = divq(1.0f, vf[15][3]);
+            for (int c = 0; c < 4; ++c) vf[14][c] = madd(acc[c], vf[4][c], 1.0f);
+            doClip(clip, vf[14]);
+            for (int c = 0; c < 3; ++c) vf[15][c] = mul(vf[15][c], q);
+            q = divq(1.0f, vf[14][3]);
+            for (int c = 0; c < 3; ++c) vf[10][c] = mul(vf[15][c], vf[6][c]);
+            for (int c = 0; c < 3; ++c) vf[15][c] = mul(vf[14][c], q);
+            for (int c = 0; c < 3; ++c) vf[14][c] = add(vf[10][c], vf[7][c]);
+            for (int c = 0; c < 3; ++c) vf[15][c] = mul(vf[15][c], vf[6][c]);
+            vi1 = clip != 0u ? 1 : 0; // FCAND vi1, 0xffffff
+            for (int c = 0; c < 3; ++c) vf[15][c] = add(vf[15][c], vf[7][c]);
+            const float wv = fromInt(s16(vi1 != 0 ? vi9 : vi10)); // MFIR.w: ADC (vi9) or the count
+            vf[14][3] = wv;
+            vf[15][3] = wv;
+            m.st(static_cast<uint32_t>(vi4++), vf[12]);
+            vf[10][3] = sub(vf[5][3], vf[10][3]);
+            ++vi6;
+            vi10 = s16(vi10 - 1);
+            vf[10][3] = mul(vf[10][3], vf[9][2]);
+            vf[10][1] = add(vf[9][1], 0.0f);
+            vf[10][0] = add(vf[9][0], vf[10][3]);
+            sqXY(vi4++, vf[10]);
+            vf[10][1] = add(vf[10][1], vf[11][3]);
+            m.st(static_cast<uint32_t>(vi4++), vf[14]);
+            sqXY(vi4++, vf[10]);
+            m.st(static_cast<uint32_t>(vi4++), vf[15]);
+        } while ((vi2 & 0xFFFF) != (vi3 & 0xFFFF));
+        vi1 = vi6 | vi9;
+        m.st(static_cast<uint32_t>(vi5), vf[8]);
+        { const uint32_t v = static_cast<uint16_t>(vi1 & 0xFFFF); std::memcpy(m.q(static_cast<uint32_t>(vi5)), &v, 4); }
+        if (vi12 == 0)
+        { // first kick of a swoosh: its state tag and two registers go first
+            vi5 -= 3;
+            m.st(static_cast<uint32_t>(vi5 + 1), vf[12]);
+            m.st(static_cast<uint32_t>(vi5), vf[11]);
+            m.st(static_cast<uint32_t>(vi5 + 2), vf[13]);
+        }
+        const int keep[5] = {28, 29, 30, 31, 27}; // LQ -1..-5(vi4): the strip's last 5 qwords
+        for (int k = 0; k < 5; ++k) m.ld(static_cast<uint32_t>(vi4 - 1 - k), vf[keep[k]], 4);
+        gifBytes(m, static_cast<uint32_t>(vi5), gif);
+        std::memcpy(st.acc, acc, 16);
+        st.q = q;
+        st.clip = clip;
+        st.i = 8.0f;
+        st.vi[1] = vi1; st.vi[2] = s16(vi2); st.vi[3] = s16(vi3); st.vi[4] = s16(vi4); st.vi[5] = s16(vi5);
+        st.vi[6] = s16(vi6); st.vi[10] = vi10; st.vi[12] = 1;
+        setFlags(st, vf[10], 0x4u);
+        st.pc = 0x3FE0u; // E at 0x3fd0, its delay slot at 0x3fd8
+        return kHandled;
+    }
+
     Fallback run180(VU1State &st, uint8_t *data, std::vector<uint8_t> &gif)
     { // 0x900: screen sprites, one bone matrix per entry, two corners (centre +- size), UV 4..26
         Mem m{data};
@@ -1739,35 +2035,35 @@ namespace
                     d[k] = Op == 0 ? add(as[k], bs[k]) : Op == 1 ? sub(as[k], bs[k])
                          : Op == 2 ? mul(as[k], bs[k]) : madd(cs[k], as[k], bs[k]);
         }
-        template <int LM> __attribute__((always_inline)) inline void addV(float *d, __m128 a, __m128 b)
+        template <int LM> __attribute__((always_inline)) inline void addV(uint32_t &sk, float *d, __m128 a, __m128 b)
         {
             const __m128 na = norm4(a), nb = norm4(b);
             const __m128 r = _mm_add_ps(na, nb);
             const int z = _mm_movemask_ps(_mm_cmpeq_ps(na, _mm_xor_ps(nb, _mm_set1_ps(-0.0f))));
             if (((normal4(r) | z) & LM) != LM) return slow<0>(d, a, b, b, LM);
-            g_sticky |= ((_mm_movemask_ps(r) & LM) ? 2u : 0u) | ((z & LM) ? 1u : 0u);
+            sk |= ((_mm_movemask_ps(r) & LM) ? 2u : 0u) | ((z & LM) ? 1u : 0u);
             put<LM>(d, r);
         }
-        template <int LM> __attribute__((always_inline)) inline void subV(float *d, __m128 a, __m128 b)
+        template <int LM> __attribute__((always_inline)) inline void subV(uint32_t &sk, float *d, __m128 a, __m128 b)
         {
             const __m128 na = norm4(a), nb = norm4(b);
             const __m128 r = _mm_sub_ps(na, nb);
             const int z = _mm_movemask_ps(_mm_cmpeq_ps(na, nb));
             if (((normal4(r) | z) & LM) != LM) return slow<1>(d, a, b, b, LM);
-            g_sticky |= ((_mm_movemask_ps(r) & LM) ? 2u : 0u) | ((z & LM) ? 1u : 0u);
+            sk |= ((_mm_movemask_ps(r) & LM) ? 2u : 0u) | ((z & LM) ? 1u : 0u);
             put<LM>(d, r);
         }
-        template <int LM> __attribute__((always_inline)) inline void mulV(float *d, __m128 a, __m128 b)
+        template <int LM> __attribute__((always_inline)) inline void mulV(uint32_t &sk, float *d, __m128 a, __m128 b)
         {
             const __m128 na = norm4(a), nb = norm4(b);
             const __m128 r = _mm_mul_ps(na, nb); // a zero factor gives the signed zero fin would
             const __m128 zero = _mm_setzero_ps();
             const int z = _mm_movemask_ps(_mm_or_ps(_mm_cmpeq_ps(na, zero), _mm_cmpeq_ps(nb, zero)));
             if (((normal4(r) | z) & LM) != LM) return slow<2>(d, a, b, b, LM);
-            g_sticky |= ((_mm_movemask_ps(r) & LM) ? 2u : 0u) | ((z & LM) ? 1u : 0u);
+            sk |= ((_mm_movemask_ps(r) & LM) ? 2u : 0u) | ((z & LM) ? 1u : 0u);
             put<LM>(d, r);
         }
-        template <int LM> __attribute__((always_inline)) inline void maddV(float *d, __m128 acc, __m128 a, __m128 b)
+        template <int LM> __attribute__((always_inline)) inline void maddV(uint32_t &sk, float *d, __m128 acc, __m128 a, __m128 b)
         {
             const __m128 nc = norm4(acc), na = norm4(a), nb = norm4(b);
             const __m128 zero = _mm_setzero_ps();
@@ -1777,7 +2073,7 @@ namespace
             const int k = _mm_movemask_ps(keep);
             if ((((normal4(p) & normal4(r)) | k) & LM) != LM) return slow<3>(d, a, b, acc, LM);
             const __m128 res = _mm_blendv_ps(r, nc, keep);
-            g_sticky |= ((_mm_movemask_ps(_mm_or_ps(p, res)) & LM) ? 2u : 0u) | ((k & LM) ? 1u : 0u);
+            sk |= ((_mm_movemask_ps(_mm_or_ps(p, res)) & LM) ? 2u : 0u) | ((k & LM) ? 1u : 0u);
             put<LM>(d, res);
         }
         template <int LM> __attribute__((always_inline)) inline void ftoi4V(float *d, __m128 v)
@@ -2146,6 +2442,7 @@ namespace
     template <bool Simd> Fallback run3ce0HudT(VU1State &st, uint8_t *data, std::vector<uint8_t> &gif)
     { // overlay 0x3ce0 (hash 0x724f...): a grid of tiles from 16-bit codes, UVs from a table at 1004
         Mem m{data};
+        uint32_t sk = 0; // the SSE ops' sticky bits, into g_sticky once at the end
         float (*vf)[4] = st.vf;
         auto fv = [&](int r, int c) -> float & { return vf[r][c]; };
         int32_t vi[16];
@@ -2153,7 +2450,7 @@ namespace
         auto w16 = [](int32_t v) { return static_cast<int32_t>(static_cast<int16_t>(v & 0xFFFF)); };
         auto addv = [&](int d, int a, int b) { float t[4]; for (int c = 0; c < 4; ++c) t[c] = add(vf[a][c], vf[b][c]); std::memcpy(vf[d], t, 16); };
         auto addL = [&](int d, int a, int b) { // the loop's ADDs: one SSE op per register in the Simd form
-            if constexpr (Simd) sv::addV<0xF>(vf[d], sv::ld(vf[a]), sv::ld(vf[b]));
+            if constexpr (Simd) sv::addV<0xF>(sk, vf[d], sv::ld(vf[a]), sv::ld(vf[b]));
             else addv(d, a, b);
         };
         auto ftoi4 = [&](int d, int r) {
@@ -2202,7 +2499,7 @@ namespace
                 for (int c = 0; c < 4; ++c) { int32_t iv; std::memcpy(&iv, &fv(3, c), 4); fv(3, c) = static_cast<float>(iv); }
             ftoiV(vf[8], vf[8], 1.0, 0x1u);
             i = 10.0f;
-            if constexpr (Simd) sv::mulV<0xF>(vf[3], sv::ld(vf[3]), sv::bc(i));
+            if constexpr (Simd) sv::mulV<0xF>(sk, vf[3], sv::ld(vf[3]), sv::bc(i));
             else for (int c = 0; c < 4; ++c) fv(3, c) = mul(fv(3, c), i);
             vi[8] = mtir(fv(8, 1));
             vi[7] = mtir(fv(8, 0));
@@ -2252,6 +2549,7 @@ namespace
         vi[12] = w16(vi[12] + 0x200);
         for (int k = 1; k < 16; ++k) st.vi[k] = vi[k];
         st.i = i;
+        g_sticky |= sk;
         setFlags(st, vf[8], 0xFu);
         st.pc = 0x3FF8u; // after the E-bit pair at 0x3fe8 and its delay slot
         return kHandled;
@@ -2261,6 +2559,7 @@ namespace
     Fallback run0c0Simd(VU1State &st, uint8_t *data, std::vector<uint8_t> &gif)
     { // run0c0Ref with the FMAC lane loops as sv:: ops (same order, same bits)
         Mem m{data};
+        uint32_t sk = 0; // the SSE ops' sticky bits, into g_sticky once at the end
         
         float (*vf)[4] = st.vf;
         float acc[4];
@@ -2295,48 +2594,48 @@ namespace
         do
         {
             float v21w = vf[21][3];
-            sv::mulV<0xF>(vf[24], sv::ld(vf[9]), sv::bc(v21w));
+            sv::mulV<0xF>(sk, vf[24], sv::ld(vf[9]), sv::bc(v21w));
             m.ld(static_cast<uint32_t>(vi3++), vf[31], 4);
-            sv::addV<0xF>(vf[29], sv::ld(vf[29]), sv::ld(vf[28]));
+            sv::addV<0xF>(sk, vf[29], sv::ld(vf[29]), sv::ld(vf[28]));
             vi12 = m.iw(static_cast<uint32_t>(vi3), 3);
             sv::minV<0xF>(vf[17], sv::ld(vf[17]), sv::bc(vf[5][2]));
             m.ld(static_cast<uint32_t>(vi3++), vf[30], 4);
-            sv::maddV<0xF>(acc, sv::ld(acc), sv::ld(vf[4]), sv::bc(1.0f));
+            sv::maddV<0xF>(sk, acc, sv::ld(acc), sv::ld(vf[4]), sv::bc(1.0f));
             m.ld(static_cast<uint32_t>(vi12 + 2), vf[20], 4);
             sv::itofV<0xF>(vf[31], sv::ld(vf[31]), 1.0f);
             const bool reject = vi1 != 0;
-            sv::maddV<0xF>(vf[27], sv::ld(acc), sv::ld(vf[3]), sv::bc(vf[29][2]));
+            sv::maddV<0xF>(sk, vf[27], sv::ld(acc), sv::ld(vf[3]), sv::bc(vf[29][2]));
             m.ld(static_cast<uint32_t>(vi12 + 3), vf[19], 4);
             sv::itofV<0xF>(vf[30], sv::ld(vf[30]), 4096.0f);
             vf[26][3] = fromInt(reject ? static_cast<int16_t>(st.vi[8] & 0xFFFF) : 0);
-            sv::addV<0x7>(vf[26], sv::ld(vf[21]), sv::ld(vf[24]));
+            sv::addV<0x7>(sk, vf[26], sv::ld(vf[21]), sv::ld(vf[24]));
             vf[22][3] = vf[29][3];
             vf[31][3] = sub(vf[5][3], vf[31][3]);
             m.ld(static_cast<uint32_t>(vi12), vf[29], 4);
             clipW(vf[27]);
             q = divq(1.0f, vf[27][3]);
-            sv::mulV<0x7>(vf[22], sv::ld(vf[27]), sv::ld(vf[6]));
-            sv::subV<0x3>(vf[18], sv::ld(vf[21]), sv::ld(vf[24]));
+            sv::mulV<0x7>(sk, vf[22], sv::ld(vf[27]), sv::ld(vf[6]));
+            sv::subV<0x3>(sk, vf[18], sv::ld(vf[21]), sv::ld(vf[24]));
             vi2 += 5;
-            sv::mulV<0xF>(vf[30], sv::ld(vf[30]), sv::bc(vf[31][3]));
+            sv::mulV<0xF>(sk, vf[30], sv::ld(vf[30]), sv::bc(vf[31][3]));
             vf[29][2] = mul(vf[29][2], vf[31][3]);
             vi1 = (clip & 0x3Fu) != 0u ? 1 : 0;
-            sv::mulV<0xF>(acc, sv::ld(vf[20]), sv::bc(1.0f));
+            sv::mulV<0xF>(sk, acc, sv::ld(vf[20]), sv::bc(1.0f));
             m.ld(static_cast<uint32_t>(vi12 + 1), vf[28], 4);
             m.st(static_cast<uint32_t>(vi2), vf[17]);
-            sv::maddV<0xF>(vf[17], sv::ld(acc), sv::ld(vf[19]), sv::bc(vf[31][3]));
-            sv::addV<0x7>(vf[23], sv::ld(vf[31]), sv::ld(vf[30]));
+            sv::maddV<0xF>(sk, vf[17], sv::ld(acc), sv::ld(vf[19]), sv::bc(vf[31][3]));
+            sv::addV<0x7>(sk, vf[23], sv::ld(vf[31]), sv::ld(vf[30]));
             sqm(vi2 + 6, vf[29], 0x3u);
-            sv::mulV<0xC>(vf[29], sv::ld(vf[29]), sv::bc(vf[31][3]));
+            sv::mulV<0xC>(sk, vf[29], sv::ld(vf[29]), sv::bc(vf[31][3]));
             m.st(static_cast<uint32_t>(vi2 - 3), vf[18]);
-            sv::mulV<0xF>(vf[21], sv::ld(vf[22]), sv::bc(q));
+            sv::mulV<0xF>(sk, vf[21], sv::ld(vf[22]), sv::bc(q));
             sqm(vi2 + 8, vf[28], 0x3u);
             sv::maxV<0xF>(vf[17], sv::ld(vf[17]), sv::bc(vf[5][1]));
-            sv::mulV<0xF>(acc, sv::ld(vf[1]), sv::bc(vf[23][0]));
+            sv::mulV<0xF>(sk, acc, sv::ld(vf[1]), sv::bc(vf[23][0]));
             vf[28][2] = vf[23][2];
-            sv::maddV<0xF>(acc, sv::ld(acc), sv::ld(vf[2]), sv::bc(vf[23][1]));
+            sv::maddV<0xF>(sk, acc, sv::ld(acc), sv::ld(vf[2]), sv::bc(vf[23][1]));
             m.st(static_cast<uint32_t>(vi2 - 1), vf[26]);
-            sv::addV<0x7>(vf[21], sv::ld(vf[21]), sv::ld(vf[7]));
+            sv::addV<0x7>(sk, vf[21], sv::ld(vf[21]), sv::ld(vf[7]));
         } while ((vi3 & 0xFFFF) != (vi4 & 0xFFFF));
         m.st(static_cast<uint32_t>(vi7), vf[8]);
         gifBytes(m, static_cast<uint32_t>(vi7), gif);
@@ -2346,6 +2645,7 @@ namespace
         st.vi[1] = vi1; st.vi[2] = static_cast<int16_t>(vi2); st.vi[3] = static_cast<int16_t>(vi3);
         st.vi[4] = static_cast<int16_t>(vi4); st.vi[7] = static_cast<int16_t>(vi7);
         st.vi[12] = vi12;
+        g_sticky |= sk;
         setFlags(st, vf[21], 0xEu);
         st.pc = 0x0538u;
         return kHandled;
@@ -2845,6 +3145,9 @@ namespace
         {0x80u, 0x1198u, 0x11E0u, 0x38b6c01f00072b02ull}, {0x120u, 0x10F8u, 0x1150u, 0x077237169515b275ull},
         {0x70u, 0x10B8u, 0x10F8u, 0x5a82247fa03862b0ull},
         {0xB0u, 0x1058u, 0x10B8u, 0xc413521e6108bf75ull}, {0x1A0u, 0x12A0u, 0x12D8u, 0x77698e07aca319baull},
+        {0x3CF0u, 0x3CF0u, 0x3FF8u, 0xb6a83820d8023b42ull}, {0xD0u, 0x15A8u, 0x1670u, 0x76df74201ea31005ull},
+        {0x140u, 0x0CB8u, 0x0D10u, 0xab13404b10e320c5ull}, {0x130u, 0x0D10u, 0x0F78u, 0xc06dc8dadb328dc6ull},
+        {0xA0u, 0x02E0u, 0x03E0u, 0x34152d086552f434ull},
     };
     uint64_t g_lastHash = 0; // hash of the program that codeKnown accepted
     constexpr size_t kKnownN = sizeof(kKnown) / sizeof(kKnown[0]);
@@ -2925,6 +3228,16 @@ Fallback run(uint32_t startPC, VU1State &st, uint8_t *data, uint32_t dataSize, s
         r = run3ce0Hud(st, data, gif); // never falls back: no scratch copy (32 KB moved per kick)
     else if (startPC == 0x3CE0u)
         r = inPlaceOrUndo(st, data, gif, run3ce0Kel);
+    else if (startPC == 0x3CF0u)
+        r = run3cf0(st, data, gif);
+    else if (startPC == 0xD0u)
+        r = run0d0(st, data);
+    else if (startPC == 0x130u)
+        r = run130(st, data, gif);
+    else if (startPC == 0xA0u)
+        r = run0a0(st, data);
+    else if (startPC == 0x140u)
+        r = run140(st, data);
     else if (startPC == 0x230u)
         r = run230(st, data, gif);
     else if (startPC == 0x220u || startPC == 0x210u) // an unverified path can still fall back
@@ -3038,10 +3351,15 @@ bool HalogenNativeVu1(uint32_t startPC, VU1State &st, uint8_t *data, uint32_t da
         }
     }
     if (r == vuworld::kHandled && (startPC == 0xC0u || startPC == 0xB8u) && enginedraw::gpuEnabled())
+    {
         enginedraw::gpuFx(1u, gif.data(), gif.size()); // particles for the GPU frame
+        static const int trim = [] { const char *e = std::getenv("HALOGEN_FX_TRIM"); return e ? std::atoi(e) : 1; }();
+        if (trim == 2 || (trim == 1 && enginetex::forwardIdle()))
+            enginedraw::gpuFxTrim(gif); // HALOGEN_FX_TRIM=0: off, 2: also with paraLLEl drawing (tests)
+    }
     if (r == vuworld::kHandled && startPC == 0x1C0u && enginedraw::gpuEnabled() && !gif.empty())
         enginedraw::gpuFx(2u, gif.data(), gif.size()); // water patches (drawWater)
-    if (r == vuworld::kHandled && startPC == 0x240u && enginedraw::gpuEnabled())
+    if (r == vuworld::kHandled && startPC == 0x240u && enginedraw::gpuEnabled() && enginedraw::fxLive())
         enginedraw::gpuKick240(gif.data(), gif.size());
     ++counts[r];
     caveprof::noteVu1(startPC, r);

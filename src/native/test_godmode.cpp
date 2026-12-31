@@ -3,10 +3,10 @@
 // The engine's player records live in the `player` array (CoN 0x408600, 4 records of
 // 0x5db0 bytes; docs/game-knowledge.md section 4). playerRegenerateHealth__6Player
 // (0x1a3180) shows the layout: a float current health at +0xac clamped to the float
-// maximum at +0xb0 (mana follows at +0xb4/+0xb8). The hook runs after HUDRunFrame
+// maximum at +0xb0 (energy at +0xc4/+0xc8). The hook runs after HUDRunFrame
 // each HUD frame and stores max back over cur for every record with max > 0, which
 // keeps the HUD gauge full and the player alive. Records of unused players stay at
-// max == 0 and are skipped.
+// max == 0 and are skipped. HALOGEN_TEST_GODMODE=2 also refills energy (mana).
 #include "test_godmode.h"
 
 #include "profile.h"
@@ -23,13 +23,13 @@ namespace
 {
 constexpr uint32_t kHudRunFrame = 0x1c3bc0u; // HUDRunFrame__Fv
 constexpr uint32_t kPlayerArray = 0x408600u; // `player` (symtab), docs/game-knowledge.md
-constexpr uint32_t kStride = 0x5db0u, kCurHp = 0xacu, kMaxHp = 0xb0u;
+constexpr uint32_t kStride = 0x5db0u, kCurHp = 0xacu, kMaxHp = 0xb0u, kCurMp = 0xc4u, kMaxMp = 0xc8u;
 constexpr int kPlayers = 4;
 
 PS2Runtime::RecompiledFunction g_orig = nullptr;
 uint32_t g_hudAddr = kHudRunFrame;  // item 31e-style: profile-resolved
 uint32_t g_players = kPlayerArray;  // item 31f-style: profile/symtab-resolved
-bool g_god = false, g_log = false;
+bool g_god = false, g_log = false, g_mana = false; // g_mana: =2 also refills energy (spell tests)
 uint64_t g_calls = 0, g_heals = 0;
 uint64_t g_lastLogVb = ~0ull;
 
@@ -54,6 +54,8 @@ bool sweep(uint8_t *rdram)
             if (g_god) { st32f(rdram, rec + kCurHp, maxHp); ++g_heals; }
             healed = true;
         }
+        const float maxMp = f32(rdram, rec + kMaxMp);
+        if (g_mana && maxMp > 0.0f && f32(rdram, rec + kCurMp) < maxMp) st32f(rdram, rec + kCurMp, maxMp);
     }
     return healed;
 }
@@ -82,7 +84,8 @@ void hudRunFrame(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 void install(PS2Runtime &runtime)
 {
     const char *god = std::getenv("HALOGEN_TEST_GODMODE");
-    g_god = god && god[0] == '1';
+    g_god = god && (god[0] == '1' || god[0] == '2');
+    g_mana = god && god[0] == '2';
     const char *fpl = std::getenv("HALOGEN_FPLOG");
     g_log = fpl && std::strstr(fpl, "health") != nullptr;
     if (!g_god && !g_log) return;

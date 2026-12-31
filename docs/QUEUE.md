@@ -1170,6 +1170,80 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     `play.bat --load-save` s10:0 holds 60.00 efps. release_check PASS on the zip; planted .cpp, generated file
     name, static exe (8923 game function addresses) and an ELF slice each FAIL. Linux setup 440 s (gcc).
     Not done: macOS packaging (stub), HALOGEN_PREFAULT on Windows covers the exe image only.
+- [ ] **49. Boss cutscene slowdown and ground tile shading.** OWNER AGENTS. Owner laptop playtest 2026-12-31
+  (play-fight.bat, enhanced): (1) walking NW from the s14:3 save stone into the boss cutscene slows down a lot;
+  the original renderer runs well there; (2) the lighting of the square ground tiles is inconsistent from tile
+  to tile and changes over time in the enhanced picture. **Gate:** regress --win 10/10 (det 336/336); laptop
+  A/B through the cutscene (main vs branch, same script): efps mean/min and busy_ms; G/H ground pairs before
+  and after.
+  - A1 2026-12-31 (agent/bossground): tile shading. World polysets share meshes (Faydark ground tiles: one mesh
+    key drawn 2-9 times per frame with different STROW). captureGpu picked each draw's kick (colours, texture
+    state) by exact clip rows + STROW, else the key's LAST kick. Linux probe (s14:3 boss walk, GPU_PROF=2):
+    while the camera moves 100% of draws missed (45900/45900 per 300 captures) and took another tile's
+    lighting; static camera 0 misses. Cause: the kicks at a frame end are the PREVIOUS frame's list (kick
+    clip rows == last frame's item rows in 99.6% of moving draws, 31538/31712), so this frame's items never
+    match. Fix (ac68be7): GPU world draws use the previous frame's items (the list the VU1 ran; the same
+    frame as the skinned models, fx and HUD, which already came from kicks), kick chosen by STROW then
+    nearest clip rows. Probe after: 52500/52500 exact matches per 300 captures, 0 fallbacks.
+    HALOGEN_GPU_DRAW_PREV=0 restores this-frame items. Pairs (desktop winbridge, s14:3 walk2 pad
+    `2900:LY=0+LX=0/16000`, stamps 12300-12307): before (main, Codex r6-39h-v2g2) shows square light patches
+    in H, after none (owner's frame_N_H = paraLLEl, _G = enhanced). gvh_score walk2 median 0.4363 -> 0.4450
+    (different fight moments; not a discriminating score). regress bossground --win 10/10, det 336/336.
+  - A2 2026-12-31: cutscene EE cost. Linux NORASTER through the cutscene (t 60-85 s): busy 6.4-9.1 ms
+    enhanced (capture every frame) vs 4.3-5.8 ms original; desktop Windows (winbridge, fps 60, no cutscene
+    fired) 7.5 vs 5.5 ms per frame, sampler: native VU1 + emit 5050 vs 2515 samples (the wide world:
+    HALOGEN_DRAW_DISTANCE widens the cull with GPU_DRAW), tap feed 6%. The laptop is ~2.5x the desktop, so
+    enhanced sits near or over 16.7 ms there. The cutscene fires in about half the runs of the pad_nw6 walk.
+  - WAITS ON LAPTOP: the laptop A/B (main vs branch exe through the cutscene) and a laptop sampler profile of
+    the cutscene in enhanced mode; the owner's session (one halogen-windows-host.exe) ran all through
+    2026-12-31 09:55-11:30, so no laptop run was made. Script: /tmp/bossground/blade_run.sh (private card copy).
+  - NEXT LEAD: a laptop profile with FPLOG=1,gpulive,texstream,samp; worldpop measured 51-60 efps in the
+    cutscene offscreen WITHOUT gpulive, so the window's per-frame render/handover is unmeasured. A save beside
+    the boss arena would make the cutscene fire every run.
+- [ ] **48. Ice spell slowdown.** OWNER AGENTS. Owner playtest 2026-12-31 (laptop, s14:3): mashing the ice spell
+  (O / CIRCLE, keyboard F; FrostStorm) slows both pictures. **Gate:** mashing holds 60 efps on the laptop in both
+  renderers, VU1 thread off; regress --win 10/10. PARTIAL 2026-12-31 (agent/icespell): busy -20%, gate not met:
+  laptop mashing still runs 39-46 efps (busy 21-25 ms), about 2x the desktop's cost per frame.
+  - Measured (desktop Windows, offscreen, HOSTCLOCK replace FPS_MODE=60 wide, CLASSIC_WARM=0 as on the laptop,
+    thread off; pad: CIRCLE every 40 host frames, HALOGEN_TEST_GODMODE=2 keeps energy full): ~1000 kicks of 0xc0
+    per engine frame, 58k fx triangles. Main-branch profile: 0xc0 11%, emit 8%, gpuFx 10%, msvcrt copies 9%,
+    interpreted VU1 programs ~12% (the weapon swoosh overlay 0x3cf0: 36 kicks a frame at ~75 us each on Linux, 2.7
+    ms per frame), resetScheduler per kick ~1%. A third of the tap feed is PATH3 texture uploads (~42 a frame).
+  - Changes (all default on): PATH1 particle trim while the Vulkan picture is shown (gpuFxTrim, HALOGEN_FX_TRIM);
+    sprite corners expanded on the host (HALOGEN_FX_SPRITES=2 checks: 983k kicks, 0 differ); GS::getContextRgbaq
+    instead of the debug snapshot per kick; emit skips unread model screen positions under the trim; no gpuFx /
+    emit GPU copies while the host takes no frames (F9 original in the window); native VU1 0x3cf0, 0x130, 0xd0,
+    0x140, 0xa0 (NATIVE_VU_CHECK 1.57M + 1.05M kicks, 0 mismatches); VU1 resetScheduler only before
+    interpreting; SSE sticky flags in a local. Test switch HALOGEN_TEST_GODMODE=2 also refills energy (+0xc4/+0xc8).
+  - Desktop A/B, main exe vs this branch, back to back, GODMODE=1 (finite energy), casting window t 30-55 s
+    (efps mean/min, busy ms): enhanced (gpulive) 52.66/47.54 12.20 -> 55.09/49.89 10.32; original (GPU_PRESENT=0,
+    no takes, as the window after F9) 53.22/49.03 12.10 -> 53.68/50.49 10.90, whole 150 s busy 11.30 -> 8.83.
+    Sustained casting (GODMODE=2) busy 14.24 (trim only) -> 12.04. Desktop efps is GPU-bound (LLM in VRAM).
+  - Laptop A/B (i7-9750H), main exe vs halogen-windows-host.icespell.exe (5cd1b14), back to back, same pad, GODMODE=1,
+    150 s; casting never stopped in these runs (~830 0xc0 kicks per frame throughout). efps mean/min, busy ms:
+    enhanced (gpulive) t 30-55 36.72/29.37 27.23 -> 39.63/29.62 22.76; t >= 30 37.75/29.37 26.53 -> 45.72/29.62
+    21.27. Original (GPU_PRESENT=0, no takes) t 30-55 34.45/24.98 29.56 -> 42.18/29.73 23.66; t >= 30 35.42/24.98
+    28.31 -> 39.04/29.53 25.25. Logs /tmp/icespell/lap_ab2_*.log.
+  - Regress --win 10/10 (build-render/runs/regress/20261231-124418_icespell); det 336/336 identical to integ16.
+  - Left: 60 needs another ~8-10 ms per frame on the laptop. 0xc0 itself (exact VU flags, ~13% of busy), emit
+    lighting (~9%), the PATH3 texture copies (arbiter queue + tap batch, ~42 uploads a frame), interpreted 0x3cd0
+    and 0x210 fallbacks; the VU1 thread (off, fire smears) remains the larger lever.
+  - A3 2026-12-31: laptop A/B (offscreen, FPLOG=1,gpulive,texstream[,samp], s14:3 pad_nw6, 140-170 s,
+    efps mean/min over t >= 30 s; rows r6.49 A3). The cutscene fired in 3 of 16 runs; inside it main enhanced
+    ran 58.96/54.87 (busy 10.4), the branch 59.73/59.08 and with the VU1 thread 59.89/59.09 (busy 6.8): the slow part is
+    the fight on the way there (Goblins, busy 20-22 ms in both renderers; original mode 44-48 efps where
+    paraLLEl did not stall). Branch enhanced, thread off: 43.84/39.39, 54.52/39.49, 56.48/40.55, 56.39/44.67 (busy
+    13.9-20.8); thread on (HALOGEN_VU1_THREAD=1): 59.82/57.63, 59.88/59.26, 57.13/46.25, 59.77/56.92,
+    59.00/50.64, 59.62/53.20, 59.71/56.42 (busy 9.4-12.9). Laptop sampler, thread off: emit self 13.5% of busy, native
+    VU1 18% incl, interpreted VU1 12% (0x3cf0 overlay most of it). No smear: thread-on G/H pairs at stamps
+    2900-2903/6000-6003 score 0.4486 vs 0.4542 thread off, pictures aligned (/tmp/bossground/blade/pT_*).
+    Fix: play.bat turns the VU1 thread on in the fast path (8edb24e). Original mode (GPU_DRAW=0) with the
+    thread stalled paraLLEl for good at t 65 (gs_wait 98%, the known desktop-cave stall); without it
+    paraLLEl also stalled at t 15-30 but recovered, so play-original.bat stays off and F9 in a thread-on
+    window may hit that stall (open).
+  - NEXT LEAD: the paraLLEl feed stall with the VU1 thread (needed before F9 is safe); per-vertex lighting
+    of world polysets on the GPU (emit's biggest leaf); native 0x3cf0. A save beside the boss arena would
+    make the cutscene fire every run (3 of 16 here).
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
   Partial run 2026-12-29 on the Demon Stone prototype already in `bin/` (SLUS_208.04, Stormfront's licensed
