@@ -12,6 +12,7 @@
 #include "runtime/ps2_vu1_thread.h"
 
 #include <algorithm>
+#include <cmath>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -362,6 +363,12 @@ namespace
         uint64_t val[8]; // A+D writes of the setup DIRECT
     };
     std::vector<Item> g_items;
+    std::vector<Item> g_itemsKicked; // the previous frame's: its list is what the VU1 ran this frame
+    bool prevItems() // HALOGEN_GPU_DRAW_PREV=0: GPU world draws from this frame's items (kicks lag them)
+    {
+        static const bool on = [] { const char *v = std::getenv("HALOGEN_GPU_DRAW_PREV"); return !v || std::atoi(v) != 0; }();
+        return on;
+    }
 
     // Replace mode: the REF to a stored packet becomes CNT 0 + ITOP slot + MSCAL kNativePc.
     struct Slot { const Mesh *mesh; int32_t row[3]; uint32_t gen; };
@@ -730,8 +737,9 @@ namespace
             std::lock_guard<std::mutex> lk(g_gpuKickMutex);
             k240.swap(g_kick240);
         }
+        const std::vector<Item> &items = prevItems() ? g_itemsKicked : g_items;
         size_t n240 = 0, at240 = 0; // kicks the frame's 0x240 polysets should have made
-        for (const Item &it : g_items)
+        for (const Item &it : items)
         {
             const auto mi = it.kind == 1u && it.nrows >= 4u && it.qwc
                                 ? g_meshes.find((static_cast<uint64_t>(it.qwc) << 32) | it.packet) : g_meshes.end();
@@ -740,7 +748,7 @@ namespace
         }
         static const bool skipLog = [] { const char *e = std::getenv("HALOGEN_FPLOG"); return e && std::strstr(e, "edskip"); }();
         static uint64_t sk[6], skFrames = 0; // items: polysets, few rows, no mesh, no tris, drawn; frames
-        for (const Item &it : g_items)
+        for (const Item &it : items)
         {
             if (it.kind == 1u) ++sk[0];
             if (it.kind != 1u || it.nrows < 4u || !it.qwc) { sk[1] += it.kind == 1u; continue; }
@@ -779,14 +787,27 @@ namespace
             auto ti = g_polyTex.find(key);
             const PolyKick *pk = nullptr;
             if (ti != g_polyTex.end() && ti->second.n)
-            { // the kick with this draw's clip rows, else the last one
+            { // same STROW, nearest clip rows: exact when the items are the list the kicks ran
+                PolyKick *best = nullptr;
+                float bestErr = 3.4e38f;
                 for (PolyKick &k : ti->second)
-                    if (!k.used && std::memcmp(k.m, it.m, sizeof(k.m)) == 0 && std::memcmp(k.row, it.row, 12) == 0)
+                {
+                    if (k.used || std::memcmp(k.row, it.row, 12) != 0) continue;
+                    float err = 0.0f;
+                    for (int r = 0; r < 4 && err < bestErr; ++r)
                     {
-                        k.used = true;
-                        pk = &k;
-                        break;
+                        float d = 0.0f, mag = 1e-30f;
+                        for (int c = 0; c < 4; ++c)
+                        {
+                            d = std::max(d, std::fabs(k.m[r][c] - it.m[r][c]));
+                            mag = std::max(mag, std::max(std::fabs(k.m[r][c]), std::fabs(it.m[r][c])));
+                        }
+                        err = std::max(err, d / mag);
                     }
+                    if (err < bestErr) bestErr = err, best = &k;
+                    if (err == 0.0f) break;
+                }
+                if (best) best->used = true, pk = best;
                 if (!pk) pk = &ti->second.k[ti->second.n - 1u];
             }
             if (pk) d.tex = pk->tex;
@@ -1112,6 +1133,7 @@ namespace
         enginetex::frameDone();
         gpuprof::frameEnd();
         g_callers.clear();
+        g_itemsKicked.swap(g_items);
         g_items.clear();
     }
 
