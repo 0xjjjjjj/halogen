@@ -68,7 +68,7 @@ Non-goals: a readable decompilation of the whole game (item 13b is stopped), onl
 other projects. Why the games slow down (research 2026-12-28): on PS2 the engine drops to a 30/25 fps mode when a
 frame does not fit (big battles, particles); under PCSX2 it is far worse in caves, near fires and chasms because
 the game reads the render target back to the CPU (PCSX2 Q2 2016 report) and thrashes textures.
-Lanes: the owner's agents do items 28-33; Codex does items 31a-31g, 36, 36b, 39a-39h.
+Lanes: the owner's agents do items 28-33; Codex does items 31a-31g, 36, 36b, 39a-39i.
 - **Oracles:** PCSX2 pictures (`docs/reference/`), save states and GS dumps in the gitignored `oracle/` and
   `output/`; our emulated path for vertex-exact checks.
 
@@ -974,7 +974,7 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     present copies (lineDoubleField, PresentFromLocalMemory, copyLatchedHostPresentationFrame) 5.8 GB each,
     enginetex append/decode 5 GB. Windows hands each one fresh VirtualAlloc pages; glibc reuses them.
     NEXT LEAD: keep those buffers' capacity across frames (owner to queue).
-- [ ] **39h. Regress check: original vs enhanced frames in the fight and boss scenes (Codex).** The owner keeps
+- [x] **39h. Regress check: original vs enhanced frames in the fight and boss scenes (Codex).** The owner keeps
   finding scenes where the enhanced renderer (H, our Vulkan draw list) drops something the original (G,
   paraLLEl-GS) shows: a model missing in the s14 fight, world voids, 4:3 patches, a floating robe. Add a
   `gvh` stage to tools/regress.sh: Linux headless `--load-save oracle/saves/s14:3` with HALOGEN_HOSTCLOCK=1 and
@@ -1006,6 +1006,56 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     - A8 2026-12-31: gate runs on that exe: g4 0.5653 / g5 0.5700 / g6 0.5715 (mins 0.5516/0.5602/0.5569),
       spread 0.0062 < 0.01 [keep]; broken-H KINDS=11 first died client-side (b1: $gvh_xenv passed as a bare
       word, argparse rc 2) -> gvh_run now passes it as --env; b2 FAIL(score) 0.5401 < 0.55 [gate works].
+    - A9 2026-12-31: metric v2 (owner answer 3): gvh_score.py crops G's centre 4:3 column, masks ONE
+      HUD rect set on both sides, scores a 4x4 tile grid through the same scorer; offline re-score of
+      the old captures sets both bars mid-gap (results.tsv A21-A25): clean med 0.9456-0.9542 /
+      wmed 0.2383-0.3878 vs broken-models 0.8740 / 0.1727 and 0.4216 / 0.0 -> REGRESS_GVH_FAIL=0.91,
+      REGRESS_GVH_TILEFAIL=0.20.
+    - A10 2026-12-31: winbridge probes 1-5 confirm owner answer 2 (full pad grammar with LX/LY sticks,
+      HALOGEN_TEST_GODMODE passes); 600 s of continuous NW walking reaches present 17000 without a boss
+      arena; LIST2 defaults to probe4's fiery-skirmish stamps 12300-12307, the furthest confirmed point.
+    - A11 2026-12-31: first v2 suite r6-39h-v2g1 (results.tsv A27-A29): fight1 PASS med 0.9525 wmed
+      0.3906; walk2 reached the fiery skirmish and scored for the first time - FAIL(score) med 0.8349
+      wmed 0.3916 against the fight-calibrated 0.91 bar. No present lag (H12303 scores 0.825-0.829 vs
+      G12302/03/04 alike); the viewed pair shows the same moment with fire-VFX shape/size and foliage
+      shading differing -> scene-inherent G-vs-H divergence. The f1 bar needs per-phase evidence (clean
+      spread over R2/R3 + broken-suite separation) before it is re-set or the stage goes default-on.
+    - A12 2026-12-31: clean runs R1/R2 (results.tsv A27-A32): fight1 med 0.9525 / 0.9467 (spread
+      0.0058 < 0.01); walk2 med 0.8349 / 0.8649 - spread 0.030, above the clause. Viewed pair at
+      stamp 12303: same clearing, different fight state (R2 further NW, a fire stream across the
+      middle, different creature positions) - fights intercept the walk and lock movement at
+      run-varying moments, so the scene state at a fixed present is not reproducible. Probe scenes
+      scored offline with metric v2: 7000-7005 med 0.8506 (wmed 0.3644), 8600-8605 0.8543 (0.3916),
+      17000-17005 0.8587 (0.3699); viewed side by side, all candidates are combat scenes like
+      fight1 - none quiet, so no stable NW substitute exists until a boss-save pin lands. First R3
+      attempt was killed by the sandbox ~80 s in (fight1 captured, scoring incomplete, no rows);
+      relaunched as r6-39h-v2g3b (fight1 med 0.9480, A33).
+    - A13 2026-12-31: R3b's walk2 came back blank-G MISSING with pngs=0: the win-host paced ~7.5 Hz
+      that window (presents=3616 in 481 s, p99 loop 1736 ms, 3.6M dropped frames) vs 29.9 Hz on
+      R1/R2 (presents=12308 in 411 s) - environmental Windows-side load, not a code fault; fight1
+      still captured (med 0.9480, third clean sample). The broken suite's walk2 fell short too
+      (presents=9944 in 481 s). REGRESS_GVH_SECS2 is now 700 (covers a >= 17.6 Hz run) and the
+      blank-G failure message reports presents/pngs from the run json.
+    - A14 2026-12-31: broken-H suite v2gb (KINDS=11, models bit off; viewed: the enhanced G loses
+      every creature model while the paraLLEl H still shows them): fight1 FAIL(score) med 0.9037 -
+      but wmed unchanged (0.3899 vs clean 0.3906), because the worst tile is foliage-dominated on
+      both sides. So owner answer 3's worst-tile gate cannot see this break; bot4 (mean of the four
+      lowest tiles) has per-stamp clean range 0.471-0.517 vs broken 0.439-0.450 - a 0.021 gap
+      against 0.046 of clean-run noise, and walk2's clean bot4 (0.405-0.442) sits below the broken
+      fight values. The whole-frame f1 median stays the stable discriminator (clean 0.9467-0.9525,
+      spread 0.0058; broken 0.9037). Gate re-set on that evidence: REGRESS_GVH_FAIL=0.925 on the f1
+      median for fight1 (mid-gap, ~0.02 margin both sides); worst-tile/bot4 reported as diagnostics
+      (results.tsv A37); walk2 demoted to a sanity gate (rc + pairs + non-blank) because its scene
+      state is not reproducible across walks (A12); REGRESS_GVH_SECS2=700.
+    - A15 2026-12-31: suite v2g4 under the re-set gate: 3/3 PASS, wall 578 s (results.tsv A38-A40).
+      fight1 med 0.9465 - fourth clean sample, spread now 0.0060 over R1/R2/R3b/R5 (< 0.01) with the
+      0.925 bar 0.021 below it; walk2 sanity PASS with all 8 stamps inside the 700 s window (presents=
+      12308 pngs=16), reported med 0.8623 / b4 0.4296, no score bar (A14). The win-host stops early
+      once the last requested stamp is captured, so max-seconds is a ceiling, not a cost.
+    - A16 2026-12-31: det unchanged under the final tree: regress r6-39h-v2-det PASS, overrides vs
+      generated-only 336/336 frame hashes identical (grind 20261231-104040_regress-r6-39h-v2-det), wall
+      1070 s including a full build-render rebuild. With R5 the gate evidence is complete except the
+      boss-scene pin: four clean fight runs inside 0.0060, live broken-H far below, walk2 sanity-passing.
   - Deviation (rule 6): the comparison runs on the Windows host through winbridge run-host (the Linux
     GS-dump route is disproved), so it measures the Windows present path; no godmode (winbridge's env
     whitelist lacks HALOGEN_TEST_GODMODE); contiguous frame ranges only (the deployed exe lacks PngStampSet
@@ -1018,16 +1068,24 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
        write /mnt/c) so the stage has a reproducible target. Until then the stage stays opt-in, not default-on.
     2. Extend the winbridge pad contract (stick/hold tokens or longer lists; overlaps open item 38) or provide
        another walk channel so phase 2 can reach the boss scene; then set REGRESS_GVH_PAD2/LIST2 and re-gate.
-  - PARTIAL: fight-phase stage complete and gated on the current exe (3 clean runs within 0.0062; broken-H
-    fails both times, b2 0.5401 / b3 0.3237 < 0.55); the boss-scene walk is missing (pad channel blocked) and the swapped-in exe's
-    intermittent capture keeps the stage opt-in. Margin is thin: clean min-run 0.5516 vs threshold 0.55 - if a
-    clean run ever dips, re-set REGRESS_GVH_FAIL from fresh clean runs, never by tuning one frame.
-    All gate elements are met except the boss-scene walk and the default-on decision: det unchanged
-    (regress r6-39h-det 336/336 hashes identical, results.tsv A20).
-    PROVISIONAL: default 30 Hz present pacing keeps G and H on the same engine moment, because 60 Hz pairs
-    scored 0.53 vs 0.60 (g2 vs g1/t2).
-    NEXT LEAD: an owner-made save near the boss arena (oracle/saves holds s01-s14, none obviously boss-side)
-    would let phase 2 run without a new walk channel; otherwise the pad-contract extension above.
+  - PARTIAL (owner answers 1-3 implemented; metric v2 + re-set gate): fight-phase stage gated on the f1-median
+    bar REGRESS_GVH_FAIL=0.925 - four clean runs 0.9465/0.9467/0.9480/0.9525 (spread 0.0060 < 0.01) vs the
+    live models-broken run 0.9008-0.9037: ~0.02 margin both sides of the bar and ~7x the clean run-to-run
+    noise, so a broken H lands far below every clean run. Worst-tile/bot4 are reported as diagnostics only,
+    after measurement showed they cannot see this break (A14). walk2 walks NW with sticks under godmode and
+    passes a sanity gate (rc, 8/8 pairs, non-blank) with its numbers reported: its scene state is not
+    reproducible across walks (fights intercept and lock movement; A12), so it carries no score bar, and its
+    pacing is environmentally fragile (A13; REGRESS_GVH_SECS2=700 now covers a >= 17.6 Hz run). det unchanged
+    this round: regress r6-39h-v2-det 336/336 hashes identical (grind 20261231-104040). Stage stays opt-in
+    (--only gvh): ~10-18 min wall per suite and the walk's pacing depends on Windows-side load. Remaining for
+    a full tick: the boss-scene pin (WAITS ON OWNER) and the default-on call.
+    PROVISIONAL: default 30 Hz present pacing keeps G and H on the same engine moment (60 Hz pairs scored
+    0.53 vs 0.60, g2 vs g1/t2); the win-host stops early once the last requested stamp is captured, so
+    max-seconds is a ceiling, not a cost (R5 walk2 412.5 s).
+    NEXT LEAD: owner save beside the boss arena (oracle/saves/s14-saved still byte-identical to s14) or owner
+    geography for the arena stamps; then LIST2 points at the arena and walk2 can carry a score bar again.
+    STOP-REASON: no open Codex-lane items remain; 39h's rest WAITS ON OWNER (boss-scene pin, default-on
+    decision) and every other open item is OWNER AGENTS lane or parked.
   - OWNER ANSWERS 2026-12-31 (REOPENED for Codex):
     1. The deployed desktop exe is whatever the last `regress.sh --win` built from the integration tree (the
        01:26 swap was the owner's integ15 run). Not a fault. The gvh stage must not depend on which exe is there:
@@ -1038,6 +1096,52 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     3. Discrimination is too thin: clean min 0.552 vs threshold 0.55 vs broken-models 0.540. Make the score
        sharper before default-on, e.g. compare only the shared 4:3 area, mask HUD, and fail on the worst
        tiles rather than the frame mean; a broken H must land far below every clean run.
+  - Implementation 2026-12-31 (Codex, supervised), owner answers 1-3 above:
+    1. exe: the gvh stage now builds+deploys like the win stage (ninja build-winhost2 with the
+       CCACHE_DIR=/tmp/ccache retry, make winhost-deploy, the read-only-/mnt/c fallbacks) and writes
+       which exe it measured (size, mtime, sha256) to gvh/exe.txt on every run; it SKIPs with a clear
+       message when no exe from this tree can be produced. The 01:26 integ15 exe is no longer a mystery:
+       its identity is logged beside every score.
+    2. walk2: winbridge accepts the full pad grammar and HALOGEN_TEST_GODMODE (probes, below); both
+       phases run under godmode and phase 2 holds LY=0+LX=0 (north-west) for the whole run.
+    3. metric v2 in tools/gvh_score.py: G's centre 4:3 column cropped to H's frame (the enhanced
+       renderer draws a wider FOV, so the crop is the area both show), ONE HUD mask on both sides
+       (mismatched rects cost ~0.1 f1: 0.846 vs 0.954 measured), and a 4x4 tile grid scored by the
+       same scorer per tile; the gate fails on the worst-tile median (REGRESS_GVH_TILEFAIL=0.20) as
+       well as the frame-mean median (REGRESS_GVH_FAIL=0.91). Thresholds from re-scoring the old
+       captures offline (results.tsv A21-A25): clean med 0.9456-0.9542 / wmed 0.2383-0.3878 vs
+       broken-models 0.8740 / 0.1727 and 0.4216 / 0.0 - both broken runs land below both thresholds,
+       every clean run above both by >= 0.035.
+  - Probes 2026-12-31 (winbridge run-host, s14:3, stick NW + godmode): probe1 rc 0 - the bridge takes
+    FRAME:TOK+TOK/HOLD and passes HALOGEN_TEST_GODMODE; a /240 hold walks only ~8 s. probe2-5 (holds to
+    /16000-/20000, max-seconds 240/300/420/600): present 7000 an item-drop clearing ("Pick up Ancient
+    Blade"), 8600 a rocky skirmish, 12300 a fiery skirmish, 17000 a multi-creature clearing - new ground
+    each time, but no boss arena inside ~8 min of continuous NW walking; fights plausibly intercept and
+    lock movement (item 34 saw the same). The Linux discovery route is disproved: the CPU rasteriser runs
+    this zone at 7 efps (busy 120 ms/frame) so a 440 s walk covers ~3k engine frames, and --dump-frames
+    stamps are engine frames, not presents.
+  - WAITS ON OWNER: pin the boss-scene present stamps (owner geography, or a save beside the arena -
+    oracle/saves/s14-saved is currently byte-identical to s14, so nothing new landed yet); until then
+    walk2's LIST2 default 12300-12307 is the furthest confirmed NW point (probe4), a genuine in-game
+    walk scene with several creatures but not proven to be the boss arena.
+  - Deviation (rule 6): a full gvh suite now costs ~13-18 min wall, not the <6 min the item text asked
+    for: reaching present 12300 needs ~420 s of 30 Hz present pacing and tile scoring adds ~80 s per
+    phase. The 6-minute budget predates owner answers 2 and 3; numbers above are what it costs now.
+  - OWNER DECISION 2026-12-31: TICKED as an opt-in stage (`--only gvh`); it stays off by default (13-18 min).
+    The boss-scene pin is parked until the owner makes a save beside the arena; then a follow-up item.
+- [ ] **39i. One desktop host for Windows, Linux and macOS (Codex).** hosts/windows is already SDL2 + Vulkan
+  (paraLLEl-GS and our draw list); only ~55 lines are Windows-specific (main.cpp 48, ee_sampler 6, gpu_draw 1).
+  Move it to hosts/desktop: put the Windows-only parts (timers, page faults/working set, the EE sampler's
+  thread suspend, DLL/module bits, console) behind a small platform file per OS (platform_win.cpp,
+  platform_posix.cpp; macOS shares posix with an `#ifdef __APPLE__` where needed, e.g. mach timing and the
+  sampler via thread_get_state or simply disabled). Add CMake targets: `halogen-desktop` on Linux and macOS
+  (SDL2 + Vulkan; MoltenVK on macOS via the Vulkan SDK), keeping `halogen-windows-host` as the Windows name
+  so the launchers, winbridge and regress keep working (or a compatibility alias). No behaviour change on
+  Windows. **Gate:** regress --win 10/10 with win smokes at the same efps and gmode-diff as before; det
+  unchanged; the Linux `halogen-desktop` builds and, with `SDL_VIDEODRIVER=offscreen` or WSLg, runs
+  `--load-save oracle/saves/s10:0 --png-dir` for 60 s and writes G and H frames matching the Windows host's
+  look (attach a pair); a macOS build is NOT required from you (the owner's agent does it on the Mac), but
+  keep the code clang/libc++ clean (build with clang on Linux too). Log rows in docs/results.tsv.
 - [x] **47. Bring-your-own-disc packaging.** OWNER AGENTS. A public build must never contain game-derived code:
   the exe today statically links the recompiled Champions of Norrath code (a derivative of the game), and
   bin/disc data is the owner's. Make the release ship only our code, and build the game part on the user's
