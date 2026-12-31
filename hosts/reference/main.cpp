@@ -15,6 +15,7 @@
 #include <chrono>
 #include <thread>
 #include <vector>
+#include "halogen_game_module.h"
 
 namespace {
 
@@ -65,6 +66,10 @@ void usage(const char *prog)
 
 int main(int argc, char **argv)
 {
+#if defined(PS2X_GAME_MODULE_HOST)
+  if (!halogenLoadGameModule(argv[0]))
+    return 1;
+#endif
   std::string elf, cdRoot, mcRoot, outDir, padSpec, framesSpec, loadSave;
   int fps = 30;
   uint64_t maxFrames = 0;

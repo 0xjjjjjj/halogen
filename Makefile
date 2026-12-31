@@ -12,7 +12,7 @@ RECOMP_DIR ?= $(HOME)/git/halogen/output/champions-of-norrath-stable
 # empty = off. make winhost-llvm-configure HALOGEN_SYMBOL_ORDERING=/abs/path.txt && make winhost-llvm-build
 HALOGEN_SYMBOL_ORDERING ?=
 
-.PHONY: gpudraw-shaders winhost-configure winhost-build winhost-deploy winhost-llvm-configure winhost-llvm-build winhost-pgo-gen winhost-pgo-train winhost-pgo winhost-pgo-all win-configure win-build win-package win-deploy win-run win-all clean-win render boot-check
+.PHONY: winhost-mod-configure winhost-mod-build recomp-win recomp-linux release-windows release-linux release-macos gpudraw-shaders winhost-configure winhost-build winhost-deploy winhost-llvm-configure winhost-llvm-build winhost-pgo-gen winhost-pgo-train winhost-pgo winhost-pgo-all win-configure win-build win-package win-deploy win-run win-all clean-win render boot-check
 
 LABEL ?= run
 SECONDS ?= 25
@@ -100,6 +100,7 @@ winhost-llvm-build:
 winhost-deploy:
 	mkdir -p $(WINHOST_DEPLOY)/tests/fixtures
 	cp $(WINHOST_BUILD)/halogen-windows-host.exe /mnt/c/SDL2-2.32.10/lib/x64/SDL2.dll $(WINHOST_DEPLOY)/
+	if [ -f $(WINHOST_BUILD)/halogen-game.dll ]; then cp $(WINHOST_BUILD)/halogen-game.dll $(WINHOST_DEPLOY)/; fi
 	cp hosts/windows/play.bat hosts/windows/play-original.bat hosts/windows/play-kelethin.bat \
 		hosts/windows/play-cave.bat $(WINHOST_DEPLOY)/
 	cp -r tests/fixtures/mc-empty $(WINHOST_DEPLOY)/tests/fixtures/
@@ -122,3 +123,46 @@ winhost-pgo:
 	ninja -C $(PGO_BUILD) -j16 halogen-windows-host
 
 winhost-pgo-all: winhost-pgo-gen winhost-pgo-train winhost-pgo
+
+# Bring your own disc (item 47): game code as a module built on the user's machine.
+WINHOST_MOD_BUILD ?= build-winhost-mod
+RELEASE_OUT ?= build-release
+RECOMP_WIN_BUILD := vendor/PS2Recomp/build-recomp-win
+RECOMP_LINUX_BUILD := vendor/PS2Recomp/build-recomp
+RECOMP_FLAGS := -DCMAKE_BUILD_TYPE=Release -DPS2X_BUILD_RUNTIME=OFF -DPS2X_BUILD_ANALYZER=OFF \
+	-DPS2X_BUILD_TEST=OFF -DPS2X_BUILD_STUDIO=OFF
+
+winhost-mod-configure:
+	$(MAKE) winhost-llvm-configure WINHOST_LLVM_BUILD=$(WINHOST_MOD_BUILD)
+	cmake -B $(WINHOST_MOD_BUILD) -DHALOGEN_GAME_MODULE=ON -DHALOGEN_GAME_MODULE_FALLBACK_DIR=
+
+winhost-mod-build:
+	ninja -C $(WINHOST_MOD_BUILD) -j8 halogen-windows-host recompiled_game
+
+recomp-win:
+	cmake -S vendor/PS2Recomp -B $(RECOMP_WIN_BUILD) -G Ninja \
+		-DCMAKE_TOOLCHAIN_FILE=$(CURDIR)/cmake/toolchain-llvm-mingw.cmake $(RECOMP_FLAGS)
+	ninja -C $(RECOMP_WIN_BUILD) -j8 ps2_recomp
+
+recomp-linux:
+	cmake -S vendor/PS2Recomp -B $(RECOMP_LINUX_BUILD) -G Ninja $(RECOMP_FLAGS)
+	ninja -C $(RECOMP_LINUX_BUILD) -j8 ps2_recomp
+
+# The host exe and import library come from the module build; the game module is never packaged.
+release-windows: recomp-win
+	ninja -C $(WINHOST_MOD_BUILD) -j8 halogen-windows-host
+	python3 tools/byod/package.py windows --build $(WINHOST_MOD_BUILD) \
+		--recomp $(RECOMP_WIN_BUILD)/ps2xRecomp/ps2_recomp.exe \
+		--sdl2 /mnt/c/SDL2-2.32.10/lib/x64/SDL2.dll --out $(RELEASE_OUT)
+	python3 tools/release_check.py $(RELEASE_OUT)/halogen-windows-x86_64.zip
+
+# Linux: the offscreen reference host from a module-mode build-render (developer release).
+release-linux: recomp-linux
+	cmake --build build-render -j8 --target halogen-render
+	python3 tools/byod/package.py linux --build build-render \
+		--recomp $(RECOMP_LINUX_BUILD)/ps2xRecomp/ps2_recomp --out $(RELEASE_OUT)
+	python3 tools/release_check.py $(RELEASE_OUT)/halogen-linux-x86_64.tar.gz
+
+release-macos:
+	@echo "release-macos: not packaged yet; build halogen-render with -DHALOGEN_GAME_MODULE=ON on a Mac" \
+		"and run tools/byod/package.py (setup already supports .dylib modules)"; exit 1

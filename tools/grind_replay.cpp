@@ -9,6 +9,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "halogen_game_module.h"
 
 using namespace halogen::grind;
 
@@ -218,6 +219,10 @@ int replayFile(PS2Runtime &rt, const std::string &path, Abi abi, bool generatedO
 
 int main(int argc, char **argv)
 {
+#if defined(PS2X_GAME_MODULE_HOST)
+    if (!halogenLoadGameModule(argv[0]))
+        return 1;
+#endif
     if (argc < 2)
         return usage();
     if (!ShadowMemory::instance().init())

@@ -64,6 +64,7 @@
 #include <windows.h>
 #include <psapi.h>
 #endif
+#include "halogen_game_module.h"
 
 using namespace Vulkan;
 using namespace ParallelGS;
@@ -987,6 +988,10 @@ void printFtdist(const char *label, const std::vector<ftstat::Rec> &recs, size_t
 
 int main(int argc, char **argv)
 {
+#if defined(PS2X_GAME_MODULE_HOST)
+    if (!halogenLoadGameModule(argv[0]))
+        return 1;
+#endif
     ps2fpenv::threadStart("host");
     ps2prefault::runIfEnabled();
     std::string elf, cdRoot, mcRoot, padSpec;
