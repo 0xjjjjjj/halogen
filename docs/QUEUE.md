@@ -1066,6 +1066,36 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     `play.bat --load-save` s10:0 holds 60.00 efps. release_check PASS on the zip; planted .cpp, generated file
     name, static exe (8923 game function addresses) and an ELF slice each FAIL. Linux setup 440 s (gcc).
     Not done: macOS packaging (stub), HALOGEN_PREFAULT on Windows covers the exe image only.
+- [ ] **49. Boss cutscene slowdown and ground tile shading.** OWNER AGENTS. Owner laptop playtest 2026-12-31
+  (play-fight.bat, enhanced): (1) walking NW from the s14:3 save stone into the boss cutscene slows down a lot;
+  the original renderer runs well there; (2) the lighting of the square ground tiles is inconsistent from tile
+  to tile and changes over time in the enhanced picture. **Gate:** regress --win 10/10 (det 336/336); laptop
+  A/B through the cutscene (main vs branch, same script): efps mean/min and busy_ms; G/H ground pairs before
+  and after.
+  - A1 2026-12-31 (agent/bossground): tile shading. World polysets share meshes (Faydark ground tiles: one mesh
+    key drawn 2-9 times per frame with different STROW). captureGpu picked each draw's kick (colours, texture
+    state) by exact clip rows + STROW, else the key's LAST kick. Linux probe (s14:3 boss walk, GPU_PROF=2):
+    while the camera moves 100% of draws missed (45900/45900 per 300 captures) and took another tile's
+    lighting; static camera 0 misses. Cause: the kicks at a frame end are the PREVIOUS frame's list (kick
+    clip rows == last frame's item rows in 99.6% of moving draws, 31538/31712), so this frame's items never
+    match. Fix (ac68be7): GPU world draws use the previous frame's items (the list the VU1 ran; the same
+    frame as the skinned models, fx and HUD, which already came from kicks), kick chosen by STROW then
+    nearest clip rows. Probe after: 52500/52500 exact matches per 300 captures, 0 fallbacks.
+    HALOGEN_GPU_DRAW_PREV=0 restores this-frame items. Pairs (desktop winbridge, s14:3 walk2 pad
+    `2900:LY=0+LX=0/16000`, stamps 12300-12307): before (main, Codex r6-39h-v2g2) shows square light patches
+    in H, after none (owner's frame_N_H = paraLLEl, _G = enhanced). gvh_score walk2 median 0.4363 -> 0.4450
+    (different fight moments; not a discriminating score). regress bossground --win 10/10, det 336/336.
+  - A2 2026-12-31: cutscene EE cost. Linux NORASTER through the cutscene (t 60-85 s): busy 6.4-9.1 ms
+    enhanced (capture every frame) vs 4.3-5.8 ms original; desktop Windows (winbridge, fps 60, no cutscene
+    fired) 7.5 vs 5.5 ms per frame, sampler: native VU1 + emit 5050 vs 2515 samples (the wide world:
+    HALOGEN_DRAW_DISTANCE widens the cull with GPU_DRAW), tap feed 6%. The laptop is ~2.5x the desktop, so
+    enhanced sits near or over 16.7 ms there. The cutscene fires in about half the runs of the pad_nw6 walk.
+  - WAITS ON LAPTOP: the laptop A/B (main vs branch exe through the cutscene) and a laptop sampler profile of
+    the cutscene in enhanced mode; the owner's session (one halogen-windows-host.exe) ran all through
+    2026-12-31 09:55-11:30, so no laptop run was made. Script: /tmp/bossground/blade_run.sh (private card copy).
+  - NEXT LEAD: a laptop profile with FPLOG=1,gpulive,texstream,samp; worldpop measured 51-60 efps in the
+    cutscene offscreen WITHOUT gpulive, so the window's per-frame render/handover is unmeasured. A save beside
+    the boss arena would make the cutscene fire every run.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
   Partial run 2026-12-29 on the Demon Stone prototype already in `bin/` (SLUS_208.04, Stormfront's licensed
