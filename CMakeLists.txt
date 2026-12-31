@@ -55,6 +55,24 @@ else()
     set(HALOGEN_LINK_GROUP_END -Wl,--end-group)
 endif()
 
+# --- PGO (item 43, gcc): gen instruments, use reads HALOGEN_PGO_DIR (build-dir-relative names) ---
+set(HALOGEN_PGO "" CACHE STRING "Profile-guided build: empty (off), gen or use")
+set(HALOGEN_PGO_DIR "${CMAKE_SOURCE_DIR}/pgo-data/profile" CACHE PATH "gcda dir read by HALOGEN_PGO=use")
+set(HALOGEN_PGO_USE_FLAGS "-fprofile-partial-training" CACHE STRING "Extra flags for HALOGEN_PGO=use")
+# Only halogen's own targets (end of file): atomic counters in paraLLEl-GS's worker pool stall the GS.
+if(HALOGEN_PGO STREQUAL "gen")
+    set(HALOGEN_PGO_FLAGS -fprofile-generate -fprofile-update=atomic -fprofile-dir=pgo-data
+                          -fprofile-prefix-path=${CMAKE_BINARY_DIR})
+    add_link_options(-fprofile-generate)
+elseif(HALOGEN_PGO STREQUAL "use")
+    separate_arguments(HALOGEN_PGO_USE_LIST UNIX_COMMAND "${HALOGEN_PGO_USE_FLAGS}")
+    set(HALOGEN_PGO_FLAGS -fprofile-use -fprofile-dir=${HALOGEN_PGO_DIR}
+                          -fprofile-prefix-path=${CMAKE_BINARY_DIR} -Wno-missing-profile
+                          -Wno-error=coverage-mismatch ${HALOGEN_PGO_USE_LIST})
+elseif(NOT HALOGEN_PGO STREQUAL "")
+    message(FATAL_ERROR "HALOGEN_PGO must be empty, gen or use (got '${HALOGEN_PGO}')")
+endif()
+
 # --- Vendor: ps2_runtime static library ---
 # Build ps2xRuntime as a subdirectory (brings in raylib via FetchContent)
 add_subdirectory(vendor/PS2Recomp/ps2xIOP)
@@ -438,4 +456,21 @@ if(HALOGEN_SYMBOL_ORDERING AND TARGET halogen-windows-host)
     # relink automatically when the order file is regenerated
     set_property(TARGET halogen-windows-host APPEND
         PROPERTY LINK_DEPENDS ${HALOGEN_SYMBOL_ORDERING})
+endif()
+
+if(HALOGEN_PGO_FLAGS)
+    foreach(t recompiled_game ps2_runtime ps2_iop halogen_core halogen-windows-host)
+        if(TARGET ${t})
+            target_compile_options(${t} PRIVATE ${HALOGEN_PGO_FLAGS})
+            if(HALOGEN_PGO STREQUAL "use" AND NOT t STREQUAL "recompiled_game") # threads race value counters
+                target_compile_options(${t} PRIVATE -fprofile-correction)
+            endif()
+        endif()
+    endforeach()
+    if(HALOGEN_PGO STREQUAL "use" AND TARGET recompiled_game) # postreload gcse: hours on register_functions
+        target_compile_options(recompiled_game PRIVATE -fno-gcse-after-reload)
+    endif()
+    if(HALOGEN_PGO STREQUAL "gen" AND TARGET halogen-windows-host)
+        target_compile_definitions(halogen-windows-host PRIVATE HALOGEN_PGO_GEN=1)
+    endif()
 endif()
