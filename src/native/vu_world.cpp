@@ -2751,21 +2751,16 @@ namespace
         const int32_t vi7 = vi2 + 9, vi4 = vi3 + 0x40;
         uint32_t clip = st.clip;
         float q = st.q;
-        auto clipW = [&](const float *v) {
+        auto clipW = [&](const float *v) { // CLIP: lane c > +w sets bit 2c, < -w bit 2c+1 (bits as ints)
             uint32_t wb;
             std::memcpy(&wb, &v[3], 4);
             const int32_t limit = (wb & 0x7F800000u) ? static_cast<int32_t>(wb & 0x7FFFFFFFu) : 0x7FFFFF;
-            uint32_t f = 0;
-            for (int c = 0; c < 3; ++c)
-                for (int sg = 0; sg < 2; ++sg)
-                {
-                    uint32_t b;
-                    std::memcpy(&b, &v[c], 4);
-                    b ^= sg ? 0x80000000u : 0u;
-                    int32_t o;
-                    std::memcpy(&o, &b, 4);
-                    if (o > limit) f |= 1u << (2 * c + sg);
-                }
+            static constexpr uint8_t kSpread[8] = {0x00, 0x01, 0x04, 0x05, 0x10, 0x11, 0x14, 0x15};
+            const __m128i x = _mm_loadu_si128(reinterpret_cast<const __m128i *>(v)), l = _mm_set1_epi32(limit);
+            const int pos = _mm_movemask_ps(_mm_castsi128_ps(_mm_cmpgt_epi32(x, l))) & 7;
+            const __m128i nx = _mm_xor_si128(x, _mm_set1_epi32(static_cast<int>(0x80000000u)));
+            const int neg = _mm_movemask_ps(_mm_castsi128_ps(_mm_cmpgt_epi32(nx, l))) & 7;
+            const uint32_t f = kSpread[pos] | static_cast<uint32_t>(kSpread[neg]) << 1;
             clip = ((clip << 6) | f) & 0xFFFFFFu;
         };
         auto sqm = [&](int32_t a, const float *v, uint32_t lanes) {
