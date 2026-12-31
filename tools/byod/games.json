@@ -1,0 +1,15 @@
+{
+  "comment": "Supported game ELFs, identified by hash only. Never add game bytes here.",
+  "games": [
+    {
+      "title": "Champions of Norrath (USA)",
+      "serial": "SLUS-20565",
+      "elf": "SLUS_205.65",
+      "size": 9249659,
+      "sha1": "89fc400cf533d3eacca4264c8c315ad30d9fd735",
+      "sha256": "9a60f13c5c316d619a288821cc9496cc61864106b7872b52ee141caed3756ff0",
+      "config": "champions-of-norrath.toml",
+      "profile": "SLUS_205.65.json"
+    }
+  ]
+}

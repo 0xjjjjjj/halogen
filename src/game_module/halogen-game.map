@@ -1,0 +1,4 @@
+{
+  global: halogen_game_module_info;
+  local: *;
+};

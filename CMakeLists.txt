@@ -98,15 +98,28 @@ if(NOT RECOMP_DIR)
 endif()
 file(GLOB RECOMP_SOURCES CONFIGURE_DEPENDS "${RECOMP_DIR}/*.cpp")
 
+# Item 47: ON builds the generated code as halogen-game.dll/.so/.dylib (README "Bring your own disc").
+option(HALOGEN_GAME_MODULE "Build the recompiled game code as a separately loaded module" OFF)
+set(HALOGEN_GAME_MODULE_FALLBACK_DIR "${CMAKE_BINARY_DIR}" CACHE PATH
+    "Directory searched for the game module after the executable's own (empty: none)")
+set(HALOGEN_GAME_ELF_SHA1 "" CACHE STRING "SHA-1 of the ELF the module's code came from (reported only)")
+
 # HALOGEN_RECOMP_PREBUILT=path/librecompiled_game.a: link a library built from the same RECOMP_DIR,
 # flags and runtime headers in another tree instead of compiling the 9K files again.
 set(HALOGEN_RECOMP_PREBUILT "" CACHE FILEPATH "Prebuilt librecompiled_game.a (empty: build it)")
+if(HALOGEN_RECOMP_PREBUILT AND HALOGEN_GAME_MODULE)
+    message(FATAL_ERROR "HALOGEN_RECOMP_PREBUILT is a static library; it cannot be the game module")
+endif()
 if(HALOGEN_RECOMP_PREBUILT)
     add_library(recompiled_game STATIC IMPORTED)
     set_target_properties(recompiled_game PROPERTIES IMPORTED_LOCATION ${HALOGEN_RECOMP_PREBUILT})
 else()
-# Build as a static library (avoids re-linking 9K objects every time)
-add_library(recompiled_game STATIC ${RECOMP_SOURCES})
+# Build as a static library (avoids re-linking 9K objects every time), or as the game module
+if(HALOGEN_GAME_MODULE)
+    add_library(recompiled_game SHARED ${RECOMP_SOURCES} src/game_module/module_entry.cpp)
+else()
+    add_library(recompiled_game STATIC ${RECOMP_SOURCES})
+endif()
 target_include_directories(recompiled_game PRIVATE
     ${CMAKE_SOURCE_DIR}/vendor/PS2Recomp/ps2xRuntime/include
     ${CMAKE_SOURCE_DIR}/vendor/PS2Recomp/ps2xRuntime/src/lib/Kernel
@@ -141,9 +154,51 @@ else()
 endif()
 endif() # HALOGEN_RECOMP_PREBUILT
 
+if(HALOGEN_GAME_MODULE)
+    # Source-level settings only, so the generated TUs compile exactly as in the static build.
+    set_source_files_properties(src/game_module/module_entry.cpp PROPERTIES
+        SKIP_UNITY_BUILD_INCLUSION ON
+        INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/include"
+        COMPILE_DEFINITIONS "HALOGEN_GAME_NAME=\"SLUS_205.65\";HALOGEN_GAME_ELF_SHA1=\"${HALOGEN_GAME_ELF_SHA1}\"")
+    set_target_properties(recompiled_game PROPERTIES PREFIX "" OUTPUT_NAME halogen-game DEFINE_SYMBOL "")
+    if(APPLE)
+        set_target_properties(recompiled_game PROPERTIES SUFFIX ".dylib")
+        target_link_options(recompiled_game PRIVATE -undefined dynamic_lookup
+            "LINKER:-exported_symbol,_halogen_game_module_info")
+    elseif(WIN32)
+        target_link_options(recompiled_game PRIVATE -static)
+    else()
+        set_target_properties(recompiled_game PROPERTIES SUFFIX ".so")
+        # Only the entry is exported, so calls between generated functions bind directly.
+        target_link_options(recompiled_game PRIVATE
+            "LINKER:--version-script=${CMAKE_SOURCE_DIR}/src/game_module/halogen-game.map")
+        if(NOT MSVC)
+            target_compile_options(recompiled_game PRIVATE -fno-semantic-interposition)
+        endif()
+    endif()
+
+    add_library(halogen_game_loader STATIC src/game_module/loader.cpp src/game_module/forwarders.cpp)
+    target_include_directories(halogen_game_loader PRIVATE
+        ${CMAKE_SOURCE_DIR}/include
+        ${CMAKE_SOURCE_DIR}/vendor/PS2Recomp/ps2xRuntime/include
+        ${CMAKE_SOURCE_DIR}/vendor/PS2Recomp/ps2xRuntime/src/lib/Kernel
+        ${CMAKE_SOURCE_DIR}/vendor/PS2Recomp/ps2xIOP/include
+    )
+    target_compile_definitions(halogen_game_loader PRIVATE PS2X_GAME_MODULE_HOST=1
+        "HALOGEN_GAME_MODULE_FALLBACK_DIR=\"${HALOGEN_GAME_MODULE_FALLBACK_DIR}\"")
+    target_link_libraries(halogen_game_loader PUBLIC ${CMAKE_DL_LIBS})
+    # Every host-side TU sees the table through g_ps2GeneratedFunctionTable.
+    target_compile_definitions(ps2_runtime PUBLIC PS2X_GAME_MODULE_HOST=1)
+    set(HALOGEN_GAME_LIB halogen_game_loader)
+else()
+    set(HALOGEN_GAME_LIB recompiled_game)
+endif()
+
 # [tmp] round 3 item 1 tracker definitions REMOVED by item 3 (they add a check to every
 # recompiled call and distort speed measurement). Re-add only for trace runs.
 
+# halogen and halogen-headless call generated functions by name: static builds only.
+if(NOT HALOGEN_GAME_MODULE)
 # --- Halogen executable ---
 add_executable(halogen
     vendor/PS2Recomp/ps2xRuntime/src/main.cpp
@@ -196,6 +251,7 @@ target_link_libraries(halogen-headless PRIVATE
 if(MSVC)
     target_compile_options(halogen-headless PRIVATE /Z7)
 endif()
+endif() # NOT HALOGEN_GAME_MODULE
 
 # --- Halogen GUI executable (Vulkan window via SDL2 + parallel-gs) ---
 # Task #3320: live paraLLEl-GS integration. Renders real GIF DMA to a Vulkan
@@ -207,6 +263,7 @@ if(HALOGEN_HAVE_PARALLEL_GS)
         src/main_gui.cpp
     )
     target_include_directories(halogen-gui PRIVATE
+        ${CMAKE_SOURCE_DIR}/include
         ${CMAKE_SOURCE_DIR}/vendor/PS2Recomp/ps2xRuntime/include
     ${CMAKE_SOURCE_DIR}/vendor/PS2Recomp/ps2xRuntime/src/lib/Kernel
     ${CMAKE_SOURCE_DIR}/vendor/PS2Recomp/ps2xIOP/include
@@ -221,7 +278,7 @@ if(HALOGEN_HAVE_PARALLEL_GS)
     )
     target_link_libraries(halogen-gui PRIVATE
         ${HALOGEN_LINK_GROUP_BEGIN}
-        recompiled_game
+        ${HALOGEN_GAME_LIB}
         ps2_runtime
         ${HALOGEN_LINK_GROUP_END}
         parallel-gs
@@ -285,7 +342,7 @@ target_include_directories(halogen-render PRIVATE
 )
 target_link_libraries(halogen-render PRIVATE
     ${HALOGEN_LINK_GROUP_BEGIN}
-    recompiled_game
+    ${HALOGEN_GAME_LIB}
     ps2_runtime
     ${HALOGEN_LINK_GROUP_END}
     $<$<NOT:$<PLATFORM_ID:Darwin>>:EGL>
@@ -309,7 +366,7 @@ target_include_directories(halogen-grind-replay PRIVATE
 )
 target_link_libraries(halogen-grind-replay PRIVATE
     ${HALOGEN_LINK_GROUP_BEGIN}
-    recompiled_game
+    ${HALOGEN_GAME_LIB}
     ps2_runtime
     ${HALOGEN_LINK_GROUP_END}
     dl
@@ -370,7 +427,7 @@ target_include_directories(halogen-reference-host PRIVATE
 target_link_libraries(halogen-reference-host PRIVATE
     ${HALOGEN_LINK_GROUP_BEGIN}
     halogen_core
-    recompiled_game
+    ${HALOGEN_GAME_LIB}
     ps2_runtime
     ${HALOGEN_LINK_GROUP_END}
     ZLIB::ZLIB
@@ -425,7 +482,7 @@ if(HALOGEN_HAVE_PARALLEL_GS)
     target_link_libraries(halogen-windows-host PRIVATE
         ${HALOGEN_LINK_GROUP_BEGIN}
         halogen_core
-        recompiled_game
+        ${HALOGEN_GAME_LIB}
         ps2_runtime
         ${HALOGEN_LINK_GROUP_END}
         parallel-gs
@@ -459,6 +516,36 @@ if(HALOGEN_SYMBOL_ORDERING AND TARGET halogen-windows-host)
     # relink automatically when the order file is regenerated
     set_property(TARGET halogen-windows-host APPEND
         PROPERTY LINK_DEPENDS ${HALOGEN_SYMBOL_ORDERING})
+endif()
+
+# --- Game module hosts (item 47) ---
+if(HALOGEN_GAME_MODULE)
+    foreach(t halogen-render halogen-gui halogen-grind-replay halogen-reference-host halogen-windows-host)
+        if(TARGET ${t})
+            set_target_properties(${t} PROPERTIES ENABLE_EXPORTS ON)
+            if(NOT WIN32)
+                add_dependencies(${t} recompiled_game)
+            endif()
+        endif()
+    endforeach()
+    if(TARGET halogen_core)
+        target_compile_definitions(halogen_core PRIVATE PS2X_GAME_MODULE_HOST=1)
+    endif()
+    if(WIN32 AND TARGET halogen-windows-host)
+        # The exe exports the runtime API the generated code calls; the module links its import library.
+        find_package(Python3 REQUIRED COMPONENTS Interpreter)
+        set(HALOGEN_HOST_DEF ${CMAKE_BINARY_DIR}/halogen-host-exports.def)
+        add_custom_command(OUTPUT ${HALOGEN_HOST_DEF}
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/byod/gen_exports.py
+                    --nm ${CMAKE_NM} --out ${HALOGEN_HOST_DEF} $<TARGET_FILE:ps2_runtime>
+            DEPENDS ps2_runtime ${CMAKE_SOURCE_DIR}/tools/byod/gen_exports.py
+            COMMENT "Exporting the runtime API from halogen-windows-host")
+        add_custom_target(halogen_host_exports DEPENDS ${HALOGEN_HOST_DEF})
+        add_dependencies(halogen-windows-host halogen_host_exports)
+        target_link_options(halogen-windows-host PRIVATE ${HALOGEN_HOST_DEF})
+        set_property(TARGET halogen-windows-host APPEND PROPERTY LINK_DEPENDS ${HALOGEN_HOST_DEF})
+        target_link_libraries(recompiled_game PRIVATE halogen-windows-host)
+    endif()
 endif()
 
 if(HALOGEN_PGO_FLAGS)

@@ -973,7 +973,7 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   total and opt-in with `--only gvh` until it is stable over 3 runs, then on by default. **Gate:** 3 runs give
   the same pass with scores inside 0.01 of each other; a deliberately broken H (env that skips one draw class,
   e.g. models) fails it; det unchanged. Log rows in docs/results.tsv.
-- [ ] **47. Bring-your-own-disc packaging.** OWNER AGENTS. A public build must never contain game-derived code:
+- [x] **47. Bring-your-own-disc packaging.** OWNER AGENTS. A public build must never contain game-derived code:
   the exe today statically links the recompiled Champions of Norrath code (a derivative of the game), and
   bin/disc data is the owner's. Make the release ship only our code, and build the game part on the user's
   machine from the user's own disc:
@@ -990,6 +990,17 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   that fails if any game-derived bytes or recompiled-function bodies are in the archive.
   **Gate:** on a clean folder (laptop or desktop), from an ISO of the owner's disc, setup produces a working install
   that runs play-kelethin to 60 fps; the release archive passes the check; first-run build time reported.
+  - DONE 2026-12-31 (agent/byod; design in README "Bring your own disc"): `-DHALOGEN_GAME_MODULE=ON` builds
+    halogen-game.dll/.so (entry `halogen_game_module_info`, ABI + stdlib + layout checks, table handed to the
+    runtime via vendor `PS2X_GAME_MODULE_HOST`); exe exports 817 runtime symbols (.def + import lib on Windows).
+    Det 336/336 static and module, frames identical across both and with the setup-built (regenerated) module;
+    regress 8/8 on the module build-render; Windows smokes s10:0/s04:1 PASS 60 efps with the module exe.
+    Kelethin busy ms (desktop, llvm-mingw): static 4.78/4.67/4.70, module 5.63 (first run)/4.83/4.70.
+    E2E C:\halogen-byod-test: setup from the ISO 253 s (extract 15 s, recompile 14 s, llvm-mingw download 9 s,
+    compile 213 s at --jobs 8, link 1 s); play.bat reaches the title (memory card initialised in cards\) and
+    `play.bat --load-save` s10:0 holds 60.00 efps. release_check PASS on the zip; planted .cpp, generated file
+    name, static exe (8923 game function addresses) and an ELF slice each FAIL. Linux setup 440 s (gcc).
+    Not done: macOS packaging (stub), HALOGEN_PREFAULT on Windows covers the exe image only.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
   Partial run 2026-12-29 on the Demon Stone prototype already in `bin/` (SLUS_208.04, Stormfront's licensed
