@@ -6,7 +6,8 @@
 #   s04:1 (frames 2600-2601). Pass = rc 0, frame_N_G.png and frame_N_H.png exist,
 #   tail efps > 0 and the G picture is not blank (>20% of pixels differ from the
 #   modal colour). REGRESS_WIN_GPU_DRAW=0 forces HALOGEN_GPU_DRAW=0 (fault test:
-#   the G rows must then FAIL).
+#   the G rows must then FAIL). Module builds (item 47): HALOGEN_BUILD_DIR (default build-render),
+#   REGRESS_WINHOST_BUILD (build-winhost2) and REGRESS_WINHOST_TARGETS (halogen-windows-host).
 # Builds halogen-render + halogen-grind-replay, then runs (det/replay/sigdb in parallel):
 #   det    : tools/grind_det_check.sh - overrides vs generated frames, default windows
 #   replay : halogen-grind-replay --all oracle/traces

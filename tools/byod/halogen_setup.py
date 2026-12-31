@@ -341,8 +341,9 @@ def compile_module(rel, meta, cxx, gen_dir, build, jobs, game, sha1):
 def write_launchers(rel, meta, cd_root):
     (rel / "cards" / "mc0").mkdir(parents=True, exist_ok=True)
     host = meta["host"]
+    inside = cd_root.resolve().is_relative_to(rel.resolve()) if hasattr(Path, "is_relative_to") else False
     if meta["target"] == "windows":
-        cd = str(cd_root).rstrip("\\")
+        cd = ("%~dp0" + str(cd_root.resolve().relative_to(rel.resolve()))) if inside else str(cd_root).rstrip("\\")
         play = rf"""@echo off
 rem Live window and controller, booting from the title screen. Saves go to cards\.
 setlocal
@@ -360,6 +361,8 @@ cd /d "%~dp0"
         (rel / "play-original.bat").write_text(orig)
         return ["play.bat", "play-original.bat"]
     name = "play.command" if meta["target"] == "macos" else "play.sh"
+    if inside:
+        cd_root = "./" + cd_root.resolve().relative_to(rel.resolve()).as_posix()
     script = f"""#!/bin/sh
 # Boots from the title screen; saves go to cards/.
 cd "$(dirname "$0")" || exit 1
