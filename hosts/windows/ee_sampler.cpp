@@ -7,6 +7,8 @@
 #endif
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <tlhelp32.h>
+#include <string>
 
 #include <algorithm>
 #include <atomic>
@@ -167,6 +169,62 @@ namespace
     }
 
 }
+
+    void dumpThreads(const char *why)
+    { // [tmp] vu1pgs: every other thread's stack as exe function RVAs (ee_samp_sym.py names them)
+        const uint64_t exeBase = uint64_t(reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr)));
+        const auto *dos = reinterpret_cast<const IMAGE_DOS_HEADER *>(exeBase);
+        const auto *nt = reinterpret_cast<const IMAGE_NT_HEADERS64 *>(exeBase + dos->e_lfanew);
+        const uint64_t exeEnd = exeBase + nt->OptionalHeader.SizeOfImage;
+        HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+        if (snap == INVALID_HANDLE_VALUE) return;
+        THREADENTRY32 te{};
+        te.dwSize = sizeof(te);
+        const DWORD self = GetCurrentThreadId(), pid = GetCurrentProcessId();
+        std::fprintf(stderr, "[stalldump] %s\n", why);
+        for (BOOL ok = Thread32First(snap, &te); ok; ok = Thread32Next(snap, &te))
+        {
+            if (te.th32OwnerProcessID != pid || te.th32ThreadID == self) continue;
+            HANDLE h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE,
+                                  te.th32ThreadID);
+            if (!h) continue;
+            uint64_t keys[40];
+            int n = 0;
+            if (SuspendThread(h) != DWORD(-1))
+            {
+                CONTEXT c{};
+                c.ContextFlags = CONTEXT_FULL;
+                if (GetThreadContext(h, &c))
+                    for (; n < 40 && c.Rip; ++n)
+                    {
+                        keys[n] = keyOf(c.Rip, exeBase, exeEnd);
+                        DWORD64 base = 0;
+                        PRUNTIME_FUNCTION rf = RtlLookupFunctionEntry(c.Rip, &base, nullptr);
+                        if (!rf)
+                        {
+                            if (c.Rsp & 7) { ++n; break; }
+                            c.Rip = *reinterpret_cast<DWORD64 *>(c.Rsp);
+                            c.Rsp += 8;
+                            continue;
+                        }
+                        void *hd = nullptr;
+                        DWORD64 est = 0;
+                        RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, c.Rip, rf, &c, &hd, &est, nullptr);
+                    }
+                ResumeThread(h);
+            }
+            CloseHandle(h);
+            std::string line;
+            for (int i = 0; i < n; ++i)
+            {
+                char b[24];
+                std::snprintf(b, sizeof(b), " %llx", (unsigned long long)keys[i]);
+                line += b;
+            }
+            std::fprintf(stderr, "[stalldump] tid=%lu%s\n", (unsigned long)te.th32ThreadID, line.c_str());
+        }
+        CloseHandle(snap);
+    }
 
     void attach(bool announce)
     {

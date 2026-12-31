@@ -6,4 +6,5 @@ namespace eesamp
     // On the EE thread: duplicate its handle and start sampling; an announce retargets an earlier guess
     void attach(bool announce = false);
     void report(); // stop and print the top functions (exe RVAs) to stderr
+    void dumpThreads(const char *why); // [tmp] every other thread's stack (exe RVAs)
 }

@@ -1406,6 +1406,9 @@ int main(int argc, char **argv)
                              (unsigned long long)pr, (unsigned long long)ef, (ef - lastEf) / dt,
                              (pr - lastPr) / dt, pct(stepNs), pct(gifNs), pct(vsyncNs), pct(pngNs), pct(sleepNs),
                              pct(wait - lastWait), pct(work - lastWork), busyMs);
+                static int stallDumps = 0; // [tmp] FPLOG token stalldump: thread stacks when ef stops (twice)
+                if (ef == lastEf && ef > 0 && stallDumps < 2 && fplTok && std::strstr(fplTok, "stalldump"))
+                    ++stallDumps, eesamp::dumpThreads("engine frames stopped");
                 lastLog = now;
                 lastEf = ef;
                 lastPr = pr;
