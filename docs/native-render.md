@@ -1749,3 +1749,103 @@ each kick's GIF output (arbiter, GS frontend, texture tap, HUD tap). No program 
   same or keeps the previous frame (the GS framebuffer is not cleared by G's rules), is open.
 - Kelethin walk: no pop-in seen in G vs H over 300 consecutive desktop frames; on the laptop 0 white
   draws and 0 mesh misses, 0-10 untextured draws per 5 s of about 60k.
+
+## World pop-in: the texture decompress thread starved (2026-12-30, agent/worldpop)
+
+The Lesser Faydark voids were world polysets the engine skipped because their texture was not in
+the texture cache yet. Our renderer and the cull were not involved; H shows the same holes
+(`/tmp/worldpop/pair_before.png`, laptop present 6500-6502: black triangles in both G and H).
+
+- **How the engine streams world textures.** `drawWorldPolyset` (0x179b40) draws a polyset only
+  if its texture's data (`+0x14`) is resident; otherwise it calls `texCacheData` (0x1727e0), which
+  pushes {texture, index} on a 64-entry ring (0x6e9180, write gp-0x1078, read gp-0x1074), and
+  draws nothing. `texProcessDecompress` (0x172838, once per frame in gameLoop) wakes
+  `texDecompressThread` (0x16f8b8, priority 6), which allocates cache pages (0x500 pages of 4 KB at
+  0x6e5e80; pages used in the last 3 frames stay) and runs `vqDecompress` or the uncompressed path
+  (`putBlock` via SPR DMA). It only runs while the main thread blocks, and before each texture
+  (0x16f964) and inside one (0x1702bc, 0x1702f4) it goes back to sleep once T0, the time since the
+  frame start, passes 0x2048 (14.35 ms; 0x44f6 in the 30 fps mode, gp-0x357c). On a PS2 that is
+  the slack between a short frame and its vblank.
+- **Why it starved here.** Under HOSTCLOCK, T0 is wall time, which includes our host's own work
+  (draw capture, taps). On the laptop T0 at the wake point averages 20 ms and the thread found T0
+  over the limit on every wake: `thread sleeps 300 ... with work left 300`, 0 decompressed, the ring
+  full, for up to 4253 frames in a row (75 s). With FPS_MODE=60 the 30 fps limit never applies.
+  Linux NORASTER (busy 5 ms) never starves; a slow Linux config (GPU_DRAW on this machine, 9 efps)
+  starved for 133 frames.
+- **spellpop's empty world walks** (0 polysets, twice per frame) are the level load loops
+  (gameLoop 0x2cf40c clears gp-0x38c4, so worldDrawWorld only precaches textures at 0x17af78):
+  respawns after the fight deaths and zone changes. They are not the voids.
+- **Fix** (`src/native/tex_stream.cpp`, `HALOGEN_TEX_SLICE=us`, default 2000 under HOSTCLOCK,
+  0 = off, never on in det/exact runs). When the ring holds work at the wake, the thread is raised
+  one priority above the main thread and T0 is set to (limit - slice) (or left if lower), so the
+  thread's own test sends it back to sleep after the slice. When it sleeps or a slice deadline
+  check fires (after each `vqDecompress` / `putBlock`) its priority goes back to 6 and T0 gets
+  its own value plus the time spent. Cost on the 400 s walk: 2319 slices, 5.1 s (1.3%).
+- FPLOG token `texstream`: per 300 play frames polysets drawn, polysets skipped for a texture
+  not resident (frames, longest run), ring depth and drops, textures taken, vq time, the thread's
+  sleeps with work left and T0 there, T0 at the wake, pinned cache pages; a cumulative histogram;
+  slices; cutscene on/off.
+
+Laptop (another `halogen-windows-host.exe` s14:3 session, not ours, ran all the while), s14:3,
+HOSTCLOCK replace GPU_DRAW VU1_THREAD FPS_MODE=60 wide, 400 s looping walk (`/tmp/worldpop/pad_loop.txt`):
+
+| per play frame | before (TEX_SLICE=0) | after |
+|---|---|---|
+| frames | 17100 | 19800 |
+| polysets drawn 0 / 1-9 / 10-29 / 30-59 | 16 / 8 / 507 / 4125 | 16 / 5 / 1 / 0 |
+| polysets drawn 60-89 / 90-119 / 120-159 / 160+ | 2788 / 6715 / 2941 / 0 | 1438 / 6692 / 7854 / 3794 |
+| skipped 0 / 1-9 / 10-29 / 30-59 / 60+ | 3922 / 706 / 2491 / 4654 / 5327 | 17532 / 2210 / 55 / 3 / 0 |
+| longest run of frames with a skip | 4253 | 75 |
+| efps mean / min | 52.35 / 37.51 | 56.21 / 38.11 |
+
+With HALOGEN_VU1_THREAD off (launchers since 2026-12-30), final exe, 340 s, slice 0 vs default:
+
+| per play frame | before (TEX_SLICE=0) | after |
+|---|---|---|
+| frames | 14400 | 11100 |
+| drawn 0 / 1-9 / 10-29 / 30-59 | 16 / 22 / 1927 / 523 | 16 / 7 / 0 / 45 |
+| drawn 60-89 / 90-119 / 120-159 / 160+ | 3929 / 3940 / 4043 / 0 | 526 / 3063 / 6338 / 1105 |
+| skipped 0 / 1-9 / 10-29 / 30-59 / 60+ | 5039 / 2266 / 2585 / 2026 / 2484 | 9813 / 1265 / 17 / 5 / 0 |
+| longest run with a skip | 3072 | 52 |
+| efps mean / min, EE busy | 49.36 / 30.77, 18.9 ms | 40.34 / 28.87, 22.3 ms |
+
+The efps drop is the world being drawn (slices cost 3.0 s of 340 s): with the VU1 programs back on
+the EE thread the full wide world costs about 3.4 ms more per frame and the laptop holds two
+fields often. `HALOGEN_DRAW_DISTANCE=ps2` (VU1 thread on) ran 57.96 / 50.32 with the slice.
+
+The 0 and 1-9 drawn frames are load and respawn frames (both runs). The remaining skips are
+textures that come into view and are decompressed by the next frame's slice. Pinned cache pages
+peaked at 996 of 1280 (wide) and 643 (ps2): the cache is not the limit.
+
+### Boss cutscene (s14:3, northwest of the save stone)
+
+Trigger: `/tmp/worldpop/pad_nw6.txt` (`2800:LY=0/600,3430:LX=0/500,3960:LY=0+LX=0/6000,9960:LY=0/4000`)
+with `--pad-script-engine`; the fight at the stone makes it fire in about half the runs (FPLOG
+`texstream` prints `cutscene on/off`, gp-0x36d8, which gates cutRunFrame). The cutscene runs ~25 s
+from t 65-80 s.
+
+- **Profile** (laptop, VU1 thread on, sampler on, 278 slow frames of 2140; `/tmp/worldpop/bossP5.sym`).
+  Slow-frame inclusive: VIF1 chain flattening in `writeIORegister` (reloadDMA's kick, the
+  `chainBuf` copies, msvcrt memcpy) 16.7%; the scheduler's per-charge work 14.7% (advanceEeTimers
+  9.4%: IPU advance and service, a GIF_STAT map lookup; the IOP's runCycles 5.5%); the texture
+  slices 5.8% (the camera pans show new ground); the store-trace call 2.4%.
+- **EE sampler fix**: with HALOGEN_VU1_THREAD=1 it attached to the tap worker (the worker's
+  forwarded GS transfers came before the EE's announce at its first frame end); the announce now
+  retargets it. `ee_samp_sym.py` printed no sself/sincl lists; it does now.
+- **Fixes (vendor)**: `ps2TraceGuestWrite` (every guest store) is inline with its watch body cold;
+  advanceEeTimers and serviceIpuDma keep the GIF_STAT and fromIPU CHCR map nodes instead of two
+  lookups per charge. Left: the chain flattening (per-frame buffers are agent/bufreuse's area).
+
+Cutscene efps (5 s windows inside it; one run each, the other s14:3 session running; noisy):
+
+| run | VU1 thread | efps mean / min |
+|---|---|---|
+| main code (TEX_SLICE=0), `bossW0_4` | off | 58.95 / 56.91 |
+| final exe, `bossW1_2` | off | 57.00 / 51.25 |
+| TEX_SLICE=0, `bossB3` | on | 58.08 / 53.18 |
+| slice on, before the vendor fixes, `bossP2` | on | 57.36 / 51.87 |
+
+Without the slice the end of the cutscene skipped 2175 polysets in 112 frames (`bossW0_4`, t 95-100);
+with it 47-659 per 5 s while the slices took 38-108 ms per 5 s. So the cutscene's dips are the
+world it now draws plus its streaming; the vendor fixes are general (the 2.4% store call plus part of the 9.4% timer work) and did
+not measurably lift these single runs.
