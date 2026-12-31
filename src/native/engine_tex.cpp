@@ -31,7 +31,7 @@ namespace
     enum Psm : uint32_t { CT32 = 0, CT24 = 1, CT16 = 2, CT16S = 0xA, T8 = 0x13, T4 = 0x14, T8H = 0x1B,
                           T4HL = 0x24, T4HH = 0x2C };
 
-    struct Ctx { uint64_t tex0 = 0, tex1 = 0, clamp = 0, alpha = 0, test = 0; };
+    struct Ctx { uint64_t tex0 = 0, tex1 = 0, clamp = 0, alpha = 0, test = 0; bool zSeen = false, zmsk = false; };
     struct Tap
     {
         std::unique_ptr<uint8_t[]> vram{new uint8_t[kVram]()};
@@ -386,6 +386,7 @@ namespace
         case 0x3B: t.texa = v; break;
         case 0x42: case 0x43: t.ctx[r - 0x42].alpha = v; break;
         case 0x47: case 0x48: t.ctx[r - 0x47].test = v; break;
+        case 0x4E: case 0x4F: t.ctx[r - 0x4E].zSeen = true, t.ctx[r - 0x4E].zmsk = bits(v, 32, 1) != 0; break; // ZBUF
         case 0x50: t.bitbltbuf = v; break;
         case 0x51: t.trxpos = v; break;
         case 0x52: t.trxreg = v; break;
@@ -985,6 +986,7 @@ namespace
         s.alpha = c.alpha;
         s.test = c.test;
         s.texa = t.texa;
+        if (c.zSeen) s.prim |= DrawState::kZKnown | (c.zmsk ? DrawState::kZMask : 0u);
         uint32_t ox = 0, oy = 0;
         if ((s.prim & 0x10u) && c.tex0) s.texId = decode(t, c.tex0, s.w, s.h, ox, oy, rect);
         s.ox = uint16_t(ox), s.oy = uint16_t(oy);

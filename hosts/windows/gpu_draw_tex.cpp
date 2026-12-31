@@ -210,8 +210,10 @@ bool bindDrawState(CommandBuffer &cmd, const MeshCache &cache, const enginedraw:
         cmd.set_blend_factors(src, VK_BLEND_FACTOR_ZERO, dst, VK_BLEND_FACTOR_ONE);
         cmd.set_blend_op(op, VK_BLEND_OP_ADD);
     }
-    // GS Z writes follow ZMSK, not ABE; the shine form covers the env pass, so it keeps writing Z
-    cmd.set_depth_test(true, !on || (A == 1 && B == 2 && D == 0 && C == 0));
+    // GS Z writes follow ZBUF.ZMSK, not ABE: blended skin ((Cd-Cs)As+Cs, texel alpha 0) writes Z on the GS
+    const uint32_t zk = enginetex::DrawState::kZKnown, zm = enginetex::DrawState::kZMask;
+    const bool zwrite = (s.st.prim & zk) ? !(s.st.prim & zm) : (!on || (A == 1 && B == 2 && D == 0 && C == 0));
+    cmd.set_depth_test(true, zwrite);
     cmd.push_constants(&fp, 96, sizeof(fp));
     return true;
 }
