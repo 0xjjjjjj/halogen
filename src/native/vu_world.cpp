@@ -3355,7 +3355,7 @@ bool HalogenNativeVu1(uint32_t startPC, VU1State &st, uint8_t *data, uint32_t da
     }
     if (r == vuworld::kHandled && startPC == 0x1C0u && enginedraw::gpuEnabled() && !gif.empty())
         enginedraw::gpuFx(2u, gif.data(), gif.size()); // water patches (drawWater)
-    if (r == vuworld::kHandled && startPC == 0x240u && enginedraw::gpuEnabled())
+    if (r == vuworld::kHandled && startPC == 0x240u && enginedraw::gpuEnabled() && enginedraw::fxLive())
         enginedraw::gpuKick240(gif.data(), gif.size());
     ++counts[r];
     caveprof::noteVu1(startPC, r);

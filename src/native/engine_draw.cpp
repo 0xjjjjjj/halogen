@@ -1391,7 +1391,8 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
     }
     if (model) bones(m, st, data, scr, rgba, env, model && trim ? want.data() : nullptr);
     enginetex::DrawState ts, envTs;
-    if (g_gpu && enginetex::enabled() && !m.mb.empty())
+    const bool gpuNow = g_gpu && fxLive(); // no capture this frame: no texture state, colours, palette
+    if (gpuNow && enginetex::enabled() && !m.mb.empty())
     {
         const Mesh::MBatch &b0 = m.mb[0];
         // 0x220: the first kick (second tag, PRIM CTXT 2, env UV) is the env map; the GPU mesh carries the
@@ -1447,7 +1448,7 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
         }
         if (!trim) project(i, p);
     }
-    if (g_gpu)
+    if (gpuNow)
     { // GPU copy: RGBAQ bytes per stored vertex as the GS reads them (low byte of each lane)
         gpuprof::Scope sc(gpuprof::EmitCol);
         PolyKick *pk = nullptr; // world polyset: a reused slot (its col keeps its capacity), <= 64 a frame
