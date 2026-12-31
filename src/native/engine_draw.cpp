@@ -306,13 +306,14 @@ namespace
         const uint64_t key = (static_cast<uint64_t>(qwc) << 32) | addr; // one packet can be sent at several lengths
         auto it = g_meshes.find(key);
         if (it != g_meshes.end() && it->second.check == check) { ++g_hits; return it->second; }
+        if (it != g_meshes.end() && it->second.inFlight.n.load(std::memory_order_relaxed) < 0)
+            vu1thread::count(vu1thread::MeshRace); // the count lost track: the wait below would be skipped
         if (it != g_meshes.end() && it->second.inFlight.n.load(std::memory_order_acquire) > 0)
-        { // a queued emit still reads it: wait for those kicks only (or the whole queue)
+        { // slots not emitted yet: some may be queued on the VU1 thread (the rest read the rebuild, as inline)
             vu1thread::count(vu1thread::SyncMesh);
             for (int i = 0; i < 200000 && it->second.inFlight.n.load(std::memory_order_acquire) > 0 && !vu1thread::idle(); ++i)
                 std::this_thread::yield();
             if (it->second.inFlight.n.load(std::memory_order_acquire) > 0) vu1thread::sync(vu1thread::SyncMesh);
-            it->second.inFlight.n.store(0, std::memory_order_relaxed); // the rest were never kicked
         }
         ++(it == g_meshes.end() ? g_newKey : g_changed);
         const uint8_t *p = g_ram + (addr & kRamMask);
@@ -463,7 +464,11 @@ namespace
             ++g_kindReplaced[kind];
             const uint32_t id = g_nextSlot & 1023u;
             if (g_slots[id].mesh && g_slotTaken[id].load(std::memory_order_acquire) != g_slots[id].gen)
+            {
                 vu1thread::sync(vu1thread::SyncSlots); // its last kick may be queued on the VU1 thread
+                if (vu1thread::enabled() && g_slotTaken[id].load(std::memory_order_acquire) != g_slots[id].gen)
+                    g_slots[id].mesh->inFlight.n.fetch_sub(1, std::memory_order_relaxed); // never kicked
+            }
             g_slots[id].gen = ++g_nextSlot;
             g_slots[id].mesh = &m;
             if (vu1thread::enabled()) m.inFlight.n.fetch_add(1, std::memory_order_relaxed);
@@ -1241,10 +1246,23 @@ namespace
 // The 0x230 output for a cached mesh: UV, the setup's colour, XYZF2 from vf1-vf4 as the VU computes.
 bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
 {
-    const Slot &s = g_slots[st.itop & 1023u];
+    // A copy, and the slot marked taken only at the end: until then the EE may not reuse it
+    const uint32_t slot = st.itop & 1023u;
+    const Slot s = g_slots[slot];
     if (!s.mesh) return true;
-    g_slotTaken[st.itop & 1023u].store(s.gen, std::memory_order_release);
-    struct Done { const Mesh &m; ~Done() { m.inFlight.n.fetch_sub(1, std::memory_order_release); } } done{*s.mesh};
+    struct Done
+    {
+        const Mesh &m;
+        uint32_t slot, gen, meshGen;
+        bool first; // a chain kicked twice emits the slot twice: only the first ends its count
+        ~Done()
+        {
+            if (m.gen != meshGen || g_slots[slot].gen != gen) vu1thread::count(vu1thread::MeshRace);
+            if (!first) return;
+            if (vu1thread::enabled()) m.inFlight.n.fetch_sub(1, std::memory_order_release);
+            g_slotTaken[slot].store(gen, std::memory_order_release);
+        }
+    } done{*s.mesh, slot, s.gen, s.mesh->gen, g_slotTaken[slot].load(std::memory_order_acquire) != s.gen};
     const Mesh &m = *s.mesh;
     ++g_emitted;
     const uint32_t out = (st.top & 0x3FFu) == 0x27Bu ? 0x181u : 0x2FCu;
