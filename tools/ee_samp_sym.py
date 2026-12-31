@@ -86,6 +86,6 @@ for line in open(log, errors="replace"):
     shown[kind] += 1
     agg[kind][name(key, mod)] = agg[kind].get(name(key, mod), 0.0) + float(pct)
 
-for kind in ("self", "incl", "bself", "bincl", "bcaller"):
+for kind in ("self", "incl", "bself", "bincl", "bcaller", "sself", "sincl"):
     for nm, pct in sorted(agg[kind].items(), key=lambda kv: -kv[1])[:n]:
         print("%s %6.2f%% %s" % (kind, pct, nm[:150]))
