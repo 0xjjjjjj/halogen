@@ -875,6 +875,23 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     present copies (lineDoubleField, PresentFromLocalMemory, copyLatchedHostPresentationFrame) 5.8 GB each,
     enginetex append/decode 5 GB. Windows hands each one fresh VirtualAlloc pages; glibc reuses them.
     NEXT LEAD: keep those buffers' capacity across frames (owner to queue).
+- [ ] **47. Bring-your-own-disc packaging.** OWNER AGENTS. A public build must never contain game-derived code:
+  the exe today statically links the recompiled Champions of Norrath code (a derivative of the game), and
+  bin/disc data is the owner's. Make the release ship only our code, and build the game part on the user's
+  machine from the user's own disc:
+  (a) split the recompiled game code out of the host exe into a separately built game module (a DLL on Windows,
+  a .dylib/.so on macOS/Linux) behind a small C entry table, loaded at startup; det/replay and the Windows smokes
+  unchanged with the module build;
+  (b) `halogen-setup` (one tool, Windows/Linux/macOS): takes a disc image (ISO, dual-layer DVD-9) or an extracted
+  folder, extracts both layers (layer 0 ISO9660 plus tools/extract_layer1.py's layer-1 logic, no 7-Zip), checks the
+  game ELF against the known supported version (hash list kept in the repo; only hashes, never game bytes), runs
+  the PS2Recomp recompiler with our shipped config and signature profile, compiles the game module with a local
+  toolchain (Windows: fetch the redistributable llvm-mingw release on first run, or use an installed MSVC/mingw;
+  macOS: Xcode command line tools; Linux: system gcc/clang), and writes the launchers and a cards/ folder;
+  (c) release artifacts: host exe and runtime, recompiler, configs, profile, setup, README; a release check script
+  that fails if any game-derived bytes or recompiled-function bodies are in the archive.
+  **Gate:** on a clean folder (laptop or desktop), from an ISO of the owner's disc, setup produces a working install
+  that runs play-kelethin to 60 fps; the release archive passes the check; first-run build time reported.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
   Partial run 2026-12-29 on the Demon Stone prototype already in `bin/` (SLUS_208.04, Stormfront's licensed
