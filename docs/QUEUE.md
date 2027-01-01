@@ -70,7 +70,10 @@ Non-goals: a readable decompilation of the whole game (item 13b is stopped), onl
 other projects. Why the games slow down (research 2026-12-28): on PS2 the engine drops to a 30/25 fps mode when a
 frame does not fit (big battles, particles); under PCSX2 it is far worse in caves, near fires and chasms because
 the game reads the render target back to the CPU (PCSX2 Q2 2016 report) and thrashes textures.
-Lanes: the owner's agents do items 28-33; Codex does items 31a-31g, 36, 36b, 39a-39k.
+Lanes: the owner's agents do items 28-33; Codex does items 31a-31g, 36, 36b, 39a-39l.
+Codex lane standing rule (owner, 2027-01-01): the owner runs `regress.sh --win` at merge. Do not wait on
+  --win rows: finish the local gates (det, replay, sigdb, gclock, smoke), tick the item with "--win at merge",
+  and move on.
 - **Oracles:** PCSX2 pictures (`docs/reference/`), save states and GS dumps in the gitignored `oracle/` and
   `output/`; our emulated path for vertex-exact checks.
 
@@ -1334,6 +1337,13 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     winbridge has no file push; after a redeploy run `tools/regress.sh 39k --only det,replay,sigdb,smoke,
     gclock,win` (and the same for 39j). All local gate clauses of the item are met: hook table above,
     det unchanged, guest-clock 300 s s14:3 with no missing-target.
+- [ ] **39l. Regress builds the Linux desktop host (Codex).** The Linux `halogen-desktop` link broke twice on
+  2026-12-31/2027-01-01 (eesamp::attachWorker, eesamp::dumpThreads undefined off Windows) and no check noticed.
+  Add a `desktop` stage to tools/regress.sh, on by default: build `halogen-desktop` in build-render (Linux) and
+  with clang if a clang build dir exists; FAIL(build) on any compile or link error. Keep it incremental so it
+  adds little wall time. Also make Windows-only eesamp functions impossible to forget: one shared header
+  declares them, and the non-Windows file defines every one (compile-time check). **Gate:** regress passes with
+  the stage; a deliberately removed no-op makes the stage fail. Log rows in docs/results.tsv.
 - [x] **47. Bring-your-own-disc packaging.** OWNER AGENTS. A public build must never contain game-derived code:
   the exe today statically links the recompiled Champions of Norrath code (a derivative of the game), and
   bin/disc data is the owner's. Make the release ship only our code, and build the game part on the user's
