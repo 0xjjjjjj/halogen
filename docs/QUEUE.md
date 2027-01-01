@@ -1743,6 +1743,28 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   - Regress: new `gclock` check (default on, runs beside det): s10:0 guest clock 120 s, pass = play mode,
     no missing-target, engine frames advancing over the last 15 s. `tools/regress.sh guestclock --win` 11/11
     (the usual 10 plus gclock), det 336/336 identical, replay 776/776, win s10:0/s04:1 60.0 efps.
+- [ ] **58. Original renderer widescreen.** OWNER AGENTS. Owner, 2027-01-01: the original renderer only outputs
+  4:3 and a maximized 16:9 window stretches the whole picture. Goal: never stretch (pillarbox 4:3), and real 16:9 in
+  the original renderer the way PCSX2's widescreen patches do it (the game renders a wider view, anamorphic, shown
+  stretched), HUD and 2D kept 4:3-correct; default on when the window is wider than 4:3, HALOGEN_PGS_WIDESCREEN=0 off.
+  **Gate:** regress --win all pass, det 336/336; frame pairs in s10:0, s04:1, s14:3 (sides are scene content, HUD
+  correct); the 4:3 path identical with the setting off. PROVISIONAL 2027-01-01 (agent/pgswide; vendor parallel-gs
+  agent/pgswide, PS2Recomp unchanged).
+  - Projection: hooks on worldSetViewMatricies and P_DrawParticles scale the two x-scale floats PCSX2's patch
+    rewrites (viewScaleX gp-0x797c, particleScaleX gp-0x790c) by (4/3) / aspect for the call; the item-34 side-plane
+    hook widens the cull (now also for paraLLEl). HUD: paraLLEl squeezes the non-z-tested primitives drawn into the
+    3D target after its first z-tested one (not full-width sprites, clears, or shimmer copies); a list with a
+    textured backdrop before the 3D (status screen) stays 4:3. ScanoutResult::anamorphic tells the host which
+    frames are wide; every window blit fits 4:3 or the wide aspect, never stretched. Details: native-render.md
+    "Original renderer widescreen".
+  - Frames (desktop offscreen, /tmp/pgsw/view): sbs_s10_2900.png, sbs_s04_2600b.png, sbs_s14_12300.png (enhanced G |
+    original wide H shown 16:9 | original 4:3); status screen wide run shown 4:3: /tmp/pgsw/win_wst2/frame_003410_S.png.
+  - 4:3 path: Linux feed replay of a Kelethin recording, main vs branch with the setting off, 11/11 PNGs identical.
+  - Regress --win 12/12, det 336/336 identical (build-render/runs/regress/20270101-132140_pgswide, row A108).
+  - Left: the laptop windowed check (owner, or agent/livewin's recipe); floating 2D drawn at projected places
+    after the 3D would be squeezed twice (none seen); SSAA and backbuffer promotion do not raise the scanout
+    resolution for this game (it downsamples 1280 -> 640 with sprites), so the stretch stays as soft as 4:3 upscaled.
+    The enhanced renderer's 4:3 status screen is unchanged (its backdrop is a 4:3 picture; a wide one needs art).
 - [x] **56. M2: every hook found by signature.** OWNER AGENTS. TICKED 2027-01-01 (agent/sigs). The native layer
   writes no guest address: 151 named entries (hooks, stub ranges, return addresses, range ends, data, struct
   offsets; 126 were constants) plus the 783 live grind overrides are the registry in `tools/sigreg.py`; `sigdb.py
