@@ -68,7 +68,7 @@ Non-goals: a readable decompilation of the whole game (item 13b is stopped), onl
 other projects. Why the games slow down (research 2026-12-28): on PS2 the engine drops to a 30/25 fps mode when a
 frame does not fit (big battles, particles); under PCSX2 it is far worse in caves, near fires and chasms because
 the game reads the render target back to the CPU (PCSX2 Q2 2016 report) and thrashes textures.
-Lanes: the owner's agents do items 28-33; Codex does items 31a-31g, 36, 36b, 39a-39i.
+Lanes: the owner's agents do items 28-33; Codex does items 31a-31g, 36, 36b, 39a-39j.
 - **Oracles:** PCSX2 pictures (`docs/reference/`), save states and GS dumps in the gitignored `oracle/` and
   `output/`; our emulated path for vertex-exact checks.
 
@@ -1129,7 +1129,7 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     phase. The 6-minute budget predates owner answers 2 and 3; numbers above are what it costs now.
   - OWNER DECISION 2026-12-31: TICKED as an opt-in stage (`--only gvh`); it stays off by default (13-18 min).
     The boss-scene pin is parked until the owner makes a save beside the arena; then a follow-up item.
-- [ ] **39i. One desktop host for Windows, Linux and macOS (Codex).** hosts/windows is already SDL2 + Vulkan
+- [x] **39i. One desktop host for Windows, Linux and macOS (Codex).** hosts/windows is already SDL2 + Vulkan
   (paraLLEl-GS and our draw list); only ~55 lines are Windows-specific (main.cpp 48, ee_sampler 6, gpu_draw 1).
   Move it to hosts/desktop: put the Windows-only parts (timers, page faults/working set, the EE sampler's
   thread suspend, DLL/module bits, console) behind a small platform file per OS (platform_win.cpp,
@@ -1177,6 +1177,17 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     Owner action unchanged: copy that exe to C:\halogen-winhost from a session that can write C:\,
     then tools/regress.sh --win; tick on 10/10 with win smokes ~60 efps, gmode-diff ~83% (s10:0) /
     ~99.6% (s04:1).
+  - OWNER 2026-12-31: TICKED. regress integ21 --win 10/10 on the moved tree (win s10:0 59.99, s04:1 59.99,
+    gmode-diff unchanged), pushed 4a7e0f1. macOS build is the owner's.
+- [ ] **39j. Native VU1 0x220 variant at 0x21d8, and the tap copy in enginetex::append (Codex).** Item 51
+  (agent/emitgpu) left 0x21d8 interpreted (about 6 kicks a frame in some fights; it reads flags via FSAND, so
+  port the flag logic exactly) and found enginetex::append copying every PATH3 upload into the texture tap
+  (~5% of the VU1 worker while mashing the ice spell). Port 0x21d8 like the other native programs (code-hash
+  guard, default list) and check it with HALOGEN_NATIVE_VU_CHECK (0 mismatches over >= 500k kicks in the s14:3
+  fight with HALOGEN_TEST_GODMODE=2 and the ice spell mashed via an in-game CIRCLE pad script). Remove or
+  defer the tap copy without changing what the texture cache sees (compare the FPLOG texstream counters and
+  G/H frames before and after). **Gate:** regress 10/10, det unchanged; busy_ms and the sampvu worker split
+  before/after on the same mash script (desktop via winbridge is fine). Log rows in docs/results.tsv.
 - [x] **47. Bring-your-own-disc packaging.** OWNER AGENTS. A public build must never contain game-derived code:
   the exe today statically links the recompiled Champions of Norrath code (a derivative of the game), and
   bin/disc data is the owner's. Make the release ship only our code, and build the game part on the user's
