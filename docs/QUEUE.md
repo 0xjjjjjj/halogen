@@ -70,7 +70,7 @@ Non-goals: a readable decompilation of the whole game (item 13b is stopped), onl
 other projects. Why the games slow down (research 2026-12-28): on PS2 the engine drops to a 30/25 fps mode when a
 frame does not fit (big battles, particles); under PCSX2 it is far worse in caves, near fires and chasms because
 the game reads the render target back to the CPU (PCSX2 Q2 2016 report) and thrashes textures.
-Lanes: the owner's agents do items 28-33; Codex does items 31a-31g, 36, 36b, 39a-39m.
+Lanes: the owner's agents do items 28-33; Codex does items 31a-31g, 36, 36b, 39a-39n.
 Codex lane standing rule (owner, 2027-01-01): the owner runs `regress.sh --win` at merge. Do not wait on
   --win rows: finish the local gates (det, replay, sigdb, gclock, smoke), tick the item with "--win at merge",
   and move on.
@@ -1847,6 +1847,17 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     first casts (t 35, busy 8.7 ms: paraLLEl pipeline compiles). Window mode with GSLOCK 4 is untested (ssh runs are
     offscreen): the shown scanout may trail the newest present by the feeder's backlog; owner playtest. Linux
     halogen-desktop links again (no-op dumpThreads), see item 53's note.
+- [ ] **39n. Savestates phase 1: Linux headless (Codex).** The first, Linux-only slice of item 59. In
+  halogen-render (src/main_headless_render.cpp), add `--save-state FILE@EF` (save when engine frame EF ends)
+  and `--load-state FILE`. Save at the frame boundary after all guest threads are parked at known waits:
+  EE RAM and scratchpad, every guest thread's context and kernel objects (threads, semas, alarms, the
+  scheduler), VU0/VU1 memory and registers, DMA/VIF/GIF/GS registers and GS VRAM, IOP RAM and state, SPU2,
+  timers, and the native layer's caches (or drop and rebuild them on load). Document what each piece is and
+  where it lives. Start with a single-threaded moment if the runtime makes that easier (e.g. at vsync with
+  every thread waiting), and say what cannot be captured yet. **Gate:** save s14:3 at ef 1500 (HOSTCLOCK=1,
+  HALOGEN_TEST_GODMODE=1), load it 5 times: each load runs 600 engine frames without a crash, and with a fixed
+  pad script the frame hashes after load match a straight run from the same save point as closely as the
+  runtime's determinism allows (report the match); det unchanged. Windows hotkeys come later (owner lane).
 - [ ] **59. Savestates.** OWNER AGENTS. Owner, 2027-01-01: tests cannot reliably reach scenes (the s14:3 walk
   to the mini-boss cutscene gets blocked by goblins). Save and load a full state at a frame boundary like
   PCSX2: EE RAM, scratchpad, CPU context of every guest thread (they run on host threads, so park all of them
