@@ -219,8 +219,9 @@ void gpuFxImpl(uint32_t kind, const uint8_t *gif, size_t bytes, bool fast)
         { // particles: the two corners of each drawn sprite; gpuFxExpand makes the triangles on the host
             flush();
             const size_t s0 = g_fxS.size();
-            g_fxS.resize(s0 + size_t(nloop) * nreg); // at most one corner per qword
-            GpuFrame::FxVertex *sv = g_fxS.data() + s0;
+            static std::vector<GpuFrame::FxVertex> corners; // never shrinks: no zero fill per kick
+            if (corners.size() < size_t(nloop) * nreg) corners.resize(size_t(nloop) * nreg); // <= 1 per qword
+            GpuFrame::FxVertex *sv = corners.data();
             size_t ns = 0;
             const uint8_t *g = gif + pos;
             for (uint32_t i = 0; i < nloop; ++i)
@@ -250,7 +251,7 @@ void gpuFxImpl(uint32_t kind, const uint8_t *gif, size_t bytes, bool fast)
                         }
                     }
                 }
-            g_fxS.resize(s0 + ns);
+            g_fxS.insert(g_fxS.end(), corners.begin(), corners.begin() + static_cast<std::ptrdiff_t>(ns));
             g_fxSA.resize(s0 + ns);
             if (ns) batch(s0, ns, kind | GpuFrame::kFxSprite);
             spriteTris += ns;

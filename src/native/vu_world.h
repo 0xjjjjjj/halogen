@@ -1,5 +1,6 @@
 // Native replacements for the world VU1 microprograms (QUEUE item 24).
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <utility>
 #include <vector>
@@ -10,6 +11,7 @@ struct VU1State;
 
 namespace vuworld
 {
+    extern std::atomic<void (*)()> g_workerKickHook; // [tmp] run once on the VU1 worker's first kick
     // Why a kick fell back to the interpreter (counted per reason).
     enum Fallback : uint32_t
     {
