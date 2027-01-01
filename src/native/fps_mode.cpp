@@ -362,13 +362,14 @@ void weaveCall(PS2Runtime::RecompiledFunction fn, MirrorHold &hold, uint32_t lo,
     st32(rdram, g_modeMirror, hold.saved);
     hold.held = false;
 }
+uint32_t g_fontLo = 0, g_fontHi = 0, g_subLo = 0, g_subHi = 0; // profile ranges, set at install
 void fontPrintu(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 {
-    weaveCall(g_fontPrintu, g_holdFont, kFontPrintu, kFontPrintuEnd, rdram, ctx, rt);
+    weaveCall(g_fontPrintu, g_holdFont, g_fontLo, g_fontHi, rdram, ctx, rt);
 }
 void subfontPrintu(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 {
-    weaveCall(g_subfontPrintu, g_holdSubfont, kSubfontPrintu, kSubfontPrintuEnd, rdram, ctx, rt);
+    weaveCall(g_subfontPrintu, g_holdSubfont, g_subLo, g_subHi, rdram, ctx, rt);
 }
 
 void installFontWeave(PS2Runtime &runtime)
@@ -393,6 +394,7 @@ void installFontWeave(PS2Runtime &runtime)
     if (!runtime.hasFunction(font) || !runtime.hasFunction(sub)) return;
     g_fontPrintu = runtime.lookupFunction(font);
     g_subfontPrintu = runtime.lookupFunction(sub);
+    g_fontLo = font, g_fontHi = fontEnd, g_subLo = sub, g_subHi = subEnd;
     runtime.replaceFunctionRange(font, fontEnd, fontPrintu);
     runtime.replaceFunctionRange(sub, subEnd, subfontPrintu);
 }
