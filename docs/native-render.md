@@ -1926,3 +1926,92 @@ Without the slice the end of the cutscene skipped 2175 polysets in 112 frames (`
 with it 47-659 per 5 s while the slices took 38-108 ms per 5 s. So the cutscene's dips are the
 world it now draws plus its streaming; the vendor fixes are general (the 2.4% store call plus part of the 9.4% timer work) and did
 not measurably lift these single runs.
+
+## Live window: pictures shown vs engine frames (item 57, 2027-01-01, agent/livewin)
+
+Owner laptop playtest 2027-01-01 (play-fight.bat, enhanced, live window, often maximized): fine at first, then
+from the mini-boss cutscene on, with the ice spell mashed and the camera turned, "sub 10 fps", stop-motion. All our
+offscreen laptop runs of those scenes held ~60 efps, because efps counts engine frames, not the pictures the window
+shows.
+
+### Windowed runs on the laptop
+
+ssh sessions on sleeperblade are session 0 (no desktop), so `--png-dir`-less runs there never open a window.
+`tools/blade_window.sh NAME EXE SECS [ARGS]` writes `C:\halogen-winhost\runs\lw\NAME.bat` (play.bat's fast-path
+env plus `LW_ENV`, the exe on the private card copy `runs\lw_card\s14` with `--max-seconds`), registers it as
+`schtasks /create /tn halogen-agent /tr ...\NAME.bat /sc once /st 23:59 /it /f` and starts it with
+`schtasks /run /tn halogen-agent`: `/it` runs it in the logged-on owner's session, so the window opens on his
+desktop. The script holds `/tmp/halogen-blade.lock` for the whole run, waits for a running game (or closes the
+owner's exe with `LW_KILL=1`), polls `NAME.done` over ssh and copies `NAME.log` to `/tmp/livewin/blade/`.
+Options: `LW_PAD` (engine-frame pad script file), `LW_MAX=1` (maximize 10 s after start through user32
+ShowWindow, `tools/blade_maxwin.ps1`, the same as the owner's maximize button), `LW_GPU=1` (nvidia-smi
+utilization and clocks each second to `NAME.gpu.csv`), `LW_SAVE`. F9 switches in a window: FPLOG token
+`f9everyN` (now window too). The log shows `Created swapchain 1280 x 896` (1920 x 1027 maximized) and
+`pace: refresh clock DXGI vblank`, `refresh 4.167 ms, guest vblank 16.668 ms (4 refreshes)` on the 240 Hz panel.
+`tools/blade_summ.py LOG...` prints efps, shown pictures (`gfps`, or the `skips frames=` render count for older
+exes), paced flips, flip p99, pps, busy, gs_wait, tap queue and GPU utilization.
+
+Test switches for the scenes: `HALOGEN_TEST_TELEPORT=x,y,z` (player 1 moved there at HUD frames 60-62; test
+only, never in launchers) with `142.4,4140.2,-116.0` and the stick west (`LX=0`) fires the mini-boss cutscene
+in every run (the old pad_nw6 walk: about half); `HALOGEN_TEST_GODMODE=2` keeps health and mana full. The owner's
+scenario: CIRCLE every 40 engine frames while walking west, and the right stick swept (`RX=0` / `RX=255` every
+90 frames). play.bat now keeps every owner run's log (`logs\last.log`, `prev.log`, FPLOG `1,ppos`).
+
+### Measured
+
+- Owner's own log (`logs\last.log`, 1280 x 896): t 35-50 s efps 53-57 but 20-46 pictures per 5 s
+  (`skips frames=20`, pacer `holds[9:20]`, flip p50 216 ms): the stop-motion. At the same time the texture tap
+  worker's queue filled to its 96 MB cap (`queued=28.5 -> 96.0MB`) and its host copies hit the 512 MB cap
+  (`capped` +3000 per 5 s, evicting images used 3-6 frames before). The GPU was not the limit (16-25% busy).
+- The picture of an engine frame is finished on the tap worker (`finishGpu`, posted behind the frame's GS
+  stream) and only one capture was in flight, so a worker backlog of L ms divides the picture rate to 1/L.
+  Offscreen runs show the same once the new FPLOG fields `gfps` (Vulkan pictures per second) and `tapq`
+  (tap queue MB) are read; efps alone never showed it.
+- Tap worker profile (FPLOG token `samptap`, the sampler on the tap thread; `tapstat`: per 300 frames image
+  upload MB by PSM, CLUT loads, decodes, hashed MB, draw states, stale reuses, decoded MB by source): the
+  camera sweep uploads ~1 GB of CT32 image data per 300 frames (400 IMAGE transfers a frame) and decodes
+  2.5-3.8 GB of texels, all of it world draws (`draw=`; 2D and fx decodes are < 5%): 17-30 decodes a frame
+  of 0.3-1 MB crops of T8 atlas pages (e.g. TBW 8, 512 x 1024 declared, crop 506 x 546) whose content changes
+  as the game streams tiles into them. Busy split: decode 52% (texel decode 15%, hashing 14%), imageData
+  15-22%, copies 15-22%, forward to the paraLLEl queue 11%. With `HALOGEN_GPU_TEX_KEEP=1` the host copies grow
+  without bound (5 GB in 100 s): new texel images, not a working set over the cap.
+
+### Fixes (all default on, each with an off switch)
+
+- Captures in flight (`HALOGEN_GPU_PIPE=N`, default 4; 1 = the old one at a time): finished captures queue,
+  the host draws the newest and hands over the older ones' textures, meshes and drops in order. A busy tap
+  now delays the picture instead of dividing its rate.
+- Stale reuse under load (`HALOGEN_GPU_TEX_STALE=K`, default 8; 0 off): while more than 16 MB of GS stream
+  wait behind the batch the worker runs, a cache key (TEX0, crop, CLUT, TEXA) whose pages changed keeps its
+  image from at most K tap frames ago instead of a re-decode. The worker sheds load and catches up (queue
+  <= 17-33 MB instead of 96 MB); exact decodes resume as soon as it keeps up.
+- Source key without the slot (`HALOGEN_GPU_TEX_SRCKEY=0`: old): the key of a decode's source blocks no
+  longer holds TBP, CBP or TW/TH, so a texture streamed into another slot (its CLUT beside it) hits instead of
+  decoding again (decodes that produced existing texels: 25752 -> 4092 in 75 s).
+- Image id from the source key (`HALOGEN_GPU_TEX_SRCID=0`: texel hash): the source key fixes the texels, so
+  the id no longer hashes the decoded texels (a quarter of the bytes for T8).
+- CLUT loads skip when the same CLUT was loaded with no image upload since (`HALOGEN_GPU_TEX_CLUTMEMO=0`:
+  off); the CLUT hash uses hashBytes, not a byte-wise FNV (loadClut 7% -> 1% of the worker).
+
+### Laptop A/B, windowed (1280 x 896 unless noted), back to back, t >= 30 s, 150 s each
+
+main = this branch's base (79fcaa9) built here, `halogen-windows-host.livewin-main.exe`; teleport + west walk
+with CIRCLE mash (cut), plus right-stick sweeps (cam), the pad_nw6 walk from the save stone (walk); rows r6.57.
+
+| scene | exe | efps mean / min | shown / s mean / min | flip p99 | busy ms | tap queue max |
+|---|---|---|---|---|---|---|
+| cut | main | 59.95 / 53.58 | 52.62 / 3.40 | 65 ms | 10.75 | - |
+| cut | branch | 60.18 / 59.95 | 60.15 / 59.40 | 22 ms | 8.83 | 10.8 MB |
+| cam | main | 59.35 / 49.96 | 45.43 / 2.40 | 109 ms | 11.06 | - |
+| cam | branch | 60.17 / 59.94 | 58.12 / 51.16 | 29 ms | 8.76 | 22.4 MB |
+| cam, maximized 1920 x 1027 | main | 56.92 / 40.59 | 26.45 / 2.20 | 242 ms | 13.75 | - |
+| cam, maximized 1920 x 1027 | branch | 60.15 / 59.95 | 57.18 / 47.96 | 35 ms | 9.04 | 32.8 MB |
+| walk | main | 60.17 / 59.95 | 60.10 / 58.60 | 21 ms | 7.58 | - |
+| walk | branch | 60.14 / 59.95 | 60.12 / 59.95 | 21 ms | 5.77 | 1.8 MB |
+
+pps 239-242 (core presents at the 240 Hz refresh) and GPU utilization 16-25% in every run.
+
+G/H check (offscreen, same teleport + sweep, 20 pairs at presents 2400-5250): main median 0.922; branch 0.858;
+branch with `HALOGEN_GPU_PIPE=1` 0.946; branch with `HALOGEN_GPU_TEX_STALE=0` 0.871. The stale reuse does not cost
+picture agreement; the pipeline does: the G picture lags the scanout by the tap backlog while the camera turns
+(the worst pair shows the same view shifted, no wrong textures).
