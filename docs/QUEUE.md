@@ -1798,6 +1798,13 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     first casts (t 35, busy 8.7 ms: paraLLEl pipeline compiles). Window mode with GSLOCK 4 is untested (ssh runs are
     offscreen): the shown scanout may trail the newest present by the feeder's backlog; owner playtest. Linux
     halogen-desktop links again (no-op dumpThreads), see item 53's note.
+- [ ] **59. Savestates.** OWNER AGENTS. Owner, 2027-01-01: tests cannot reliably reach scenes (the s14:3 walk
+  to the mini-boss cutscene gets blocked by goblins). Save and load a full state at a frame boundary like
+  PCSX2: EE RAM, scratchpad, CPU context of every guest thread (they run on host threads, so park all of them
+  at known waits first), kernel/scheduler objects, VU0/VU1 memory and registers, DMA/VIF/GIF/GS state, IOP and
+  SPU2 state, timers, the native layer's own state (meshes, texture cache, water, fps mode), and the card.
+  Hotkeys in the window (e.g. F5 save, F7 load) plus `--load-state FILE` for tests. Gate: save in the s14 fight,
+  load it 10 times, every load reaches the same frame hash within N frames on Linux headless; det unchanged.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
   Partial run 2026-12-29 on the Demon Stone prototype already in `bin/` (SLUS_208.04, Stormfront's licensed
