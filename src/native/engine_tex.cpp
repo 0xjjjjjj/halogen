@@ -52,7 +52,7 @@ namespace
         uint64_t pendingImage = 0; // IMAGE qwords still to come in the next transfer
         // A decoded image; used: tap frame of its last decode or hit (sweep drops the old ones)
         struct Live { std::shared_ptr<TexImage> img; uint64_t used = 0; uint32_t bytes = 0; };
-        struct Entry { uint64_t id, stamp; std::vector<uint32_t> pages; Live *live = nullptr; uint64_t used = 0; };
+        struct Entry { uint64_t id, stamp; std::vector<uint32_t> pages; Live *live = nullptr; uint64_t used = 0, made = 0; };
         struct Content { uint64_t id = 0, used = 0; };
         std::unordered_map<uint64_t, Entry> cache; // (tex0 bits, texa, clut) -> decoded id
         std::unordered_map<uint64_t, Content> byContent; // cache key + its pages' content -> id
@@ -66,9 +66,15 @@ namespace
         uint64_t decodes = 0, hits = 0, contentHits = 0, swept = 0, capped = 0, capAge = 0;
         uint64_t memoTex0 = 0, memoKey = 0, memoStamp = 0, memoId = 0; // last page-checked hit
         Live *memoLive = nullptr;
+        uint64_t writes = 0;              // imageData calls: a CLUT load is a no-op when none came since
+        uint64_t clutKey = ~0ull, clutWrites = ~0ull; // the last CLUT load (HALOGEN_GPU_TEX_CLUTMEMO=0: off)
+        uint64_t st[13] = {}, src[4] = {}; // FPLOG tapstat: image bytes CT32/CT16/T8/T4/other, calls, clut loads/skips,
+                              // decodes, hashed KB, draw states, frames, stale reuses
     };
     Tap *g_tap = nullptr;
     int g_on = -1;
+    std::atomic<uint64_t> g_backlog{0}; // worker: GS bytes queued behind the batch it runs
+    int g_decSrc = 3; // [tmp] tapstat: who asked for the decode (0 draw, 1 ticket, 2 2d here, 3 other)
 
     uint64_t bits(uint64_t v, int lo, int n) { return (v >> lo) & ((1ull << n) - 1ull); }
     uint64_t fnv64(const void *p, size_t n, uint64_t h = 1469598103934665603ull)
@@ -264,6 +270,9 @@ namespace
         const uint32_t sx = uint32_t(bits(t.trxpos, 32, 11)), sy = uint32_t(bits(t.trxpos, 48, 11));
         const uint32_t rw = uint32_t(bits(t.trxreg, 0, 12)), rh = uint32_t(bits(t.trxreg, 32, 12));
         if (!known(psm) || !rw || !rh) { t.xfer = false; return; }
+        ++t.writes;
+        t.st[psm == CT32 ? 0 : psm == CT16 || psm == CT16S ? 1 : psm == T8 ? 2 : psm == T4 ? 3 : 4] += n;
+        ++t.st[5];
         if (t.vramRef)
         { // verify mode: the per-pixel path into the reference copy, then the fast one as usual
             const uint32_t xx = t.xx, xy = t.xy;
@@ -358,6 +367,12 @@ namespace
         const bool eight = psm == T8 || psm == T8H;
         const uint32_t n = eight ? 256u : 16u, at = eight ? 0u : (csa & 0x1Fu) * 16u;
         const uint32_t cps = cpsm == 0 ? CT32 : (cpsm == 0xA ? CT16S : CT16);
+        static const bool memo = [] { const char *e = std::getenv("HALOGEN_GPU_TEX_CLUTMEMO"); return !e || std::atoi(e); }();
+        const uint64_t key = (uint64_t(cbp) | uint64_t(cps) << 14 | uint64_t(at) << 20 | uint64_t(eight) << 30) ^
+                             (cps == CT32 ? 0u : (t.texa * 0x9E3779B97F4A7C15ull) & ~0x7FFFFFFFull);
+        ++t.st[6];
+        if (memo && key == t.clutKey && t.writes == t.clutWrites) { ++t.st[7]; return; } // same VRAM, same CLUT
+        t.clutKey = key, t.clutWrites = t.writes;
         for (uint32_t i = 0; i < n; ++i)
         {
             const uint32_t x = eight ? (i & 7u) | ((i & 0x10u) >> 1) : (i & 7u);
@@ -365,7 +380,7 @@ namespace
             const uint32_t c = read(t, cps, cbp, 1, x, y);
             t.clut[(at + i) & 511u] = cps == CT32 ? c : ct16ToRgba(c, t.texa);
         }
-        t.clutHash = fnv64(t.clut, sizeof(t.clut));
+        t.clutHash = hashBytes(reinterpret_cast<const uint8_t *>(t.clut), sizeof(t.clut));
     }
 
     void reg(Tap &t, uint32_t r, uint64_t v)
@@ -471,6 +486,7 @@ namespace
         {
             const uint8_t *v = t.vram.get() + size_t(p) * kPage;
             t.pageHash[p] = hashBytes(v, kPage) ^ p;
+            t.st[9] += kPage / 1024u;
             t.pageDirty[p] = 0;
         }
         return t.pageHash[p];
@@ -688,7 +704,10 @@ namespace
         const uint32_t bw = uint32_t(bits(tex0, 14, 6));
         uint32_t xs, ys;
         blockLog2(psm, xs, ys);
-        uint64_t hsh = (key ^ keyBits * 0x9E3779B97F4A7C15ull) ^ (keyBits & ~0x3FFFull) * 0xD6E8FEB86659FD93ull;
+        // TBP, CBP and TW/TH out: a texture streamed into another slot (its CLUT beside it) is the same image
+        static const bool moved = [] { const char *e = std::getenv("HALOGEN_GPU_TEX_SRCKEY"); return !e || std::atoi(e); }();
+        const uint64_t drop = moved ? 0x3FFFull | 0x3FFFull << 37 | 0xFFull << 26 : 0x3FFFull;
+        uint64_t hsh = (key ^ keyBits * 0x9E3779B97F4A7C15ull) ^ (keyBits & ~drop) * 0xD6E8FEB86659FD93ull;
         const uint8_t *v = t.vram.get();
         for (uint32_t by = oy >> ys; by <= (oy + h - 1u) >> ys; ++by)
             for (uint32_t bx = ox >> xs; bx <= (ox + w - 1u) >> xs; ++bx)
@@ -772,6 +791,16 @@ namespace
                 return it->second.id;
             }
         }
+        static const uint64_t staleMax = [] { const char *e = std::getenv("HALOGEN_GPU_TEX_STALE"); return e ? uint64_t(std::atoll(e)) : 8u; }();
+        if (it != t.cache.end() && staleMax && t.frame - it->second.made <= staleMax &&
+            g_backlog.load(std::memory_order_relaxed) > (16u << 20))
+        { // the tap is behind: this key's image from <= staleMax frames ago, not a re-decode (shed load)
+            ++t.hits;
+            ++t.st[12];
+            it->second.used = t.frame;
+            if (it->second.live) it->second.live->used = t.frame;
+            return it->second.id;
+        }
         // Re-uploaded with the same bytes (the game streams textures every frame): the content key hits
         std::vector<uint32_t> pages =
             it != t.cache.end() ? std::move(it->second.pages) : pagesOf(tex0, ox, oy, w, h, t);
@@ -785,7 +814,7 @@ namespace
             auto li = t.images.find(ci->second.id);
             Tap::Live *live = li != t.images.end() ? &li->second : nullptr;
             if (live) live->used = t.frame;
-            t.cache[key] = Tap::Entry{ci->second.id, t.stamp, std::move(pages), live, t.frame};
+            t.cache[key] = Tap::Entry{ci->second.id, t.stamp, std::move(pages), live, t.frame, t.frame};
             return ci->second.id;
         }
         const uint32_t bp = uint32_t(bits(tex0, 0, 14)), bw = uint32_t(bits(tex0, 14, 6));
@@ -800,7 +829,7 @@ namespace
                 si->second.used = t.frame;
                 li->second.used = t.frame;
                 t.byContent[ckey] = Tap::Content{si->second.id, t.frame};
-                t.cache[key] = Tap::Entry{si->second.id, t.stamp, std::move(pages), &li->second, t.frame};
+                t.cache[key] = Tap::Entry{si->second.id, t.stamp, std::move(pages), &li->second, t.frame, t.frame};
                 return si->second.id;
             }
         gpuprof::Scope sc(gpuprof::Decode);
@@ -827,15 +856,21 @@ namespace
                     else c = t.clut[(csa + v) & 511u];
                     texels[size_t(y) * w + x] = c;
                 }
-        const uint64_t id = (hashBytes(reinterpret_cast<const uint8_t *>(texels.data()), texels.size() * 4u) ^
-                             (w * 131u + h)) | 1u;
+        // The source key (its blocks, crop, CLUT, TEXA) fixes the texels: a quarter of the bytes to hash for T8
+        static const bool srcId = [] { const char *e = std::getenv("HALOGEN_GPU_TEX_SRCID"); return !e || std::atoi(e); }();
+        const uint64_t id = srcId && skey ? ((skey ^ 0x5851F42D4C957F2Dull) * 0x9E3779B97F4A7C15ull) | 1u
+                                          : (hashBytes(reinterpret_cast<const uint8_t *>(texels.data()), texels.size() * 4u) ^
+                                             (w * 131u + h)) | 1u;
         static const bool trace = [] { const char *f = std::getenv("HALOGEN_FPLOG"); return f && std::strstr(f, "dectrace"); }();
         if (trace) // [tmp] item 40: what the decode bursts are
-            std::fprintf(stderr, "[dectrace] f=%llu tex0=%016llx o=%u,%u wh=%ux%u old=%d cache=%d dup=%d us=%.0f\n",
-                         (unsigned long long)t.frame, (unsigned long long)tex0, ox, oy, w, h,
+            std::fprintf(stderr, "[dectrace] f=%llu src=%d tex0=%016llx o=%u,%u wh=%ux%u rect=%llx old=%d cache=%d dup=%d us=%.0f\n",
+                         (unsigned long long)t.frame, g_decSrc, (unsigned long long)tex0, ox, oy, w, h, (unsigned long long)rect,
                          it != t.cache.end(), int(t.cache.size()), t.images.count(id) != 0,
                          std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - dt0).count());
         ++t.decodes;
+        ++t.st[8];
+        t.st[9] += srcId && skey ? 0u : size_t(w) * h * 4u / 1024u;
+        t.src[g_decSrc] += size_t(w) * h * 4u;
         ftstat::add(ftstat::Decodes, 1);
         ++t.stamp;
         t.byContent[ckey] = Tap::Content{id, t.frame};
@@ -852,7 +887,7 @@ namespace
             li = t.images.emplace(id, Tap::Live{img, 0, uint32_t(img->rgba.size() * 4u)}).first;
         }
         li->second.used = t.frame;
-        t.cache[key] = Tap::Entry{id, t.stamp, std::move(pages), &li->second, t.frame};
+        t.cache[key] = Tap::Entry{id, t.stamp, std::move(pages), &li->second, t.frame, t.frame};
         if ((t.decodes & 0x3FFu) == 1u)
             std::fprintf(stderr, "[enginetex] decodes=%llu hits=%llu content=%llu images=%zu\n",
                          static_cast<unsigned long long>(t.decodes), static_cast<unsigned long long>(t.hits),
@@ -940,6 +975,20 @@ namespace
     {
         Tap &t = *g_tap;
         if (++t.frame % kSweepEvery == 0) sweep(t);
+        static const bool log = [] { const char *f = std::getenv("HALOGEN_FPLOG"); return f && std::strstr(f, "tapstat"); }();
+        if (log && ++t.st[11] >= 300u)
+        {
+            const auto mb = [&](int i) { return double(t.st[i]) / 1048576.0; };
+            std::fprintf(stderr, "[tapstat] 300 frames: image MB ct32=%.1f ct16=%.1f t8=%.1f t4=%.1f other=%.1f calls=%llu"
+                         " clut loads=%llu skipped=%llu decodes=%llu hashedMB=%.1f drawstates=%llu stale=%llu\n", mb(0), mb(1), mb(2),
+                         mb(3), mb(4), (unsigned long long)t.st[5], (unsigned long long)t.st[6], (unsigned long long)t.st[7],
+                         (unsigned long long)t.st[8], double(t.st[9]) / 1024.0, (unsigned long long)t.st[10],
+                         (unsigned long long)t.st[12]);
+            std::fprintf(stderr, "[tapstat] decoded MB by source draw=%.1f ticket=%.1f 2d=%.1f other=%.1f\n", double(t.src[0]) / 1048576.0,
+                         double(t.src[1]) / 1048576.0, double(t.src[2]) / 1048576.0, double(t.src[3]) / 1048576.0);
+            for (uint64_t &v : t.st) v = 0;
+            for (uint64_t &v : t.src) v = 0;
+        }
     }
 }
 
@@ -981,6 +1030,7 @@ namespace
 
     DrawState drawStateNow(Tap &t, const uint8_t *direct, size_t n, const uint8_t *tag, uint64_t rect)
     {
+        ++t.st[10];
         DrawState s;
         if (direct && n) parse(t, direct, n);
         if (tag)
@@ -1068,7 +1118,9 @@ namespace
                 std::memcpy(&has, p + 4, 4);
                 std::memcpy(&rect, p + 24, 8);
                 gpuprof::Scope sc(gpuprof::DrawState);
+                g_decSrc = 0;
                 put(w, tk, drawStateNow(t, p + 32, n - 32u, has ? p + 8 : nullptr, rect));
+                g_decSrc = 3;
                 break;
             }
             case OpTex0:
@@ -1078,7 +1130,9 @@ namespace
                 std::memcpy(&tk, p, 4);
                 std::memcpy(&tex0, p + 4, 8);
                 DrawState s;
+                g_decSrc = 1;
                 s.texId = decode(t, tex0, s.w, s.h);
+                g_decSrc = 3;
                 put(w, tk, s);
                 break;
             }
@@ -1130,6 +1184,7 @@ namespace
             b.clear();
             lk.lock();
             w.queuedBytes -= sz;
+            g_backlog.store(w.queuedBytes, std::memory_order_relaxed);
             giveSpare(w, std::move(b));
             ++w.processed;
             w.done.notify_all();
@@ -1206,6 +1261,8 @@ namespace
     }
 }
 
+void (*g_workerStartHook)() = nullptr;
+
 bool enabled()
 {
     if (g_on < 0)
@@ -1225,7 +1282,11 @@ bool enabled()
         {
             g_w = new Worker();
             g_w->cur.reserve(kBatch + 4096u);
-            g_w->th = std::thread([] { ps2fpenv::threadStart("tap"); loop(*g_w); });
+            g_w->th = std::thread([] {
+                ps2fpenv::threadStart("tap");
+                if (g_workerStartHook) g_workerStartHook();
+                loop(*g_w);
+            });
             g_w->th.detach();
             std::fprintf(stderr, "[enginetex] tap on a worker thread (HALOGEN_GPU_TEX_ASYNC=0: EE thread)\n");
         }
@@ -1274,7 +1335,10 @@ void post(void (*fn)(uint64_t), uint64_t arg)
 
 uint64_t decodeHere(uint64_t tex0, uint32_t &w, uint32_t &h)
 {
-    return enabled() ? decode(*g_tap, tex0, w, h) : 0;
+    g_decSrc = 2;
+    const uint64_t id = enabled() ? decode(*g_tap, tex0, w, h) : 0;
+    g_decSrc = 3;
+    return id;
 }
 
 bool forwardIdle() { return g_w && g_fwd && g_idle; }

@@ -1412,6 +1412,7 @@ int main(int argc, char **argv)
     host.profile = std::getenv("HALOGEN_FPLOG") != nullptr;
     host.feedTiming = host.profile && std::strstr(std::getenv("HALOGEN_FPLOG"), "feedtime");
     if (host.profile && std::strstr(std::getenv("HALOGEN_FPLOG"), "sampvu")) vuworld::g_workerKickHook = eesamp::attachWorker;
+    if (host.profile && std::strstr(std::getenv("HALOGEN_FPLOG"), "samptap")) enginetex::g_workerStartHook = eesamp::attachWorker;
     if (!(host.profile && std::strstr(std::getenv("HALOGEN_FPLOG"), "coarsetimer")))
         halogen::host::requestFineTimers(); // FPLOG token coarsetimer: the old default, for comparison
     const gpudraw::Options gpuOpt = gpudraw::optionsFromEnv(); // used with HALOGEN_GPU_DRAW=1 offscreen
@@ -1574,14 +1575,18 @@ int main(int argc, char **argv)
                 const auto pct = [dt](uint64_t ns) { return 100.0 * double(ns) / (dt * 1e9); };
                 // busy: EE wall ms per engine frame outside scheduler waits (headroom at the cap)
                 const double busyMs = ef > lastEf ? (dt * 1e3 - double(idle - lastIdle) / 1e6) / double(ef - lastEf) : 0.0;
+                static uint64_t gLast = 0; // gfps: Vulkan pictures drawn per second (the window's new frames)
+                const uint64_t gNow = gpudraw::stats().frames;
                 std::fprintf(stderr,
                              "[windows-host] fplog t=%.1f present=%llu ef=%llu efps=%.2f pps=%.2f"
                              " host%%: step=%.0f gif=%.0f vsync=%.0f png=%.0f sleep=%.0f"
-                             " ee%%: gs_wait=%.1f gs_gif=%.1f busy_ms=%.2f\n",
+                             " ee%%: gs_wait=%.1f gs_gif=%.1f busy_ms=%.2f gfps=%.2f tapq=%.1fMB\n",
                              std::chrono::duration<double>(now - runStart).count(),
                              (unsigned long long)pr, (unsigned long long)ef, (ef - lastEf) / dt,
                              (pr - lastPr) / dt, pct(stepNs), pct(gifNs), pct(vsyncNs), pct(pngNs), pct(sleepNs),
-                             pct(wait - lastWait), pct(work - lastWork), busyMs);
+                             pct(wait - lastWait), pct(work - lastWork), busyMs, double(gNow - gLast) / dt,
+                             double(enginetex::memStats().queuedBytes) / 1048576.0);
+                gLast = gNow;
                 static int stallDumps = 0; // [tmp] FPLOG token stalldump: thread stacks when ef stops (twice)
                 if (ef == lastEf && ef > 0 && stallDumps < 2 && fplTok && std::strstr(fplTok, "stalldump"))
                     ++stallDumps, eesamp::dumpThreads("engine frames stopped");
@@ -1713,8 +1718,8 @@ int main(int argc, char **argv)
         if (windowed) gateSelect(selGate, pad, host.padHeld.buttons, selectHoldMs);
         if (const uint64_t mb = g_ipuMacroblocks.load(std::memory_order_relaxed); mb != ipuSeen)
             ipuSeen = mb, ipuAt = clk::now(); // a PSS movie decoded a frame
-        static const uint64_t f9Every = [&] { // FPLOG token f9everyN, offscreen: F9 every N presents (switch test)
-            const char *t = !windowed && fplTok ? std::strstr(fplTok, "f9every") : nullptr;
+        static const uint64_t f9Every = [&] { // FPLOG token f9everyN: F9 every N presents (switch test)
+            const char *t = fplTok ? std::strstr(fplTok, "f9every") : nullptr;
             return t ? std::strtoull(t + 7, nullptr, 10) : 0ull;
         }();
         if (f9Every && host.lastPresent != ~0ull && host.lastPresent > 0 && host.lastPresent % f9Every == 0 &&
