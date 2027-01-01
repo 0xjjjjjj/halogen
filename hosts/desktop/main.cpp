@@ -592,6 +592,26 @@ static void logHostAudio(const char *when)
 static bool g_enhanced = false;
 static std::atomic<bool> g_toggleReq{false}; // F9 or a held SELECT: switch pictures at the next step
 
+// HALOGEN_PGS_WIDESCREEN (item 58, docs/native-render.md): fixed aspect, -1 = the window's, 0 = off
+float pgsWideConfig(bool windowed)
+{
+    const char *e = std::getenv("HALOGEN_PGS_WIDESCREEN");
+    const char *f = std::getenv("HALOGEN_FPLOG");
+    if (e && *e == '0') return 0.0f;
+    float a = 0.0f, b = 0.0f;
+    if (e && std::sscanf(e, "%f:%f", &a, &b) == 2 && a > 0.0f && b > 0.0f) return a / b;
+    if (windowed) return -1.0f;
+    return (e && *e == '1') || (f && std::strstr(f, "pgswide")) ? 16.0f / 9.0f : 0.0f;
+}
+
+// The squeeze for a display aspect: 4:3 / aspect while the original picture is shown wider than 4:3
+float pgsSqueeze(float cfg, float windowAspect, bool original, float &aspect)
+{
+    aspect = cfg < 0.0f ? windowAspect : cfg;
+    aspect = std::min(aspect, 3.0f);
+    return original && cfg != 0.0f && aspect > 4.0f / 3.0f + 0.01f ? (4.0f / 3.0f) / aspect : 1.0f;
+}
+
 // CoN reads SELECT in play (map): holding it holdMs switches pictures, a tap reaches the game on release
 struct SelectGate
 {
@@ -682,8 +702,27 @@ private:
     bool running = true;
 };
 
+// Destination rect of a picture of display aspect `aspect` fitted in w x h (0: the whole target)
+VkOffset3D fitRect(uint32_t w, uint32_t h, float aspect, VkOffset3D &hi)
+{
+    hi = {int32_t(w), int32_t(h), 1};
+    if (!(aspect > 0.0f) || !w || !h) return {0, 0, 0};
+    const float ta = float(w) / float(h);
+    if (std::fabs(ta - aspect) < 0.005f) return {0, 0, 0};
+    if (ta > aspect)
+    { // pillarbox
+        const int32_t pw = int32_t(std::lround(float(h) * aspect)), x0 = (int32_t(w) - pw) / 2;
+        hi.x = x0 + pw;
+        return {x0, 0, 0};
+    }
+    const int32_t ph = int32_t(std::lround(float(w) / aspect)), y0 = (int32_t(h) - ph) / 2;
+    hi.y = y0 + ph;
+    return {0, y0, 0};
+}
+
+// aspect > 0: fitted at that display aspect (the target is cleared before); 0: stretched
 void blit(CommandBuffer &cmd, const Image &dst, const Image &src, uint32_t srcW,
-          uint32_t srcH)
+          uint32_t srcH, float aspect = 0.0f)
 {
     const auto &dc = dst.get_create_info();
     const auto &sc = src.get_create_info();
@@ -701,7 +740,7 @@ void blit(CommandBuffer &cmd, const Image &dst, const Image &src, uint32_t srcW,
     region.srcOffsets[1] = {int32_t(srcW), int32_t(srcH), 1};
     region.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
     region.dstSubresource.layerCount = 1;
-    region.dstOffsets[1] = {int32_t(dc.width), int32_t(dc.height), 1};
+    region.dstOffsets[0] = fitRect(dc.width, dc.height, aspect, region.dstOffsets[1]);
     vkCmdBlitImage(cmd.get_command_buffer(), src.get_image(),
                    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst.get_image(),
                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region, VK_FILTER_LINEAR);
@@ -714,7 +753,7 @@ void blit(CommandBuffer &cmd, const Image &dst, const Image &src, uint32_t srcW,
 
 // Crossfade on target (null: swapchain): both stretched as blit() does, `mix` of the original on top
 void composite(Device &device, CommandBuffer &cmd, const Image &vk, const Image &scan, float mix,
-               ImageHandle (&tmp)[2], const Image *target = nullptr)
+               ImageHandle (&tmp)[2], const Image *target = nullptr, float scanAspect = 0.0f)
 {
     const Image &sw = target ? *target : device.get_swapchain_view().get_image();
     const uint32_t w = sw.get_width(), h = sw.get_height();
@@ -732,6 +771,16 @@ void composite(Device &device, CommandBuffer &cmd, const Image &vk, const Image 
         cmd.image_barrier(*tmp[i], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                           VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, VK_PIPELINE_STAGE_TRANSFER_BIT,
                           VK_ACCESS_TRANSFER_WRITE_BIT);
+        const float fit = i == 1 ? scanAspect : 0.0f;
+        if (fit > 0.0f)
+        { // the original picture at its display aspect, black around it
+            const VkClearColorValue black = {{0.0f, 0.0f, 0.0f, 1.0f}};
+            const VkImageSubresourceRange all = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+            vkCmdClearColorImage(cmd.get_command_buffer(), tmp[i]->get_image(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                 &black, 1, &all);
+            cmd.barrier(VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_BLIT_BIT,
+                        VK_ACCESS_TRANSFER_WRITE_BIT);
+        }
         const auto &sc = src[i]->get_create_info();
         VkImageBlit region = {};
         region.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
@@ -739,7 +788,7 @@ void composite(Device &device, CommandBuffer &cmd, const Image &vk, const Image 
         region.srcOffsets[1] = {int32_t(sc.width), int32_t(sc.height), 1};
         region.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
         region.dstSubresource.layerCount = 1;
-        region.dstOffsets[1] = {int32_t(w), int32_t(h), 1};
+        region.dstOffsets[0] = fitRect(w, h, fit, region.dstOffsets[1]);
         vkCmdBlitImage(cmd.get_command_buffer(), src[i]->get_image(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                        tmp[i]->get_image(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region, VK_FILTER_LINEAR);
         cmd.image_barrier(*tmp[i], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
@@ -1114,6 +1163,8 @@ int feedReplay(Device &device, GSInterface &iface, WinHost &host, const std::str
                     char name[32];
                     std::snprintf(name, sizeof(name), "frame_%06llu_H.png", (unsigned long long)rec.frame);
                     pngs += saveScanout(device, *host.latestScanout.image, (std::filesystem::path(pngDir) / name).string());
+                    if (host.latestScanout.anamorphic)
+                        std::fprintf(stderr, "[pgswide] present %llu anamorphic=1\n", (unsigned long long)rec.frame);
                 }
                 device.next_frame_context();
                 continue;
@@ -1346,7 +1397,11 @@ int main(int argc, char **argv)
         }
     }
     if (!replayPath.empty())
+    { // PGS_WIDESCREEN=1 / W:H: the HUD squeeze on a stream recorded with the projection squeezed
+        float a = 0.0f;
+        iface.set_hud_squeeze(pgsSqueeze(pgsWideConfig(false), 0.0f, true, a));
         return feedReplay(*device, iface, host, replayPath, pngDir, pngSet);
+    }
 
     // Item 39f: a windowed run without --mc-root/--load-save keeps its card in a fixed
     // folder next to the exe (cards/mc0, seeded from the empty-card fixture when present)
@@ -1431,6 +1486,17 @@ int main(int argc, char **argv)
     // it draws everything, as before). Offscreen the G picture counts as shown, except from present
     // pgsorigN (FPLOG token; default 30 before --png-frames) to the last PNG: the F9 switch test.
     const char *fplTok = std::getenv("HALOGEN_FPLOG");
+    const float pgsCfg = pgsWideConfig(windowed);
+    float pgsAspect = 4.0f / 3.0f; // display aspect of an anamorphic scanout
+    bool shownAna = false;         // the scanout shown holds a squeezed 3D view
+    if (!windowed && pgsCfg > 0.0f && host.iface)
+    { // offscreen: fixed for the run (H PNGs stay the raw scanout, squeezed)
+        const float sq = pgsSqueeze(pgsCfg, 0.0f, true, pgsAspect);
+        drawdist::setSqueeze(sq);
+        host.iface->set_hud_squeeze(sq);
+        drawdist::setViewAspect(pgsAspect); // before the core installs the hook: it keeps this value
+        std::fprintf(stderr, "[pgswide] offscreen: aspect %.4f, x squeeze %.4f\n", pgsAspect, sq);
+    }
     const char *idleEnv = std::getenv("HALOGEN_WINHOST_PGS_IDLE");
     const bool pgsIdleOn = host.iface && !host.directGs && !(idleEnv && std::atoi(idleEnv) == 0) &&
                            !(fplTok && std::strstr(fplTok, "pgsfull"));
@@ -1965,6 +2031,31 @@ int main(int argc, char **argv)
                                   static_cast<unsigned long long>(f));
                     if (saveScanout(*device, *local.image, (std::filesystem::path(pngDir) / name).string()))
                         ++written;
+                    if (pgsCfg > 0.0f)
+                        std::fprintf(stderr, "[pgswide] present %llu anamorphic=%d\n", (unsigned long long)f,
+                                     int(local.anamorphic));
+                    if (pgsCfg > 0.0f || (fplTok && std::strstr(fplTok, "pgsshown")))
+                    { // the window's picture at 1280x720 (frame_N_S.png): pillarbox, or anamorphic at its aspect
+                        auto x = device->create_image(
+                            ImageCreateInfo::render_target(1280, 720, VK_FORMAT_R8G8B8A8_UNORM));
+                        auto cmd = device->request_command_buffer();
+                        RenderPassInfo rp;
+                        rp.num_color_attachments = 1;
+                        rp.color_attachments[0] = &x->get_view();
+                        rp.clear_attachments = 1;
+                        rp.store_attachments = 1;
+                        rp.clear_color[0].float32[3] = 1.0f;
+                        cmd->begin_render_pass(rp);
+                        cmd->end_render_pass();
+                        blit(*cmd, *x, *local.image, 0, 0, local.anamorphic ? pgsAspect : 4.0f / 3.0f);
+                        cmd->image_barrier(*x, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                           VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                                           VK_ACCESS_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                           VK_ACCESS_TRANSFER_READ_BIT);
+                        device->submit(cmd);
+                        std::snprintf(name, sizeof(name), "frame_%06llu_S.png", static_cast<unsigned long long>(f));
+                        saveScanout(*device, *x, (std::filesystem::path(pngDir) / name).string());
+                    }
                     pngNs += uint64_t((clk::now() - p0).count());
                 }
                 bool took = false;
@@ -2063,11 +2154,21 @@ int main(int argc, char **argv)
                      wsi.begin_frame())
             {
                 lastPresentAt = clk::now();
-                if (drawdist::wide())
-                { // the cull follows the picture shown: the window's aspect, the PS2's when original (F9)
+                { // the cull follows the picture shown: the window's aspect; original (F9): PGS_WIDESCREEN's
                     const auto &sc = device->get_swapchain_view().get_image();
                     const float sa = sc.get_height() ? float(sc.get_width()) / float(sc.get_height()) : 0.0f;
-                    drawdist::setViewAspect(!enh ? 0.0f : gpuOpt.aspect > 0.0f ? gpuOpt.aspect : sa);
+                    float pa = 0.0f;
+                    const float sq = pgsSqueeze(pgsCfg, sa, !enh, pa);
+                    static float lastSq = 1.0f;
+                    if (sq != lastSq)
+                        std::fprintf(stderr, "[pgswide] window aspect %.4f: x squeeze %.4f\n", pa, sq);
+                    lastSq = sq;
+                    drawdist::setSqueeze(sq);
+                    if (host.iface) host.iface->set_hud_squeeze(sq);
+                    pgsAspect = sq < 1.0f ? pa : 4.0f / 3.0f;
+                    if (drawdist::wide())
+                        drawdist::setViewAspect(!enh ? (sq < 1.0f ? pa : 0.0f)
+                                                     : gpuOpt.aspect > 0.0f ? gpuOpt.aspect : sa);
                 }
                 ImageHandle gpuImg;
                 { // mix moves toward the picture switched to once it can be shown: paraLLEl warm, a Vulkan frame
@@ -2097,10 +2198,14 @@ int main(int argc, char **argv)
                     gpuImg = shownImg;
                 }
                 if (enh || show || !shownScan || (mix > 0.0 && mix < 1.0))
+                {
                     shownScan = local.image; // enhanced: the fallback until the first engine frame
+                    shownAna = local.anamorphic;
+                }
+                const float scanAspect = shownAna ? pgsAspect : 4.0f / 3.0f; // never stretched
                 auto cmd = device->request_command_buffer();
                 if (gpuImg && shownScan && mix > 0.0 && mix < 1.0)
-                    composite(*device, *cmd, *gpuImg, *shownScan, float(mix), fadeTmp);
+                    composite(*device, *cmd, *gpuImg, *shownScan, float(mix), fadeTmp, nullptr, scanAspect);
                 else
                 {
                     auto rp = device->get_swapchain_render_pass(SwapchainRenderPass::ColorOnly);
@@ -2113,7 +2218,7 @@ int main(int argc, char **argv)
                     if (gpuImg && mix < 1.0)
                         blit(*cmd, device->get_swapchain_view().get_image(), *gpuImg, 0, 0);
                     else if (shownScan)
-                        blit(*cmd, device->get_swapchain_view().get_image(), *shownScan, 0, 0);
+                        blit(*cmd, device->get_swapchain_view().get_image(), *shownScan, 0, 0, scanAspect);
                 }
                 device->submit(cmd);
                 wsi.end_frame();

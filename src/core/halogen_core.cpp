@@ -339,7 +339,7 @@ extern "C" halogen_core *halogen_core_create(const halogen_core_config *config,
     enginedraw::install(runtime); // HALOGEN_ENGINE_DRAW / HALOGEN_GPU_DRAW; nothing without them
     fpsmode::install(runtime); // HALOGEN_FPS_MODE=60|30; nothing when unset
     godmode::install(runtime); // HALOGEN_TEST_GODMODE=1 / FPLOG health (item 39g); off by default
-    drawdist::install(runtime); // HALOGEN_DRAW_DISTANCE; wide by default with HALOGEN_GPU_DRAW=1
+    drawdist::install(runtime, true); // HALOGEN_DRAW_DISTANCE (wide with GPU_DRAW); PGS_WIDESCREEN
     texstream::install(runtime); // world texture streaming budget; FPLOG texstream
     nativewater::install(runtime); // HALOGEN_NATIVE_WATER; FPLOG water
     caveprof::install(runtime); // HALOGEN_CAVELOG; last, it chains over the hooks above
