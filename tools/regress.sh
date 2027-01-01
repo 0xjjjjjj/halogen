@@ -128,14 +128,16 @@ if want win; then
   if [ ! -d "$winhost_build" ]; then
     for s in s10:0 s04:1; do win_res+=("$s FAIL(build) no $winhost_build"); done
   else
-    ninja -C "$winhost_build" ${REGRESS_WINHOST_TARGETS:-halogen-windows-host} > "$out/win-build.log" 2>&1 \
-      && make winhost-deploy WINHOST_BUILD="$winhost_build" >> "$out/win-build.log" 2>&1
-    brc=$?
+    ninja -C "$winhost_build" ${REGRESS_WINHOST_TARGETS:-halogen-windows-host} > "$out/win-build.log" 2>&1
+    nrc=$?
+    brc=$nrc
+    [ "$nrc" = 0 ] && { make winhost-deploy WINHOST_BUILD="$winhost_build" >> "$out/win-build.log" 2>&1; brc=$?; }
     # Sandbox workaround (rule 6): /mnt/c may be read-only here even though the
     # winbridge Windows side can write C:\halogen-winhost. If the copy failed but
     # the deployed exe is byte-identical to what we just built, the host winbridge
     # runs IS the new build, so continue; anything else fails the row.
-    if [ "$brc" != 0 ]; then
+    # A failed ninja build always fails the row; only a failed deploy copy may be excused.
+    if [ "$brc" != 0 ] && [ "$nrc" = 0 ]; then
       if cmp -s "$winhost_build/halogen-windows-host.exe" /mnt/c/halogen-winhost/halogen-windows-host.exe 2>/dev/null; then
         echo "deploy: /mnt/c read-only, deployed exe identical to $winhost_build build; continuing" >> "$out/win-build.log"
         brc=0
