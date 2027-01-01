@@ -116,7 +116,8 @@ namespace
         {
             Sleep(1);
             HANDLE h = g_ee.load();
-            if (!h || std::chrono::steady_clock::now() - t0 < std::chrono::seconds(60)) continue;
+            static const int delay = std::getenv("HALOGEN_SAMP_DELAY") ? std::atoi(std::getenv("HALOGEN_SAMP_DELAY")) : 60;
+            if (!h || std::chrono::steady_clock::now() - t0 < std::chrono::seconds(delay)) continue;
             const uint64_t seq = ftstat::g_seq.load(std::memory_order_acquire); // the frame this sample is in
             if (SuspendThread(h) == DWORD(-1)) continue;
             CONTEXT c{};
@@ -232,9 +233,25 @@ namespace
         return f && std::strstr(f, "sampvu");
     }
 
+    bool hostOnly() // FPLOG token samphost: sample the thread that feeds paraLLEl instead of the EE
+    {
+        const char *f = std::getenv("HALOGEN_FPLOG");
+        return f && std::strstr(f, "samphost");
+    }
+
+    void attachHost()
+    {
+        if (!wanted() || !hostOnly()) return;
+        HANDLE h = nullptr;
+        DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &h,
+                        THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, 0);
+        if (g_ee.exchange(h)) return;
+        g_thread = std::thread(loop);
+    }
+
     void attachWorker()
     {
-        if (!wanted() || !vuOnly()) return;
+        if (!wanted() || !vuOnly() || hostOnly()) return;
         HANDLE h = nullptr;
         DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &h,
                         THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, 0);
@@ -245,7 +262,7 @@ namespace
     void attach(bool announce)
     {
         static bool announced = false;
-        if (!wanted() || vuOnly() || announced || (g_ee.load() && !announce)) return;
+        if (!wanted() || vuOnly() || hostOnly() || announced || (g_ee.load() && !announce)) return;
         announced = announce;
         HANDLE h = nullptr;
         DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &h,
