@@ -1595,6 +1595,60 @@ below 4:3 the hook calls the original unchanged. Top, bottom, near and far are n
   so a cut at the top centre is not from the side planes; next look: the far plane (1800) on the tree
   AABBs and the 3000-qword DMA budget stop above, both of which drop whole chunks.
 
+## Original renderer widescreen (item 58, 2027-01-01, agent/pgswide)
+
+The original renderer (paraLLEl-GS) shows a true 16:9 view the way PCSX2's widescreen patch for
+SLUS-20565 does: the game renders a wider field of view squeezed into its 640x448 frame
+(anamorphic) and the host shows that frame stretched to the window. 4:3 frames are never stretched.
+
+- Projection (`src/native/draw_distance.cpp`, core hosts only): `worldSetViewMatricies` (0x17b4e8)
+  builds the view, char-view and world-view matrices with `matMake*Matrix(f12 = x scale 1.0 at
+  gp-0x797c, f13 = y scale 0.4667, f14 = focal 1024)`; `P_DrawParticles` (0x186070) builds its own
+  from the x scale at gp-0x790c. Those are the two floats PCSX2's patch rewrites (0x480074 and
+  0x4800e4, 1.0 -> 0.75). Hooks on both functions multiply the float by s = (4/3) / aspect for the
+  call only and restore it (profile entries worldSetViewMatricies, P_DrawParticles, viewScaleX,
+  particleScaleX). The patch's other six words (1.33 -> 1.77 at 0x4800c4 and the cutscene copies)
+  are the frustum aspect; the item-34 side-plane hook covers them, now also installed for paraLLEl
+  (aspect 0 = PS2 planes until the host widens them). `modelDrawNoCamera` (status screen model)
+  is left alone: its screens are shown 4:3.
+- HUD (`vendor/parallel-gs` gs_interface.cpp `hud_squeeze_kick`, called from drawing_kick_append):
+  per list, the widest z-tested buffer (FBW >= 8) is the picture; after its first z-tested
+  primitive, every non-z-tested primitive into it is squeezed by s about the scissor centre
+  (vertex x and the primitive's scissor), except sprites spanning the full width (letterbox bars,
+  fades), untextured sprites at least 3/4 of the height (clears) and primitives sampling a
+  local-to-local copy (heat shimmer, already at projected places). A list starts at the
+  downsample of the target into the half-width display buffer. A list whose textured
+  primitives before the 3D cover 1/4 of the target (status screen backdrop) is a 4:3 screen: no
+  squeeze. `ScanoutResult::anamorphic` = squeeze on, 3D within the last 4 vsyncs, and neither
+  this nor the last list is a 4:3 screen. FPLOG token pgshud (or PGS_HUD_LOG) logs per vsync.
+- Host (`hosts/desktop/main.cpp`): HALOGEN_PGS_WIDESCREEN unset = on in a window wider than 4:3
+  (aspect = the window's, so F9 from a 16:9 enhanced picture keeps 16:9), 0 = off, 1 = on (offscreen
+  16:9), W:H = fixed. Offscreen it is off unless set (FPLOG token pgswide through winbridge). The
+  squeeze is 1 while the enhanced picture is shown. Every window blit of the scanout fits it: an
+  anamorphic frame at the squeeze's aspect, any other at 4:3, pillarboxed or letterboxed (also in
+  the F9 crossfade). Offscreen `frame_N_S.png` is the window's picture at 1280x720 (with pgswide or
+  FPLOG token pgsshown); `frame_N_H.png` stays the raw scanout (squeezed when wide). `--feed-replay`
+  applies the HUD squeeze with HALOGEN_PGS_WIDESCREEN=1.
+- Pictures (desktop, winbridge offscreen, HOSTCLOCK + replace; each
+  `/tmp/pgsw/view/sbs_*.png` = enhanced G | original wide H shown 16:9 | original 4:3 H):
+  Kelethin `sbs_s10_2900.png`, cave `sbs_s04_2600b.png`, fight `sbs_s14_12300.png`; as shown
+  `/tmp/pgsw/win_w10b/frame_002900_S.png` (wide), `/tmp/pgsw/win_o10s/frame_002900_S.png` (off,
+  pillarbox), status screen 4:3 while wide `/tmp/pgsw/win_wst2/frame_003410_S.png`
+  (before the 4:3-screen rule it was stretched: `/tmp/pgsw/view/wst.png`); the memory card
+  load screen (present 500, no 3D) is anamorphic=0, shown 4:3. The sides are scene
+  content and line up with the enhanced view; HUD, minimap and prompts sit where the 4:3 frame
+  has them. First cave run: black voids at the sides while the offscreen cull aspect was set
+  before the hook existed (fixed: the value is kept across install).
+- 4:3 path unchanged: a Linux feed recording of Kelethin (presents 2895-2905, projection squeezed)
+  replayed with main's halogen-desktop and this branch with HALOGEN_PGS_WIDESCREEN=0: 11/11 PNGs
+  byte-identical. Live runs differ run to run anyway (animation), so the replay is the check.
+- Tried, no effect here: paraLLEl SSAA with high_resolution_scanout and backbuffer promotion both
+  left the scanout 640x448 (the game downsamples its 1280x448 target by sprites), so the stretch
+  stays soft; not kept.
+- Open: 2D drawn at projected places after the 3D with ZTST ALWAYS (floating text over monsters,
+  if any) is squeezed twice (x toward the centre by s); none seen in the three scenes. Window
+  mode not run here (offscreen only); the laptop windowed check is the owner's.
+
 ## HUD text shimmer: field-specific font halves and SCANMSK (2026-12-29, agent/hudshimmer)
 
 - Not an EE bug. The font atlas in `BG/DATA/FONT.LMP` (texels at 0x19ad0, CLUT at the texture +0xdc,
