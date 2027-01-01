@@ -654,3 +654,4 @@ date	item	attempt	run	median	p90	status	description
 2027-01-01	r6.57	A6	win-pipe-depth	58.12	51.16	keep	cam, HALOGEN_GPU_PIPE 1/2/4 shown mean: 39.45/49.41/58.12 (min 14.19/29.19/51.16)
 2027-01-01	r6.57	A7	gvh-sweep	0.858	0.946	keep	offscreen teleport+sweep 20 G/H pairs median: main 0.922, branch 0.858, branch PIPE=1 0.946, branch STALE=0 0.871: the pipeline lag lowers agreement, stale reuse does not
 2027-01-01	r6.57	A8	regress	PASS	12/12	keep	regress livewin-merged --win 12/12, det 336/336 identical (build-render/runs/regress/20270101-142646_livewin-merged); pre-merge 12/12 (A108)
+2027-01-01	r6.36	A112	regress	PASS	897s	regress	suite PASS (12/12, --only det,replay,sigdb,smoke,gclock,desktop,win): efps s10:0:6.67s04:1:6.07s10:3:8.47s12:0:7.47 busy ms s10:0:143.63s04:1:154.14s10:3:111.97s12:0:122.11; win: s10:0 PASS efps 60.0 gmode-diff 83.3% s04:1 PASS efps 59.87 gmode-diff 99.6%; logs build-render/runs/regress/20270101-150702_integ32
