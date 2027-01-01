@@ -14,8 +14,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
+#include <vector>
 
 extern std::atomic<bool> g_eeHostTimerSaturate; // vendor ps2_memory.cpp (HALOGEN_HOSTCLOCK=1 only)
+extern uint64_t g_eeGtGen, g_eeGtIdle, g_eeGtCatch, g_eeGtPaceN, g_eeGtPaceNs; // EeScheduler.cpp
+extern uint32_t *g_eeGtPc, *g_eeGtPacePc;
 
 namespace fpsmode
 {
@@ -161,6 +165,116 @@ void onFrameEnd(const uint8_t *rdram, PS2Runtime *rt)
 }
 
 void atExit() { printWin("run", g_run); if (g_csv) std::fclose(g_csv), g_csv = nullptr; }
+} // namespace tstep
+
+// FPLOG token gtime (item 52): guest cycles per engine frame by source, top charged guest pcs
+namespace gtime
+{
+bool g_on = false, g_prof = false, g_pos = false;
+struct Frame
+{
+    uint64_t gen, idle, catchUp, paceN, paceNs, vb;
+};
+std::vector<Frame> g_win;
+uint64_t g_t0 = 0, g_lastDump = 0, g_prev[6] = {};
+bool g_have = false;
+constexpr uint32_t kSlots = 0x2000000u >> 2;
+
+uint64_t nowNs()
+{
+    return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                        std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+
+void dumpTop(const char *tag, uint32_t *a, int n)
+{
+    std::vector<std::pair<uint32_t, uint32_t>> v; // (count, index)
+    uint64_t total = 0;
+    for (uint32_t i = 0; i < kSlots; ++i)
+        if (a[i]) v.emplace_back(a[i], i), total += a[i];
+    const int k = std::min<int>(n, int(v.size()));
+    std::partial_sort(v.begin(), v.begin() + k, v.end(), std::greater<>());
+    std::fprintf(stderr, "[gtime] top %s total=%llu:", tag, (unsigned long long)total);
+    for (int i = 0; i < k; ++i)
+        std::fprintf(stderr, " %x=%u", v[i].second << 2, v[i].first);
+    std::fprintf(stderr, "\n");
+    std::memset(a, 0, size_t(kSlots) * 4u);
+}
+
+void printWin()
+{
+    if (g_win.empty()) return;
+    std::vector<uint64_t> gen;
+    double idle = 0, cu = 0, pn = 0, pns = 0, vb = 0, over = 0, gsum = 0;
+    uint64_t vbh[4] = {};
+    for (const Frame &f : g_win)
+    {
+        gen.push_back(f.gen), gsum += double(f.gen), idle += double(f.idle), cu += double(f.catchUp);
+        pn += double(f.paceN), pns += double(f.paceNs), vb += double(f.vb), ++vbh[std::min<uint64_t>(f.vb, 3)];
+        over += f.gen > 4915200u ? 1 : 0;
+    }
+    std::sort(gen.begin(), gen.end());
+    const double n = double(g_win.size());
+    const auto pct = [&](double p) { return double(gen[size_t(p * double(gen.size() - 1))]) / 1e6; };
+    std::fprintf(stderr, "[gtime] 5s frames=%zu Mcyc/frame gen mean/p50/p95/max=%.2f/%.2f/%.2f/%.2f idle=%.2f "
+                 "catch=%.2f over4.9M=%.0f%% pace/frame=%.2f (%.2f ms) vb/frame=%.2f vb0/1/2/3+=%llu/%llu/%llu/%llu\n",
+                 g_win.size(), gsum / n / 1e6, pct(0.5), pct(0.95), double(gen.back()) / 1e6, idle / n / 1e6,
+                 cu / n / 1e6, 100.0 * over / n, pn / n, pns / n / 1e6, vb / n, (unsigned long long)vbh[0],
+                 (unsigned long long)vbh[1], (unsigned long long)vbh[2], (unsigned long long)vbh[3]);
+    g_win.clear();
+}
+
+// FPLOG ppos: player 1 position once a second of wall time, for game-speed checks
+void logPos(const uint8_t *rdram, uint64_t ns, uint64_t vb)
+{
+    static uint64_t t0 = 0, next = 0, frames = 0;
+    ++frames;
+    if (!t0) t0 = ns;
+    if (ns < next) return;
+    next = (next ? next : ns) + 1000000000ull;
+    uint32_t obj;
+    std::memcpy(&obj, rdram + 0x40db70u, 4); // player 1 GameObject * (docs/game-knowledge.md section 4)
+    float p[3] = {};
+    if (obj && obj < 0x2000000u - 0x20u) std::memcpy(p, rdram + obj + 0x10u, sizeof(p));
+    std::fprintf(stderr, "[ppos] t=%.2f vb=%llu frames=%llu pos=%.1f,%.1f,%.1f\n", double(ns - t0) / 1e9,
+                 (unsigned long long)vb, (unsigned long long)frames, p[0], p[1], p[2]);
+}
+
+void onFrameEnd(const uint8_t *rdram, PS2Runtime *rt)
+{
+    const uint64_t ns = nowNs(), vb = rt->memory().gs().vsyncTick.load(std::memory_order_relaxed);
+    if (g_pos) logPos(rdram, ns, vb);
+    if (!g_prof) return;
+    const uint64_t cur[6] = {g_eeGtGen, g_eeGtIdle, g_eeGtCatch, g_eeGtPaceN, g_eeGtPaceNs, vb};
+    if (g_have)
+        g_win.push_back({cur[0] - g_prev[0], cur[1] - g_prev[1], cur[2] - g_prev[2], cur[3] - g_prev[3],
+                         cur[4] - g_prev[4], cur[5] - g_prev[5]});
+    std::memcpy(g_prev, cur, sizeof(cur));
+    g_have = true;
+    if (!g_t0) g_t0 = g_lastDump = ns;
+    if (ns - g_t0 >= 5000000000ull) printWin(), g_t0 = ns;
+    if (ns - g_lastDump >= 10000000000ull)
+    {
+        std::fprintf(stderr, "[gtime] window ending vb=%llu\n", (unsigned long long)vb);
+        dumpTop("cyc", g_eeGtPc, 40), dumpTop("pace", g_eeGtPacePc, 12), g_lastDump = ns;
+    }
+}
+
+void install()
+{
+    const char *f = std::getenv("HALOGEN_FPLOG");
+    g_pos = f && std::strstr(f, "ppos");
+    if (f && std::strstr(f, "gtime"))
+    {
+        g_eeGtPacePc = static_cast<uint32_t *>(std::calloc(kSlots, 4));
+        g_eeGtPc = static_cast<uint32_t *>(std::calloc(kSlots, 4)); // last: the scheduler checks this one
+        g_prof = g_eeGtPc && g_eeGtPacePc;
+    }
+    g_on = g_pos || g_prof;
+}
+} // namespace gtime
+namespace tstep
+{
 
 void install(PS2Runtime &runtime)
 {
@@ -184,6 +298,7 @@ void install(PS2Runtime &runtime)
 void frameEnd(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 {
     if (tstep::g_on && ctx->pc == g_frameEndAddr) tstep::onFrameEnd(rdram, rt);
+    if (gtime::g_on && ctx->pc == g_frameEndAddr) gtime::onFrameEnd(rdram, rt);
     tstep::g_inEnd = true; // until texturePackDown; a yield inside would only blur one T0 sample
     if (g_mode != ~0u && ctx->pc == g_frameEndAddr)
     {
@@ -296,8 +411,9 @@ void install(PS2Runtime &runtime)
     g_eeHostTimerSaturate.store(true);
     installFontWeave(runtime);
     tstep::install(runtime);
+    gtime::install();
     const int want = requested();
-    if (want == 0 && !tstep::g_on) return;
+    if (want == 0 && !tstep::g_on && !gtime::g_on) return;
     g_mode = want == 0 ? ~0u : want == 30 ? 1u : 0u;
     const uint32_t frameEndAddr = profile::addr("engineFrameEnd", kFrameEnd);
     if (!frameEndAddr)
