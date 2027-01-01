@@ -70,7 +70,7 @@ Non-goals: a readable decompilation of the whole game (item 13b is stopped), onl
 other projects. Why the games slow down (research 2026-12-28): on PS2 the engine drops to a 30/25 fps mode when a
 frame does not fit (big battles, particles); under PCSX2 it is far worse in caves, near fires and chasms because
 the game reads the render target back to the CPU (PCSX2 Q2 2016 report) and thrashes textures.
-Lanes: the owner's agents do items 28-33; Codex does items 31a-31g, 36, 36b, 39a-39j.
+Lanes: the owner's agents do items 28-33; Codex does items 31a-31g, 36, 36b, 39a-39k.
 - **Oracles:** PCSX2 pictures (`docs/reference/`), save states and GS dumps in the gitignored `oracle/` and
   `output/`; our emulated path for vertex-exact checks.
 
@@ -1190,6 +1190,150 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   defer the tap copy without changing what the texture cache sees (compare the FPLOG texstream counters and
   G/H frames before and after). **Gate:** regress 10/10, det unchanged; busy_ms and the sampvu worker split
   before/after on the same mash script (desktop via winbridge is fine). Log rows in docs/results.tsv.
+  PARTIAL+PROVISIONAL 2027-01-01 (Codex): variant ported and verified in-game (A1-A3: EXACT on the offline rig,
+  19.1M kicks / 0 mismatches); tap copy KEPT - the geometry-only skip is disproved (A4: 0/78754 feeds skippable);
+  local regress 9/9 with the before/after pair showing no regression (A5 + runs/regress/20270101-032212_39j).
+  --win rows WAITS ON OWNER: redeploy a fresh winhost exe, then `tools/regress.sh 39j --only det,replay,sigdb,
+  smoke,gclock,win`.
+  Re-checked 2027-01-01 04:00 after a second redeploy (03:42): the new exe still lacks both fixes
+  (no 'r6.39j' marker strings, md5 67ec17e7...; PARKING line), so the --win rows stay blocked.
+  - A1 2026-12-31 21:00 (Codex, supervised): baseline + variant reachability. Linux mash s14:3 (canonical
+    command, HALOGEN_TEST_GODMODE=2, pad_mash.txt CIRCLE/10, FPLOG busy_ms; logs /tmp/r6_39j/base1.log EXIT=124
+    expected): t>=100 s busy mean 16.9 med 8.1 ms (noisy), efps mean 53.3 min 12.6, fight reached (creatures 7/7).
+    startPC histogram over the run: 0x21d8 never appears as a kick - the variant runs only inside 0x220 kicks
+    (110182 of them) whose prologue IBNE branches on data qword 1019 lane w != 0; run220 bails those
+    (kOtherPc) and the interpreter ran them (~8192+ bails in 150 s of mashing, [tmp] counter in vu_world.cpp).
+    Boss walk (/tmp/r6_39j/bosswalk1.log): same, 0 direct 0x21d8 kicks. Offline replay rig built:
+    /tmp/r6_39j/dl_verify replays the 40 recorded variant kicks of /tmp/emitgpu/dl220.bin (all pc=0x220,
+    variant!=0, cull=0) native-vs-interpreter; current state handled=0/40 (all fall back), interpreter 136 us
+    per kick. Variant region [0x21D8,0x28A0) mapped from the live code image (/tmp/r6_39j/full.txt): entry sets
+    data[1016].y=1, own pointer setup (vi5=top+2n, vi7=top+int16(q(top+2n)[1])), loop with LQI(vi1++/vi7++),
+    switch handler 0x2500 with FSAND vi13,0x1 gating the 3rd/4th-bone blend, cull A 0x2670 (stride 4) /
+    cull B 0x2788 (stride 3), single XGKICK at 0x24a8 (E bit) -> native end pc 0x24B8. results.tsv r6.39j A1.
+  - A2 2027-01-01 02:20 (Codex, supervised): port complete, offline rig EXACT on two clean runs. run220Var
+    handles all 40 recorded variant kicks (/tmp/r6_39j/dl_verify_new, rec /tmp/emitgpu/dl220.bin): packets
+    40/40, data memory 40/40, vertices 1561/1561 max |dXY| 0 (1/16 px) max |dZ| 0; every register identical
+    (vf/vi/acc/q/i/p/pc/mac/status/clip all 0 diffs, a3b.log/a3c.log). A fresh interpreter replay reproduces
+    the recorded post registers 40/40 too (new rig line "interpreter vi vs recorded" empty), so the recording
+    is self-consistent. Bugs fixed en route: (1) LQ of integer data into vf lanes must bitcast, not assign
+    (vf4.x <- q[1019].x, vf2.y <- q[1023].y; was 1137475584.0f instead of 409.0f); (2) the stitch-count ILW at
+    0x2368 writes the vi2 REGISTER (interpreter), native had only read it into a local, leaving a stale vi2 on
+    the 40/40 kicks. Rig fact learned the hard way: dl_verify's internal interpreter replay short-circuits to
+    native unless HALOGEN_NATIVE_VU=0 is set (the DlRec native list includes 0x220), so every comparison must
+    run with it; earlier "native==interp" results from runs without it compared native against itself. Speed:
+    native 6.9-7.2 us/kick vs interpreter 110-115 us/kick (~16x) on this rig. Build note: ccache's default
+    dir is read-only in the sandbox; `CCACHE_DIR=/tmp/ccache-halogen make render` (cache seeded from
+    ~/.cache/ccache). Next: in-game HALOGEN_NATIVE_VU_CHECK over >= 500k kicks, then the tap-copy measurement.
+  - A3 2027-01-01 02:58 (Codex, supervised): in-game HALOGEN_NATIVE_VU_CHECK passes the gate with 38x margin.
+    Command `SECS=900 bash /tmp/r6_39j/check_run2.sh` (s14:3 load-save, pad_mash.txt CIRCLE/10 mash, GODMODE=2,
+    ENGINE_DRAW=replace, SKIP=0x3ff8 per the documented native-render.md precedent - native 0x3ff8 is the
+    enginedraw::emit synthesizer, not the microcode interpreter): f=26506, kicks=19,136,512, fallbacks=0,
+    mismatches=0; mismatch file check_a3b.txt empty (0 bytes). fallbacks=0 means every 0x220 variant kick the
+    run met was handled native (a run220Var multi-bone/cull bail would have counted as a fallback). First
+    attempt at 02:27 lacked SKIP: ~18% of kicks mismatched, all pc=0x3ff8 with acc/q/mac/clip diffs - by
+    design under replace, discarded; its log a3_ingame.log was then clobbered in place ~02:38 by an
+    unidentified harness run (docs/PARKING.md). Next: tap-copy BEFORE x2 (/tmp/r6_39j/tap_run.sh), then the
+    remove-vs-defer decision on the numbers.
+  - A4 2027-01-01 03:22 (Codex, supervised): tap-copy verdict = DEFER (keep the copy), removal disproved by
+    direct measurement. BEFORE x2 (/tmp/r6_39j/tap_run.sh, s14:3 CIRCLE mash, VU1_THREAD=1 + stats): PATH3 =
+    41.1%/38.2% of tap bytes (53/41 GB per 240 s); busy med 4.64/6.73 ms (mean 12.35/17.43, noisy); vu1 worker
+    dWork 12.10/11.46 ms per engine frame, dWait 2.92/2.59 (f 296->~6830). Built the geometry-only skip in
+    enginetex::feed (feedGeomOnly mirrors Tap::parse's tag walk and tracks pendingImage across ALL paths; env
+    HALOGEN_GPU_TEX_SKIPGEOM, default on) and measured its verdicts on the same mash (/tmp/r6_39j/tap_diag.log,
+    60 s): 0 of 78,754 PATH3 feeds were geometry-only - every PATH3 transfer carries TEX0-CLAMP/state-register
+    writes (desc 6-9 / flg0 desc 0xE) or IMAGE packets, so parse() consumes them and skipping the copy would
+    change what the texture cache sees. The skip never fires and its per-feed tag walk is hot-path cost, so it
+    was reverted: engine_tex.cpp is back to HEAD (the committed [tmp] r6.39j path counters stay). AFTER x2 with
+    the final binary: busy med 6.14/4.42 ms, dWork 13.87/11.36 ms/f, dWait 4.65/2.60, PATH3 39.8%/38.1% of tap
+    bytes, texstream counters identical per scenario (polysets drawn 143.0/f and 109.0/f match the BEFORE runs
+    pairwise) - no regression; logs /tmp/r6_39j/tap_{before,after}{1,2}.log. sampvu worker sampling is Windows-
+    only (ee_sampler attachWorker); the deployed winhost exe predates the vi2 fix, /mnt/c is read-only here and
+    winbridge has no file push, so the --win rows are WAITS ON OWNER (redeploy, then `tools/regress.sh 39j
+    --only det,replay,sigdb,smoke,gclock,win`).
+    [tmp] keep decisions (39k A1): the vu_world variant bail counters (g_varBail/g_varBailMulti/
+    g_varBailCull) and the dl_verify rig blocks (KICK header, PCTRACE, DL_DUMPREG, three-way vi compare)
+    STAY, [tmp]-marked: the counters document which 0x220 variant paths are not ported yet (multi-bone
+    0x2510, cull 0x2670/0x2788) and the rig blocks are how the port was proven EXACT; both are off the
+    default path or tool-only.
+- [ ] **39k. Audit hooks for mid-function yields (Codex).** Item 54 found that generated code can return early at
+  calls and backedges with the resume pc inside the function, so a hook that calls the original and then acts
+  as if it finished (reads v0, writes state, calls guest code) breaks, mostly under the guest clock. List every
+  hook that calls an original or a guest function (src/game, src/native, src/load_save.cpp, fps_mode frame-end,
+  lighting, test_godmode, HUD hooks). For each, say whether it can observe a yield and fix the ones that can
+  (act at entry, or detect a yield by the resume pc and act when the function really returns), the way item 54
+  reworked runFrontEnd/runBrowser. **Gate:** regress 11/11 (gclock included), det unchanged; a table in the
+  item of every hook with its verdict; a guest-clock 300 s s14:3 --load-save run with no missing-target.
+  PARTIAL+PROVISIONAL 2027-01-01 (Codex): audit table and both fixes done (A1), guest-clock gate passed (A2),
+  local regress 9/9 with det unchanged (A3). The weave fix is behavior-neutral by design under the default
+  FIELD_HOLD; PROVISIONAL: no hook outside the documented diagnostic-blur set can observe a yield mid-function,
+  because every post-call action is either entry-moved or on a function that cannot yield. --win rows WAITS ON
+  OWNER: after the owner redeploys the winhost exe (currently predates the 39j vi2 fix and these hooks fixes),
+  run `tools/regress.sh 39k --only det,replay,sigdb,smoke,gclock,win`.
+  Re-checked 2027-01-01 04:00: the exe redeployed at 03:42 (md5 67ec17e7..., built from no tree
+  in this checkout) still predates these fixes; --win rows stay WAITS ON OWNER.
+  - A1 2027-01-01 (Codex, supervised): audit of every hook that calls an original or guest function.
+    Mechanism (vendor reads): dispatchGuestBranch sets pc then checkpointDue; every transfer goes through
+    lookupFunction; replaceFunctionRange replaces ALL slots in [start,end] (resume re-enters the hook),
+    registerFunction only the entry slot. Flaw class: a post-call action that assumes completion (v0 read,
+    state write, guest call) runs during the yield unwind, as if the function had finished.
+    SAFE - entry-only action (all guard on ctx->pc == entry address and act before calling orig):
+      load_save runFrontEnd 0x1c8098 / runBrowser 0x253f40 (item 54 already reworked; the file carries
+      "Hooks act at entry only"); native_iop bindWrap 0x2d80a0 / callWrap 0x2d8270 (callWrap's native path
+      sets pc=$ra, calls the syscall stub and returns without invoking generated code); engine_draw
+      addToListHook 0x15eb80 and waitFinishedHook/syncWaitHook 0x15faa0 (vu1thread::sync + endFrame before
+      the call); halogen_core countDrawWaitFinished; main_headless_render fplogCreatureDraw /
+      fplogDrawWaitFinished; tex_stream wake 0x172838 (counters before g_wakeOrig, which may switch threads
+      and not return); fps_mode frameStartPacket 0x18fac0-0x18fdfc ($a2 forced at entry; a resume re-entry
+      skips the guard because pc != start, and $a2 persists in the register state).
+    N/A - full replacements that never call an original: native_sound sdRemote/sdTransToIop/queryMaxFree;
+      main_gui returnZero stubs (0x2d8270/0x2e9098); halogen_core installStubTable and the headless/stub
+      replace_range tables (pure noops); grind overrides (src/game/*.cpp via grind.cpp:390 - resume re-enters
+      GENERATED code by design, see list.cpp:269). MC_LoadGameBrowser 0x25ad38 is a call target only, not
+      hooked. lighting.cpp/hud.cpp register nothing.
+    SAFE BY CONSTRUCTION - post-call action, but the function cannot yield mid-function:
+      fps_mode getField 0x191300-0x19130c writes $v0 after g_getField; engineGetField is straight-line
+      lui/addiu/lw/jr $ra with no dispatch (disasm verified).
+      draw_distance transform 0x177a48 widens the frustum side planes, calls orig, restores after: leaf
+      function - zero jals, one jr $ra at 0x177ec4; its generated file's only dispatchGuestBranch is its own
+      Return kind (worldTransformFrustum__FP8Matrix34_0x177a48.cpp:1082). A suspension can only fire at the
+      return dispatch, i.e. after completion, and the hook restores planes before it returns - so the widen/
+      restore window is yield-invariant (/tmp/r6_39j/wtf_disasm.txt).
+    DIAGNOSTIC BLUR - post-call read of a possibly-yielding function; observe-only, no state written, off
+      the gate path: fps_mode tstep aiSteps ($v0 clamp sampled after g_aiOrig) and packDown (T0 IO sample;
+      frameEnd's comment already says a yield blurs one T0 sample); cave_prof hook<I> (post-call ns timing
+      plus the setMode kFullFrameMode read, has a resume pass-through pc != addr); draw_distance dmabudget
+      drawWorld/polyset (post-call listLeft minOut stat). HALOGEN_FPLOG/CAVELOG diagnostics only.
+    FIXED (this item):
+      fps_mode weaveCall: the mirror hold lived in weaveCall's locals, so a yield unwind dropped mirror=1 and
+      g_inFont to 0 while the font function was still suspended - a callee of the yielded transfer (e.g. the
+      engineGetField hook) ran unforced under HALOGEN_FIELD_HOLD=0 - and the saved mirror value was lost with
+      the frame. _fontPrintu jals subfontPrintu at 0x173a9c/0x173b44, so one shared flag would also let the
+      inner call restore the outer's value early. Now: per-range static MirrorHold {held, saved}; arm at entry
+      (resume re-entry keeps the original saved value), release only when $ra lands outside the hooked range
+      (a jal from inside leaves $ra at its in-range fallthrough = suspended at a call; a backedge yield
+      misclassifies harmlessly - pc stays in range and re-entry re-arms); getField forces while either hold
+      is held. Default FIELD_HOLD masks the old bug, so no det/visual change is expected.
+      test_godmode hudRunFrame 0x1c3bc0: sweep() ran after g_orig; HUDRunFrame can yield (large function
+      with calls), so the heal ran as if it had finished. Moved before the call - idempotent pure-RDRAM, and
+      this frame's draw now sees healed values; header comment updated.
+  - A2 2027-01-01 (Codex, supervised): fixes built clean (CCACHE_DIR=/tmp/ccache-halogen make -j8 render,
+    RC=0, 5.5 s). Guest-clock gate run PASSED: `env -u HALOGEN_HOSTCLOCK HALOGEN_ENGINE_DRAW=replace
+    HALOGEN_FPLOG=1 timeout 320 build-render/halogen-render bin/disc/SLUS_205.65 --max-calls 0
+    --load-save "oracle/saves/s14:3"` (RC=124 by design), log /tmp/r6_39j/gc_s14.log: "[load-save] play mode
+    v=1495", 0 missing-target lines in 1.53M, engine frames advancing to the end (ef 224 @ t=5 -> 4086 @
+    t=291 -> 4209 @ t=306, ~8 efps idle guest clock). Local regress det/replay/sigdb/smoke/gclock next;
+    --win rows WAITS ON OWNER like 39j (stale winhost exe predates these fixes).
+  - A3 2027-01-01 04:55 (Codex, supervised): local gate complete. `tools/regress.sh 39k --only
+    det,replay,sigdb,smoke,gclock` 9/9 PASS wall 696 s (out build-render/runs/regress/20270101-034531_39k,
+    results.tsv r6.36 A95): det PASS - all 336 frame hashes identical, so the weaveCall and godmode fixes
+    change nothing on the gated scenarios (default FIELD_HOLD masks the weave fix; godmode heals before the
+    draw with the same end state); replay 776/776; sigdb 7/7; gclock s10:0 play mode, missing-target 0, ef
+    +68 in last 15 s; smokes s10:0/s04:1/s10:3/s12:0 efps 6.59/6.09/7.79/7.07, busy 147/154/118/136 ms.
+    PARTIAL+PROVISIONAL: the two --win regress rows still WAITS ON OWNER - the deployed winhost exe (mtime
+    2027-01-01 01:39) predates both the 39j vi2 fix and these hooks fixes, /mnt/c is read-only here and
+    winbridge has no file push; after a redeploy run `tools/regress.sh 39k --only det,replay,sigdb,smoke,
+    gclock,win` (and the same for 39j). All local gate clauses of the item are met: hook table above,
+    det unchanged, guest-clock 300 s s14:3 with no missing-target.
 - [x] **47. Bring-your-own-disc packaging.** OWNER AGENTS. A public build must never contain game-derived code:
   the exe today statically links the recompiled Champions of Norrath code (a derivative of the game), and
   bin/disc data is the owner's. Make the release ship only our code, and build the game part on the user's

@@ -1236,6 +1236,18 @@ bool enabled()
 void feed(const uint8_t *data, uint32_t size, uint32_t frame, int path)
 {
     if (!enabled() || !data) return;
+    { // [tmp] r6.39j: kicks and bytes per GIF path through the tap
+        static uint64_t pk[5], by[5];
+        const int pi = path >= 0 && path < 4 ? path : 4;
+        pk[pi]++; by[pi] += size;
+        if (pk[0] + pk[1] + pk[2] + pk[3] + pk[4] >= 8192u)
+        {
+            std::fprintf(stderr, "[tmp] r6.39j feed kicks");
+            for (int i = 0; i < 5; ++i) std::fprintf(stderr, " p%d=%llu/%lluMB", i, (unsigned long long)pk[i], (unsigned long long)(by[i] >> 20));
+            std::fprintf(stderr, "\n");
+            for (int i = 0; i < 5; ++i) { pk[i] = 0; by[i] = 0; }
+        }
+    }
     if (g_w)
     { // host GS idle: the worker compacts its copy (the forward); the tap and the HUD see it whole
         const uint32_t head[2] = {frame, uint32_t(path)};
