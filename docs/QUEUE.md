@@ -1406,7 +1406,7 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     overlapped ~8 min (the first pkill hit the supervisor shell, not the suite); both passed independently.
     results.tsv attempt numbering for the four desktop-only rows was fixed (A100 -> A1-A4) after finding the
     row_item override ran after the attempt count.
-- [ ] **39m. Vulkan pipeline cache on disk (Codex).** First launches stall on shader pipeline compiles: the
+- [x] **39m. Vulkan pipeline cache on disk (Codex).** First launches stall on shader pipeline compiles: the
   Mac (item 53) saw 16-37 compiles of 0.15-1.05 s in the first 30 s on a cold cache, and the laptop's first
   ice-spell casts dip (item 55). Save and load a VkPipelineCache for both renderers (our draw list in
   hosts/desktop/gpu_draw*.cpp, and paraLLEl-GS/Granite, which has its own cache hooks) in a per-user cache
@@ -1442,6 +1442,22 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
      presents from F600, the item-52/48 mash pattern), twice. Pass = run 1 `pso run creates=N ms=X`
     with a visible stall contribution and run 2 the same creates at ms near 0, plus
     `pso cache ...: loaded` in run 2. --win regress rows at merge per the lane rule.
+  - A3 2027-01-01 (agent/psocache, owner's agent): the --win smokes failed rc 5 (integ33b). Cause: with no
+    cache file Granite never made a VkPipelineCache (its init is compiled out), so the exit save fell into
+    the pipeline-binary serializer and called a null vkGetPipelineKeyKHR; 0xC0000005 reaches winbridge as
+    rc 5. Fix, host only (Granite untouched, Codex's Granite diff dropped): a fresh cache when the file is
+    missing, file read/write in main.cpp over Device::init/get_pipeline_cache_* (temp file + rename),
+    `pso` counters by wrapping vkCreate{Graphics,Compute}Pipelines in the device table, periodic save under
+    gsMutex. Init line now says loaded/fresh, bytes and legacy/binaries (4090 and laptop: legacy).
+  - Gate: desktop winbridge s14:3, CIRCLE every 40 frames, 200 s: cold `pso run creates=10155 ms=22502.6`
+    (10139 of them at the paraLLEl-GS prime before t=5 s; in game +16 creates 22.6 ms), warm `loaded
+    (18528971 bytes)` creates=10155 ms=2883.4 (in game +16 at 2.1 ms). Control with HALOGEN_PIPELINE_CACHE=0:
+    ms=3021.8, so on the desktop the NVIDIA driver cache already covered it, and an empty app cache bypasses
+    it: the first launch of each build pays ~20 s of summed compile thread time (~0.6 s wall). Laptop
+    windowed 90 s: cold creates=1452 ms=544663, warm 2770 ms=541112 (first 5 s: 64 vs 1490). The laptop
+    compiles paraLLEl-GS's ~10k primed ubershader variants at ~15/s on ~6 threads the whole session; the
+    cache now carries them across runs (~1300 added per run). `tools/regress.sh psocache --win` 12/12,
+    det 336/336 identical, both win smokes rc 0 with `pso cache saved` (tsv r6.39m A1-A4, r6.36 A114).
 - [x] **47. Bring-your-own-disc packaging.** OWNER AGENTS. A public build must never contain game-derived code:
   the exe today statically links the recompiled Champions of Norrath code (a derivative of the game), and
   bin/disc data is the owner's. Make the release ship only our code, and build the game part on the user's
