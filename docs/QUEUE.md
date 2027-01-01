@@ -1066,6 +1066,40 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     `play.bat --load-save` s10:0 holds 60.00 efps. release_check PASS on the zip; planted .cpp, generated file
     name, static exe (8923 game function addresses) and an ELF slice each FAIL. Linux setup 440 s (gcc).
     Not done: macOS packaging (stub), HALOGEN_PREFAULT on Windows covers the exe image only.
+- [ ] **51. Laptop 60 in the s14 fight with the VU1 thread (emit on the GPU).** OWNER AGENTS. Goal: 60 efps on the
+  laptop in `--load-save s14:3` (goblin fight on the NW walk, ice spell mashing), enhanced, VU1 thread on.
+  **Gate:** regress --win 10/10 (det 336/336); laptop A/B vs main (walk, mash): efps mean/min, busy, worker ms.
+  PARTIAL 2026-12-31 (agent/emitgpu, vendor agent/emitgpu): host CPU cut by a third, mash efps unchanged.
+  - Measured first: with the thread on the VU1 worker is where the cost went (new FPLOG token `sampvu` samples
+    it). Laptop mash, main: worker 18-20 ms per engine frame (0xc0 27%, emit + bones 12%, processVIF1Data
+    self 10%, msvcrt copies 9%, gpuFx 6%, 0x60/0x160 bone products ~6%), EE 14.6-16.3 ms.
+  - Changes (all default on, each with an off switch): world (0x230, 4 point lights) and model (0x210/0x220,
+    4 directional lights, env UV) vertex lighting in the vertex shaders from per-draw light rows in the
+    palette buffer (Draw::lit 2; HALOGEN_GPU_LIGHT=0); emit lights only the trimmed GIF's records and bones()
+    skips unread vertices. sv:: FMAC ops skip input norm4 under DAZ (exp-255 inputs take the slow path) and
+    madd's zero-product, zero-acc lanes stay on the fast path (HALOGEN_VU_DAZ=0); boneXform (0x60, 0x160)
+    and 0x180 as sv:: ops; 0xc0 CLIP by integer compares. Vendor: posted PATH3 buffers move into the GIF
+    arbiter queue (HALOGEN_GIF_OWNED=0), VIF1 UNPACK fast path for unmasked MODE 0, CL >= WL
+    (HALOGEN_VIF_FAST=0). gpuFx sprite corners without a zero fill per kick.
+  - Checks: HALOGEN_GPU_LIGHT_CHECK=1 renders every 120th frame both ways (desktop walk: 37 frames, mean 343
+    of 2.07M pixels differ, max channel 3; frame_N_C.png beside G). HALOGEN_VU_SIMD=2: 0xc0 1.57M, bones
+    328k, 0x180 377k kicks, 0 differ. HALOGEN_VIF_FAST=2: 12.3M unpacks (mash, walk), 0 differ.
+    HALOGEN_FX_SPRITES=2: 3.9M kicks, 0 differ. regress --win 10/10, det 336/336 identical.
+  - Laptop A/B, back to back under one lock hold, thread on, enhanced (rows r6.51): mash main 49.86/46.32,
+    48.32/45.36 (EE 14.6/16.3 ms, worker 19.0/19.8 ms, EE waits on the worker 4.5/6.2 ms) -> branch
+    50.36/42.77, 45.01/38.57 (EE 10.3/11.2, worker 13.0/13.4, waits 0.3/0.1). Walk main 59.89/59.00,
+    59.77/57.75 -> branch 59.85/58.78 (worker 3.6 vs 6.7-7.5 ms at the same 41 VIF1 posts per frame); one
+    branch walk diverged into a heavier fight (66 posts per frame) and ran 48.42/45.10 at EE 10.2, worker 6.9.
+    Thread off, mash: 32.67 -> 32.52 (locked 30), busy 27.3 -> 24.2 ms.
+  - Finding: the mash is no longer host-bound. EE busy p95 13.4 ms and the worker at 55% busy, yet 38% of
+    frames span two vblanks; the EE sleeps in EeScheduler::processDueDeadlines pacing (the guest clock ahead
+    of wall time) at 7935 of 8712 vblanks. The desktop shows the same (46 efps at EE 4.7 ms, worker 7 ms).
+    So the ice spell's frames cost more than one vblank of guest time (charged cycles or modelled waits),
+    which no host speedup fixes. Both renderers slow down, as the owner saw.
+  - NEXT LEAD: what guest time the mash frame spends (item 42): cycles charged per engine frame by function
+    (FrostStorm msg_run, P_AddParticle, VU0 programs) versus the 4.9M budget, and whether the VU1/DMA waits
+    are charged as EE cycles. Then: native 0x220 variant 0x21d8 (interpreted, ~6 kicks a frame in some
+    fights; uses FSAND), the tap copy in enginetex::append (~5% of the worker), gpuFx on another thread.
 - [ ] **49. Boss cutscene slowdown and ground tile shading.** OWNER AGENTS. Owner laptop playtest 2026-12-31
   (play-fight.bat, enhanced): (1) walking NW from the s14:3 save stone into the boss cutscene slows down a lot;
   the original renderer runs well there; (2) the lighting of the square ground tiles is inconsistent from tile
@@ -1124,6 +1158,9 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   - Left: 60 needs another ~8-10 ms per frame on the laptop. 0xc0 itself (exact VU flags, ~13% of busy), emit
     lighting (~9%), the PATH3 texture copies (arbiter queue + tap batch, ~42 uploads a frame), interpreted 0x3cd0
     and 0x210 fallbacks; the VU1 thread (off, fire smears) remains the larger lever.
+  - 2026-12-31 (item 51): with the thread on the host side is a third cheaper (EE 14.6-16.3 -> 10.3-11.2 ms,
+    worker 19-20 -> 13 ms) but mashing still runs 45-50 efps: the frames now wait on guest time (EE pacing
+    waits at 91% of vblanks), not on the host. Thread off stays at 30.
   - A3 2026-12-31: laptop A/B (offscreen, FPLOG=1,gpulive,texstream[,samp], s14:3 pad_nw6, 140-170 s,
     efps mean/min over t >= 30 s; rows r6.49 A3). The cutscene fired in 3 of 16 runs; inside it main enhanced
     ran 58.96/54.87 (busy 10.4), the branch 59.73/59.08 and with the VU1 thread 59.89/59.09 (busy 6.8): the slow part is
@@ -1140,6 +1177,8 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   - NEXT LEAD: the paraLLEl feed stall with the VU1 thread (needed before F9 is safe); per-vertex lighting
     of world polysets on the GPU (emit's biggest leaf); native 0x3cf0. A save beside the boss arena would
     make the cutscene fire every run (3 of 16 here).
+  - 2026-12-31 (item 51): per-vertex lighting of world polysets and models now runs in the vertex shaders;
+    laptop walk with the thread on 59.85/58.78, worker 3.6 ms per engine frame (main 6.7-7.5).
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
   Partial run 2026-12-29 on the Demon Stone prototype already in `bin/` (SLUS_208.04, Stormfront's licensed
