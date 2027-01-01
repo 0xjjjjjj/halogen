@@ -14,4 +14,8 @@ if not defined HALOGEN_PLAY_ORIGINAL (
 )
 curl -s -X POST http://127.0.0.1:18080/api/models/unload >nul 2>&1
 cd /d %~dp0
-halogen-windows-host.exe C:\halogen\bin\disc\SLUS_205.65 --cd-root C:\halogen\bin\disc %*
+rem Every run keeps its FPLOG timing log: logs\last.log (the run before: logs\prev.log).
+if not defined HALOGEN_FPLOG set HALOGEN_FPLOG=1,ppos
+if not exist logs mkdir logs
+if exist logs\last.log move /y logs\last.log logs\prev.log >nul
+halogen-windows-host.exe C:\halogen\bin\disc\SLUS_205.65 --cd-root C:\halogen\bin\disc %* > logs\last.log 2>&1

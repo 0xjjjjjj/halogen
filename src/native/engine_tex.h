@@ -24,6 +24,7 @@ namespace enginetex
     };
     // HALOGEN_GPU_DRAW=1 and HALOGEN_GPU_DRAW_TEX not 0
     bool enabled();
+    extern void (*g_workerStartHook)(); // [tmp] FPLOG samptap: called on the tap worker as it starts
     // Every GIF transfer (gsGifTransferObserve); returns at once when disabled
     void feed(const uint8_t *data, uint32_t size, uint32_t frame = 0, int path = 0);
     // `fn` sees every fed transfer (uncompacted) with its GIF path, on the thread that runs the tap

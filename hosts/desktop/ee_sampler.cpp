@@ -234,10 +234,10 @@ namespace
         CloseHandle(snap);
     }
 
-    bool vuOnly() // FPLOG token sampvu: sample the VU1 worker thread instead of the EE
+    bool vuOnly() // FPLOG token sampvu / samptap: sample the VU1 / texture tap worker instead of the EE
     {
         const char *f = std::getenv("HALOGEN_FPLOG");
-        return f && std::strstr(f, "sampvu");
+        return f && (std::strstr(f, "sampvu") || std::strstr(f, "samptap"));
     }
 
     bool hostOnly() // FPLOG token samphost: sample the thread that feeds paraLLEl instead of the EE

@@ -22,6 +22,8 @@
 #include <string>
 #include <filesystem>
 #include <unordered_map>
+#include <unordered_set>
+#include <deque>
 #include <thread>
 #include <vector>
 
@@ -492,7 +494,7 @@ namespace
     PS2Runtime *g_rt = nullptr;
     std::atomic<bool> g_gpuWant{false};
     std::mutex g_gpuMutex;
-    GpuFrame g_gpuOut;
+    std::deque<GpuFrame> g_gpuOut; // finished captures, oldest first (under g_gpuMutex)
     GpuFrame g_gpuSpare; // the frame the host last gave back (under g_gpuMutex): its buffers are reused
     GpuFrame g_gpuReturned; // the host's previous frame, stripped into g_gpuSpare by finishGpu
     void reuseBuffers(GpuFrame &f, GpuFrame &old) // f fresh: take old's cleared vectors (capacity)
@@ -509,8 +511,13 @@ namespace
         old = GpuFrame{};
     }
     std::unordered_map<uint64_t, uint32_t> g_gpuSent; // mesh key -> build number already handed over
-    bool g_gpuReady = false;
-    bool g_gpuPending = false; // a capture the tap worker has not finished (under g_gpuMutex)
+    uint32_t g_gpuPending = 0; // captures the tap worker has not finished (under g_gpuMutex)
+    // HALOGEN_GPU_PIPE=N captures in flight (1: the old one at a time): a busy tap adds latency, not holds
+    uint32_t gpuPipe()
+    {
+        static const uint32_t n = [] { const char *e = std::getenv("HALOGEN_GPU_PIPE"); return e ? std::max(1, std::atoi(e)) : 4; }();
+        return n;
+    }
     std::vector<uint64_t> g_gpuForget; // evicted on the host (under g_gpuMutex), applied at capture
     std::vector<uint64_t> g_gpuForgetTex; // textures the host failed to create (under g_gpuMutex)
     std::atomic<uint64_t> g_memMeshes{0}, g_memMeshBytes{0}, g_memSent{0};
@@ -647,8 +654,9 @@ namespace
     bool gpuWanted()
     {
         std::lock_guard<std::mutex> lk(g_gpuMutex);
-        if (g_gpuReady || g_gpuPending || !g_gpuWant) return false;
-        g_gpuWant = false;
+        const uint32_t inFlight = g_gpuPending + uint32_t(g_gpuOut.size());
+        if (!g_gpuWant || inFlight >= gpuPipe()) return false;
+        if (inFlight + 1u >= gpuPipe()) g_gpuWant = false; // full: the host asks again when it takes
         return true;
     }
 
@@ -698,9 +706,8 @@ namespace
         }
         gpuFxExpand(f); // strips into triangles off the EE and the host's render loop
         std::lock_guard<std::mutex> lk(g_gpuMutex);
-        g_gpuOut = std::move(f);
-        g_gpuReady = true;
-        g_gpuPending = false;
+        g_gpuOut.push_back(std::move(f));
+        if (g_gpuPending) --g_gpuPending;
         delete pf;
     }
 
@@ -935,7 +942,7 @@ namespace
         if (!late || now) { finishGpu(arg); return; }
         {
             std::lock_guard<std::mutex> lk(g_gpuMutex);
-            g_gpuPending = true;
+            ++g_gpuPending;
         }
         enginetex::post(finishGpu, arg); // after this frame's ops, before frameDone's reset
     }
@@ -969,7 +976,7 @@ namespace
     {
         if (g_gdList.empty() || !g_gpu || g_gpuDump.empty())
             return false;
-        const bool idle = [] { std::lock_guard<std::mutex> lk(g_gpuMutex); return !g_gpuReady && !g_gpuPending; }();
+        const bool idle = [] { std::lock_guard<std::mutex> lk(g_gpuMutex); return g_gpuOut.empty() && !g_gpuPending; }();
         if (!idle)
             return false;
         static size_t gdIdx = 0;
@@ -986,8 +993,8 @@ namespace
         GpuFrame out;
         {
             std::lock_guard<std::mutex> lk(g_gpuMutex);
-            out = std::move(g_gpuOut);
-            g_gpuReady = false;
+            out = std::move(g_gpuOut.back());
+            g_gpuOut.clear();
         }
         gpuFxExpand(out);
         for (const GpuFrame::Draw &d : out.draws) // whole-frame dump: every texture its draws use
@@ -1099,7 +1106,7 @@ namespace
                 g_gdWindow = 1;
             }
         }
-        const bool hostIdle = [] { std::lock_guard<std::mutex> lk(g_gpuMutex); return !g_gpuReady && !g_gpuPending; }();
+        const bool hostIdle = [] { std::lock_guard<std::mutex> lk(g_gpuMutex); return g_gpuOut.empty() && !g_gpuPending; }();
         static bool everyDue = false; // _DUMP_EVERY=N: every Nth engine frame, or the next one the host allows
         if (g_gdEvery > 0 && frame % g_gdEvery == 0) everyDue = true;
         if (everyDue && hostIdle) atDump = true, everyDue = false;
@@ -1115,8 +1122,8 @@ namespace
             GpuFrame out;
             {
                 std::lock_guard<std::mutex> lk(g_gpuMutex);
-                out = std::move(g_gpuOut);
-                g_gpuReady = false;
+                out = std::move(g_gpuOut.back());
+                g_gpuOut.clear();
             }
             gpuFxExpand(out);
             for (const GpuFrame::Draw &d : out.draws) // whole-frame dump: every texture its draws use
@@ -1683,13 +1690,40 @@ bool gpuTake(GpuFrame &out)
 {
     if (!g_gpu) return false;
     GpuFrame next;
+    std::deque<GpuFrame> older;
     {
         std::lock_guard<std::mutex> lk(g_gpuMutex);
         g_gpuWant = true; // under the lock: endFrame must not see want while the old frame is untaken
-        if (!g_gpuReady) return false;
-        next = std::move(g_gpuOut);
-        g_gpuOut = GpuFrame{};
-        g_gpuReady = false;
+        if (g_gpuOut.empty()) return false;
+        next = std::move(g_gpuOut.back());
+        g_gpuOut.pop_back();
+        older.swap(g_gpuOut);
+    }
+    if (!older.empty())
+    { // the newest is drawn; the older ones' uploads and drops reach the host through it, in order
+        std::unordered_set<uint64_t> dropLater(next.texDropped.begin(), next.texDropped.end());
+        std::vector<enginetex::TexImage> tex;
+        std::vector<GpuFrame::MeshData> meshes;
+        std::vector<uint64_t> drops;
+        for (size_t i = older.size(); i-- > 0;)
+        { // newest first: a texture an older frame added and a later one dropped is left out
+            GpuFrame &o = older[i];
+            for (enginetex::TexImage &t : o.textures)
+                if (!dropLater.count(t.id)) tex.push_back(std::move(t));
+            dropLater.insert(o.texDropped.begin(), o.texDropped.end());
+        }
+        std::reverse(tex.begin(), tex.end());
+        for (GpuFrame &o : older)
+        {
+            drops.insert(drops.end(), o.texDropped.begin(), o.texDropped.end());
+            for (GpuFrame::MeshData &m : o.meshes) meshes.push_back(std::move(m));
+        }
+        for (enginetex::TexImage &t : next.textures) tex.push_back(std::move(t));
+        for (GpuFrame::MeshData &m : next.meshes) meshes.push_back(std::move(m));
+        drops.insert(drops.end(), next.texDropped.begin(), next.texDropped.end());
+        next.textures.swap(tex);
+        next.meshes.swap(meshes);
+        next.texDropped.swap(drops);
     }
     {
         std::lock_guard<std::mutex> lk(g_gpuMutex);

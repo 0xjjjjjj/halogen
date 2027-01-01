@@ -1595,6 +1595,60 @@ below 4:3 the hook calls the original unchanged. Top, bottom, near and far are n
   so a cut at the top centre is not from the side planes; next look: the far plane (1800) on the tree
   AABBs and the 3000-qword DMA budget stop above, both of which drop whole chunks.
 
+## Original renderer widescreen (item 58, 2027-01-01, agent/pgswide)
+
+The original renderer (paraLLEl-GS) shows a true 16:9 view the way PCSX2's widescreen patch for
+SLUS-20565 does: the game renders a wider field of view squeezed into its 640x448 frame
+(anamorphic) and the host shows that frame stretched to the window. 4:3 frames are never stretched.
+
+- Projection (`src/native/draw_distance.cpp`, core hosts only): `worldSetViewMatricies` (0x17b4e8)
+  builds the view, char-view and world-view matrices with `matMake*Matrix(f12 = x scale 1.0 at
+  gp-0x797c, f13 = y scale 0.4667, f14 = focal 1024)`; `P_DrawParticles` (0x186070) builds its own
+  from the x scale at gp-0x790c. Those are the two floats PCSX2's patch rewrites (0x480074 and
+  0x4800e4, 1.0 -> 0.75). Hooks on both functions multiply the float by s = (4/3) / aspect for the
+  call only and restore it (profile entries worldSetViewMatricies, P_DrawParticles, viewScaleX,
+  particleScaleX). The patch's other six words (1.33 -> 1.77 at 0x4800c4 and the cutscene copies)
+  are the frustum aspect; the item-34 side-plane hook covers them, now also installed for paraLLEl
+  (aspect 0 = PS2 planes until the host widens them). `modelDrawNoCamera` (status screen model)
+  is left alone: its screens are shown 4:3.
+- HUD (`vendor/parallel-gs` gs_interface.cpp `hud_squeeze_kick`, called from drawing_kick_append):
+  per list, the widest z-tested buffer (FBW >= 8) is the picture; after its first z-tested
+  primitive, every non-z-tested primitive into it is squeezed by s about the scissor centre
+  (vertex x and the primitive's scissor), except sprites spanning the full width (letterbox bars,
+  fades), untextured sprites at least 3/4 of the height (clears) and primitives sampling a
+  local-to-local copy (heat shimmer, already at projected places). A list starts at the
+  downsample of the target into the half-width display buffer. A list whose textured
+  primitives before the 3D cover 1/4 of the target (status screen backdrop) is a 4:3 screen: no
+  squeeze. `ScanoutResult::anamorphic` = squeeze on, 3D within the last 4 vsyncs, and neither
+  this nor the last list is a 4:3 screen. FPLOG token pgshud (or PGS_HUD_LOG) logs per vsync.
+- Host (`hosts/desktop/main.cpp`): HALOGEN_PGS_WIDESCREEN unset = on in a window wider than 4:3
+  (aspect = the window's, so F9 from a 16:9 enhanced picture keeps 16:9), 0 = off, 1 = on (offscreen
+  16:9), W:H = fixed. Offscreen it is off unless set (FPLOG token pgswide through winbridge). The
+  squeeze is 1 while the enhanced picture is shown. Every window blit of the scanout fits it: an
+  anamorphic frame at the squeeze's aspect, any other at 4:3, pillarboxed or letterboxed (also in
+  the F9 crossfade). Offscreen `frame_N_S.png` is the window's picture at 1280x720 (with pgswide or
+  FPLOG token pgsshown); `frame_N_H.png` stays the raw scanout (squeezed when wide). `--feed-replay`
+  applies the HUD squeeze with HALOGEN_PGS_WIDESCREEN=1.
+- Pictures (desktop, winbridge offscreen, HOSTCLOCK + replace; each
+  `/tmp/pgsw/view/sbs_*.png` = enhanced G | original wide H shown 16:9 | original 4:3 H):
+  Kelethin `sbs_s10_2900.png`, cave `sbs_s04_2600b.png`, fight `sbs_s14_12300.png`; as shown
+  `/tmp/pgsw/win_w10b/frame_002900_S.png` (wide), `/tmp/pgsw/win_o10s/frame_002900_S.png` (off,
+  pillarbox), status screen 4:3 while wide `/tmp/pgsw/win_wst2/frame_003410_S.png`
+  (before the 4:3-screen rule it was stretched: `/tmp/pgsw/view/wst.png`); the memory card
+  load screen (present 500, no 3D) is anamorphic=0, shown 4:3. The sides are scene
+  content and line up with the enhanced view; HUD, minimap and prompts sit where the 4:3 frame
+  has them. First cave run: black voids at the sides while the offscreen cull aspect was set
+  before the hook existed (fixed: the value is kept across install).
+- 4:3 path unchanged: a Linux feed recording of Kelethin (presents 2895-2905, projection squeezed)
+  replayed with main's halogen-desktop and this branch with HALOGEN_PGS_WIDESCREEN=0: 11/11 PNGs
+  byte-identical. Live runs differ run to run anyway (animation), so the replay is the check.
+- Tried, no effect here: paraLLEl SSAA with high_resolution_scanout and backbuffer promotion both
+  left the scanout 640x448 (the game downsamples its 1280x448 target by sprites), so the stretch
+  stays soft; not kept.
+- Open: 2D drawn at projected places after the 3D with ZTST ALWAYS (floating text over monsters,
+  if any) is squeezed twice (x toward the centre by s); none seen in the three scenes. Window
+  mode not run here (offscreen only); the laptop windowed check is the owner's.
+
 ## HUD text shimmer: field-specific font halves and SCANMSK (2026-12-29, agent/hudshimmer)
 
 - Not an EE bug. The font atlas in `BG/DATA/FONT.LMP` (texels at 0x19ad0, CLUT at the texture +0xdc,
@@ -1926,3 +1980,110 @@ Without the slice the end of the cutscene skipped 2175 polysets in 112 frames (`
 with it 47-659 per 5 s while the slices took 38-108 ms per 5 s. So the cutscene's dips are the
 world it now draws plus its streaming; the vendor fixes are general (the 2.4% store call plus part of the 9.4% timer work) and did
 not measurably lift these single runs.
+
+## Live window: pictures shown vs engine frames (item 57, 2027-01-01, agent/livewin)
+
+Owner laptop playtest 2027-01-01 (play-fight.bat, enhanced, live window, often maximized): fine at first, then
+from the mini-boss cutscene on, with the ice spell mashed and the camera turned, "sub 10 fps", stop-motion. All our
+offscreen laptop runs of those scenes held ~60 efps, because efps counts engine frames, not the pictures the window
+shows.
+
+### Windowed runs on the laptop
+
+ssh sessions on sleeperblade are session 0 (no desktop), so `--png-dir`-less runs there never open a window.
+`tools/blade_window.sh NAME EXE SECS [ARGS]` writes `C:\halogen-winhost\runs\lw\NAME.bat` (play.bat's fast-path
+env plus `LW_ENV`, the exe on the private card copy `runs\lw_card\s14` with `--max-seconds`), registers it as
+`schtasks /create /tn halogen-agent /tr ...\NAME.bat /sc once /st 23:59 /it /f` and starts it with
+`schtasks /run /tn halogen-agent`: `/it` runs it in the logged-on owner's session, so the window opens on his
+desktop. The script holds `/tmp/halogen-blade.lock` for the whole run, waits for a running game (or closes the
+owner's exe with `LW_KILL=1`), polls `NAME.done` over ssh and copies `NAME.log` to `/tmp/livewin/blade/`.
+Options: `LW_PAD` (engine-frame pad script file), `LW_MAX=1` (maximize 10 s after start through user32
+ShowWindow, `tools/blade_maxwin.ps1`, the same as the owner's maximize button), `LW_GPU=1` (nvidia-smi
+utilization and clocks each second to `NAME.gpu.csv`), `LW_SAVE`. F9 switches in a window: FPLOG token
+`f9everyN` (now window too). The log shows `Created swapchain 1280 x 896` (1920 x 1027 maximized) and
+`pace: refresh clock DXGI vblank`, `refresh 4.167 ms, guest vblank 16.668 ms (4 refreshes)` on the 240 Hz panel.
+`tools/blade_summ.py LOG...` prints efps, shown pictures (`gfps`, or the `skips frames=` render count for older
+exes), paced flips, flip p99, pps, busy, gs_wait, tap queue and GPU utilization.
+
+Test switches for the scenes: `HALOGEN_TEST_TELEPORT=x,y,z` (player 1 moved there at HUD frames 60-62; test
+only, never in launchers) with `142.4,4140.2,-116.0` and the stick west (`LX=0`) fires the mini-boss cutscene
+in every run (the old pad_nw6 walk: about half); `HALOGEN_TEST_GODMODE=2` keeps health and mana full. The owner's
+scenario: CIRCLE every 40 engine frames while walking west, and the right stick swept (`RX=0` / `RX=255` every
+90 frames). play.bat now keeps every owner run's log (`logs\last.log`, `prev.log`, FPLOG `1,ppos`).
+
+### Measured
+
+- Owner's own log (`logs\last.log`, 1280 x 896): t 35-50 s efps 53-57 but 20-46 pictures per 5 s
+  (`skips frames=20`, pacer `holds[9:20]`, flip p50 216 ms): the stop-motion. At the same time the texture tap
+  worker's queue filled to its 96 MB cap (`queued=28.5 -> 96.0MB`) and its host copies hit the 512 MB cap
+  (`capped` +3000 per 5 s, evicting images used 3-6 frames before). The GPU was not the limit (16-25% busy).
+- The picture of an engine frame is finished on the tap worker (`finishGpu`, posted behind the frame's GS
+  stream) and only one capture was in flight, so a worker backlog of L ms divides the picture rate to 1/L.
+  Offscreen runs show the same once the new FPLOG fields `gfps` (Vulkan pictures per second) and `tapq`
+  (tap queue MB) are read; efps alone never showed it.
+- Tap worker profile (FPLOG token `samptap`, the sampler on the tap thread; `tapstat`: per 300 frames image
+  upload MB by PSM, CLUT loads, decodes, hashed MB, draw states, stale reuses, decoded MB by source): the
+  camera sweep uploads ~1 GB of CT32 image data per 300 frames (400 IMAGE transfers a frame) and decodes
+  2.5-3.8 GB of texels, all of it world draws (`draw=`; 2D and fx decodes are < 5%): 17-30 decodes a frame
+  of 0.3-1 MB crops of T8 atlas pages (e.g. TBW 8, 512 x 1024 declared, crop 506 x 546) whose content changes
+  as the game streams tiles into them. Busy split: decode 52% (texel decode 15%, hashing 14%), imageData
+  15-22%, copies 15-22%, forward to the paraLLEl queue 11%. With `HALOGEN_GPU_TEX_KEEP=1` the host copies grow
+  without bound (5 GB in 100 s): new texel images, not a working set over the cap.
+
+### Fixes (all default on, each with an off switch)
+
+- Captures in flight (`HALOGEN_GPU_PIPE=N`, default 4; 1 = the old one at a time): finished captures queue,
+  the host draws the newest and hands over the older ones' textures, meshes and drops in order. A busy tap
+  now delays the picture instead of dividing its rate.
+- Stale reuse under load (`HALOGEN_GPU_TEX_STALE=K`, default 8; 0 off): while more than 16 MB of GS stream
+  wait behind the batch the worker runs, a cache key (TEX0, crop, CLUT, TEXA) whose pages changed keeps its
+  image from at most K tap frames ago instead of a re-decode. The worker sheds load and catches up (queue
+  <= 17-33 MB instead of 96 MB); exact decodes resume as soon as it keeps up.
+- Source key without the slot (`HALOGEN_GPU_TEX_SRCKEY=0`: old): the key of a decode's source blocks no
+  longer holds TBP, CBP or TW/TH, so a texture streamed into another slot (its CLUT beside it) hits instead of
+  decoding again (decodes that produced existing texels: 25752 -> 4092 in 75 s).
+- Image id from the source key (`HALOGEN_GPU_TEX_SRCID=0`: texel hash): the source key fixes the texels, so
+  the id no longer hashes the decoded texels (a quarter of the bytes for T8).
+- CLUT loads skip when the same CLUT was loaded with no image upload since (`HALOGEN_GPU_TEX_CLUTMEMO=0`:
+  off); the CLUT hash uses hashBytes, not a byte-wise FNV (loadClut 7% -> 1% of the worker).
+
+### Laptop A/B, windowed (1280 x 896 unless noted), back to back, t >= 30 s, 150 s each
+
+One exe (this branch merged with main 40bab75) with the five switches off (`HALOGEN_GPU_PIPE=1
+HALOGEN_GPU_TEX_STALE=0 _SRCKEY=0 _SRCID=0 _CLUTMEMO=0`, main's behaviour) and on, the same teleport and pads:
+west walk with CIRCLE every 40 frames into the cutscene (cut), the same with right-stick sweeps every 90 frames
+(cam), and the pad_nw6 walk from the save stone (walk); rows r6.57. (An earlier A/B against main's exe started
+main at the save stone: main has no teleport, so those main rows are a different, lighter scene.)
+
+| scene | fixes | efps mean / min | shown / s mean / min | flip p99 | busy ms | tap queue max |
+|---|---|---|---|---|---|---|
+| cut | off | 60.07 / 57.39 | 55.73 / 5.60 | 46 ms | 9.50 | 26.9 MB |
+| cut | on | 60.16 / 59.95 | 60.12 / 59.35 | 23 ms | 9.27 | 12.2 MB |
+| cam | off | 52.85 / 43.97 | 22.89 / 2.00 | 352 ms | 14.45 | 96.2 MB |
+| cam | on | 60.13 / 59.93 | 58.60 / 51.96 | 30 ms | 8.74 | 18.7 MB |
+| cam, maximized 1920 x 1027 | off | 50.56 / 39.37 | 19.58 / 2.00 | 367 ms | 16.51 | 96.1 MB |
+| cam, maximized 1920 x 1027 | on | 60.16 / 59.79 | 57.25 / 40.59 | 34 ms | 8.24 | 52.8 MB |
+| walk | off | 60.18 / 59.95 | 59.81 / 56.76 | 22 ms | 6.07 | 2.3 MB |
+| walk | on | 60.14 / 59.95 | 60.15 / 59.95 | 20 ms | 7.39 | 2.0 MB |
+| cam | main 40bab75 + teleport only | 56.08 / 47.36 | 26.43 / 2.00 | 300 ms | 12.56 | - |
+| cut | main 40bab75 + teleport only | 59.93 / 52.78 | 54.33 / 6.40 | 64 ms | 10.82 | - |
+
+pps 237-245 (core presents at the 240 Hz refresh) and GPU utilization 13-24% in every run.
+
+G/H check (offscreen, same teleport + sweep, 20 pairs at presents 2400-5250): main median 0.922; branch 0.858;
+branch with `HALOGEN_GPU_PIPE=1` 0.946; branch with `HALOGEN_GPU_TEX_STALE=0` 0.871. The stale reuse does not cost
+picture agreement; the pipeline does: the G picture lags the scanout by the tap backlog while the camera turns
+(the worst pair shows the same view shifted, no wrong textures).
+
+Pipeline depth, windowed camera sweep (shown per second mean / min): `HALOGEN_GPU_PIPE=1` 39.45 / 14.19, 2 49.41 /
+29.19, 4 (default) 58.12 / 51.16.
+
+### Left
+
+- Latency while the tap is behind (the G/H lag above); a lower stale threshold or a cheaper tap (texel decode
+  15%, hashing 14%, image uploads 15-22% of the worker) would cut it.
+- The grey ground flash between loading or death screens: not reproduced (offscreen s14:3 load, G and H fade in
+  alike; no white or untextured draws in any log). Needs a death or area change in the owner's FPLOG log.
+- With the laptop display asleep the DXGI vblank wait stops blocking (refresh reads 16 ms) and main and this
+  branch both stall the window (0 pictures, gs_wait 60%): the host holds gsMutex across a blocking present.
+  Seen only with the display off; `tools/blade_window.sh` nudges the mouse first (`tools/blade_wake.ps1`).

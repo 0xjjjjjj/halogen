@@ -8,6 +8,7 @@
 // function can yield mid-function, so the heal must not wait for it to return -
 // which keeps the HUD gauge full and the player alive. Records of unused players stay at
 // max == 0 and are skipped. HALOGEN_TEST_GODMODE=2 also refills energy (mana).
+// HALOGEN_TEST_TELEPORT=x,y,z: player 1 (player1Object +0x10) moved there at HUD frames 60-62.
 #include "test_godmode.h"
 
 #include "profile.h"
@@ -31,6 +32,9 @@ uint32_t g_stride = 0, g_curHp = 0, g_maxHp = 0, g_curMp = 0, g_maxMp = 0; // pl
 bool g_god = false, g_log = false, g_mana = false; // g_mana: =2 also refills energy (spell tests)
 uint64_t g_calls = 0, g_heals = 0;
 uint64_t g_lastLogVb = ~0ull;
+uint32_t g_player1 = 0; // player1Object (profile), the record the FPLOG ppos token reads
+bool g_tele = false;
+float g_telePos[3] = {};
 
 float f32(const uint8_t *ram, uint32_t a)
 {
@@ -62,6 +66,18 @@ bool sweep(uint8_t *rdram)
 void hudRunFrame(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 {
     if (g_god) sweep(rdram); // idempotent pure-RDRAM heal; safe before the draw, immune to a mid-function yield
+    if (g_tele && g_calls >= 60 && g_calls < 63)
+    {
+        uint32_t obj;
+        std::memcpy(&obj, rdram + g_player1, 4);
+        if (obj && obj < 0x2000000u - 0x20u)
+        {
+            std::memcpy(rdram + obj + 0x10u, g_telePos, sizeof(g_telePos));
+            if (g_calls == 60)
+                std::fprintf(stderr, "[godmode] teleport player 1 (0x%x) to %.1f,%.1f,%.1f\n", obj, g_telePos[0],
+                             g_telePos[1], g_telePos[2]);
+        }
+    }
     g_orig(rdram, ctx, rt);
     ++g_calls;
     const uint64_t vb = rt->memory().gs().vsyncTick.load(std::memory_order_relaxed);
@@ -87,7 +103,13 @@ void install(PS2Runtime &runtime)
     g_mana = god && god[0] == '2';
     const char *fpl = std::getenv("HALOGEN_FPLOG");
     g_log = fpl && std::strstr(fpl, "health") != nullptr;
-    if (!g_god && !g_log) return;
+    if (const char *t = std::getenv("HALOGEN_TEST_TELEPORT"))
+    {
+        g_player1 = profile::addr("player1Object");
+        g_tele = g_player1 && std::sscanf(t, "%f,%f,%f", &g_telePos[0], &g_telePos[1], &g_telePos[2]) == 3;
+        if (!g_tele) std::fprintf(stderr, "[godmode] HALOGEN_TEST_TELEPORT=%s: expected x,y,z; off\n", t);
+    }
+    if (!g_god && !g_log && !g_tele) return;
 
     const uint32_t hud = profile::addr("HUDRunFrame");
     g_players = profile::addr("player");
@@ -103,8 +125,8 @@ void install(PS2Runtime &runtime)
     g_hudAddr = hud;
     g_orig = runtime.lookupFunction(hud);
     runtime.registerFunction(hud, hudRunFrame);
-    std::fprintf(stderr, "[godmode] HUDRunFrame 0x%x hooked (god=%d log=%d), player array 0x%x\n",
-                 hud, int(g_god), int(g_log), g_players);
+    std::fprintf(stderr, "[godmode] HUDRunFrame 0x%x hooked (god=%d log=%d teleport=%d), player array 0x%x\n",
+                 hud, int(g_god), int(g_log), int(g_tele), g_players);
 }
 
 } // namespace godmode
