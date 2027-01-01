@@ -1204,6 +1204,43 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     (FrostStorm msg_run, P_AddParticle, VU0 programs) versus the 4.9M budget, and whether the VU1/DMA waits
     are charged as EE cycles. Then: native 0x220 variant 0x21d8 (interpreted, ~6 kicks a frame in some
     fights; uses FSAND), the tap copy in enginetex::append (~5% of the worker), gpuFx on another thread.
+  - 2026-12-31: the guest-time lead is done in item 52 (EE cycle rate, 50% in host-clock mode): mash 60 on the
+    laptop with the thread on.
+- [ ] **52. Guest time in the ice spell mash (EE cycle rate).** OWNER AGENTS. Goal: mashing the ice spell in
+  s14:3 holds 60 efps on the laptop in both renderers without changing game speed elsewhere. **Gate:** regress
+  --win 10/10 (det 336/336); laptop A/B vs main (mash, both renderers: efps mean/min, busy, vblanks per frame);
+  Kelethin and cave walks cover the same ground in the same wall time; audio and cutscenes in sync.
+  PROVISIONAL 2026-12-31 (agent/guesttime, vendor agent/guesttime).
+  - Measured (FPLOG token `gtime`: guest cycles per engine frame split into generated code, idle skips,
+    catch-up jumps and pace waits, plus the top charged guest pcs; `ppos`: player 1 position each second).
+    No VU1/DMA/VIF/GS wait is charged as EE cycles: every guest cycle comes from the generated code's
+    instruction counts (eeCharge of the whole function at entry, loop bodies at back edges) or from idle
+    skips. Laptop mash at the old rate: 5.2-7.2M generated cycles per engine frame against the 4.9M vblank
+    (100% of frames over), idle 0, 1.3-1.6 pace waits and 8-12 ms asleep per frame, 1.26-1.49 vblanks per
+    frame, 41-48 efps. The cost is world collision and drawing for the ice chunks and particles, not the
+    spell's own code: worldFindHeight 12%, drawWorldPolyset 12%, worldFindPointHeight 9%, vqDecompress 8%,
+    worldClipCubeToFrustum 7%, drawSingleParticles 3%, P_AddParticle 2%, reloadDMA 2% (a 622-instruction
+    function charged in full on each of ~96 calls a frame). Kelethin idle fight: 2.7M per frame.
+  - Fix: `HALOGEN_EE_CYCLE_RATE=P` (vendor EeScheduler): in host-clock mode generated code is charged P% of
+    its instruction count (an EE overclock, as PCSX2's EE cycle rate), default 50, 100 = old behaviour.
+    Det mode (HALOGEN_DET) and runs without HOSTCLOCK never scale. Guest time per vblank stays one vblank
+    (idle skips and catch-up fill it), so the IOP, timers and T0 (max of wall and guest) keep wall time;
+    the engine's 60 fps mode steps the AI once per engine frame, so game speed follows efps.
+  - Laptop at 50%: mash 2.6-2.75M per frame (p95 3.1M), 0 pace waits, 1.00 vblanks per frame, 59.99/59.81
+    even with gtime on (rows r6.52).
+  - A/B, laptop, back to back under one lock hold (main = halogen-windows-host.emitgpu-main.exe): mash
+    enhanced main 51.20/49.33, 47.50/36.19 (busy p50 10.3/13.1 ms, vb 1/2 = 2173/571, 1308/1005, 322/335
+    pace waits per 300 vblanks) -> branch 59.99/59.86, 59.99/59.82 (busy 11.4/12.4, vb 1/2 = 3310/2,
+    3275/22, 0 pace waits). Original renderer main 43.35/36.67 (vb 1/2 = 1267/1025) -> 51.47/47.86
+    (2290/514, 0 pace waits): what is left there is host cost (EE busy p50 19.2 ms), not guest time.
+  - Game speed: Kelethin s10:0 walk (present-keyed pad) rate 100 vs 50: same route at the same 2 s marks,
+    path 2337 vs 2365 units, 59.8/60.0 efps; cave s04:1: path 1749 vs 1748, same endpoints at the same
+    seconds. Audio: 150.0 s of samples in 150 s wall in every run, underruns 3-10 per run on both sides.
+    Boss cutscene (s14:3 pad_walk): 1472 engine frames over wall 65-90.1 s, as main's 1473 over 65-90.2 s.
+  - Gates: regress --win 10/10, det 336/336 identical (r6.36 A82). Not checked: FMV movies (they pace on
+    vblanks, which stay wall-clock) and menus at 50%.
+  - NEXT: the original renderer's host cost in the mash (EE busy 19 ms); an owner playtest of the 50%
+    default (menus, movies).
 - [ ] **49. Boss cutscene slowdown and ground tile shading.** OWNER AGENTS. Owner laptop playtest 2026-12-31
   (play-fight.bat, enhanced): (1) walking NW from the s14:3 save stone into the boss cutscene slows down a lot;
   the original renderer runs well there; (2) the lighting of the square ground tiles is inconsistent from tile
