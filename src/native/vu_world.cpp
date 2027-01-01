@@ -35,6 +35,7 @@ extern const uint8_t *g_halogenVu1Code; // set by the vendor VU1 before each nat
 namespace vuworld
 {
 uint64_t g_paths[8]; // path counters: 0x220 one-bone, two-bone, three-bone, four-bone switches
+uint64_t g_varBail = 0; // [tmp] r6.39j: 0x220 kicks taking the variant at 0x21d8 (flag word != 0)
 namespace
 {
     constexpr uint32_t kQwords = 0x400u; // VU1 data memory is 1024 qwords
@@ -682,7 +683,12 @@ namespace
     Fallback run220(VU1State &st, uint8_t *data, std::vector<uint8_t> &gif)
     {
         Mem m{data};
-        if (m.iw(1019u, 3) != 0) return kOtherPc;  // variant at 0x21d8
+        if (m.iw(1019u, 3) != 0)
+        { // [tmp] r6.39j: count the variant bails, print every 4096
+            if (++g_varBail % 4096u == 0u)
+                std::fprintf(stderr, "[tmp] r6.39j 0x220 variant bails %llu\n", (unsigned long long)g_varBail);
+            return kOtherPc; // variant at 0x21d8
+        }
         const bool cull = m.iw(1022u, 3) != 0;     // cull pass at 0x20c0 after the stitch
         const uint32_t top = st.top & 0x3FFu, n = st.itop & 0x3FFu;
         const uint32_t vi3 = top == 0x27Bu ? 0x181u : 0x2FCu;

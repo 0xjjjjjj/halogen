@@ -68,7 +68,7 @@ Non-goals: a readable decompilation of the whole game (item 13b is stopped), onl
 other projects. Why the games slow down (research 2026-12-28): on PS2 the engine drops to a 30/25 fps mode when a
 frame does not fit (big battles, particles); under PCSX2 it is far worse in caves, near fires and chasms because
 the game reads the render target back to the CPU (PCSX2 Q2 2016 report) and thrashes textures.
-Lanes: the owner's agents do items 28-33; Codex does items 31a-31g, 36, 36b, 39a-39j.
+Lanes: the owner's agents do items 28-33; Codex does items 31a-31g, 36, 36b, 39a-39k.
 - **Oracles:** PCSX2 pictures (`docs/reference/`), save states and GS dumps in the gitignored `oracle/` and
   `output/`; our emulated path for vertex-exact checks.
 
@@ -1188,6 +1188,27 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   defer the tap copy without changing what the texture cache sees (compare the FPLOG texstream counters and
   G/H frames before and after). **Gate:** regress 10/10, det unchanged; busy_ms and the sampvu worker split
   before/after on the same mash script (desktop via winbridge is fine). Log rows in docs/results.tsv.
+  - A1 2026-12-31 21:00 (Codex, supervised): baseline + variant reachability. Linux mash s14:3 (canonical
+    command, HALOGEN_TEST_GODMODE=2, pad_mash.txt CIRCLE/10, FPLOG busy_ms; logs /tmp/r6_39j/base1.log EXIT=124
+    expected): t>=100 s busy mean 16.9 med 8.1 ms (noisy), efps mean 53.3 min 12.6, fight reached (creatures 7/7).
+    startPC histogram over the run: 0x21d8 never appears as a kick - the variant runs only inside 0x220 kicks
+    (110182 of them) whose prologue IBNE branches on data qword 1019 lane w != 0; run220 bails those
+    (kOtherPc) and the interpreter ran them (~8192+ bails in 150 s of mashing, [tmp] counter in vu_world.cpp).
+    Boss walk (/tmp/r6_39j/bosswalk1.log): same, 0 direct 0x21d8 kicks. Offline replay rig built:
+    /tmp/r6_39j/dl_verify replays the 40 recorded variant kicks of /tmp/emitgpu/dl220.bin (all pc=0x220,
+    variant!=0, cull=0) native-vs-interpreter; current state handled=0/40 (all fall back), interpreter 136 us
+    per kick. Variant region [0x21D8,0x28A0) mapped from the live code image (/tmp/r6_39j/full.txt): entry sets
+    data[1016].y=1, own pointer setup (vi5=top+2n, vi7=top+int16(q(top+2n)[1])), loop with LQI(vi1++/vi7++),
+    switch handler 0x2500 with FSAND vi13,0x1 gating the 3rd/4th-bone blend, cull A 0x2670 (stride 4) /
+    cull B 0x2788 (stride 3), single XGKICK at 0x24a8 (E bit) -> native end pc 0x24B8. results.tsv r6.39j A1.
+- [ ] **39k. Audit hooks for mid-function yields (Codex).** Item 54 found that generated code can return early at
+  calls and backedges with the resume pc inside the function, so a hook that calls the original and then acts
+  as if it finished (reads v0, writes state, calls guest code) breaks, mostly under the guest clock. List every
+  hook that calls an original or a guest function (src/game, src/native, src/load_save.cpp, fps_mode frame-end,
+  lighting, test_godmode, HUD hooks). For each, say whether it can observe a yield and fix the ones that can
+  (act at entry, or detect a yield by the resume pc and act when the function really returns), the way item 54
+  reworked runFrontEnd/runBrowser. **Gate:** regress 11/11 (gclock included), det unchanged; a table in the
+  item of every hook with its verdict; a guest-clock 300 s s14:3 --load-save run with no missing-target.
 - [x] **47. Bring-your-own-disc packaging.** OWNER AGENTS. A public build must never contain game-derived code:
   the exe today statically links the recompiled Champions of Norrath code (a derivative of the game), and
   bin/disc data is the owner's. Make the release ship only our code, and build the game part on the user's
