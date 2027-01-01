@@ -322,6 +322,7 @@ add_executable(halogen-render
     src/native/test_godmode.cpp  # HALOGEN_TEST_GODMODE (item 39g)
     src/native/draw_distance.cpp  # HALOGEN_DRAW_DISTANCE (item 34)
     src/native/tex_stream.cpp  # world texture streaming budget
+    src/native/water.cpp  # HALOGEN_NATIVE_WATER (item 50)
     src/native/engine_fx.cpp  # GPU-frame effects (particles)
     src/native/engine_2d.cpp  # HUD capture for HALOGEN_GPU_DRAW
     src/native/engine_2d_classify.cpp
@@ -419,6 +420,7 @@ add_executable(halogen-reference-host
     src/native/test_godmode.cpp  # HALOGEN_TEST_GODMODE (item 39g)
     src/native/draw_distance.cpp  # HALOGEN_DRAW_DISTANCE (item 34)
     src/native/tex_stream.cpp  # world texture streaming budget
+    src/native/water.cpp  # HALOGEN_NATIVE_WATER (item 50)
     src/native/engine_fx.cpp
     src/native/engine_2d.cpp  # HUD capture for HALOGEN_GPU_DRAW
     src/native/engine_2d_classify.cpp
@@ -481,6 +483,7 @@ if(HALOGEN_HAVE_PARALLEL_GS)
     src/native/test_godmode.cpp  # HALOGEN_TEST_GODMODE (item 39g)
     src/native/draw_distance.cpp  # HALOGEN_DRAW_DISTANCE (item 34)
     src/native/tex_stream.cpp  # world texture streaming budget
+    src/native/water.cpp  # HALOGEN_NATIVE_WATER (item 50)
     src/native/engine_fx.cpp
     src/native/engine_2d.cpp  # HUD capture for HALOGEN_GPU_DRAW
     src/native/engine_2d_classify.cpp

@@ -36,6 +36,7 @@
 #include "native/test_godmode.h"
 #include "native/draw_distance.h"
 #include "native/tex_stream.h"
+#include "native/water.h"
 #include "native/ee_sampler.h"  // [tmp] item 39d: HALOGEN_FPLOG=samp EE sampler
 #include "halogen_gs_dump.h"    // r6.39h: shared PCSX2-format GS dump writer
 #include <algorithm>
@@ -663,6 +664,7 @@ int main(int argc, char* argv[])
     godmode::install(runtime); // HALOGEN_TEST_GODMODE=1 / FPLOG health (item 39g)
     drawdist::install(runtime); // HALOGEN_DRAW_DISTANCE; wide by default with HALOGEN_GPU_DRAW=1
     texstream::install(runtime); // world texture streaming budget; FPLOG texstream
+    nativewater::install(runtime); // HALOGEN_NATIVE_WATER; FPLOG water
     caveprof::install(runtime); // HALOGEN_CAVELOG; last, it chains over the hooks above
     runtime.gs().setHostPresentationMode(true, g_dumpFrames); // [tmp] A12 _R window only for dumps
 

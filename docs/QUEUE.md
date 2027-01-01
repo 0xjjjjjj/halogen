@@ -1317,6 +1317,31 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     FPLOG `ftdist` / `[tstep]` (fps_mode.cpp) on such a run to see whether T0 (HOSTCLOCK max(wall, guest)) or
     lfvb drifts; compare item 30's cave degradation and item 51's finding (EE sleeping in pacing, guest
     clock ahead of wall time).
+  - A2 2027-01-01 (agent/cavef9): re-run on main ebee53e (cycle rate 50%), FPLOG gtime/ftdist/tstep/ppos:
+    s04:1 F9 switch 55.02/36.16, 55.72/36.91, 35.47/24.07 (the third degraded: 24 efps from t ~300 to the
+    end); plain GPU walk 60.00/59.73; s04 original 39.99/31.18; s14:3 F9 59.78/37.95. Not a pacing latch:
+    in the degraded run the pad walk pins the player at (2400, 780) facing a lava field, and gtime shows
+    11.7M generated guest cycles per engine frame (2M elsewhere), 100% of frames over the 4.9M vblank,
+    2.8 pace waits (20 ms asleep) per frame, 2.44 vblanks per frame. 1.87G of the 2.89G guest cycles per
+    10 s are `smoothPatch` 0x178840's inner loop. The level has 48 water sim buffers; `drawWaterPatch`
+    keeps them in an LRU and re-inits a patch that has none with smoothPatch (~134K charged cycles); with
+    ~120 patches in that view nearly every draw missed. At the old 100% rate that is the 3-4 vblanks per
+    frame above; which runs reach the spot is pad timing, not renderer or thread (native-render.md "Cave
+    slowdown: water sim buffer thrash").
+  - Fix (46c12db): smoothPatch in C++ (`src/native/water.cpp`) with the PS2 float helpers, charged 2000
+    cycles; on with HALOGEN_HOSTCLOCK, off with HALOGEN_DET; `HALOGEN_NATIVE_WATER=0` old, `=check`
+    compares each call: 34260/34260 identical in a forced thrash (Linux). FPLOG `water` logs draws and
+    misses per frame; `HALOGEN_WATER_POOL=N` caps the pool (test). Laptop pool-16 A/B, s04 F9, 300 s:
+    original 4.6-5.8M cycles per frame at 38-47 misses, up to 100% of frames over, 0.9-1.3 pace waits;
+    native 1.0-1.9M at the same misses, 0 over, 0 pace waits.
+  - Gate runs (laptop, native exe, 600 s): s04:1 F9 switch 52.67/35.57, 53.63/35.61, 50.79/35.31 (ef_int
+    max 1.37 / 1.35 / 6.44 at the first switch's shader compiles, frames over the vblank max 9%); plain
+    GPU walk 60.00/59.81; s04 original 37.75/29.33; s14:3 F9 59.78/39.18. None of the three F9 runs walked
+    into the lava view (misses 0.1 per frame max), so the gate shows no regression; the heavy view itself
+    is covered by the pool-16 A/B. Regress --win 10/10, det 336/336 identical:
+    build-render/runs/regress/20270101-003554_cavef9.
+  - Left: the min ~35 in F9 runs and the s04 original mean 38-40 are the original renderer's host cost in
+    the cave (EE gs_wait 57-59%, host step 52-54%, paraLLEl), not guest time.
 - [ ] **49. Boss cutscene slowdown and ground tile shading.** OWNER AGENTS. Owner laptop playtest 2026-12-31
   (play-fight.bat, enhanced): (1) walking NW from the s14:3 save stone into the boss cutscene slows down a lot;
   the original renderer runs well there; (2) the lighting of the square ground tiles is inconsistent from tile
