@@ -64,6 +64,8 @@ PS2 and PCSX2 slow down), with an "original" mode (exact, paraLLEl-GS) and an "e
 any resolution, widescreen), on Windows and Linux. Champions of Norrath is the first vehicle, not the goal.
 Milestones: (M1) CoN worst scenes locked at 60 with sound; (M2) engine hooks found by signature, no hard-coded
 addresses; (M3) a second Snowblind game on the same layer with little game-specific code; (M4) the rest.
+M2 status 2027-01-01 (item 56): every native-layer address is a profile entry resolved by signature at load,
+0 hard-coded; grind override bodies and cross-build matching are M3 (see item 56).
 Non-goals: a readable decompilation of the whole game (item 13b is stopped), online play, a feature race with
 other projects. Why the games slow down (research 2026-12-28): on PS2 the engine drops to a 30/25 fps mode when a
 frame does not fit (big battles, particles); under PCSX2 it is far worse in caves, near fires and chasms because
@@ -1480,6 +1482,24 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   - Regress: new `gclock` check (default on, runs beside det): s10:0 guest clock 120 s, pass = play mode,
     no missing-target, engine frames advancing over the last 15 s. `tools/regress.sh guestclock --win` 11/11
     (the usual 10 plus gclock), det 336/336 identical, replay 776/776, win s10:0/s04:1 60.0 efps.
+- [x] **56. M2: every hook found by signature.** OWNER AGENTS. TICKED 2027-01-01 (agent/sigs). The native layer
+  writes no guest address: 151 named entries (hooks, stub ranges, return addresses, range ends, data, struct
+  offsets; 126 were constants) plus the 783 live grind overrides are the registry in `tools/sigreg.py`; `sigdb.py
+  profile` derives a recipe per entry on CoN (masked-window hash, jal anchor, gp/lui decode from a signed anchor,
+  immediate, context hash) into profiles/SLUS_205.65.json (names, offsets, addresses, 64-bit hashes; no code words).
+  `src/native/profile.cpp` re-finds all 1012 recipes (934 + 78 anchors) in the ELF at load (37-45 ms; the JSON is
+  also compiled in for hosts without profiles/) and logs `ok 1012/1012 (...; hard-coded 0; ...)`; no fallback
+  constants. Grind overrides install only where signature and exact body hash verify. Details, inventory and the
+  robustness report: docs/engine-signatures.md "Every address by signature".
+  - A1 2027-01-01: registry + recipes -> `sigdb.py check` 934/934 exactly once at the reference address, 0 literals
+    of registry addresses in native sources (the check also fails on a stale profile).
+  - A2 2027-01-01: `tools/regress.sh sigs --win` 11/11 (results.tsv r6.36 A96); det 336/336 identical and byte-equal
+    to the integ26 baseline; replay 776/776; win host `built-in ... ok 1012/1012`, s10:0 60.0 / s04:1 60.17 efps.
+  - A3 2027-01-01: `sigdb.py robust`: shift 1010/1012, datashift 1011, gpoff 1012, relink 869 (141 span sigs +
+    3 raw fragile); beta 8-20-03 483/1012, demo 793/1012, Demon Stone 51 (SDK only); 1 false positive (demo memFree).
+  - Left for M3: grind bodies (7897 CoN literals; body-gated), struct offsets inside native rewrites, vendor probe
+    tables, game-id strings; cross-build matching needs fuzzy anchors plus a call-graph check at load (struct
+    layouts differ between builds); after a merge that adds a grind override run `python3 tools/sigdb.py profile`.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
   Partial run 2026-12-29 on the Demon Stone prototype already in `bin/` (SLUS_208.04, Stormfront's licensed

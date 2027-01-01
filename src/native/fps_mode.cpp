@@ -25,24 +25,18 @@ namespace fpsmode
 {
 namespace
 {
-constexpr uint32_t kFrameEnd = 0x190a48u;      // engineFrameEnd__Fb
-constexpr uint32_t kDisable30 = 0x48441cu;     // engineDisable30fps (gp-0x35D4); init/allDone set it
-constexpr uint32_t kFullFrameMode = 0x4843e4u; // fullFrameMode: 1 = 30 fps mode
-constexpr uint32_t kTripleBuffer = 0x4843e0u;  // trippleBufferMode = mode ^ 1
-constexpr uint32_t kModeMirror = 0x484474u;    // second copy engineSetVideoMode stores
-constexpr uint32_t kSwitchToHalf = 0x48446cu;  // switchToHalfCounter (T0 slack in 30 mode)
-constexpr uint32_t kSwitchTo30 = 0x484470u;    // switchTo30Counter (missed flips in 60 mode)
 
 PS2Runtime::RecompiledFunction g_orig = nullptr;
-uint32_t g_frameEndAddr = kFrameEnd; // item 31e: profile-resolved
-// Item 31f: data addresses resolved from the profile (anchor instructions in
-// engineFrameEnd / engineSetVideoMode); constants kept as fallback. kSwitchTo30
-// has no code reference in CoN and stays a constant (docs/engine-signatures.md).
-uint32_t g_disable30 = kDisable30;
-uint32_t g_fullFrameMode = kFullFrameMode;
-uint32_t g_tripleBuffer = kTripleBuffer;
-uint32_t g_modeMirror = kModeMirror;
-uint32_t g_switchToHalf = kSwitchToHalf;
+uint32_t g_frameEndAddr = 0; // engineFrameEnd__Fb; every address below comes from the profile
+uint32_t g_disable30 = 0;     // engineDisable30fps; init/allDone set it
+uint32_t g_fullFrameMode = 0; // fullFrameMode: 1 = 30 fps mode
+uint32_t g_tripleBuffer = 0;  // trippleBufferMode = mode ^ 1
+uint32_t g_modeMirror = 0;    // second copy engineSetVideoMode stores
+uint32_t g_switchToHalf = 0;  // switchToHalfCounter (T0 slack in 30 mode)
+uint32_t g_switchTo30 = 0;    // switchTo30Counter (missed flips in 60 mode)
+uint32_t g_lfvb = 0;          // lastFrameVBlankCount: (T0 + 0x1314) / 0x2626 at frame end
+uint32_t g_field = 0;         // vblankField (byte)
+uint32_t g_player1 = 0;       // player 1 GameObject * (docs/game-knowledge.md section 4)
 const uint8_t *g_ram = nullptr;
 uint32_t g_mode = ~0u; // fullFrameMode to hold; ~0 = auto (the game's own logic)
 
@@ -53,11 +47,6 @@ uint32_t ld32(const uint8_t *ram, uint32_t a) { uint32_t v; std::memcpy(&v, ram 
 // FPLOG token tstep (item 42): per engine frame the AI steps the game ran, its mode, fields, T0
 namespace tstep
 {
-constexpr uint32_t kAiSteps = 0x1913d8u;    // engineGetAIStepCount__Fv: 1, or lastFrameVBlankCount in 30
-constexpr uint32_t kPackDown = 0x172690u;   // texturePackDown__Fv, called just before the T0 busy read
-constexpr uint32_t kLfvb = 0x486a38u;       // lastFrameVBlankCount: (T0 + 0x1314) / 0x2626 at frame end
-constexpr uint32_t kSwitchTo30 = 0x484470u; // frames in a row that found the flip queue free
-constexpr uint32_t kField = 0x48443cu;      // vblankField (byte)
 bool g_on = false, g_inEnd = false;
 PS2Runtime::RecompiledFunction g_aiOrig = nullptr, g_packOrig = nullptr;
 uint32_t g_steps = 0, g_t0busy = 0;
@@ -120,8 +109,8 @@ void onFrameEnd(const uint8_t *rdram, PS2Runtime *rt)
     const uint64_t ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                      std::chrono::steady_clock::now().time_since_epoch()).count());
     const uint64_t vb = rt->memory().gs().vsyncTick.load(std::memory_order_relaxed);
-    const uint32_t mode = ld32(rdram, g_fullFrameMode), lfvb = ld32(rdram, kLfvb);
-    const uint32_t s30 = ld32(rdram, kSwitchTo30), sHalf = ld32(rdram, g_switchToHalf);
+    const uint32_t mode = ld32(rdram, g_fullFrameMode), lfvb = ld32(rdram, g_lfvb);
+    const uint32_t s30 = ld32(rdram, g_switchTo30), sHalf = ld32(rdram, g_switchToHalf);
     g_ticks += g_steps;
     g_p.busyHist[g_p.at++ & 31u] = g_t0busy; // the previous frame's, read inside its engineFrameEnd
     if (g_p.have)
@@ -149,7 +138,7 @@ void onFrameEnd(const uint8_t *rdram, PS2Runtime *rt)
         if (g_csv)
             std::fprintf(g_csv, "%llu,%llu,%u,%u,%u,%u,%u,%u,%u,%u,%llu\n", (unsigned long long)ns,
                          (unsigned long long)vb, fields, g_steps, mode, g_t0busy, lfvb, s30, sHalf,
-                         unsigned(rdram[kField]), (unsigned long long)g_ticks);
+                         unsigned(rdram[g_field]), (unsigned long long)g_ticks);
     }
     if (!g_w.t0) g_w.t0 = ns;
     if (ns - g_w.t0 >= 5000000000ull)
@@ -233,7 +222,7 @@ void logPos(const uint8_t *rdram, uint64_t ns, uint64_t vb)
     if (ns < next) return;
     next = (next ? next : ns) + 1000000000ull;
     uint32_t obj;
-    std::memcpy(&obj, rdram + 0x40db70u, 4); // player 1 GameObject * (docs/game-knowledge.md section 4)
+    std::memcpy(&obj, rdram + g_player1, 4);
     float p[3] = {};
     if (obj && obj < 0x2000000u - 0x20u) std::memcpy(p, rdram + obj + 0x10u, sizeof(p));
     std::fprintf(stderr, "[ppos] t=%.2f vb=%llu frames=%llu pos=%.1f,%.1f,%.1f\n", double(ns - t0) / 1e9,
@@ -263,7 +252,8 @@ void onFrameEnd(const uint8_t *rdram, PS2Runtime *rt)
 void install()
 {
     const char *f = std::getenv("HALOGEN_FPLOG");
-    g_pos = f && std::strstr(f, "ppos");
+    g_player1 = f && std::strstr(f, "ppos") ? profile::addr("player1Object") : 0u;
+    g_pos = g_player1 != 0;
     if (f && std::strstr(f, "gtime"))
     {
         g_eeGtPacePc = static_cast<uint32_t *>(std::calloc(kSlots, 4));
@@ -280,12 +270,15 @@ void install(PS2Runtime &runtime)
 {
     const char *f = std::getenv("HALOGEN_FPLOG");
     if (!f || !std::strstr(f, "tstep")) return;
-    if (!runtime.hasFunction(kAiSteps) || !runtime.hasFunction(kPackDown)) return;
+    // engineGetAIStepCount: 1, or lastFrameVBlankCount in 30; texturePackDown precedes the T0 read
+    const uint32_t aiSteps_ = profile::addr("engineGetAIStepCount"), packDown_ = profile::addr("texturePackDown");
+    if (!g_lfvb || !g_switchTo30 || !g_field || !g_fullFrameMode || !g_switchToHalf) return;
+    if (!aiSteps_ || !packDown_ || !runtime.hasFunction(aiSteps_) || !runtime.hasFunction(packDown_)) return;
     g_on = true;
-    g_aiOrig = runtime.lookupFunction(kAiSteps);
-    runtime.registerFunction(kAiSteps, aiSteps);
-    g_packOrig = runtime.lookupFunction(kPackDown);
-    runtime.registerFunction(kPackDown, packDown);
+    g_aiOrig = runtime.lookupFunction(aiSteps_);
+    runtime.registerFunction(aiSteps_, aiSteps);
+    g_packOrig = runtime.lookupFunction(packDown_);
+    runtime.registerFunction(packDown_, packDown);
     if (const char *p = std::getenv("HALOGEN_TSTEP_CSV"))
     {
         g_csv = std::fopen(p, "w");
@@ -307,7 +300,7 @@ void frameEnd(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
         st32(rdram, g_tripleBuffer, g_mode ^ 1u);
         st32(rdram, g_modeMirror, g_mode);
         st32(rdram, g_switchToHalf, 0u);
-        st32(rdram, kSwitchTo30, 0u);
+        st32(rdram, g_switchTo30, 0u);
     }
     g_orig(rdram, ctx, rt);
     tstep::g_inEnd = false;
@@ -316,13 +309,10 @@ void frameEnd(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 // Font weave: in the 60 fps (field) mode subfontPrintu draws one atlas half per field, crisp only
 // on an interlaced TV. Holding the mode mirror at 1 inside the two font calls makes _fontPrintu
 // draw both halves under SCANMSK, as in the 30 fps mode. HALOGEN_FONT_WEAVE=0: the game's own path.
-constexpr uint32_t kFontPrintu = 0x173958u, kFontPrintuEnd = 0x173c04u;       // reads the mirror at 0x1739b4
-constexpr uint32_t kSubfontPrintu = 0x173408u, kSubfontPrintuEnd = 0x173954u; // and at 0x17370c/0x173728
-constexpr uint32_t kGetField = 0x191300u, kGetFieldEnd = 0x19130cu; // engineGetField__Fv
 PS2Runtime::RecompiledFunction g_fontPrintu = nullptr, g_subfontPrintu = nullptr, g_getField = nullptr;
 int g_inFont = 0; // EE thread only
 bool g_fieldHold = false;
-constexpr uint32_t kFrameStartPacket = 0x18fac0u, kFrameStartPacketEnd = 0x18fdfcu; // frameStartPacket__FUibi
+uint32_t g_frameStartPacketAddr = 0; // frameStartPacket__FUibi
 PS2Runtime::RecompiledFunction g_frameStartPacket = nullptr;
 
 // Inside the woven font calls the field reads 1, the value the 30 fps mode sees there: field 0
@@ -340,7 +330,7 @@ void getField(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 // field 1. Hold both at what the 30 fps mode draws: field 1 for the HUD, no half line for the 3D.
 void frameStartPacket(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 {
-    if (g_fieldHold && ctx->pc == kFrameStartPacket) SET_GPR_S32(ctx, 6, 0); // $a2: the field
+    if (g_fieldHold && ctx->pc == g_frameStartPacketAddr) SET_GPR_S32(ctx, 6, 0); // $a2: the field
     g_frameStartPacket(rdram, ctx, rt);
 }
 
@@ -364,18 +354,26 @@ void installFontWeave(PS2Runtime &runtime)
 {
     const char *h = std::getenv("HALOGEN_FIELD_HOLD");
     g_fieldHold = !(h && *h == '0');
-    if (!runtime.hasFunction(kGetField) || !runtime.hasFunction(kFrameStartPacket)) return;
-    g_getField = runtime.lookupFunction(kGetField);
-    runtime.replaceFunctionRange(kGetField, kGetFieldEnd, getField);
-    g_frameStartPacket = runtime.lookupFunction(kFrameStartPacket);
-    runtime.replaceFunctionRange(kFrameStartPacket, kFrameStartPacketEnd, frameStartPacket); // inclusive
+    const uint32_t getField_ = profile::addr("engineGetField"), getFieldEnd = profile::addr("engineGetFieldEnd");
+    const uint32_t fsp = profile::addr("frameStartPacket"), fspEnd = profile::addr("frameStartPacketEnd");
+    if (!getField_ || !getFieldEnd || !fsp || !fspEnd) return;
+    if (!runtime.hasFunction(getField_) || !runtime.hasFunction(fsp)) return;
+    g_getField = runtime.lookupFunction(getField_);
+    runtime.replaceFunctionRange(getField_, getFieldEnd, getField);
+    g_frameStartPacketAddr = fsp;
+    g_frameStartPacket = runtime.lookupFunction(fsp);
+    runtime.replaceFunctionRange(fsp, fspEnd, frameStartPacket); // inclusive
     const char *e = std::getenv("HALOGEN_FONT_WEAVE");
     if (e && *e == '0') return;
-    if (!runtime.hasFunction(kFontPrintu) || !runtime.hasFunction(kSubfontPrintu)) return;
-    g_fontPrintu = runtime.lookupFunction(kFontPrintu);
-    g_subfontPrintu = runtime.lookupFunction(kSubfontPrintu);
-    runtime.replaceFunctionRange(kFontPrintu, kFontPrintuEnd, fontPrintu); // inclusive ends
-    runtime.replaceFunctionRange(kSubfontPrintu, kSubfontPrintuEnd, subfontPrintu);
+    // _fontPrintu reads the mode mirror once, subfontPrintu twice; inclusive range ends
+    const uint32_t font = profile::addr("fontPrintu"), fontEnd = profile::addr("fontPrintuEnd");
+    const uint32_t sub = profile::addr("subfontPrintu"), subEnd = profile::addr("subfontPrintuEnd");
+    if (!font || !fontEnd || !sub || !subEnd || !g_modeMirror) return;
+    if (!runtime.hasFunction(font) || !runtime.hasFunction(sub)) return;
+    g_fontPrintu = runtime.lookupFunction(font);
+    g_subfontPrintu = runtime.lookupFunction(sub);
+    runtime.replaceFunctionRange(font, fontEnd, fontPrintu);
+    runtime.replaceFunctionRange(sub, subEnd, subfontPrintu);
 }
 } // namespace
 
@@ -393,7 +391,7 @@ int requested()
 
 int vblanksPerFrame()
 {
-    if (!g_ram) return 2;
+    if (!g_ram || !g_fullFrameMode) return 2;
     uint32_t v;
     std::memcpy(&v, g_ram + g_fullFrameMode, 4);
     return v ? 2 : 1;
@@ -402,11 +400,14 @@ int vblanksPerFrame()
 void install(PS2Runtime &runtime)
 {
     g_ram = runtime.memory().getRDRAM();
-    g_disable30 = profile::addrOr("engineDisable30fps", kDisable30);
-    g_fullFrameMode = profile::addrOr("fullFrameMode", kFullFrameMode);
-    g_tripleBuffer = profile::addrOr("trippleBufferMode", kTripleBuffer);
-    g_modeMirror = profile::addrOr("videoModeMirror", kModeMirror);
-    g_switchToHalf = profile::addrOr("switchToHalfCounter", kSwitchToHalf);
+    g_disable30 = profile::addr("engineDisable30fps");
+    g_fullFrameMode = profile::addr("fullFrameMode");
+    g_tripleBuffer = profile::addr("trippleBufferMode");
+    g_modeMirror = profile::addr("videoModeMirror");
+    g_switchToHalf = profile::addr("switchToHalfCounter");
+    g_switchTo30 = profile::addr("switchTo30Counter");
+    g_lfvb = profile::addr("lastFrameVBlankCount");
+    g_field = profile::addr("vblankField");
     // T0 is reset every frame (0x190ca0); a 113+ ms frame must not wrap to "slack" and pick 60 fps
     g_eeHostTimerSaturate.store(true);
     installFontWeave(runtime);
@@ -415,7 +416,13 @@ void install(PS2Runtime &runtime)
     const int want = requested();
     if (want == 0 && !tstep::g_on && !gtime::g_on) return;
     g_mode = want == 0 ? ~0u : want == 30 ? 1u : 0u;
-    const uint32_t frameEndAddr = profile::addr("engineFrameEnd", kFrameEnd);
+    if (g_mode != ~0u && !(g_disable30 && g_fullFrameMode && g_tripleBuffer && g_modeMirror && g_switchToHalf &&
+                           g_switchTo30))
+    {
+        std::fprintf(stderr, "[fpsmode] video mode words unresolved; HALOGEN_FPS_MODE ignored\n");
+        g_mode = ~0u;
+    }
+    const uint32_t frameEndAddr = profile::addr("engineFrameEnd");
     if (!frameEndAddr)
         return; // profile entry missing (addr() logged it); HALOGEN_FPS_MODE ignored
     if (!runtime.hasFunction(frameEndAddr))

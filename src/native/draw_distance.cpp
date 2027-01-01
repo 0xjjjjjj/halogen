@@ -16,12 +16,9 @@ namespace drawdist
 {
 namespace
 {
-constexpr uint32_t kTransform = 0x177a48u; // worldTransformFrustum__FP8Matrix34
-constexpr uint32_t kPlanes = 0x6eb9b0u;    // worldSetFrustum's camera-space planes; 0/1 the sides
-
 PS2Runtime::RecompiledFunction g_orig = nullptr;
-uint32_t g_transformAddr = kTransform; // item 31e: profile-resolved
-uint32_t g_planes = kPlanes;           // item 31f: profile-resolved (worldSetFrustum+0x88)
+uint32_t g_transformAddr = 0; // worldTransformFrustum__FP8Matrix34 (profile)
+uint32_t g_planes = 0;        // worldSetFrustum's camera-space planes; 0/1 the sides (profile)
 std::atomic<float> g_aspect{0.0f};
 bool g_wide = false;
 
@@ -51,31 +48,29 @@ void transform(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 }
 
 // FPLOG token dmabudget: DMA list left at worldDrawWorld, and its early stops (< 3000 left, +0x4dc)
-constexpr uint32_t kDrawWorld = 0x17ab38u; // worldDrawWorld__FP12_worldHeader
 PS2Runtime::RecompiledFunction g_drawWorldOrig = nullptr, g_polysetOrig = nullptr;
-constexpr uint32_t kPolyset = 0x179b40u; // drawWorldPolyset__FP12_worldHeaderP13PolysetHeaderi
+uint32_t g_listCap = 0, g_listBase = 0, g_listCur = 0; // the game's DMA list words (profile)
 uint32_t g_polyCalls = 0;
 void polyset(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt) { ++g_polyCalls; g_polysetOrig(rdram, ctx, rt); }
 struct Budget { uint64_t calls = 0, stops = 0, polys = 0, thin = 0; int32_t minIn = 1 << 30, minOut = 1 << 30, cap = 0;
                 uint32_t minPoly = ~0u; };
 Budget g_budget;
 
-int32_t listLeft(const uint8_t *rdram, uint32_t gp, int32_t *cap)
-{ // the game's own test: cap - (cur - base) / 8 (gp-0x3588 cap, gp-0x352c base, gp-0x3528 cur)
-    auto word = [&](int32_t off) { uint32_t v; std::memcpy(&v, rdram + ((gp + off) & 0x1FFFFFFu), 4); return v; };
-    const int32_t c = int32_t(word(-0x3588)), base = int32_t(word(-0x352c)), cur = int32_t(word(-0x3528));
+int32_t listLeft(const uint8_t *rdram, int32_t *cap)
+{ // the game's own test: cap - (cur - base) / 8
+    auto word = [&](uint32_t a) { uint32_t v; std::memcpy(&v, rdram + (a & 0x1FFFFFFu), 4); return v; };
+    const int32_t c = int32_t(word(g_listCap)), base = int32_t(word(g_listBase)), cur = int32_t(word(g_listCur));
     if (cap) *cap = c;
     return c - ((cur - base) >> 3);
 }
 
 void drawWorld(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 {
-    const uint32_t gp = GPR_U32(ctx, 28);
     Budget &b = g_budget;
-    const int32_t in = listLeft(rdram, gp, &b.cap);
+    const int32_t in = listLeft(rdram, &b.cap);
     const uint32_t p0 = g_polyCalls;
     g_drawWorldOrig(rdram, ctx, rt);
-    const int32_t out = listLeft(rdram, gp, nullptr);
+    const int32_t out = listLeft(rdram, nullptr);
     const uint32_t np = g_polyCalls - p0;
     ++b.calls;
     b.stops += out < 3000;
@@ -127,18 +122,23 @@ void install(PS2Runtime &runtime)
     const char *e = std::getenv("HALOGEN_DRAW_DISTANCE");
     const bool want = e ? std::strcmp(e, "wide") == 0 : gpuOn;
     const char *fpl = std::getenv("HALOGEN_FPLOG");
-    if (fpl && std::strstr(fpl, "dmabudget") && runtime.hasFunction(kDrawWorld))
+    const uint32_t drawWorldAddr = fpl && std::strstr(fpl, "dmabudget") ? profile::addr("worldDrawWorld") : 0u;
+    const uint32_t polysetAddr = drawWorldAddr ? profile::addr("drawWorldPolyset") : 0u;
+    g_listCap = profile::addr("drawListCap");
+    g_listBase = profile::addr("drawListBase");
+    g_listCur = profile::addr("drawListCur");
+    if (polysetAddr && g_listCap && g_listBase && g_listCur && runtime.hasFunction(drawWorldAddr))
     {
-        g_drawWorldOrig = runtime.lookupFunction(kDrawWorld);
-        runtime.registerFunction(kDrawWorld, drawWorld);
-        g_polysetOrig = runtime.lookupFunction(kPolyset);
-        runtime.registerFunction(kPolyset, polyset);
+        g_drawWorldOrig = runtime.lookupFunction(drawWorldAddr);
+        runtime.registerFunction(drawWorldAddr, drawWorld);
+        g_polysetOrig = runtime.lookupFunction(polysetAddr);
+        runtime.registerFunction(polysetAddr, polyset);
         std::fprintf(stderr, "[drawdist] dmabudget: worldDrawWorld hooked\n");
     }
     if (e && !want && std::strcmp(e, "ps2") != 0)
         std::fprintf(stderr, "[drawdist] HALOGEN_DRAW_DISTANCE=%s unknown (ps2|wide); ps2\n", e);
     if (!want) return;
-    const uint32_t transformAddr = profile::addr("worldTransformFrustum", kTransform);
+    const uint32_t transformAddr = profile::addr("worldTransformFrustum");
     if (!transformAddr)
         return; // profile entry missing (addr() logged it); ps2 cull kept
     if (!runtime.hasFunction(transformAddr))
@@ -148,7 +148,9 @@ void install(PS2Runtime &runtime)
     }
     g_transformAddr = transformAddr;
     g_orig = runtime.lookupFunction(transformAddr);
-    g_planes = profile::addrOr("frustumPlanes", kPlanes);
+    g_planes = profile::addr("frustumPlanes");
+    if (!g_planes)
+        return; // addr() logged it; ps2 cull kept
     g_aspect.store(aspectFromEnv());
     runtime.registerFunction(transformAddr, transform);
     g_wide = true;

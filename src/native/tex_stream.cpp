@@ -1,5 +1,6 @@
 // World texture streaming and its T0 budget; docs/native-render.md "World pop-in"
 #include "tex_stream.h"
+#include "profile.h"
 
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
@@ -16,22 +17,23 @@ namespace texstream
 {
 namespace
 {
-constexpr uint32_t kGp = 0x4879f0u;
-constexpr uint32_t kCacheData = 0x1727e0u;   // texCacheData__FP8_texturei: push (tex, idx) on the ring
-constexpr uint32_t kVq = 0x1712f8u;          // vqDecompress__FP8_texturei
-constexpr uint32_t kWake = 0x172838u;        // texProcessDecompress__Fv: wakes the thread, once a frame
-constexpr uint32_t kSleep = 0x2d5000u;       // SleepThread
-constexpr uint32_t kPolyset = 0x179b40u;     // drawWorldPolyset__FP12_worldHeaderP13PolysetHeaderi
-constexpr uint32_t kMissRa = 0x179c48u;      // texCacheData from drawWorldPolyset: polyset not drawn
-constexpr uint32_t kRingW = kGp - 0x1078u, kRingR = kGp - 0x1074u;
-constexpr uint32_t kDrawFlag = kGp - 0x38c4u; // 0 while a load loop precaches, 1 in play
-constexpr uint32_t kPutBlock = 0x16f5e8u;     // putBlock: one block of an uncompressed texture
-constexpr uint32_t kThreadId = kGp - 0x1088u; // texDecompressThread's id
+// Every guest address below comes from the profile at install (item 56).
+uint32_t g_cacheDataAddr = 0; // texCacheData__FP8_texturei: push (tex, idx) on the ring
+uint32_t g_vqAddr = 0;        // vqDecompress__FP8_texturei
+uint32_t g_wakeAddr = 0;      // texProcessDecompress__Fv: wakes the thread, once a frame
+uint32_t g_sleepAddr = 0;     // SleepThread
+uint32_t g_polysetAddr = 0;   // drawWorldPolyset__FP12_worldHeaderP13PolysetHeaderi
+uint32_t g_missRa = 0;        // texCacheData from drawWorldPolyset: polyset not drawn
+uint32_t g_ringW = 0, g_ringR = 0;
+uint32_t g_drawFlag = 0;      // 0 while a load loop precaches, 1 in play
+uint32_t g_putBlockAddr = 0;  // putBlock: one block of an uncompressed texture
+uint32_t g_putBlockRa = 0;    // putBlock's upload call site (log only)
+uint32_t g_threadId = 0;      // texDecompressThread's id
 constexpr uint32_t kT0 = 0x10000000u;
-constexpr uint32_t kMode30 = kGp - 0x357cu;   // nonzero in the 30 fps mode: the thread's T0 limit 0x44f6
-constexpr uint32_t kCutscene = kGp - 0x36d8u; // byte: gameLoop runs cutRunFrame while set
-constexpr uint32_t kPages = 0x6e5e80u;        // texture cache pages: 0x500 x {texture, next}
-constexpr uint32_t kFrame = kGp - 0x3548u;    // frame counter; pages used in the last 3 frames stay
+uint32_t g_mode30 = 0;        // nonzero in the 30 fps mode: the thread's T0 limit 0x44f6
+uint32_t g_cutscene = 0;      // byte: gameLoop runs cutRunFrame while set
+uint32_t g_pages = 0;         // texture cache pages: 0x500 x {texture, next}
+uint32_t g_frameCount = 0;    // frame counter; pages used in the last 3 frames stay
 
 PS2Runtime::RecompiledFunction g_cacheOrig, g_vqOrig, g_wakeOrig, g_sleepOrig, g_polyOrig, g_putOrig;
 bool g_log = false;
@@ -65,7 +67,7 @@ uint64_t g_hist[8] = {}, g_missHist[6] = {}, g_totalFrames = 0;
 uint32_t g_framePolys = 0, g_frameMisses = 0, g_run = 0, g_lastRead = 0;
 bool g_frameStarved = false;
 
-int depth(const uint8_t *ram) { return int((ld32(ram, kRingW) - ld32(ram, kRingR)) & 63u); }
+int depth(const uint8_t *ram) { return int((ld32(ram, g_ringW) - ld32(ram, g_ringR)) & 63u); }
 
 void endSlice(PS2Runtime *rt, bool timedOut, bool restoreT0 = true)
 {
@@ -91,7 +93,7 @@ void beginSlice(uint8_t *rdram, PS2Runtime *rt)
 {
     EeScheduler &ee = rt->eeScheduler();
     const GuestThread *self = ee.currentThread();
-    const int tid = int(ld32(rdram, kThreadId));
+    const int tid = int(ld32(rdram, g_threadId));
     if (!self || tid <= 0 || tid == self->id || self->currentPriority <= 1)
     {
         ++g_ss.noBoost;
@@ -106,7 +108,7 @@ void beginSlice(uint8_t *rdram, PS2Runtime *rt)
     auto &mem = rt->memory();
     g_slice.t0 = mem.readIORegister(kT0) & 0xFFFFu;
     // T0 set so the thread's own budget test (0x16f964) runs out after the slice: 576 ticks per ms
-    const uint32_t limit = ld32(rdram, kMode30) ? 0x44f6u : 0x2048u;
+    const uint32_t limit = ld32(rdram, g_mode30) ? 0x44f6u : 0x2048u;
     const uint32_t ticks = std::min<uint32_t>(limit, g_sliceUs * 576u / 1000u);
     g_slice.base = std::min(g_slice.t0, limit - ticks);
     mem.writeIORegister(kT0, g_slice.base);
@@ -128,8 +130,8 @@ void putBlock(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 
 void cacheData(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 {
-    if (GPR_U32(ctx, 31) == kMissRa) ++g_frameMisses;
-    if (((ld32(rdram, kRingW) + 1u) & 63u) == ld32(rdram, kRingR)) ++g_w.drops;
+    if (GPR_U32(ctx, 31) == g_missRa) ++g_frameMisses;
+    if (((ld32(rdram, g_ringW) + 1u) & 63u) == ld32(rdram, g_ringR)) ++g_w.drops;
     g_cacheOrig(rdram, ctx, rt);
 }
 
@@ -146,7 +148,7 @@ void vq(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 void sleep(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 {
     if (g_slice.on && rt->eeScheduler().currentThreadId() == g_slice.tid) endSlice(rt, false);
-    if (g_log && GPR_U32(ctx, 31) == 0x16f940u)
+    if (g_log && GPR_U32(ctx, 31) == g_putBlockRa)
     { // the decompress thread's loop going back to sleep
         ++g_w.sleeps;
         if (depth(rdram) == 0) ++g_w.idleSleeps;
@@ -203,11 +205,11 @@ void report()
 
 uint32_t pinnedPages(const uint8_t *ram)
 { // the allocator skips a page whose texture was used in the last 3 frames (0x16fa54)
-    const int32_t keep = int32_t(ld32(ram, kFrame)) - 3;
+    const int32_t keep = int32_t(ld32(ram, g_frameCount)) - 3;
     uint32_t n = 0;
     for (uint32_t i = 0; i < 0x500u; ++i)
     {
-        const uint32_t tex = ld32(ram, kPages + 8u * i) & 0x1FFFFFFu;
+        const uint32_t tex = ld32(ram, g_pages + 8u * i) & 0x1FFFFFFu;
         n += tex != 0 && keep < int32_t(ld32(ram, tex + 0x1cu));
     }
     return n;
@@ -220,12 +222,12 @@ void wake(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 {
     Win &w = g_w;
     ++g_wakes;
-    if (g_log && (rdram[kCutscene] != 0) != g_cut)
+    if (g_log && (rdram[g_cutscene] != 0) != g_cut)
     {
         g_cut = !g_cut;
         std::fprintf(stderr, "[texstream] cutscene %s at wake %llu\n", g_cut ? "on" : "off", u(g_wakes));
     }
-    if (g_log && rdram[kDrawFlag] != 0)
+    if (g_log && rdram[g_drawFlag] != 0)
     {
         const uint32_t drawn = g_framePolys - std::min(g_framePolys, g_frameMisses);
         ++g_hist[bucket(drawn)];
@@ -242,7 +244,7 @@ void wake(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
         w.wakeT0Min = std::min(w.wakeT0Min, t0);
         w.wakeT0Max = std::max(w.wakeT0Max, t0);
         w.wakeT0Sum += t0;
-        const uint32_t r = ld32(rdram, kRingR);
+        const uint32_t r = ld32(rdram, g_ringR);
         w.stalls += depth(rdram) != 0 && r == g_lastRead; // work queued, none taken since the last wake
         w.taken += (r - g_lastRead) & 63u;
         g_lastRead = r;
@@ -258,7 +260,7 @@ void wake(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
         w = Win{};
     }
     if (g_slice.on) endSlice(rt, true, false); // never reached a sleep or a check; T0 was reset since
-    if (g_sliceUs && rdram[kDrawFlag] != 0 && depth(rdram) != 0) beginSlice(rdram, rt);
+    if (g_sliceUs && rdram[g_drawFlag] != 0 && depth(rdram) != 0) beginSlice(rdram, rt);
     g_wakeOrig(rdram, ctx, rt); // may switch to the woken thread (no return here)
 }
 
@@ -278,20 +280,42 @@ void install(PS2Runtime &runtime)
     const bool hostClock = hc && std::atoi(hc) != 0; // T0 is wall time: the host's own cost starves the thread
     g_sliceUs = e ? uint32_t(std::strtoul(e, nullptr, 10)) : hostClock ? 2000u : 0u;
     if (!g_log && !g_sliceUs) return;
-    for (uint32_t a : {kCacheData, kVq, kWake, kSleep, kPolyset, kPutBlock})
-        if (!runtime.hasFunction(a))
+    g_cacheDataAddr = profile::addr("texCacheData");
+    g_vqAddr = profile::addr("vqDecompress");
+    g_wakeAddr = profile::addr("texProcessDecompress");
+    g_sleepAddr = profile::addr("SleepThread");
+    g_polysetAddr = profile::addr("drawWorldPolyset");
+    g_putBlockAddr = profile::addr("putBlock");
+    g_missRa = profile::addr("retPolysetTexMiss");
+    g_putBlockRa = profile::addr("retPutBlockUpload");
+    g_ringW = profile::addr("texRingW");
+    g_ringR = profile::addr("texRingR");
+    g_drawFlag = profile::addr("texDrawFlag");
+    g_threadId = profile::addr("texThreadId");
+    g_mode30 = profile::addr("videoModeMirror");
+    g_cutscene = profile::addr("cutsceneRunning");
+    g_pages = profile::addr("texPages");
+    g_frameCount = profile::addr("engineFrameCount");
+    for (uint32_t d : {g_ringW, g_ringR, g_drawFlag, g_threadId, g_mode30, g_cutscene, g_pages, g_frameCount})
+        if (!d)
+        {
+            std::fprintf(stderr, "[texstream] a data address is unresolved; off\n");
+            return;
+        }
+    for (uint32_t a : {g_cacheDataAddr, g_vqAddr, g_wakeAddr, g_sleepAddr, g_polysetAddr, g_putBlockAddr})
+        if (!a || !runtime.hasFunction(a))
         {
             std::fprintf(stderr, "[texstream] 0x%x not found; off\n", a);
             return;
         }
-    hook(runtime, kVq, g_vqOrig, vq);
-    hook(runtime, kWake, g_wakeOrig, wake);
-    hook(runtime, kSleep, g_sleepOrig, sleep);
-    hook(runtime, kPutBlock, g_putOrig, putBlock);
+    hook(runtime, g_vqAddr, g_vqOrig, vq);
+    hook(runtime, g_wakeAddr, g_wakeOrig, wake);
+    hook(runtime, g_sleepAddr, g_sleepOrig, sleep);
+    hook(runtime, g_putBlockAddr, g_putOrig, putBlock);
     if (g_log)
     {
-        hook(runtime, kCacheData, g_cacheOrig, cacheData);
-        hook(runtime, kPolyset, g_polyOrig, polyset);
+        hook(runtime, g_cacheDataAddr, g_cacheOrig, cacheData);
+        hook(runtime, g_polysetAddr, g_polyOrig, polyset);
     }
     std::fprintf(stderr, "[texstream] on: slice %u us%s\n", g_sliceUs, g_log ? ", log" : "");
 }

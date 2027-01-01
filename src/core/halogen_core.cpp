@@ -129,8 +129,9 @@ void recordEngineFrame(const uint8_t *rdram, uint64_t ns)
     r.vblanks = uint32_t(vb - lastVb);
     r.faults = lastPf ? pf - lastPf : 0;
     lastPf = pf;
-    std::memcpy(&r.mode30, rdram + 0x4843e4u, 4); // fullFrameMode
-    std::memcpy(&r.lfvb, rdram + 0x486a38u, 4);   // lastFrameVBlankCount
+    static const uint32_t modeAddr = profile::addr("fullFrameMode"), lfvbAddr = profile::addr("lastFrameVBlankCount");
+    if (modeAddr) std::memcpy(&r.mode30, rdram + modeAddr, 4);
+    if (lfvbAddr) std::memcpy(&r.lfvb, rdram + lfvbAddr, 4);
     r.vbLateMaxNs = g_eeVblankLateMaxNs.exchange(0, std::memory_order_relaxed);
     r.paceOverMaxNs = g_eePaceOverMaxNs.exchange(0, std::memory_order_relaxed);
     for (int i = 0; i < ftstat::Count; ++i)
@@ -174,25 +175,25 @@ void coreAudioSink(void *user, const int16_t *samples, uint32_t frames)
 
 void installStubTable(PS2Runtime &runtime, CoreState &st)
 {
-    auto replace = [&](uint32_t start, uint32_t end, PS2Runtime::RecompiledFunction fn,
+    auto replace = [&](const char *start, const char *end, PS2Runtime::RecompiledFunction fn,
                        const char *name) {
-        if (!runtime.replaceFunctionRange(start, end, fn))
+        if (!stubRange(runtime, start, end, fn))
             st.log(std::string("[stubs] FAILED to replace ") + name);
     };
     // Same set as the boot path halogen-render has always used: see
     // docs/QUEUE.md item 2 notes on stub ranges (inclusive ends, no range may
     // end where another function starts).
-    replace(0x191310u, 0x19136cu, _engineCheckStack_noop, "_engineCheckStack");
-    replace(0x194158u, 0x1942b8u, _listCheckAllIntegrity_noop, "_listCheckAllIntegrity");
-    replace(0x2e03d0u, 0x2e03d0u, sceSdTransToIOP_noop, "sceSdTransToIOP");
-    replace(0x2e9098u, 0x2e9548u, lgAudInit_noop, "lgAudInit");
-    replace(0x2d4fe0u, 0x2d4fe0u, ReferThreadStatus_alive, "ReferThreadStatus");
-    replace(0x2cc230u, 0x2cc230u, preparePowerOff_noop, "PreparePowerOff");
-    replace(0x2cc2c0u, 0x2cc2c0u, unpreparePowerOff_noop, "UnpreparePowerOff");
-    replace(0x2e8898u, 0x2e8898u, initialiseIopDriver_noop, "InitialiseIopDriver");
-    replace(0x2e6ed0u, 0x2e6ed0u, lgKbMInit_noop, "lgKbMInit");
-    replace(0x2e3d90u, 0x2e3d90u, sceCdReadDvdDualInfo_noop, "sceCdReadDvdDualInfo");
-    replace(0x100008u, 0x100244u, start_skip_init, "_start");
+    replace("engineCheckStack", "engineCheckStackEnd", _engineCheckStack_noop, "_engineCheckStack");
+    replace("listCheckAllIntegrity", "listCheckAllIntegrityEnd", _listCheckAllIntegrity_noop, "_listCheckAllIntegrity");
+    replace("sceSdTransToIOP", nullptr, sceSdTransToIOP_noop, "sceSdTransToIOP");
+    replace("lgAudInit", "lgAudInitEnd", lgAudInit_noop, "lgAudInit");
+    replace("ReferThreadStatus", nullptr, ReferThreadStatus_alive, "ReferThreadStatus");
+    replace("PreparePowerOff", nullptr, preparePowerOff_noop, "PreparePowerOff");
+    replace("UnpreparePowerOff", nullptr, unpreparePowerOff_noop, "UnpreparePowerOff");
+    replace("InitialiseIopDriver", nullptr, initialiseIopDriver_noop, "InitialiseIopDriver");
+    replace("lgKbMInit", nullptr, lgKbMInit_noop, "lgKbMInit");
+    replace("sceCdReadDvdDualInfo", nullptr, sceCdReadDvdDualInfo_noop, "sceCdReadDvdDualInfo");
+    replace("_start", "_startEnd", start_skip_init, "_start");
 }
 
 } // namespace
@@ -276,7 +277,7 @@ extern "C" halogen_core *halogen_core_create(const halogen_core_config *config,
 
     // items 31d/31e: load profiles/<ELF name>.json by default (HALOGEN_PROFILE
     // overrides or disables) before any hook module installs.
-    profile::loadAndReport(std::filesystem::path(config->elf_path).filename().string().c_str());
+    profile::loadAndReport(config->elf_path);
 
     // io paths after loadELF: it resets cdRoot/mcRoot to the ELF's folder
     {
@@ -328,7 +329,7 @@ extern "C" halogen_core *halogen_core_create(const halogen_core_config *config,
     if (!st.loadSaveCopy.empty())
         halogen::load_save::install(runtime, config->load_save_slot);
     g_engineFrames = 0;
-    const uint32_t wfAddr = profile::addr("drawWaitFinished", 0x15faa0u);
+    const uint32_t wfAddr = profile::addr("drawWaitFinished");
     if (wfAddr && runtime.hasFunction(wfAddr))
     {
         g_drawWaitFinished = runtime.lookupFunction(wfAddr);
@@ -342,6 +343,7 @@ extern "C" halogen_core *halogen_core_create(const halogen_core_config *config,
     texstream::install(runtime); // world texture streaming budget; FPLOG texstream
     nativewater::install(runtime); // HALOGEN_NATIVE_WATER; FPLOG water
     caveprof::install(runtime); // HALOGEN_CAVELOG; last, it chains over the hooks above
+    profile::reportUse();
     runtime.gs().setHostPresentationMode(config->present_no_pixels == 0, false);
     GSCpuBackend::SetHostRasterOff(config->present_no_pixels != 0); // the host draws the picture
     runtime.setMissingFunctionPolicy(PS2Runtime::MissingFunctionPolicy::Stop);

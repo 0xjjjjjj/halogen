@@ -21,14 +21,12 @@ namespace godmode
 {
 namespace
 {
-constexpr uint32_t kHudRunFrame = 0x1c3bc0u; // HUDRunFrame__Fv
-constexpr uint32_t kPlayerArray = 0x408600u; // `player` (symtab), docs/game-knowledge.md
-constexpr uint32_t kStride = 0x5db0u, kCurHp = 0xacu, kMaxHp = 0xb0u, kCurMp = 0xc4u, kMaxMp = 0xc8u;
 constexpr int kPlayers = 4;
 
 PS2Runtime::RecompiledFunction g_orig = nullptr;
-uint32_t g_hudAddr = kHudRunFrame;  // item 31e-style: profile-resolved
-uint32_t g_players = kPlayerArray;  // item 31f-style: profile/symtab-resolved
+uint32_t g_hudAddr = 0; // HUDRunFrame__Fv (profile)
+uint32_t g_players = 0; // `player`, docs/game-knowledge.md (profile)
+uint32_t g_stride = 0, g_curHp = 0, g_maxHp = 0, g_curMp = 0, g_maxMp = 0; // player record layout (profile)
 bool g_god = false, g_log = false, g_mana = false; // g_mana: =2 also refills energy (spell tests)
 uint64_t g_calls = 0, g_heals = 0;
 uint64_t g_lastLogVb = ~0ull;
@@ -47,15 +45,15 @@ bool sweep(uint8_t *rdram)
 {
     bool healed = false;
     for (int i = 0; i < kPlayers; ++i) {
-        const uint32_t rec = g_players + uint32_t(i) * kStride;
-        const float maxHp = f32(rdram, rec + kMaxHp);
-        const float curHp = f32(rdram, rec + kCurHp);
+        const uint32_t rec = g_players + uint32_t(i) * g_stride;
+        const float maxHp = f32(rdram, rec + g_maxHp);
+        const float curHp = f32(rdram, rec + g_curHp);
         if (maxHp > 0.0f && curHp < maxHp) {
-            if (g_god) { st32f(rdram, rec + kCurHp, maxHp); ++g_heals; }
+            if (g_god) { st32f(rdram, rec + g_curHp, maxHp); ++g_heals; }
             healed = true;
         }
-        const float maxMp = f32(rdram, rec + kMaxMp);
-        if (g_mana && maxMp > 0.0f && f32(rdram, rec + kCurMp) < maxMp) st32f(rdram, rec + kCurMp, maxMp);
+        const float maxMp = f32(rdram, rec + g_maxMp);
+        if (g_mana && maxMp > 0.0f && f32(rdram, rec + g_curMp) < maxMp) st32f(rdram, rec + g_curMp, maxMp);
     }
     return healed;
 }
@@ -71,8 +69,8 @@ void hudRunFrame(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
                      (unsigned long long)vb, (unsigned long long)g_calls,
                      (unsigned long long)g_heals);
         for (int i = 0; i < kPlayers; ++i) {
-            const uint32_t rec = g_players + uint32_t(i) * kStride;
-            std::fprintf(stderr, " p%d=%.1f/%.1f", i, f32(rdram, rec + kCurHp), f32(rdram, rec + kMaxHp));
+            const uint32_t rec = g_players + uint32_t(i) * g_stride;
+            std::fprintf(stderr, " p%d=%.1f/%.1f", i, f32(rdram, rec + g_curHp), f32(rdram, rec + g_maxHp));
         }
         std::fprintf(stderr, "\n");
     }
@@ -90,13 +88,18 @@ void install(PS2Runtime &runtime)
     g_log = fpl && std::strstr(fpl, "health") != nullptr;
     if (!g_god && !g_log) return;
 
-    const uint32_t hud = profile::addr("HUDRunFrame", kHudRunFrame);
-    if (!hud || !runtime.hasFunction(hud)) {
-        std::fprintf(stderr, "[godmode] HUDRunFrame 0x%x not available; god mode off\n", hud);
+    const uint32_t hud = profile::addr("HUDRunFrame");
+    g_players = profile::addr("player");
+    g_stride = profile::addr("playerStride");
+    g_curHp = profile::addr("playerCurHp");
+    g_maxHp = profile::addr("playerMaxHp");
+    g_curMp = profile::addr("playerCurMp");
+    g_maxMp = profile::addr("playerMaxMp");
+    if (!hud || !runtime.hasFunction(hud) || !g_players || !g_stride || !g_curHp || !g_maxHp || !g_curMp || !g_maxMp) {
+        std::fprintf(stderr, "[godmode] HUDRunFrame 0x%x or the player layout not available; god mode off\n", hud);
         return;
     }
     g_hudAddr = hud;
-    g_players = profile::addrOr("player", kPlayerArray);
     g_orig = runtime.lookupFunction(hud);
     runtime.registerFunction(hud, hudRunFrame);
     std::fprintf(stderr, "[godmode] HUDRunFrame 0x%x hooked (god=%d log=%d), player array 0x%x\n",

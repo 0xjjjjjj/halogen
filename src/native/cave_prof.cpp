@@ -1,5 +1,6 @@
 // HALOGEN_CAVELOG=1 (queue item 28): see cave_prof.h. Observe-only: every hook calls through.
 #include "cave_prof.h"
+#include "profile.h"
 
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
@@ -26,12 +27,12 @@ namespace
 using Fn = PS2Runtime::RecompiledFunction;
 using Clock = std::chrono::steady_clock;
 
-// Guest data (nm bin/disc/SLUS_205.65); engineFrameEnd 0x190a48 decides the mode
-constexpr uint32_t kFullFrameMode = 0x4843e4u;  // 1 = 30 fps mode (engineSetVideoMode a0)
-constexpr uint32_t kLastFrameVb = 0x486a38u;    // lastFrameVBlankCount: (T0 + 0x1314) / 0x2626
-constexpr uint32_t kVblankCount = 0x484438u;    // vblankCount, bumped by vblankHandler
-constexpr uint32_t kSwitchTo30 = 0x484470u;     // switchTo30Counter: 31 missed vblanks -> mode 1
-constexpr uint32_t kSwitchToHalf = 0x48446cu;   // switchToHalfCounter: T0 slack -> mode 0
+// Guest data from the profile; engineFrameEnd decides the mode
+uint32_t g_fullFrameModeAddr = 0; // 1 = 30 fps mode (engineSetVideoMode a0)
+uint32_t g_lastFrameVbAddr = 0;   // lastFrameVBlankCount: (T0 + 0x1314) / 0x2626
+uint32_t g_vblankCountAddr = 0;   // vblankCount, bumped by vblankHandler
+uint32_t g_switchTo30Addr = 0;    // switchTo30Counter: 31 missed vblanks -> mode 1
+uint32_t g_switchToHalfAddr = 0;  // switchToHalfCounter: T0 slack -> mode 0
 
 enum : int
 {
@@ -40,20 +41,22 @@ enum : int
 };
 struct Hook
 {
-    uint32_t addr;
+    const char *entry; // profile entry name; addr is resolved at install
     const char *name;
     bool timed;
+    uint32_t addr = 0;
     Fn orig = nullptr;
     std::atomic<uint64_t> calls{0}, ns{0};
 };
 Hook g_hooks[kHookCount] = {
-    {0x190a48u, "frameEnd", true}, {0x1913a0u, "setMode", false}, {0x191180u, "syncVb", true},
-    {0x15faa0u, "waitFin", true}, {0x2d1f38u, "syncPath", true}, {0x18fe00u, "superSample", true},
-    {0x181758u, "distort", true}, {0x180018u, "partTask", true}, {0x185c38u, "drawPS", false},
-    {0x17cb18u, "dynLight", false}, {0x13d230u, "lightAdd", false}, {0x179b40u, "polyset", false},
-    {0x15eb80u, "addToList", false}, {0x151658u, "wave", true}, {0x178ac0u, "waterPatch", false},
-    {0x1712f8u, "vqDecomp", false},
-    {0x10c3aa8u, "VIPointLight", false}, {0x10c0728u, "VIColorBufLock", false},
+    {"engineFrameEnd", "frameEnd", true}, {"engineSetVideoMode", "setMode", false},
+    {"engineSyncVBlank", "syncVb", true}, {"drawWaitFinished", "waitFin", true},
+    {"sceGsSyncPath", "syncPath", true}, {"doSuperSample", "superSample", true},
+    {"drawDistortionParticles", "distort", true}, {"drawParticlesTask", "partTask", true},
+    {"drawPS", "drawPS", false}, {"drawWorldDynamicLight", "dynLight", false}, {"lightAdd", "lightAdd", false},
+    {"drawWorldPolyset", "polyset", false}, {"drawAddToList", "addToList", false},
+    {"waveMakerRun", "wave", true}, {"drawWaterPatch", "waterPatch", false}, {"vqDecompress", "vqDecomp", false},
+    {"viPointLight", "VIPointLight", false}, {"viColorBufLock", "VIColorBufLock", false},
 };
 
 PS2Runtime *g_rt = nullptr;
@@ -72,19 +75,19 @@ uint32_t rd32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + a, 4); return v;
 
 uint64_t g_warpEf = 0; // HALOGEN_CAVE_WARP=EF:ZONE: at engine frame EF, the newLevel writes
 char g_warpZone[64] = {};
-constexpr uint32_t kLevelName = 0x34b660u; // gameLoop polls levelName[0] (docs/game-knowledge.md 1)
+uint32_t g_levelNameAddr = 0; // gameLoop polls levelName[0] (docs/game-knowledge.md 1); profile
 
 void frameEnd()
 {
     if (g_warpEf && g_hooks[kFrameEnd].calls.load(std::memory_order_relaxed) == g_warpEf)
     {
         const size_t n = std::strlen(g_warpZone);
-        g_ram[kLevelName + 0x50] = 0xff;
-        std::memcpy(g_ram + kLevelName + 1, g_warpZone + 1, n); // copies the NUL too
-        g_ram[kLevelName] = static_cast<uint8_t>(g_warpZone[0]); // the trigger, written last
+        g_ram[g_levelNameAddr + 0x50] = 0xff;
+        std::memcpy(g_ram + g_levelNameAddr + 1, g_warpZone + 1, n); // copies the NUL too
+        g_ram[g_levelNameAddr] = static_cast<uint8_t>(g_warpZone[0]); // the trigger, written last
         std::fprintf(stderr, "[cave] warp ef=%llu to %s\n", (unsigned long long)g_warpEf, g_warpZone);
     }
-    const uint32_t mode = rd32(kFullFrameMode), lf = rd32(kLastFrameVb), vb = rd32(kVblankCount);
+    const uint32_t mode = rd32(g_fullFrameModeAddr), lf = rd32(g_lastFrameVbAddr), vb = rd32(g_vblankCountAddr);
     if (mode) g_mode30.fetch_add(1, std::memory_order_relaxed);
     g_lfvb[std::min<uint32_t>(lf, 3u)].fetch_add(1, std::memory_order_relaxed);
     if (g_lastVb) g_vbpf[std::min<uint32_t>(vb - g_lastVb, 3u)].fetch_add(1, std::memory_order_relaxed);
@@ -98,20 +101,21 @@ void hook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
     if (ctx->pc != h.addr) { h.orig(rdram, ctx, rt); return; } // resumed mid-function
     h.calls.fetch_add(1, std::memory_order_relaxed);
     if constexpr (I == kFrameEnd) frameEnd();
-    const uint32_t before = I == kSetMode ? rd32(kFullFrameMode) : 0u;
+    const uint32_t before = I == kSetMode ? rd32(g_fullFrameModeAddr) : 0u;
     const uint32_t arg = I == kSetMode ? GPR_U32(ctx, 4) : 0u;
     const auto t0 = h.timed ? Clock::now() : Clock::time_point{};
     h.orig(rdram, ctx, rt);
     if (h.timed)
         h.ns.fetch_add(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count(),
                        std::memory_order_relaxed);
-    if (I == kSetMode && rd32(kFullFrameMode) != before) (arg ? g_sw30 : g_sw60).fetch_add(1);
+    if (I == kSetMode && rd32(g_fullFrameModeAddr) != before) (arg ? g_sw30 : g_sw60).fetch_add(1);
 }
 
 template <int... Is>
 void installAll(PS2Runtime &rt, std::integer_sequence<int, Is...>)
 {
-    ((g_hooks[Is].orig = rt.lookupFunction(g_hooks[Is].addr),
+    ((g_hooks[Is].addr = profile::addr(g_hooks[Is].entry),
+      g_hooks[Is].orig = g_hooks[Is].addr ? rt.lookupFunction(g_hooks[Is].addr) : nullptr,
       g_hooks[Is].orig ? (void)rt.registerFunction(g_hooks[Is].addr, hook<Is>) : (void)0), ...);
 }
 
@@ -177,8 +181,8 @@ void logger()
         for (int i = 0; i < 4; ++i)
             o += std::snprintf(buf + o, sizeof buf - o, "%s%llu", i ? "/" : "",
                                (unsigned long long)take(g_vbpf[i], lvb[i]));
-        o += std::snprintf(buf + o, sizeof buf - o, " c30=%u chalf=%u | per frame:", rd32(kSwitchTo30),
-                           rd32(kSwitchToHalf));
+        o += std::snprintf(buf + o, sizeof buf - o, " c30=%u chalf=%u | per frame:", rd32(g_switchTo30Addr),
+                           rd32(g_switchToHalfAddr));
         for (int i = 0; i < kHookCount; ++i)
         {
             if (i == kFrameEnd || i == kSetMode) continue;
@@ -245,6 +249,17 @@ void install(PS2Runtime &runtime)
     if (w)
         if (std::sscanf(w, "%llu%*[:,]%63s", reinterpret_cast<unsigned long long *>(&g_warpEf), g_warpZone) != 2)
             g_warpEf = 0;
+    g_fullFrameModeAddr = profile::addr("fullFrameMode");
+    g_lastFrameVbAddr = profile::addr("lastFrameVBlankCount");
+    g_vblankCountAddr = profile::addr("vblankCount");
+    g_switchTo30Addr = profile::addr("switchTo30Counter");
+    g_switchToHalfAddr = profile::addr("switchToHalfCounter");
+    g_levelNameAddr = profile::addr("levelName");
+    if (!g_fullFrameModeAddr || !g_lastFrameVbAddr || !g_vblankCountAddr || !g_switchTo30Addr || !g_switchToHalfAddr || !g_levelNameAddr)
+    {
+        std::fprintf(stderr, "[cave] a data address is unresolved; HALOGEN_CAVELOG off\n");
+        return;
+    }
     installAll(runtime, std::make_integer_sequence<int, kHookCount>{});
     g_gsEventObserver = gsEvent;
     g_on = true;

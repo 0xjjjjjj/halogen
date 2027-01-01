@@ -71,10 +71,10 @@ static std::atomic<uint32_t> g_creatureDraws{0};
 static std::atomic<uint32_t> g_creatureMax{0};
 static std::atomic<uint64_t> g_creatureSum{0};
 static PS2Runtime::RecompiledFunction g_creatureDrawGen = nullptr;
-static constexpr uint32_t kCreatureDraw = 0x109808u; // draw__8CreatureP12_modelHeaderP8_textureT1
+static uint32_t g_creatureDrawPc = 0; // draw__8CreatureP12_modelHeaderP8_textureT1 (profile)
 static void fplogCreatureDraw(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 {
-    if (ctx->pc == kCreatureDraw)
+    if (ctx->pc == g_creatureDrawPc)
         g_creatureDraws.fetch_add(1, std::memory_order_relaxed);
     g_creatureDrawGen(rdram, ctx, rt);
 }
@@ -250,9 +250,10 @@ struct PokeEntry
     bool done = false;
     bool deref = false;  // addr is "*PTR+OFF": write at (u32 at PTR) + OFF
     uint32_t off = 0;
+    bool level = false;  // addr is an offset into levelName (resolved after the ELF loads)
 };
 static std::vector<PokeEntry> g_pokes;
-static const uint32_t kLevelNameAddr = 0x34b660;
+static uint32_t g_levelNameAddr = 0; // levelName (profile)
 
 static bool parsePoke(const std::string &s)
 {
@@ -291,11 +292,11 @@ static bool parseWarp(const std::string &s)
     }
     if (zone.empty() || zone.size() > 0x4f) return false;
     // gameLoop polls levelName[0], so write that trigger byte last.
-    g_pokes.push_back({frame, kLevelNameAddr + 0x50, {static_cast<uint8_t>(entry)}});
+    g_pokes.push_back({frame, 0x50, {static_cast<uint8_t>(entry)}, false, false, 0, true});
     std::vector<uint8_t> tail(zone.begin() + 1, zone.end());
     tail.push_back(0);
-    g_pokes.push_back({frame, kLevelNameAddr + 1, tail});
-    g_pokes.push_back({frame, kLevelNameAddr, {static_cast<uint8_t>(zone[0])}});
+    g_pokes.push_back({frame, 1, tail, false, false, 0, true});
+    g_pokes.push_back({frame, 0, {static_cast<uint8_t>(zone[0])}, false, false, 0, true});
     return true;
 }
 
@@ -638,8 +639,9 @@ int main(int argc, char* argv[])
     }
 
     std::cout << "[render] ELF loaded. Entry: 0x" << std::hex << runtime.cpu().pc << std::dec << std::endl;
+    profile::loadAndReport(elfPath.c_str()); // item 56: before any hook or override installs
     halogen::grind::install(runtime);
-    profile::loadAndReport(std::filesystem::path(elfPath).filename().string().c_str()); // items 31d/31e
+    g_levelNameAddr = profile::addr("levelName");
     if (loadSaveSlot >= 0) {
         halogen::load_save::install(runtime, loadSaveSlot);
         mcRootArg = halogen::load_save::copyCard(loadSaveCard);
@@ -647,16 +649,17 @@ int main(int argc, char* argv[])
     }
     static const bool fplog = std::getenv("HALOGEN_FPLOG") != nullptr;
     if (fplog) {
-        const uint32_t wfAddr = profile::addr("drawWaitFinished", 0x15faa0u);
+        const uint32_t wfAddr = profile::addr("drawWaitFinished");
         if (wfAddr && runtime.hasFunction(wfAddr))
         {
             g_drawWaitFinishedGen = runtime.lookupFunction(wfAddr);
             g_fplogPc = wfAddr;
             runtime.registerFunction(wfAddr, fplogDrawWaitFinished);
         }
-        if (runtime.hasFunction(kCreatureDraw)) {
-            g_creatureDrawGen = runtime.lookupFunction(kCreatureDraw);
-            runtime.registerFunction(kCreatureDraw, fplogCreatureDraw);
+        g_creatureDrawPc = profile::addr("creatureDraw");
+        if (g_creatureDrawPc && runtime.hasFunction(g_creatureDrawPc)) {
+            g_creatureDrawGen = runtime.lookupFunction(g_creatureDrawPc);
+            runtime.registerFunction(g_creatureDrawPc, fplogCreatureDraw);
         }
     }
     enginedraw::install(runtime); // HALOGEN_ENGINE_DRAW=record; after fplog so both hooks chain
@@ -747,31 +750,34 @@ int main(int argc, char* argv[])
     // Apply stubs — non-render stubs only
     installNativeIop(runtime);
     std::cout << "[render] Applying non-render stubs..." << std::endl;
-    auto replace_range = [&](uint32_t startAddr, uint32_t endAddr,
-                              PS2Runtime::RecompiledFunction func, const char* name) {
-        if (!runtime.replaceFunctionRange(startAddr, endAddr, func))
+    auto replace_range = [&](const char *start, const char *end, PS2Runtime::RecompiledFunction func,
+                             const char *name) {
+        const uint32_t startAddr = profile::addr(start);
+        if (!stubRange(runtime, start, end, func))
             std::cerr << "[stubs] FAILED to replace " << name
                       << " [0x" << std::hex << startAddr << "]" << std::dec << std::endl;
         else
             std::cerr << "[stubs] replaced " << name << " [0x" << std::hex << startAddr << "]" << std::dec << std::endl;
     };
 
-    replace_range(0x191310u, 0x19136cu, _engineCheckStack_noop, "_engineCheckStack");
-    replace_range(0x194158u, 0x1942b8u, _listCheckAllIntegrity_noop, "_listCheckAllIntegrity");
+    replace_range("engineCheckStack", "engineCheckStackEnd", _engineCheckStack_noop, "_engineCheckStack");
+    replace_range("listCheckAllIntegrity", "listCheckAllIntegrityEnd", _listCheckAllIntegrity_noop,
+                  "_listCheckAllIntegrity");
     // [r5s20-A2] audio experiment: commenting these out let real lgAudInit run
     // (bind 0x50494C42 fails, VoiceTrans drops to 0). Restored for baseline; see
     // docs/QUEUE.md item 20. The noops now log their calls ([tmp] r5s20).
-    replace_range(0x2e03d0u, 0x2e03d0u, sceSdTransToIOP_noop, "sceSdTransToIOP");
-    replace_range(0x2e9098u, 0x2e9548u, lgAudInit_noop, "lgAudInit");
-    replace_range(0x2d4fe0u, 0x2d4fe0u, ReferThreadStatus_alive, "ReferThreadStatus");
+    replace_range("sceSdTransToIOP", nullptr, sceSdTransToIOP_noop, "sceSdTransToIOP");
+    replace_range("lgAudInit", "lgAudInitEnd", lgAudInit_noop, "lgAudInit");
+    replace_range("ReferThreadStatus", nullptr, ReferThreadStatus_alive, "ReferThreadStatus");
     // No power-off thread in headless: its busy loop would starve the
     // main thread before cdInit (see main_headless_stubs.cpp).
-    replace_range(0x2cc230u, 0x2cc230u, preparePowerOff_noop, "PreparePowerOff");
-    replace_range(0x2cc2c0u, 0x2cc2c0u, unpreparePowerOff_noop, "UnpreparePowerOff");
-    replace_range(0x2e8898u, 0x2e8898u, initialiseIopDriver_noop, "InitialiseIopDriver"); // [r5s20-A2] restored; see item 20
-    replace_range(0x2e6ed0u, 0x2e6ed0u, lgKbMInit_noop, "lgKbMInit");
-    replace_range(0x2e3d90u, 0x2e3d90u, sceCdReadDvdDualInfo_noop, "sceCdReadDvdDualInfo");
-    replace_range(0x100008u, 0x100244u, start_skip_init, "_start");
+    replace_range("PreparePowerOff", nullptr, preparePowerOff_noop, "PreparePowerOff");
+    replace_range("UnpreparePowerOff", nullptr, unpreparePowerOff_noop, "UnpreparePowerOff");
+    replace_range("InitialiseIopDriver", nullptr, initialiseIopDriver_noop, "InitialiseIopDriver"); // [r5s20-A2]; item 20
+    replace_range("lgKbMInit", nullptr, lgKbMInit_noop, "lgKbMInit");
+    replace_range("sceCdReadDvdDualInfo", nullptr, sceCdReadDvdDualInfo_noop, "sceCdReadDvdDualInfo");
+    replace_range("_start", "_startEnd", start_skip_init, "_start");
+    profile::reportUse();
 
     // main (0x2d0818) is NOT stubbed: start_skip_init hands off to the real
     // main the way _start does (a0/a1 from 0x5192C0/0x5192C4, $ra = 0x10023c),
@@ -1165,10 +1171,12 @@ int main(int argc, char* argv[])
                     {
                         const uint8_t *rd = runtime.memory().getRDRAM();
                         uint32_t semA = 0, semB = 0;
-                        std::memcpy(&semA, rd + 0x486a5c, 4);
-                        std::memcpy(&semB, rd + 0x486a60, 4);
+                        static const uint32_t aA = profile::addr("vblankSemaA"), aB = profile::addr("vblankSemaB");
+                        static const uint32_t aG = profile::addr("vblankGate");
+                        std::memcpy(&semA, rd + aA, 4);
+                        std::memcpy(&semB, rd + aB, 4);
                         std::cerr << "[tmp] r3x f=" << frameNum
-                                  << " vblankGate=" << (int)rd[0x486a64]
+                                  << " vblankGate=" << (int)rd[aG]
                                   << " semaA=" << semA << " semaB=" << semB;
                         for (int t = 0; t < 3; ++t)
                         {
@@ -1264,10 +1272,10 @@ int main(int argc, char* argv[])
                         }
                     }
 
-                    {
+                    if (g_levelNameAddr) {
                         static std::string lastLevel = "?";
                         const char *ln = reinterpret_cast<const char *>(
-                            runtime.memory().getRDRAM() + kLevelNameAddr);
+                            runtime.memory().getRDRAM() + g_levelNameAddr);
                         const std::string cur(ln, strnlen(ln, 0x50));
                         if (cur != lastLevel) {
                             std::cerr << "[render] levelName f=" << frameNum << " '" << cur
@@ -1279,7 +1287,8 @@ int main(int argc, char* argv[])
                         if (p.done || frameNum < p.frame) continue;
                         p.done = true;
                         uint8_t *ram = runtime.memory().getRDRAM();
-                        uint32_t dst = p.addr;
+                        uint32_t dst = p.level ? g_levelNameAddr + p.addr : p.addr;
+                        if (p.level && !g_levelNameAddr) continue;
                         if (p.deref) {
                             uint32_t ptr = 0;
                             std::memcpy(&ptr, ram + (p.addr & 0x1FFFFFCu), 4);

@@ -4,7 +4,7 @@
 
 #include "ps2_runtime.h"
 #include "runtime/ps2_memory.h"
-#include "native/profile.h" // item 31f: _gp/_end from the signature profile
+#include "native/profile.h" // item 56: every guest address here comes from the profile
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -156,6 +156,13 @@ static void sceSifQueryTotalFreeMemSize_noop(uint8_t *rdram, R5900Context *ctx, 
 
 static void engineInit_stub(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
 static void start_skip_init(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+
+// Replace [start, end] of two profile entries; no end entry means a one-instruction range.
+static bool stubRange(PS2Runtime &rt, const char *start, const char *end, PS2Runtime::RecompiledFunction fn)
+{
+    const uint32_t a = profile::addr(start), b = end ? profile::addr(end) : a;
+    return a && b && rt.replaceFunctionRange(a, b, fn);
+}
 static void ps2_main_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
 static void textureClear_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
 static void objectClear_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
@@ -172,51 +179,54 @@ static void applyHeadlessStubs(PS2Runtime &runtime)
 {
     auto &log = std::cerr;
 
-    auto replace_range = [&](uint32_t startAddr, uint32_t endAddr,
-                              PS2Runtime::RecompiledFunction func, const char *name) {
-        if (!runtime.replaceFunctionRange(startAddr, endAddr, func))
+    auto replace_range = [&](const char *start, const char *end, PS2Runtime::RecompiledFunction func,
+                             const char *name) {
+        const uint32_t startAddr = profile::addr(start);
+        if (!stubRange(runtime, start, end, func))
             log << "[stubs] FAILED to replace " << name << " [0x" << std::hex << startAddr << "]" << std::dec << std::endl;
         else
             log << "[stubs] replaced " << name << " [0x" << std::hex << startAddr << "]" << std::dec << std::endl;
     };
 
     // Core render/task system — skip draw/clip internals
-    replace_range(0x13fa64u, 0x13fa64u, drawObjectsTask_internal_noop, "drawObjectsTask@0x13fa64");
-    replace_range(0x177ef8u, 0x177ef8u, worldClipCubeToFrustum_internal_noop, "worldClipCubeToFrustum@0x177ef8");
+    replace_range("drawObjectsTaskLabel", nullptr, drawObjectsTask_internal_noop, "drawObjectsTask label");
+    replace_range("worldClipCubeLabel", nullptr, worldClipCubeToFrustum_internal_noop, "worldClipCubeToFrustum label");
 
     // Rendering subsystem — skip texture ops
-    replace_range(0x16efd8u, 0x16f594u, textureSmoothBorder_noop, "textureSmoothBorder@0x16efd8");
+    replace_range("textureSmoothBorder", "textureSmoothBorderEnd", textureSmoothBorder_noop, "textureSmoothBorder");
 
     // Engine internals
-    replace_range(0x191310u, 0x19136cu, _engineCheckStack_noop, "_engineCheckStack@0x191310");
-    replace_range(0x194158u, 0x1942b8u, _listCheckAllIntegrity_noop, "_listCheckAllIntegrity@0x194158");
-    replace_range(0x190a48u, 0x190ce8u, engineFrameEnd_noop, "engineFrameEnd@0x190a48");
+    replace_range("engineCheckStack", "engineCheckStackEnd", _engineCheckStack_noop, "_engineCheckStack");
+    replace_range("listCheckAllIntegrity", "listCheckAllIntegrityEnd", _listCheckAllIntegrity_noop,
+                  "_listCheckAllIntegrity");
+    replace_range("engineFrameEnd", "engineFrameEndEnd", engineFrameEnd_noop, "engineFrameEnd");
 
     // IOP/communication
-    replace_range(0x2e03d0u, 0x2e03d0u, sceSdTransToIOP_noop, "sceSdTransToIOP@0x2e03d0");
+    replace_range("sceSdTransToIOP", nullptr, sceSdTransToIOP_noop, "sceSdTransToIOP");
 
     // IOP memory queries
-    replace_range(0x2dc420u, 0x2dc420u, sceSifQueryMaxFreeMemSize_noop, "sceSifQueryMaxFreeMemSize@0x2dc420");
-    replace_range(0x2dc490u, 0x2dc490u, sceSifQueryTotalFreeMemSize_noop, "sceSifQueryTotalFreeMemSize@0x2dc490");
+    replace_range("sceSifQueryMaxFreeMemSize", nullptr, sceSifQueryMaxFreeMemSize_noop, "sceSifQueryMaxFreeMemSize");
+    replace_range("sceSifQueryTotalFreeMemSize", nullptr, sceSifQueryTotalFreeMemSize_noop,
+                  "sceSifQueryTotalFreeMemSize");
 
     // Audio
-    replace_range(0x2e9098u, 0x2e9548u, lgAudInit_noop, "lgAudInit@0x2e9098");
+    replace_range("lgAudInit", "lgAudInitEnd", lgAudInit_noop, "lgAudInit");
 
     // Thread status — needs to return non-zero for IOP alive check
-    replace_range(0x2d4fe0u, 0x2d4fe0u, ReferThreadStatus_alive, "ReferThreadStatus@0x2d4fe0");
+    replace_range("ReferThreadStatus", nullptr, ReferThreadStatus_alive, "ReferThreadStatus");
 
     // _start — skip IPL init, jump to ps2_main
-    replace_range(0x100008u, 0x100244u, start_skip_init, "_start@0x100008");
+    replace_range("_start", "_startEnd", start_skip_init, "_start");
 
     // engineInit — do GS init then jump to gameInit (skip semaphore polling)
-    replace_range(0x1902b0u, 0x190a44u, engineInit_stub, "engineInit@0x1902b0");
+    replace_range("engineInit", "engineInitEnd", engineInit_stub, "engineInit");
 
     // ps2_main — run C++ static ctors (__main), then jump to engineInit
-    replace_range(0x2d0818u, 0x2d0c8cu, ps2_main_noop, "ps2_main@0x2d0818");
+    replace_range("main", "mainEnd", ps2_main_noop, "ps2_main");
 
-    // Buffer clearing — skip tight loops
-    replace_range(0x170f88u, 0x171134u, textureClear_noop, "textureClear@0x170f88");
-    replace_range(0x140b68u, 0x140e0cu, objectClear_noop, "objectClear@0x140b68");  // not 0x140e10 (removeTag entry)
+    // Buffer clearing — skip tight loops; objectClear's end stops before removeTag's entry
+    replace_range("textureClear", "textureClearEnd", textureClear_noop, "textureClear");
+    replace_range("objectClear", "objectClearEnd", objectClear_noop, "objectClear");
 
     log << "[stubs] All stubs applied." << std::endl;
 }
@@ -231,11 +241,11 @@ static void start_skip_init(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runti
     // gp-relative globals against _gp = 0x4879f0 (see `nm | grep " _gp$"`),
     // not against the ELF header value. $sp is set by the real SetupThread
     // syscall below (matching `_start`), not by the EE scheduler.
-    // Item 31f: _gp comes from the profile (ELF symtab); constant is the fallback.
-    const uint32_t gpVal = profile::addrOr("_gp", 0x4879f0u);
+    // Item 56: _gp, _args, the re-entry pcs and the call targets are decoded from _start's code.
+    const uint32_t gpVal = profile::addr("_gp"), args = profile::addr("_args");
     ctx->r[28] = _mm_set_epi64x(0, static_cast<int64_t>(gpVal)); // $gp
 
-    if (ctx->pc == 0x1001ecu)
+    if (ctx->pc == profile::addr("startAfterInitSys"))
     {
         // The PS2 kernel places the boot argument block at _args/_argv
         // (bss 0x5192C0/0x5192C4; `nm`: _args @ 0x5192c0) before _start runs:
@@ -243,14 +253,14 @@ static void start_skip_init(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runti
         // PS2Recomp zero-fills bss and never writes the block (measured:
         // argc=0), so install what the kernel would have. The string goes in
         // unowned bss just past the argv array (next symbol: dataBlock @ 0x519440).
-        if (uint8_t *args = getMemPtr(rdram, 0x5192C0u))
+        if (uint8_t *argBlock = getMemPtr(rdram, args))
         {
             static const char kDiscArgv0[] = "cdrom0:\\SLUS_205.65;1";
-            const uint32_t strAddr = 0x5192D0u;
+            const uint32_t strAddr = args + 0x10u;
             if (uint8_t *dst = getMemPtr(rdram, strAddr))
                 std::memcpy(dst, kDiscArgv0, sizeof(kDiscArgv0));
             uint32_t block[2] = {1u, strAddr};
-            std::memcpy(args, block, sizeof(block));
+            std::memcpy(argBlock, block, sizeof(block));
         }
 
         // _InitSys returned into this replaced range ($ra = the real
@@ -268,23 +278,23 @@ static void start_skip_init(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runti
         //   jal main (0x2d0818)                   ($ra = 0x10023c)
         //   addiu $5, $2, 4                       (a1 = 0x5192C4, delay slot)
         // ...and let the REAL main run in full.
-        if (const uint8_t *src = getMemPtr(rdram, 0x5192C0u))
+        if (const uint8_t *src = getMemPtr(rdram, args))
             ctx->r[4] = _mm_set_epi64x(0, static_cast<int64_t>(
                 *reinterpret_cast<const uint32_t *>(src)));            // a0
-        ctx->r[5] = _mm_set_epi64x(0, static_cast<int64_t>(0x5192C4u)); // a1
-        ctx->r[31] = _mm_set_epi64x(0, static_cast<int64_t>(0x10023cu)); // $ra
-        ctx->pc = 0x2D0818u;  // real main
+        ctx->r[5] = _mm_set_epi64x(0, static_cast<int64_t>(args + 4u)); // a1
+        ctx->r[31] = _mm_set_epi64x(0, static_cast<int64_t>(profile::addr("startAfterMain"))); // $ra
+        ctx->pc = profile::addr("main");  // real main
         return;
     }
 
-    if (ctx->pc >= 0x10023cu)
+    if (ctx->pc >= profile::addr("startAfterMain"))
     {
         // main returned into this replaced range ($ra = 0x10023c, the
         // `jal main` delay slot). The real _start tail would execute that
         // addiu (its a1 clobber is dead after main) and then
         // `j 0x2ffb08` (crt0 exit path: global destructors, then _exit).
         // Skip the dead addiu and follow the jump.
-        ctx->pc = 0x2FFB08u;
+        ctx->pc = profile::addr("crt0Exit");
         return;
     }
 
@@ -302,10 +312,10 @@ static void start_skip_init(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runti
     //   async callback pool out of the game's main stack -- something the EE
     //   scheduler's bare `$sp` setup never did.
     ctx->r[4] = _mm_set_epi64x(0, static_cast<int64_t>(gpVal));         // a0 = gp
-    ctx->r[5] = _mm_set_epi64x(0, static_cast<int64_t>(0x1fc0000u));    // a1 = stack
-    ctx->r[6] = _mm_set_epi64x(0, static_cast<int64_t>(0x40000u));      // a2 = stack_size
-    ctx->r[7] = _mm_set_epi64x(0, static_cast<int64_t>(0x5192c0u));     // a3 = args
-    ctx->r[8] = _mm_set_epi64x(0, static_cast<int64_t>(0x100250u));     // t0 = root_func
+    ctx->r[5] = _mm_set_epi64x(0, static_cast<int64_t>(profile::addr("_stack")));      // a1 = stack
+    ctx->r[6] = _mm_set_epi64x(0, static_cast<int64_t>(profile::addr("_stack_size"))); // a2 = stack_size
+    ctx->r[7] = _mm_set_epi64x(0, static_cast<int64_t>(args));                         // a3 = args
+    ctx->r[8] = _mm_set_epi64x(0, static_cast<int64_t>(profile::addr("rootFunc")));    // t0 = root_func
     ctx->r[3] = _mm_set_epi64x(0, static_cast<int64_t>(0x3cu));         // v1 = 0x3C
     runtime->handleSyscall(rdram, ctx, 0x0u);
     ctx->r[29] = ctx->r[2];  // $sp = $v0 (the `move $sp, $2` at 0x1001cc)
@@ -314,13 +324,12 @@ static void start_skip_init(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runti
     //   a0 = 0x8EC91C (_end), a1 = -1 ("rest of RAM"), v1 = 0x3D, syscall.
     // Configures the runtime's guest heap (the newlib sbrk region); the
     // returned heap base is not consumed by the real _start either.
-    // Item 31f: _end from the profile (ELF symtab); constant is the fallback.
-    ctx->r[4] = _mm_set_epi64x(0, static_cast<int64_t>(profile::addrOr("_end", 0x8ec91cu))); // a0
+    ctx->r[4] = _mm_set_epi64x(0, static_cast<int64_t>(profile::addr("_end"))); // a0
     ctx->r[5] = _mm_set_epi64x(0, static_cast<int64_t>(0xffffffffu));   // a1
     ctx->r[3] = _mm_set_epi64x(0, static_cast<int64_t>(0x3du));         // v1 = 0x3D
     runtime->handleSyscall(rdram, ctx, 0x0u);
-    ctx->r[31] = _mm_set_epi64x(0, static_cast<int64_t>(0x1001ecu));    // $ra
-    ctx->pc = 0x2DD8E8u;  // _InitSys
+    ctx->r[31] = _mm_set_epi64x(0, static_cast<int64_t>(profile::addr("startAfterInitSys"))); // $ra
+    ctx->pc = profile::addr("_InitSys");
 }
 
 // ---------------------------------------------------------------------------
@@ -347,42 +356,35 @@ static void ps2_main_noop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime
     // We run __main and the real engineInit for real, then resume at the
     // same gameInit handoff the previous engineInit_stub used (jal gameInit,
     // RA=0x2CF048), skipping only main's network-init middle.
-    switch (ctx->pc)
+    if (ctx->pc == profile::addr("main"))
     {
-    case 0x2D0818u:
-    {
-        // _start's live tail (0x10022c-0x10023c) calls main with
-        // a0 = *(0x5192C0) and a1 = 0x5192C4; replicate before anything
+        // _start's live tail calls main with a0 = *_args and a1 = _args + 4; replicate before anything
         // runs, matching `jal __main`'s argument state (a0/a1 are not
         // consumed by __main, but the registers then flow into engineInit).
-        ctx->r[5] = _mm_set_epi64x(0, static_cast<int64_t>(0x5192C4u)); // $a1
-        if (const uint8_t *src = getMemPtr(rdram, 0x5192C0u))
+        const uint32_t args = profile::addr("_args");
+        ctx->r[5] = _mm_set_epi64x(0, static_cast<int64_t>(args + 4u)); // $a1
+        if (const uint8_t *src = getMemPtr(rdram, args))
             ctx->r[4] = _mm_set_epi64x(0, static_cast<int64_t>(
                 *reinterpret_cast<const uint32_t *>(src)));            // $a0
-        ctx->r[31] = _mm_set_epi64x(0, static_cast<int64_t>(0x2D085Cu)); // $ra -> re-entry
-        ctx->pc = 0x2F9FA8u; // __main -> __do_global_ctors
+        ctx->r[31] = _mm_set_epi64x(0, static_cast<int64_t>(profile::addr("mainAfterCtors"))); // re-entry
+        ctx->pc = profile::addr("__main"); // __main -> __do_global_ctors
         return;
     }
-    case 0x2D085Cu:
+    if (ctx->pc == profile::addr("mainAfterCtors"))
     {
-        // Real main does `lwc1 $f12, -0x4858($gp)` here (0x2d085c); do the
-        // same load, then call the REAL engineInit (0x1902b0) with $ra
-        // pointing back into the replaced range.
-        if (const uint8_t *src = getMemPtr(rdram, 0x483198u))
+        // Real main does `lwc1 $f12, engineInitArg($gp)` here; do the same load, then call the REAL
+        // engineInit with $ra pointing back into the replaced range.
+        if (const uint8_t *src = getMemPtr(rdram, profile::addr("engineInitArg")))
             ctx->f[12] = *reinterpret_cast<const float *>(src); // $f12
-        ctx->r[31] = _mm_set_epi64x(0, static_cast<int64_t>(0x2D0868u)); // $ra -> re-entry
-        ctx->pc = 0x1902B0u; // real engineInit__Ff
+        ctx->r[31] = _mm_set_epi64x(0, static_cast<int64_t>(profile::addr("mainAfterEngineInit"))); // re-entry
+        ctx->pc = profile::addr("engineInit"); // real engineInit__Ff
         return;
     }
-    case 0x2D0868u:
-    default:
-        // engineInit returned. Real main would continue with
-        // _engineCheckStack/net-init/gameBoot; the headless path resumes at
-        // the same gameInit handoff the old engineInit_stub used.
-        ctx->r[31] = _mm_set_epi64x(0, static_cast<int64_t>(0x2CF048u)); // RA
-        ctx->pc = 0x1CCF08u; // gameInit__Fv
-        return;
-    }
+    // engineInit returned. Real main would continue with
+    // _engineCheckStack/net-init/gameBoot; the headless path resumes at
+    // the same gameInit handoff the old engineInit_stub used.
+    ctx->r[31] = _mm_set_epi64x(0, static_cast<int64_t>(profile::addr("gameBootGameInitRa"))); // RA
+    ctx->pc = profile::addr("gameInit"); // gameInit__Fv
 }
 
 
@@ -519,7 +521,8 @@ static void sceCdReadDvdDualInfo_noop(uint8_t *rdram, R5900Context *ctx, PS2Runt
 static void engineInit_stub(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     (void)rdram;
-    if (!runtime) { ctx->pc = 0x1CCF08u; return; }
+    if (!runtime) { ctx->pc = profile::addr("gameInit"); return; }
+    const uint32_t base = profile::addr("engineInit"); // the re-entry points are base + 4 * phase
 
     // Dispatch one phase with $ra pointed at the next re-entry point.
     // false => checkpoint pending: stop and let the scheduler resume; the
@@ -527,56 +530,56 @@ static void engineInit_stub(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runti
     auto dispatchPhase = [&](uint32_t target, uint32_t nextPc, const char *name) -> bool
     {
         ctx->r[31] = _mm_set_epi64x(0, nextPc); // $ra = re-entry point
-        const bool ok = runtime->dispatchGuestBranch(rdram, ctx, target, 0x1902b0u, nextPc,
+        const bool ok = runtime->dispatchGuestBranch(rdram, ctx, target, base, nextPc,
                                                      PS2Runtime::GuestBranchKind::DirectCall, name);
         return ok;
     };
 
-    switch (ctx->pc)
+    switch ((ctx->pc - base) / 4u)
     {
-    case 0x1902b0u:
+    case 0:
     {
         // sceGsResetGraph(0, interlace=2, omode=2, ffmode=0)
         ctx->r[4] = _mm_setzero_si128();
         ctx->r[5] = _mm_set_epi64x(0, 2);
         ctx->r[6] = _mm_set_epi64x(0, 2);
         ctx->r[7] = _mm_setzero_si128();
-        if (!dispatchPhase(0x2D16E8u, 0x1902b4u, "sceGsResetGraph"))
+        if (!dispatchPhase(profile::addr("sceGsResetGraph"), base + 4u, "sceGsResetGraph"))
             return;
         [[fallthrough]];
     }
-    case 0x1902b4u:
+    case 1:
     {
         // sceGsSetDefDispEnv(0, 0, 0, 640)
         ctx->r[4] = _mm_setzero_si128();
         ctx->r[5] = _mm_setzero_si128();
         ctx->r[6] = _mm_setzero_si128();
         ctx->r[7] = _mm_set_epi64x(0, 640);
-        if (!dispatchPhase(0x2D19A0u, 0x1902b8u, "sceGsSetDefDispEnv"))
+        if (!dispatchPhase(profile::addr("sceGsSetDefDispEnv"), base + 8u, "sceGsSetDefDispEnv"))
             return;
         [[fallthrough]];
     }
-    case 0x1902b8u:
+    case 2:
     {
         // sceGsPutDispEnv(0)
         ctx->r[4] = _mm_setzero_si128();
-        if (!dispatchPhase(0x2D1D18u, 0x1902bcu, "sceGsPutDispEnv"))
+        if (!dispatchPhase(profile::addr("sceGsPutDispEnv"), base + 12u, "sceGsPutDispEnv"))
             return;
         [[fallthrough]];
     }
-    case 0x1902bcu:
+    case 3:
         // initSif: SIF/RPC + CD subsystem setup (the real engineInit calls it
         // before cdInit; without it the CD client state stays uninitialized).
-        if (!dispatchPhase(0x18E6A0u, 0x1902c0u, "initSif"))
+        if (!dispatchPhase(profile::addr("initSif"), base + 16u, "initSif"))
             return;
         [[fallthrough]];
-    case 0x1902c0u:
+    case 4:
         // cdInit: reads DVD info, searches "\BG\DATA", loads the directory
         // pages via sceCdRead, and inits the CD stream state.
-        if (!dispatchPhase(0x164E58u, 0x1902c4u, "cdInit"))
+        if (!dispatchPhase(profile::addr("cdInit"), base + 20u, "cdInit"))
             return;
         [[fallthrough]];
-    case 0x1902c4u:
+    case 5:
     {
         // Custom heap init (memInit). The shipped engineInit heap block
         // (0x1906ec-0x190748) computes its size as (v1 - 0x8EC91C) +
@@ -594,15 +597,15 @@ static void engineInit_stub(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runti
         // engine never touches.
         ctx->r[4] = _mm_set_epi64x(0, static_cast<int64_t>(0x000F0000u)); // $a0 = ptr
         ctx->r[5] = _mm_set_epi64x(0, static_cast<int64_t>(0x000F0000u)); // $a1 = size
-        if (!dispatchPhase(0x1448E8u, 0x1902c8u, "memInit"))
+        if (!dispatchPhase(profile::addr("memInit"), base + 24u, "memInit"))
             return;
         [[fallthrough]];
     }
-    case 0x1902c8u:
+    case 6:
     default:
         // jal gameInit, RA = gameLoop
-        ctx->r[31] = _mm_set_epi64x(0, 0x2CF048u);
-        ctx->pc = 0x1CCF08u;
+        ctx->r[31] = _mm_set_epi64x(0, profile::addr("gameBootGameInitRa"));
+        ctx->pc = profile::addr("gameInit");
         return;
     }
 }

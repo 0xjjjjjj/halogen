@@ -33,16 +33,15 @@ namespace enginedraw
 namespace
 {
     constexpr uint32_t kRamMask = 0x1FFFFFFu;
-    constexpr uint32_t kDrawAddToList = 0x15eb80u;   // drawAddToList(chain, list, _texture*, _drawRecord*, int)
-    constexpr uint32_t kDrawWaitFinished = 0x15faa0u; // frame end
-    constexpr uint32_t kRetWorldPolyset = 0x17a5f4u;  // return address of drawWorldPolyset's call
-    constexpr uint32_t kRetWorldObject = 0x179b14u;   // return address of drawWorldObject's call
-    constexpr uint32_t kRetModelDraw = 0x16b5dcu;     // modelDraw (characters)
-    constexpr uint32_t kRetAttachment = 0x16c210u;    // modelDrawAttachment (worn and held parts)
+    // drawAddToList(chain, list, _texture*, _drawRecord*, int) callers' return addresses (profile)
+    uint32_t g_retWorldPolyset = 0; // drawWorldPolyset's call
+    uint32_t g_retWorldObject = 0;  // drawWorldObject's call
+    uint32_t g_retModelDraw = 0;    // modelDraw (characters)
+    uint32_t g_retAttachment = 0;   // modelDrawAttachment (worn and held parts)
     constexpr uint32_t kMscal230 = 0x46u;            // MSCAL imm of VU1 program 0x230 (startPC = imm*8)
 
     PS2Runtime::RecompiledFunction g_addToList = nullptr, g_waitFinished = nullptr;
-    uint32_t g_addToListAddr = kDrawAddToList, g_waitFinishedAddr = kDrawWaitFinished; // item 31e: profile-resolved
+    uint32_t g_addToListAddr = 0, g_waitFinishedAddr = 0; // drawAddToList, drawWaitFinished (profile)
     const uint8_t *g_ram = nullptr;
     std::string g_dir = "/tmp/enginedraw";
     int g_f0 = -1, g_f1 = -1; // dump range of present frames (inclusive)
@@ -1181,10 +1180,10 @@ namespace
         if (ctx->pc == g_addToListAddr)
         {
             ++g_callers[GPR_U32(ctx, 31)];
-            if (GPR_U32(ctx, 31) == kRetWorldPolyset) recordWorld(rdram, ctx, 1);
-            else if (GPR_U32(ctx, 31) == kRetWorldObject) recordWorld(rdram, ctx, 2);
-            else if (GPR_U32(ctx, 31) == kRetModelDraw) recordWorld(rdram, ctx, 3);
-            else if (GPR_U32(ctx, 31) == kRetAttachment) recordWorld(rdram, ctx, 4);
+            if (GPR_U32(ctx, 31) == g_retWorldPolyset) recordWorld(rdram, ctx, 1);
+            else if (GPR_U32(ctx, 31) == g_retWorldObject) recordWorld(rdram, ctx, 2);
+            else if (GPR_U32(ctx, 31) == g_retModelDraw) recordWorld(rdram, ctx, 3);
+            else if (GPR_U32(ctx, 31) == g_retAttachment) recordWorld(rdram, ctx, 4);
         }
         g_addToList(rdram, ctx, rt);
     }
@@ -1219,7 +1218,7 @@ void install(PS2Runtime &runtime)
     if (!mode && g_gpu) mode = "record"; // the GPU backend needs the draw list
     if (!mode || (std::strcmp(mode, "record") != 0 && std::strcmp(mode, "replace") != 0))
     { // no engine draw: still bound the VU1 thread to the frame
-        const uint32_t waitAddr = profile::addr("drawWaitFinished", kDrawWaitFinished);
+        const uint32_t waitAddr = vu1thread::enabled() ? profile::addr("drawWaitFinished") : 0u;
         if (vu1thread::enabled() && waitAddr && runtime.hasFunction(waitAddr))
         {
             g_waitFinishedAddr = waitAddr;
@@ -1258,8 +1257,12 @@ void install(PS2Runtime &runtime)
     std::error_code ec;
     std::filesystem::create_directories(g_dir, ec);
     std::remove((g_dir + "/meshes.bin").c_str());
-    const uint32_t addAddr = profile::addr("drawAddToList", kDrawAddToList);
-    const uint32_t waitAddr = profile::addr("drawWaitFinished", kDrawWaitFinished);
+    const uint32_t addAddr = profile::addr("drawAddToList");
+    const uint32_t waitAddr = profile::addr("drawWaitFinished");
+    g_retWorldPolyset = profile::addr("retWorldPolyset");
+    g_retWorldObject = profile::addr("retWorldObject");
+    g_retModelDraw = profile::addr("retModelDraw");
+    g_retAttachment = profile::addr("retAttachment");
     if (!addAddr || !waitAddr)
         return; // profile entry missing: engine draw stays off (addr() logged it)
     if (!runtime.hasFunction(addAddr) || !runtime.hasFunction(waitAddr))

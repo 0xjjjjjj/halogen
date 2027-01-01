@@ -1,30 +1,21 @@
-// Hook profile loader (items 31d/31e): names and addresses of a game's hooks,
-// written by `tools/sigdb.py profile ELF`. Source: HALOGEN_PROFILE=<path>, or
-// "off" to disable; unset searches profiles/<ELF name>.json from the working
-// directory upward (the run command's cwd reaches the repo root that way).
-// 31e: hooks take their addresses from the loaded profile through addr(); no
-// profile keeps the hard-coded constants.
+// Guest address profile (items 31d-31f, 56): recipes from tools/sigdb.py, resolved in the ELF.
 #pragma once
 
 #include <cstdint>
 
 namespace profile
 {
-// Load the profile for elfName (basename of the game ELF, e.g. "SLUS_205.65")
-// and report every entry against its hard-coded constant ("[profile] ok N/N").
-void loadAndReport(const char *elfName = nullptr);
+// Reads profiles/<ELF>.json, HALOGEN_PROFILE=<path> or the built-in CoN profile; logs "ok N/N".
+void loadAndReport(const char *elfPath);
 
-// Address a hook should be installed at: the profile's value when a profile is
-// loaded, the hard-coded fallback otherwise. When a profile is loaded but the
-// entry is missing or unusable it logs "not found" and returns 0; callers must
-// then keep that hook off instead of installing at 0.
-uint32_t addr(const char *name, uint32_t fallback);
+// Resolved address (or immediate) of a registry entry; 0 when unresolved, so the feature stays off.
+uint32_t addr(const char *name);
 
-// Like addr(), but for guest DATA addresses (item 31f): a profile loaded but
-// the entry missing or unusable logs and keeps the hard-coded fallback instead
-// of disabling the feature (the constant is right for CoN; only a foreign
-// profile would differ, and it carries its own value).
-uint32_t addrOr(const char *name, uint32_t fallback);
+// Install address of a grind override given its reference (CoN) address; 0 means do not install.
+uint32_t overrideAt(uint32_t refAddr);
+
+// One line after the hook modules installed: lookups made, resolved, unresolved, unknown.
+void reportUse();
 
 bool active();
 } // namespace profile

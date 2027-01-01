@@ -234,6 +234,7 @@ endif()
 add_executable(halogen-headless
     src/main_headless.cpp
     src/register_functions_gen.cpp
+    src/native/profile.cpp
     
 
     
@@ -265,6 +266,7 @@ endif() # NOT HALOGEN_GAME_MODULE
 if(HALOGEN_HAVE_PARALLEL_GS)
     add_executable(halogen-gui
         src/main_gui.cpp
+        src/native/profile.cpp
     )
     target_include_directories(halogen-gui PRIVATE
         ${CMAKE_SOURCE_DIR}/include
@@ -303,6 +305,18 @@ endif()
 # to extract the framebuffer every frame and blit it via the Platform API.
 # On Linux: uses EGL surfaceless configless context (no display server needed).
 # On Windows/macOS: would use native window platform via platform_raylib.cpp.
+# Item 56: the CoN profile compiled into profile.cpp, so hosts without profiles/ still resolve.
+set(HALOGEN_PROFILE_JSON "${CMAKE_SOURCE_DIR}/profiles/SLUS_205.65.json")
+set(HALOGEN_PROFILE_INC "${CMAKE_BINARY_DIR}/generated/profile_embed.inc")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${HALOGEN_PROFILE_JSON}")
+file(READ "${HALOGEN_PROFILE_JSON}" _halo_profile_text)
+file(WRITE "${HALOGEN_PROFILE_INC}.tmp"
+    "constexpr char kEmbeddedProfile[] = R\"HALOGENJSON(${_halo_profile_text})HALOGENJSON\";\n")
+configure_file("${HALOGEN_PROFILE_INC}.tmp" "${HALOGEN_PROFILE_INC}" COPYONLY)
+set_source_files_properties(src/native/profile.cpp PROPERTIES
+    COMPILE_DEFINITIONS "HALOGEN_PROFILE_EMBED=\"${HALOGEN_PROFILE_INC}\""
+    OBJECT_DEPENDS "${HALOGEN_PROFILE_INC}")
+
 # Hand-written game functions (function grind); compiled into executables so registrars run.
 file(GLOB HALOGEN_GAME_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/game/*.cpp")
 
@@ -361,7 +375,8 @@ endif()
 
 # Replay test for the function grind: checks src/game overrides against recorded traces.
 if(NOT WIN32)
-add_executable(halogen-grind-replay tools/grind_replay.cpp ${HALOGEN_GAME_SOURCES})
+add_executable(halogen-grind-replay tools/grind_replay.cpp ${HALOGEN_GAME_SOURCES}
+    src/native/profile.cpp)  # grind.cpp resolves override addresses through the profile
 target_include_directories(halogen-grind-replay PRIVATE
     ${CMAKE_SOURCE_DIR}/include
     ${CMAKE_SOURCE_DIR}/src/game

@@ -1,6 +1,7 @@
 // Function grind runtime: override registry, install switch, and the per-call trace recorder.
 #include "halogen_grind.h"
 #include "grind_trace.h"
+#include "../native/profile.h"
 
 #include <algorithm>
 #include <csignal>
@@ -382,14 +383,24 @@ void install(PS2Runtime &runtime)
                     skip[static_cast<uint32_t>(std::strtoul(tok.c_str(), nullptr, 0))] = true;
             }
         }
-        size_t n = 0;
+        size_t n = 0, unresolved = 0;
         for (const Override &o : overrides())
         {
             if (skip.count(o.address))
                 continue;
-            n += runtime.replaceFunction(o.address, o.fn) ? 1 : 0;
+            // item 56: install only where the signature and the exact body verify (CoN-exact code)
+            const uint32_t at = profile::overrideAt(o.address);
+            if (at != o.address)
+            {
+                ++unresolved;
+                continue;
+            }
+            n += runtime.replaceFunction(at, o.fn) ? 1 : 0;
         }
-        std::cerr << "[grind] " << n << " game-function overrides installed\n";
+        std::cerr << "[grind] " << n << " game-function overrides installed";
+        if (unresolved)
+            std::cerr << ", " << unresolved << " skipped (not verified at their address)";
+        std::cerr << "\n";
     }
     // Tracing records the generated function even when an override is installed.
     installRecorder();

@@ -1,5 +1,6 @@
 // HALOGEN_NATIVE_WATER (item 50): smoothPatch in C++; FPLOG water: patch draws and buffer misses
 #include "water.h"
+#include "profile.h"
 
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
@@ -15,9 +16,12 @@ namespace nativewater
 {
 namespace
 {
-constexpr uint32_t kSmoothPatch = 0x178840u;    // smoothPatch__FP12_worldHeaderP16WaterPolysetData
-constexpr uint32_t kDrawWaterPatch = 0x178ac0u; // drawWaterPatch__FP12_worldHeaderP13PolysetHeaderi
-constexpr uint32_t kBufBytes = 0x12b0u;         // one sim buffer (worldAllocateWaterPatches stride)
+uint32_t g_smoothAddr = 0;   // smoothPatch__FP12_worldHeaderP16WaterPolysetData (profile)
+uint32_t g_drawAddr = 0;     // drawWaterPatch__FP12_worldHeaderP13PolysetHeaderi (profile)
+uint32_t g_bufBytes = 0;      // one sim buffer (worldAllocateWaterPatches stride, profile)
+uint32_t g_scaleAddr = 0;    // smoothPatch's ramp scale (float, profile)
+uint32_t g_poolAddr = 0;     // worldRunWater's buffer count (profile)
+uint32_t g_frameAddr = 0;    // the engine frame counter (profile)
 constexpr uint32_t kCharge = 2000u;             // guest cycles per native call (the original: ~134K)
 
 PS2Runtime::RecompiledFunction g_smoothOrig = nullptr, g_drawOrig = nullptr;
@@ -34,7 +38,7 @@ float asFloat(uint32_t v)
 // smoothPatch 0x178840: a fresh 32x32 height grid ramped from the four neighbours' edge rows
 void smoothNative(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
-    const uint32_t world = GPR_U32(ctx, 4), data = GPR_U32(ctx, 5), gp = GPR_U32(ctx, 28);
+    const uint32_t world = GPR_U32(ctx, 4), data = GPR_U32(ctx, 5);
     uint32_t nb[4];
     for (uint32_t k = 0; k < 4; ++k)
     {
@@ -43,7 +47,7 @@ void smoothNative(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         if (idx != -1) nb[k] = READ32(READ32(READ32(world + 0x24u) + uint32_t(int32_t(idx) * 60)) + 8u);
     }
     const uint32_t left = nb[0], right = nb[1], top = nb[2], bottom = nb[3], own = READ32(data + 8u);
-    const float scale = asFloat(READ32(gp - 0x79a4u)), one = 1.0f;
+    const float scale = asFloat(READ32(g_scaleAddr)), one = 1.0f;
     const auto cvt = [](int32_t v) { return FPU_CVT_S_W(v); };
     for (uint32_t j = 0; j < 32; ++j)
         for (uint32_t i = 0; i < 32; ++i)
@@ -83,8 +87,8 @@ void smoothNative(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 
 void smoothHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
-    const uint32_t own = ctx->pc == kSmoothPatch ? READ32(GPR_U32(ctx, 5) + 8u) & 0x1FFFFFFu : 0u;
-    if (!own || own + kBufBytes > 0x2000000u)
+    const uint32_t own = ctx->pc == g_smoothAddr ? READ32(GPR_U32(ctx, 5) + 8u) & 0x1FFFFFFu : 0u;
+    if (!own || own + g_bufBytes > 0x2000000u)
     { // a resume inside the original (or no buffer): the game's own code
         g_smoothOrig(rdram, ctx, runtime);
         return;
@@ -96,12 +100,12 @@ void smoothHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         return;
     }
     // check mode: the original on a copy of the context, then the native one on the same input
-    std::vector<uint8_t> snap(rdram + own, rdram + own + kBufBytes), ref;
+    std::vector<uint8_t> snap(rdram + own, rdram + own + g_bufBytes), ref;
     R5900Context tmp = *ctx;
     g_smoothOrig(rdram, &tmp, runtime);
     const bool done = tmp.pc == GPR_U32(ctx, 31);
-    if (done) ref.assign(rdram + own, rdram + own + kBufBytes);
-    std::memcpy(rdram + own, snap.data(), kBufBytes);
+    if (done) ref.assign(rdram + own, rdram + own + g_bufBytes);
+    std::memcpy(rdram + own, snap.data(), g_bufBytes);
     smoothNative(rdram, ctx, runtime);
     if (!done)
     {
@@ -109,8 +113,8 @@ void smoothHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         return;
     }
     ++g_checked;
-    if (std::memcmp(ref.data(), rdram + own, kBufBytes) != 0 && g_mismatch++ < 4)
-        for (uint32_t b = 0; b < kBufBytes; b += 2)
+    if (std::memcmp(ref.data(), rdram + own, g_bufBytes) != 0 && g_mismatch++ < 4)
+        for (uint32_t b = 0; b < g_bufBytes; b += 2)
             if (std::memcmp(ref.data() + b, rdram + own + b, 2) != 0)
             {
                 std::fprintf(stderr, "[water] check mismatch buf=0x%x off=0x%x ref=%02x%02x native=%02x%02x\n", own,
@@ -127,7 +131,7 @@ struct Stats
 uint32_t g_frame = ~0u, g_draws = 0, g_miss = 0;
 std::vector<uint32_t> g_seen;
 
-void frameDone(const uint8_t *rdram, uint32_t gp)
+void frameDone(const uint8_t *rdram)
 {
     Stats &s = g_st;
     std::sort(g_seen.begin(), g_seen.end());
@@ -141,7 +145,7 @@ void frameDone(const uint8_t *rdram, uint32_t gp)
     if (!s.t0) s.t0 = ns;
     if (ns - s.t0 < 5000000000ull) return;
     uint32_t pool;
-    std::memcpy(&pool, rdram + ((gp - 0x38c0u) & 0x1FFFFFFu), 4); // worldRunWater's buffer count
+    std::memcpy(&pool, rdram + (g_poolAddr & 0x1FFFFFFu), 4);
     std::fprintf(stderr, "[water] 5s frames=%llu draws/frame mean=%.1f max=%u uniq max=%u misses/frame mean=%.1f"
                  " max=%u pool=%u | native calls=%llu checked=%llu mismatch=%llu yielded=%llu\n",
                  (unsigned long long)s.frames, double(s.draws) / double(s.frames), s.maxDraws, s.maxUniq,
@@ -153,12 +157,12 @@ void frameDone(const uint8_t *rdram, uint32_t gp)
 
 void drawHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
-    if (ctx->pc == kDrawWaterPatch)
+    if (ctx->pc == g_drawAddr)
     {
-        const uint32_t gp = GPR_U32(ctx, 28), ph = GPR_U32(ctx, 5) & 0x1FFFFFFu;
+        const uint32_t ph = GPR_U32(ctx, 5) & 0x1FFFFFFu;
         uint32_t frame, data = 0, buf = 1;
-        std::memcpy(&frame, rdram + ((gp - 0x354cu) & 0x1FFFFFFu), 4); // the engine frame counter
-        if (frame != g_frame && g_frame != ~0u) frameDone(rdram, gp);
+        std::memcpy(&frame, rdram + (g_frameAddr & 0x1FFFFFFu), 4);
+        if (frame != g_frame && g_frame != ~0u) frameDone(rdram);
         g_frame = frame;
         if (ph + 4u <= 0x2000000u) std::memcpy(&data, rdram + ph, 4);
         if (data && (data & 0x1FFFFFFu) + 12u <= 0x2000000u) std::memcpy(&buf, rdram + (data & 0x1FFFFFFu) + 8, 4);
@@ -167,23 +171,25 @@ void drawHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     g_drawOrig(rdram, ctx, runtime);
 }
 // HALOGEN_WATER_POOL=N (test): cap the level's sim buffers so patches miss (the heavy-view case)
-constexpr uint32_t kAllocPatches = 0x17da40u; // worldAllocateWaterPatches__Fi
+uint32_t g_allocAddr = 0; // worldAllocateWaterPatches__Fi (profile)
 PS2Runtime::RecompiledFunction g_allocOrig = nullptr;
 uint32_t g_poolCap = 0;
 void allocHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
-    if (ctx->pc == kAllocPatches && GPR_U32(ctx, 4) > g_poolCap) SET_GPR_U32(ctx, 4, g_poolCap);
+    if (ctx->pc == g_allocAddr && GPR_U32(ctx, 4) > g_poolCap) SET_GPR_U32(ctx, 4, g_poolCap);
     g_allocOrig(rdram, ctx, runtime);
 }
 } // namespace
 
 void install(PS2Runtime &runtime)
 {
-    if (const char *p = std::getenv("HALOGEN_WATER_POOL"); p && std::atoi(p) > 0 && runtime.hasFunction(kAllocPatches))
+    if (const char *p = std::getenv("HALOGEN_WATER_POOL"); p && std::atoi(p) > 0)
+        g_allocAddr = profile::addr("worldAllocateWaterPatches");
+    if (g_allocAddr && runtime.hasFunction(g_allocAddr))
     {
-        g_poolCap = uint32_t(std::atoi(p));
-        g_allocOrig = runtime.lookupFunction(kAllocPatches);
-        runtime.registerFunction(kAllocPatches, allocHook);
+        g_poolCap = uint32_t(std::atoi(std::getenv("HALOGEN_WATER_POOL")));
+        g_allocOrig = runtime.lookupFunction(g_allocAddr);
+        runtime.registerFunction(g_allocAddr, allocHook);
         std::fprintf(stderr, "[water] test: sim buffer pool capped at %u\n", g_poolCap);
     }
     const char *fpl = std::getenv("HALOGEN_FPLOG");
@@ -193,21 +199,29 @@ void install(PS2Runtime &runtime)
     const bool byDefault = hc && std::atoi(hc) != 0 && !std::getenv("HALOGEN_DET");
     g_check = e && std::strcmp(e, "check") == 0;
     g_native = e ? (g_check || std::strcmp(e, "1") == 0) : byDefault;
-    if (!runtime.hasFunction(kSmoothPatch) || !runtime.hasFunction(kDrawWaterPatch))
+    if (!g_native && !g_log) return;
+    g_smoothAddr = profile::addr("smoothPatch");
+    g_drawAddr = profile::addr("drawWaterPatch");
+    g_bufBytes = profile::addr("waterBufBytes");
+    g_scaleAddr = profile::addr("waterScale");
+    g_poolAddr = profile::addr("waterBufferCount");
+    g_frameAddr = profile::addr("waterFrameCount");
+    if (!g_smoothAddr || !g_drawAddr || !g_bufBytes || !g_scaleAddr || !g_poolAddr || !g_frameAddr ||
+        !runtime.hasFunction(g_smoothAddr) || !runtime.hasFunction(g_drawAddr))
     {
         if (g_native || g_log) std::fprintf(stderr, "[water] smoothPatch/drawWaterPatch not found; off\n");
         return;
     }
     if (g_native)
     {
-        g_smoothOrig = runtime.lookupFunction(kSmoothPatch);
-        runtime.registerFunction(kSmoothPatch, smoothHook);
+        g_smoothOrig = runtime.lookupFunction(g_smoothAddr);
+        runtime.registerFunction(g_smoothAddr, smoothHook);
         std::fprintf(stderr, "[water] native smoothPatch%s\n", g_check ? " (check against the original)" : "");
     }
     if (g_log)
     {
-        g_drawOrig = runtime.lookupFunction(kDrawWaterPatch);
-        runtime.registerFunction(kDrawWaterPatch, drawHook);
+        g_drawOrig = runtime.lookupFunction(g_drawAddr);
+        runtime.registerFunction(g_drawAddr, drawHook);
     }
 }
 } // namespace nativewater

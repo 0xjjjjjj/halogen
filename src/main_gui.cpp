@@ -1,5 +1,6 @@
 #define SDL_MAIN_HANDLED
 #include <SDL.h>
+#include "native/profile.h"
 #include <SDL_vulkan.h>
 
 #include "context.hpp"
@@ -346,6 +347,7 @@ static int run_guest_dispatch(const GuestArgs &args)
         return 1;
     }
 
+    profile::loadAndReport(args.elfPath.c_str());
     std::cerr << "[gui/guest] ELF loaded, entry=0x" << std::hex << runtime.cpu().pc
               << std::dec << std::endl;
 
@@ -371,8 +373,8 @@ static int run_guest_dispatch(const GuestArgs &args)
         setReturnS32(c, 0);
         c->pc = static_cast<uint32_t>(_mm_cvtsi128_si64(c->r[31]));
     };
-    runtime.replaceFunction(0x2d8270u, returnZero); // sceSifCallRpc
-    runtime.replaceFunction(0x2e9098u, returnZero); // lgAudInit
+    if (const uint32_t a = profile::addr("sceSifCallRpc")) runtime.replaceFunction(a, returnZero);
+    if (const uint32_t a = profile::addr("lgAudInit")) runtime.replaceFunction(a, returnZero);
     std::cerr << "[gui/guest] shimmed sceSifCallRpc + lgAudInit -> rc=0" << std::endl;
 
     uint8_t *rdram = runtime.memory().getRDRAM();

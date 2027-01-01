@@ -26,9 +26,16 @@ Commands
                                  table in another fork, short windows plus
                                  size/string/call-graph anchors, precision
                                  scored against the target's symbol names.
-  profile ELF [--out DIR]        write profiles/<ELF name>.json: hook name ->
-                                 address resolved by signature (item 31d).
-                                 Names and addresses only (game-data rule).
+  profile [ELF] [--con E] [--out DIR]
+                                 item 56: profiles/<ELF>.json from the registry
+                                 in tools/sigreg.py (recipes, or resolved
+                                 addresses for a non-reference ELF).
+  check [ELF]                    item 56 gate: every registry entry resolves
+                                 exactly once to its reference address, and the
+                                 committed profile is current.
+  robust [ELF ...]               item 56: synthetic shift/relink tests plus the
+                                 given ELFs; fragile entries listed.
+  inventory                      item 56: name, address, kind, recipe, users.
 
 SIGFILE lines: ADDR<TAB>NAME<TAB>WORD WORD ...  (words already masked);
 `find`/`scan` also read the wider TSV written by `gensigs`.
@@ -53,73 +60,6 @@ HOOKS = {
 }
 
 DEFAULT_WORDS = 6
-
-# Item 31d: the named EE hooks whose addresses halogen hard-codes. Each is
-# resolved in a target ELF by scanning for its signature (12 words) and taking
-# a unique match; ambiguous or absent hooks are reported and left out of the
-# JSON (the C++ loader reports them as missing). The comment on each line names
-# the hard-coded constant src/ that the profile would eventually replace.
-PROFILE_HOOKS = (
-    ("drawAddToList",        0x15EB80),  # src/native/engine_draw.cpp kDrawAddToList
-    ("drawWaitFinished",     0x15FAA0),  # src/native/engine_draw.cpp kDrawWaitFinished
-    ("runFrontEnd",          0x1C8098),  # src/load_save.cpp kRunFrontEnd
-    ("runBrowser",           0x253F40),  # src/load_save.cpp kRunBrowser
-    ("MC_LoadGameBrowser",   0x25AD38),  # src/load_save.cpp kLoadGameBrowser
-    ("sceSifBindRpc",        0x2D80A0),  # src/native/native_iop.cpp kBindRpc
-    ("sceSifCallRpc",        0x2D8270),  # src/native/native_iop.cpp kCallRpc
-    ("engineFrameEnd",       0x190A48),  # src/native/fps_mode.cpp kFrameEnd
-    ("worldTransformFrustum", 0x177A48), # src/native/draw_distance.cpp kTransform
-    ("HUDRunFrame",         0x1C3BC0),  # src/native/test_godmode.cpp kHudRunFrame (item 39g)
-)
-
-# Water: the VU1 program slot 0x1c0 (vendor ps2_vu1_core.cpp native-list
-# default). Not an EE address: 31c showed 13 native slots share ovlytab page-0
-# blob vu_blob1_vuoff0, so the slot has no one-to-one signature. Carried as a
-# constant; the page-0 blob's presence in the ELF is checked and reported.
-WATER_SLOT = 0x1C0
-WATER_BLOB_ADDR = 0x31B7A0  # vu_blob1_vuoff0 source (.vutext), docs/engine-signatures.md
-
-# Item 31f: extra signature anchors, resolved exactly like hooks but installed
-# by no C++ module. They exist only so PROFILE_DATA can name an anchor whose
-# instruction materialises a guest DATA address. Both are unique in CoN.
-PROFILE_ANCHORS = (
-    ("engineSetVideoMode", 0x1913A0),  # sole writer of the fps mode words
-    ("worldSetFrustum", 0x177810),     # materialises the frustum planes buffer
-)
-
-# Item 31f: guest DATA addresses halogen uses, derived from code instead of
-# hard-coded. Each row: (JSON name, anchor name, byte offset of the instruction
-# inside the anchor, form, expected CoN address). The profile decodes the
-# instruction in the TARGET ELF at that anchor+offset:
-#   "gp"  : a $gp-relative load/store/addi(u); address = target _gp + sx16(imm)
-#   "abs" : lui rt,hi at offset, addiu/addi/ori rt,lo at offset+4; the pair is
-#           the absolute address itself (survives any re-layout).
-# When the resolved anchor sits at its CoN address (generating from CoN itself)
-# the decoded value must equal the expected constant - a built-in self-check.
-PROFILE_DATA = (
-    ("engineDisable30fps",  "engineSetVideoMode", 0x00,  "gp",  0x48441C),
-    ("fullFrameMode",       "engineFrameEnd",     0x98,  "gp",  0x4843E4),
-    ("trippleBufferMode",   "engineSetVideoMode", 0x28,  "gp",  0x4843E0),
-    ("videoModeMirror",     "engineSetVideoMode", 0x20,  "gp",  0x484474),
-    ("switchToHalfCounter", "engineFrameEnd",     0xB0,  "gp",  0x48446C),
-    ("menuNm",              "runFrontEnd",        0x120, "gp",  0x484BA0),
-    ("menu",                "runFrontEnd",        0x604, "gp",  0x484BA4),
-    ("attemptLoadGame",     "runFrontEnd",        0xE50, "gp",  0x486AF0),
-    ("browserSlot",         "runBrowser",         0x394, "gp",  0x486C48),
-    ("sortedDir",           "runBrowser",         0x1740, "abs", 0x7F7D40),
-    ("frustumPlanes",       "worldSetFrustum",    0x88,  "abs", 0x6EB9B0),
-)
-
-# Item 31f: ELF-linker symbols that are addresses too (both ABS in CoN's
-# symtab; `nm` shows them). Read straight from the target's symbol table.
-SYMBOL_DATA = (
-    ("_gp", 0x4879F0),   # $gp value start_skip_init installs
-    ("_end", 0x8EC91C),  # SetupHeap base
-    ("player", 0x408600),  # `player`: 4 player records, stride 0x5db0 (item 39g)
-)
-
-PROFILE_GP_CON = 0x4879F0  # CoN's _gp, only used to decode "gp" forms on CoN
-
 
 def sx16(i):
     return i - 0x10000 if i & 0x8000 else i
@@ -633,7 +573,7 @@ def cmd_selftest(args):
                "" if ok else ": " + ", ".join("0x%x" % h for h in hits[:8])))
     print("%d/%d hooks found exactly once at their known address (%s)" %
           (len(HOOKS) - bad, len(HOOKS), elf))
-    return 1 if bad else 0
+    return 1 if cmd_check([elf]) or bad else 0
 
 
 # ---------- item 31g: fuzzy matching across engine forks ----------
@@ -940,124 +880,226 @@ def cmd_fuzzy(args):
     return 0
 
 
-def cmd_profile(args):
-    """Write profiles/<ELF name>.json: hook name -> address (item 31d).
+def _reg():
+    import sigreg
+    return sigreg
 
-    Each EE hook is resolved by scanning the ELF for its CoN signature and
-    taking a unique match; unresolved hooks are reported on stdout and left out
-    of the JSON. The water VU slot is a constant (see WATER_SLOT); the page-0
-    blob that 13 slots share is looked up to say whether that family is present.
-    Game-data rule: the JSON holds names and addresses only, never code words.
-    """
-    pos, opt = parse_opts(args)
-    elf = pos[0] if pos else "bin/disc/SLUS_205.65"
-    outdir = opt.get("out") if isinstance(opt.get("out"), str) else "profiles"
-    # Item 31g fix: hook signatures are read from the CoN ELF (--con), not from
-    # the target's code at the CoN addresses. The old behaviour only worked
-    # when profiling CoN itself; on another fork it searched for the target's
-    # own bytes at those addresses and "resolved" duplicates of them.
-    con = opt.get("con") or "bin/disc/SLUS_205.65"
-    with open(elf, "rb") as fh:
-        blob = fh.read()
-    segs = parse_elf(elf)
-    con_segs = parse_elf(con) if con != elf else segs
-    searcher = Searcher(segs)
-    entries, unresolved = {}, []
-    resolved_addr = {}   # name -> address in this ELF (hooks and anchors)
-    con_addr = dict(PROFILE_HOOKS)
-    con_addr.update(PROFILE_ANCHORS)
-    for name, addr in PROFILE_HOOKS:
-        if not _in_segment(segs, addr):
-            unresolved.append((name, "address 0x%x not in this ELF" % addr))
-            continue
-        hits = searcher.matches(signature(con_segs, addr, 12))
-        if len(hits) == 1:
-            entries[name] = hits[0]
-            resolved_addr[name] = hits[0]
-        else:
-            unresolved.append((name, "%d signature hit(s)%s"
-                               % (len(hits), ": " + ", ".join("0x%x" % h for h in hits[:6])
-                                  if hits else "")))
-    # Item 31f anchors: resolved the same way, but kept out of the hook count
-    # (they are resolution anchors, not install points).
-    anchors = {}
-    for name, addr in PROFILE_ANCHORS:
-        if not _in_segment(segs, addr):
-            unresolved.append((name + " (anchor)", "address 0x%x not in this ELF" % addr))
-            continue
-        hits = searcher.matches(signature(con_segs, addr, 12))
-        if len(hits) == 1:
-            anchors[name] = hits[0]
-            resolved_addr[name] = hits[0]
-        else:
-            unresolved.append((name + " (anchor)", "%d signature hit(s)%s"
-                               % (len(hits), ": " + ", ".join("0x%x" % h for h in hits[:6])
-                                  if hits else "")))
-    # Item 31f data addresses: decode the instruction each anchor materialises.
-    gp_val = read_symbol(blob, "_gp")
-    data_ok = 0
-    for name, anchor, off, form, expect in PROFILE_DATA:
-        if anchor not in resolved_addr:
-            unresolved.append((name, "anchor %s unresolved" % anchor))
-            continue
-        aaddr = resolved_addr[anchor]
-        words = read_words(segs, aaddr + off, 2)
-        val, why = decode_data(words[0], words[1], form,
-                               gp_val if gp_val is not None else PROFILE_GP_CON)
-        if val is None:
-            unresolved.append((name, "%s at %s+0x%x: %s" % (form, anchor, off, why)))
-            continue
-        if aaddr == con_addr[anchor] and val != expect:
-            # generating from CoN itself: the decode must reproduce the constant
-            unresolved.append((name, "SELF-CHECK FAILED: decoded 0x%x at %s(0x%x)+0x%x, expected 0x%x"
-                               % (val, anchor, aaddr, off, expect)))
-            continue
-        entries[name] = val
-        data_ok += 1
-    # Item 31f linker symbols (_gp, _end): read from the target's symtab.
-    sym_ok = 0
-    for name, _expect in SYMBOL_DATA:
-        v = read_symbol(blob, name)
-        if v is None or v == 0 or v > 0xFFFFFFFF:
-            unresolved.append((name, "symbol not found in symtab"))
-            continue
-        entries[name] = v
-        sym_ok += 1
-    # Water family check: the page-0 blob (vu_blob1_vuoff0) signature.
-    water_hits = searcher.matches(signature(con_segs, WATER_BLOB_ADDR, 12)) \
-        if _in_segment(con_segs, WATER_BLOB_ADDR) else []
-    entries["vuWaterProgram"] = WATER_SLOT
+
+def _load_ranges(blob):
+    """(vaddr, memsz) of every PT_LOAD, for sanity checks on resolved data."""
+    e_phoff = struct.unpack_from("<I", blob, 28)[0]
+    e_phentsize, e_phnum = struct.unpack_from("<HH", blob, 42)
+    out = []
+    for i in range(e_phnum):
+        p = struct.unpack_from("<IIIIIII", blob, e_phoff + i * e_phentsize)
+        if p[0] == 1:
+            out.append((p[2], p[5]))
+    return out
+
+
+def _group(r):
+    u = r.get("user", "")
+    return "grind" if u.startswith("grind") else ("anchor" if u == "(anchor)" else "native")
+
+
+def cmd_profile(args):
+    R = _reg()
     import os
+    pos, opt = parse_opts(args)
+    con = opt.get("con") or R.CON
+    elf = pos[0] if pos else con
+    outdir = opt.get("out") if isinstance(opt.get("out"), str) else "profiles"
+    d = R.Deriver(con).run()
+    for name, why in d.problems:
+        print("  PROBLEM %-28s %s" % (name, why))
     os.makedirs(outdir, exist_ok=True)
     out = os.path.join(outdir, os.path.basename(elf) + ".json")
-    kv = ['  "%s": %d,' % (k, v) for k, v in entries.items()]
-    doc = "{\n" + "\n".join(['  "elf": "%s",' % os.path.basename(elf),
-                              '  "generated_by": "tools/sigdb.py profile'
-                              ' (names and addresses only)",'] + kv).rstrip(",") + "\n}\n"
-    with open(out, "w") as fh:
-        fh.write(doc)
-    n_hook_ok = sum(1 for name, _a in PROFILE_HOOKS if name in entries)
-    print("%s -> %s: %d/%d hooks, %d/%d data addresses, %d/%d symbols, %d/%d anchors"
-          " (signatures from %s)"
-          % (elf, out, n_hook_ok, len(PROFILE_HOOKS), data_ok, len(PROFILE_DATA),
-             sym_ok, len(SYMBOL_DATA), len(anchors), len(PROFILE_ANCHORS), con))
-    for name, why in unresolved:
-        print("  UNRESOLVED %-22s %s" % (name, why))
-    print("  vuWaterProgram = 0x%x (constant); page-0 blob vu_blob1_vuoff0: %d hit(s)%s"
-          % (WATER_SLOT, len(water_hits),
-             "" if water_hits else "  <-- family not found in this ELF"))
-    return 1 if unresolved else 0
+    if os.path.realpath(elf) == os.path.realpath(con):
+        R.write_profile(d.recipes, out, os.path.basename(elf))
+        print("%s -> %s: %d recipes (%d registry, %d anchors), %d problem(s)"
+              % (elf, out, len(d.recipes), len(d.entries), len(d.auto), len(d.problems)))
+        return 1 if d.problems else 0
+    res = R.resolve(R.Elf(elf), d.recipes)
+    got = {n: dict(r, addr=res[n][0]) for n, r in d.recipes.items() if res[n][0] is not None}
+    R.write_profile(got, out, os.path.basename(elf))
+    print("%s -> %s: %d/%d entries resolved (signatures from %s)" % (elf, out, len(got), len(d.recipes), con))
+    return 0
+
+
+def cmd_check(args):
+    R = _reg()
+    import os
+    elf = args[0] if args else R.CON
+    d = R.Deriver(elf).run()
+    bad = list(d.problems)
+    res = R.resolve(d.con, d.recipes)
+    for n, r in d.recipes.items():
+        v, how, why = res[n]
+        if v != r["addr"]:
+            bad.append((n, "resolved %s (%s), want 0x%x" % ("none" if v is None else "0x%x" % v,
+                                                           why or how, r["addr"])))
+    reg = len(d.entries)
+    ok = sum(1 for e in d.entries if e[0] in d.recipes and res[e[0]][0] == e[1])
+    path = os.path.join("profiles", os.path.basename(elf) + ".json")
+    stale = "missing"
+    if os.path.exists(path):
+        have = R.load_recipes(path)
+        keys = ("kind", "how", "addr", "n", "k", "h", "anchor", "off", "off2", "base", "c", "cs", "cn")
+        diff = [n for n, r in d.recipes.items()
+                if n not in have or any(have[n].get(k) != r.get(k) for k in keys)]
+        diff += [n for n in have if n not in d.recipes]
+        stale = "current" if not diff else "STALE (%d entries differ, e.g. %s)" % (len(diff), diff[0])
+    for n, why in bad[:40]:
+        print("  FAIL %-28s %s" % (n, why))
+    lits, body = _source_literals({r["addr"] for r in d.recipes.values()
+                                   if r["kind"] in ("func", "code", "ret", "data") and r["addr"] >= 0x100000})
+    for where in lits[:20]:
+        print("  HARD-CODED %s" % where)
+    print("check: %d/%d registry entries resolved exactly once at their reference address"
+          " (+%d anchors); profile %s; hard-coded guest addresses in the native layer: %d"
+          " (grind override bodies, out of scope: %d literals)" % (ok, reg, len(d.auto), stale, len(lits), body))
+    return 0 if not bad and ok == reg and stale == "current" and not lits else 1
+
+
+NATIVE_SOURCES = ("src/native/*.cpp", "src/native/*.h", "src/native/snd/*.cpp", "src/core/*.cpp",
+                  "src/load_save.cpp", "src/main_headless*.cpp", "src/main_gui.cpp", "src/game/grind.cpp",
+                  "hosts/*/*.cpp")
+
+
+def _source_literals(addrs):
+    """Registry addresses written as literals in native-layer code (comments stripped)."""
+    import glob
+    rx = re.compile(r"\b0x([0-9a-fA-F]{5,8})[uU]?\b")
+    hits = []
+    for pat in NATIVE_SOURCES:
+        for path in sorted(glob.glob(pat)):
+            with open(path, errors="replace") as fh:
+                for i, line in enumerate(fh, 1):
+                    code = line.split("//", 1)[0]
+                    for m in rx.finditer(code):
+                        if int(m.group(1), 16) in addrs:
+                            hits.append("%s:%d 0x%s" % (path, i, m.group(1)))
+    body = 0
+    for path in glob.glob("src/game/*.cpp"):
+        if not path.endswith("grind.cpp"):
+            with open(path, errors="replace") as fh:
+                body += sum(len(rx.findall(line.split("//", 1)[0])) for line in fh)
+    return hits, body
+
+
+def _xcheck(con, elf, recipes, res):
+    """Call-graph agreement: jal targets inside matched windows land on matched callees."""
+    R = _reg()
+    by_addr = {r["addr"]: n for n, r in recipes.items() if r["kind"] == "func"}
+    agree = disagree = 0
+    for n, r in recipes.items():
+        if r["kind"] != "func" or r["how"] not in ("sig", "raw") or res[n][0] is None:
+            continue
+        cw, tw = con.words(r["addr"], r["n"]), elf.words(res[n][0], r["n"])
+        for i, (a, b) in enumerate(zip(cw, tw)):
+            g = by_addr.get(R.jump_target(r["addr"] + 4 * i, a)) if a >> 26 == 3 else None
+            if g and res.get(g, (None,))[0] is not None:
+                if R.jump_target(res[n][0] + 4 * i, b) == res[g][0]:
+                    agree += 1
+                else:
+                    disagree += 1
+    return agree, disagree
+
+
+def cmd_robust(args):
+    R = _reg()
+    import collections
+    import os
+    pos, opt = parse_opts(args)
+    d = R.Deriver(opt.get("con") or R.CON).run()
+    rc = d.recipes
+    tsv = []
+    fragile = collections.Counter()
+    for mode in ("shift", "datashift", "gpoff", "relink"):
+        elf, fmap, unpatched, gpmap = R.synth(d.con, mode)
+        exp = R.expected(rc, fmap, gpmap)
+        res = R.resolve(elf, rc, body=False)
+        gated = R.resolve(elf, rc)
+        nbody = sum(1 for n, r in rc.items() if "b" in r)
+        kept = sum(1 for n, r in rc.items() if "b" in r and gated[n][0] is not None)
+        fails = [n for n in rc if res[n][0] != exp[n]]
+        by = collections.Counter("%s/%s%s" % (rc[n]["kind"], rc[n]["how"], "+span" if rc[n].get("span") else "")
+                                 for n in fails)
+        print("%-10s %4d/%d resolved to the moved address; unpatched pairs %d; fails by recipe %s;"
+              " exact-body gate passes %d/%d" % (mode, len(rc) - len(fails), len(rc), unpatched, dict(by),
+                                                 kept, nbody))
+        for n in fails:
+            fragile[n] += 1
+            tsv.append("%s\t%s\t%s\t%s\t%s" % (mode, n, rc[n]["kind"], rc[n]["how"], res[n][2] or "wrong address"))
+    elfs = pos or [p for p in ("bin/SLPS_251.39", "bin/CORE_DEMO.ELF") if os.path.exists(p)]
+    for path in elfs:
+        elf = R.Elf(path)
+        res = R.resolve(elf, rc, body=False)
+        gated = R.resolve(elf, rc)
+        kept = sum(1 for n, r in rc.items() if "b" in r and gated[n][0] is not None)
+        tot, ok = collections.Counter(), collections.Counter()
+        for n, r in rc.items():
+            k = "%s/%s" % (_group(r), r["kind"])
+            tot[k] += 1
+            ok[k] += res[n][0] is not None
+        loads = _load_ranges(elf.blob)
+        outside = [n for n, r in rc.items() if r["kind"] == "data" and res[n][0] is not None
+                   and not any(v <= res[n][0] <= v + m for v, m in loads) and 0x100000 <= r["addr"] < 0x1000000]
+        agree, disagree = _xcheck(d.con, elf, rc, res)
+        print("%s: %d/%d resolved; %s; call-graph agree %d disagree %d; data outside LOADs %d;"
+              " exact-body gate passes %d" % (path, sum(ok.values()), len(rc),
+                                              " ".join("%s %d/%d" % (k, ok[k], tot[k]) for k in sorted(tot)),
+                                              agree, disagree, len(outside), kept))
+        for n, r in rc.items():
+            if _group(r) == "native":
+                tsv.append("%s\t%s\t%s\t%s\t%s" % (os.path.basename(path), n, r["kind"], r["how"],
+                                                   "0x%x" % res[n][0] if res[n][0] is not None else res[n][2]))
+    print("fragile under synthetic changes: %d entries (%s)" % (len(fragile), ", ".join(sorted(fragile)[:12])
+                                                               + (" ..." if len(fragile) > 12 else "")))
+    if isinstance(opt.get("out"), str):
+        with open(opt["out"], "w") as fh:
+            fh.write("test\tname\tkind\trecipe\tresult\n" + "\n".join(tsv) + "\n")
+        print("rows -> %s" % opt["out"])
+    return 0
+
+
+def cmd_inventory(args):
+    R = _reg()
+    d = R.Deriver(args[0] if args else R.CON).run()
+    for e in d.entries:
+        if _group(dict(user=e[3])) == "grind":
+            continue
+        r = d.recipes.get(e[0], {})
+        how = r.get("how", "-")
+        if "anchor" in r:
+            how += " %s+0x%x" % (r["anchor"], r["off"]) + (" /+0x%x" % r["off2"] if "off2" in r else "")
+        elif how in ("sig", "raw"):
+            how += " %dw%s" % (r["n"], " span" if r.get("span") else "")
+        elif "base" in r:
+            how += " %s%+d" % (r["base"], r["off"])
+        print("%-26s 0x%08x %-5s %-44s %s" % (e[0], e[1], e[2], how, e[3]))
+    g = collections_counter((r["how"], bool(r.get("span"))) for n, r in d.recipes.items() if n.startswith("g_"))
+    print("grind overrides: %d (%s)" % (sum(g.values()), ", ".join("%s%s %d" % (h, "+span" if s else "", c)
+                                                              for (h, s), c in sorted(g.items()))))
+    return 0
+
+
+def collections_counter(it):
+    import collections
+    return collections.Counter(it)
 
 
 def main():
-    names = {"sigs", "find", "selftest", "funcs", "gensigs", "scan", "profile", "fuzzy"}
+    names = {"sigs", "find", "selftest", "funcs", "gensigs", "scan", "profile", "fuzzy", "check",
+             "robust", "inventory"}
     if len(sys.argv) < 2 or sys.argv[1] not in names:
         print(__doc__)
         return 2
     cmd = sys.argv[1]
     fn = {"sigs": cmd_sigs, "find": cmd_find, "selftest": cmd_selftest,
           "funcs": cmd_funcs, "gensigs": cmd_gensigs, "scan": cmd_scan,
-          "profile": cmd_profile, "fuzzy": cmd_fuzzy}[cmd]
+          "profile": cmd_profile, "fuzzy": cmd_fuzzy, "check": cmd_check,
+          "robust": cmd_robust, "inventory": cmd_inventory}[cmd]
     sys.exit(fn(sys.argv[2:]) or 0)
 
 
