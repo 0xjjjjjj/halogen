@@ -112,9 +112,16 @@ namespace
                                   key(reinterpret_cast<const void *>(&ps2host::now))};
         std::vector<uint64_t> keys;
         keys.reserve(64); // no heap call while the EE is suspended (it may hold the heap lock)
+        static const int spinUs = std::getenv("HALOGEN_SAMP_US") ? std::atoi(std::getenv("HALOGEN_SAMP_US")) : 0;
         while (!g_stop.load())
         {
-            Sleep(1);
+            if (spinUs > 0) // HALOGEN_SAMP_US=N: spin N us between samples (finer than Sleep(1))
+            {
+                const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds(spinUs);
+                while (std::chrono::steady_clock::now() < until) YieldProcessor();
+            }
+            else
+                Sleep(1);
             HANDLE h = g_ee.load();
             static const int delay = std::getenv("HALOGEN_SAMP_DELAY") ? std::atoi(std::getenv("HALOGEN_SAMP_DELAY")) : 60;
             if (!h || std::chrono::steady_clock::now() - t0 < std::chrono::seconds(delay)) continue;
@@ -157,7 +164,7 @@ namespace
             ++g_busy;
             ++g_bself[leaf];
             static const bool pcs = [] { const char *f = std::getenv("HALOGEN_FPLOG"); return f && std::strstr(f, "samppc"); }();
-            if (pcs && rip0 >= exeBase && rip0 < exeEnd && g_pc.size() < 4096u) ++g_pc[rip0 - exeBase];
+            if (pcs && rip0 >= exeBase && rip0 < exeEnd && g_pc.size() < 65536u) ++g_pc[rip0 - exeBase];
             if (caller) ++g_bcaller[caller];
             for (uint64_t k : keys) ++g_bincl[k];
             if (seq != g_pendSeq) foldPending(seq);
@@ -296,7 +303,8 @@ namespace
         print("self", g_self, 30, g_samples);
         print("incl", g_incl, 60, g_samples);
         print("bself", g_bself, 100, g_busy);
-        print("pc", g_pc, 60, g_busy);
+        static const int npc = std::getenv("HALOGEN_SAMP_NPC") ? std::atoi(std::getenv("HALOGEN_SAMP_NPC")) : 60;
+        print("pc", g_pc, size_t(npc), g_busy);
         print("bincl", g_bincl, 200, g_busy);
         print("bcaller", g_bcaller, 60, g_busy);
         std::fprintf(stderr, "[eesamp] slow frames=%llu of %llu busy samples=%llu\n",
