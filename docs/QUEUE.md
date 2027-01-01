@@ -70,7 +70,7 @@ Non-goals: a readable decompilation of the whole game (item 13b is stopped), onl
 other projects. Why the games slow down (research 2026-12-28): on PS2 the engine drops to a 30/25 fps mode when a
 frame does not fit (big battles, particles); under PCSX2 it is far worse in caves, near fires and chasms because
 the game reads the render target back to the CPU (PCSX2 Q2 2016 report) and thrashes textures.
-Lanes: the owner's agents do items 28-33; Codex does items 31a-31g, 36, 36b, 39a-39l.
+Lanes: the owner's agents do items 28-33; Codex does items 31a-31g, 36, 36b, 39a-39m.
 Codex lane standing rule (owner, 2027-01-01): the owner runs `regress.sh --win` at merge. Do not wait on
   --win rows: finish the local gates (det, replay, sigdb, gclock, smoke), tick the item with "--win at merge",
   and move on.
@@ -1406,6 +1406,15 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     overlapped ~8 min (the first pkill hit the supervisor shell, not the suite); both passed independently.
     results.tsv attempt numbering for the four desktop-only rows was fixed (A100 -> A1-A4) after finding the
     row_item override ran after the attempt count.
+- [ ] **39m. Vulkan pipeline cache on disk (Codex).** First launches stall on shader pipeline compiles: the
+  Mac (item 53) saw 16-37 compiles of 0.15-1.05 s in the first 30 s on a cold cache, and the laptop's first
+  ice-spell casts dip (item 55). Save and load a VkPipelineCache for both renderers (our draw list in
+  hosts/desktop/gpu_draw*.cpp, and paraLLEl-GS/Granite, which has its own cache hooks) in a per-user cache
+  folder (Windows %LOCALAPPDATA%\halogen, Linux $XDG_CACHE_HOME/halogen, macOS ~/Library/Caches/halogen),
+  keyed by driver/device UUID and a build id so a new driver or build never loads a stale blob; write it on
+  clean exit and every few minutes. `HALOGEN_PIPELINE_CACHE=0` turns it off. Count compiles and their time in
+  an FPLOG line (`pso`). **Gate:** regress passes; on the desktop via winbridge, a first run then a second run
+  of s14:3 with CIRCLE mashing: compiles and stall ms before vs after (second run near 0); --win at merge.
 - [x] **47. Bring-your-own-disc packaging.** OWNER AGENTS. A public build must never contain game-derived code:
   the exe today statically links the recompiled Champions of Norrath code (a derivative of the game), and
   bin/disc data is the owner's. Make the release ship only our code, and build the game part on the user's
