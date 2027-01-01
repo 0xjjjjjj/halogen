@@ -3,9 +3,10 @@
 // The engine's player records live in the `player` array (CoN 0x408600, 4 records of
 // 0x5db0 bytes; docs/game-knowledge.md section 4). playerRegenerateHealth__6Player
 // (0x1a3180) shows the layout: a float current health at +0xac clamped to the float
-// maximum at +0xb0 (energy at +0xc4/+0xc8). The hook runs after HUDRunFrame
-// each HUD frame and stores max back over cur for every record with max > 0, which
-// keeps the HUD gauge full and the player alive. Records of unused players stay at
+// maximum at +0xb0 (energy at +0xc4/+0xc8). Each HUD frame the hook stores max
+// back over cur for every record with max > 0 BEFORE calling HUDRunFrame - the
+// function can yield mid-function, so the heal must not wait for it to return -
+// which keeps the HUD gauge full and the player alive. Records of unused players stay at
 // max == 0 and are skipped. HALOGEN_TEST_GODMODE=2 also refills energy (mana).
 #include "test_godmode.h"
 
@@ -62,6 +63,7 @@ bool sweep(uint8_t *rdram)
 
 void hudRunFrame(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 {
+    if (g_god) sweep(rdram); // idempotent pure-RDRAM heal; safe before the draw, immune to a mid-function yield
     g_orig(rdram, ctx, rt);
     ++g_calls;
     const uint64_t vb = rt->memory().gs().vsyncTick.load(std::memory_order_relaxed);
@@ -76,7 +78,6 @@ void hudRunFrame(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
         }
         std::fprintf(stderr, "\n");
     }
-    if (g_god) sweep(rdram);
 }
 
 } // namespace

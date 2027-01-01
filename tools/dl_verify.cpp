@@ -69,7 +69,8 @@ int main(int argc, char **argv)
     unsigned long long qwTotal = 0, qwExact = 0;
     int64_t maxWordDelta = 0;
     unsigned vfDiff[32]{}, viDiff[16]{}, accDiff = 0, qDiff = 0, macDiff = 0, statDiff = 0, clipDiff = 0, iDiff = 0, pDiff = 0, pcDiff = 0;
-    int showFlags = 4;
+    unsigned iviDiff[16]{}; // [tmp] r6.39j: fresh-interpreter vi vs recorded
+    int viShow = 40, showFlags = 4;
     unsigned decodedKicks = 0, lists_ = 0, stateWrites = 0;
     Rec r;
     while (readRec(f, r))
@@ -83,6 +84,22 @@ int main(int argc, char **argv)
         extern const uint8_t *g_halogenVu1Code;
         g_halogenVu1Code = r.hasCode ? r.code.data() : code.data();
         if (r.hasCode) std::memcpy(mem.getVU1Code(), r.code.data(), 16384);
+        if (total == 1)
+        { // [tmp] r6.39j: dump the first replayed kick for offline analysis
+            if (const char *p = std::getenv("HALOGEN_DL_CODEOUT"))
+                if (FILE *o = std::fopen(p, "wb"))
+                { std::fwrite(g_halogenVu1Code, 1, 16384, o); std::fclose(o); }
+            const uint32_t *pdw = reinterpret_cast<const uint32_t *>(r.pd.data());
+            std::printf("kick0 top=0x%x itop=%u frame=%u cyc=%llu pre.pc=0x%x\n", r.top, r.itop, r.frame,
+                        (unsigned long long)r.cyc, r.pre.pc);
+            std::fputs("pre.vi:", stdout);
+            for (int k = 0; k < 16; ++k) std::printf(" %d", r.pre.vi[k]);
+            std::fputs("\npost.vi:", stdout);
+            for (int k = 0; k < 16; ++k) std::printf(" %d", r.post.vi[k]);
+            std::fputs("\nunifs pre (qword: w0 w1 w2 w3):\n", stdout);
+            for (uint32_t q = 1015; q <= 1023; ++q)
+                std::printf("  %u: %08x %08x %08x %08x\n", q, pdw[q * 4], pdw[q * 4 + 1], pdw[q * 4 + 2], pdw[q * 4 + 3]);
+        }
         const vuworld::Fallback fr = vuworld::run(r.pc, st, d.data(), 16384, gif);
         tNative += secs(t0);
         ++fb[fr];
@@ -90,10 +107,93 @@ int main(int argc, char **argv)
             static VU1Interpreter vu;
             vu.state() = r.pre;
             std::memcpy(mem.getVU1Data(), r.pd.data(), 16384);
+            if (std::getenv("HALOGEN_DL_PCTRACE"))
+                std::printf("KICK %u frame=%u pc=0x%x top=0x%x itop=%u\n", total, r.frame, r.pc, r.top, r.itop); // [tmp] r6.39j
+            if (std::getenv("HALOGEN_DL_PCTRACE"))
+            { // [tmp] r6.39j: dynamic trace (PC path + LSU values) for the 0x220 variant port; all kicks under PCTRACE
+                extern int g_tmpVuPcTraceN; extern int g_tmpVuLsuTraceN; extern uint32_t g_tmpVuMscalPC;
+                g_tmpVuMscalPC = r.pc;
+                g_tmpVuPcTraceN = 6000;
+                g_tmpVuLsuTraceN = 6000;
+            }
             auto t1 = std::chrono::steady_clock::now();
             vu.execute(mem.getVU1Code(), 16384, mem.getVU1Data(), 16384, gs, nullptr, r.pc, r.top, r.itop, 100000);
+            { extern int g_tmpVuPcTraceN; extern int g_tmpVuLsuTraceN; g_tmpVuPcTraceN = 0; g_tmpVuLsuTraceN = 0; } // [tmp] r6.39j
             tInterp += secs(t1);
             interpMemExact += std::memcmp(mem.getVU1Data(), r.qd.data(), 16384) == 0;
+            { // [tmp] r6.39j: three-way vi check (native / fresh interpreter / recording)
+                const VU1State &ist = vu.state();
+                for (int k = 1; k < 16; ++k) iviDiff[k] += ist.vi[k] != r.post.vi[k];
+                if (viShow-- > 0)
+                {
+                    std::printf("VI kick %u native:", total);
+                    for (int k = 1; k < 16; ++k) std::printf(" %d", st.vi[k]);
+                    std::printf("\n     interp:");
+                    for (int k = 1; k < 16; ++k) std::printf(" %d", ist.vi[k]);
+                    std::printf("\n     rec   :");
+                    for (int k = 1; k < 16; ++k) std::printf(" %d", r.post.vi[k]);
+                    std::printf("\n");
+                }
+            }
+            if (total == 1 && std::getenv("HALOGEN_DL_DUMPREG"))
+            { // [tmp] r6.39j: dump kick-1 final registers, native vs interpreter
+                const VU1State &in = vu.state();
+                auto fv = [](const float *v)
+                {
+                    uint32_t b[4];
+                    std::memcpy(b, v, 16);
+                    return std::string("\n  ") + std::to_string(b[0]) + " " + std::to_string(b[1]) + " " +
+                           std::to_string(b[2]) + " " + std::to_string(b[3]);
+                };
+                std::printf("REGDUMP kick1\n");
+                std::printf("vf0  pre   :%s\n  native:%s\n  interp:%s\n", fv(r.pre.vf[0]).c_str(),
+                            fv(st.vf[0]).c_str(), fv(in.vf[0]).c_str());
+                for (int k : {1, 2, 3, 4, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22})
+                {
+                    std::printf("vf%-2d native:%s\n     interp:%s\n", k, fv(st.vf[k]).c_str(), fv(in.vf[k]).c_str());
+                }
+                std::printf("acc  native:%s\n     interp:%s\n", fv(st.acc).c_str(), fv(in.acc).c_str());
+                std::printf("q    native %08x interp %08x | i native %08x interp %08x\n",
+                            *reinterpret_cast<const uint32_t *>(&st.q), *reinterpret_cast<const uint32_t *>(&in.q),
+                            *reinterpret_cast<const uint32_t *>(&st.i), *reinterpret_cast<const uint32_t *>(&in.i));
+                std::printf("mac  native %04x interp %04x | status native %03x interp %03x\n", st.mac, in.mac,
+                            st.status, in.status);
+                std::printf("vi   native:");
+                for (int k = 1; k < 16; ++k) std::printf(" %d", st.vi[k]);
+                std::printf("\n     interp:");
+                for (int k = 1; k < 16; ++k) std::printf(" %d", in.vi[k]);
+                std::printf("\n");
+                { // [tmp] r6.39j: kick-1 memory diff map: native d vs interp vs recorded qd
+                    const uint8_t *nm = d.data(), *im = mem.getVU1Data(), *rc = r.qd.data();
+                    unsigned ni = 0, ir = 0, nr = 0, firstNi = 0, firstIr = 0, firstNr = 0;
+                    for (uint32_t k = 0; k < 4096; ++k)
+                    {
+                        const uint32_t a = *reinterpret_cast<const uint32_t *>(nm + k * 4);
+                        const uint32_t b = *reinterpret_cast<const uint32_t *>(im + k * 4);
+                        const uint32_t c = *reinterpret_cast<const uint32_t *>(rc + k * 4);
+                        if (a != b) { ++ni; if (!firstNi) firstNi = k; }
+                        if (b != c) { ++ir; if (!firstIr) firstIr = k; }
+                        if (a != c) { ++nr; if (!firstNr) firstNr = k; }
+                    }
+                    std::printf("mem kick1: words native!=interp %u (first %u) interp!=rec %u (first %u) native!=rec %u (first %u)\n",
+                                ni, firstNi, ir, firstIr, nr, firstNr);
+                    for (uint32_t k = 0; k < 4096; ++k)
+                    {
+                        const uint32_t b2 = *reinterpret_cast<const uint32_t *>(im + k * 4);
+                        const uint32_t c2 = *reinterpret_cast<const uint32_t *>(rc + k * 4);
+                        if (b2 == c2) continue;
+                        const uint32_t a2 = *reinterpret_cast<const uint32_t *>(nm + k * 4);
+                        std::printf("  mem[%u] (q%d.%d) native %08x interp %08x rec %08x\n", k, k / 4, k % 4, a2, b2, c2);
+                    }
+                    for (uint32_t k = firstIr; k < firstIr + 8 && k < 4096; ++k)
+                    {
+                        const uint32_t a = *reinterpret_cast<const uint32_t *>(nm + k * 4);
+                        const uint32_t b = *reinterpret_cast<const uint32_t *>(im + k * 4);
+                        const uint32_t c = *reinterpret_cast<const uint32_t *>(rc + k * 4);
+                        std::printf("  mem[%u] (q%d.%d) native %08x interp %08x rec %08x\n", k, k / 4, k % 4, a, b, c);
+                    }
+                }
+            }
         }
         if (fr != vuworld::kHandled) continue;
         nativeHandledCyc += r.cyc;
@@ -183,6 +283,9 @@ int main(int argc, char **argv)
     for (int k = 1; k < 16; ++k) if (viDiff[k]) std::printf(" vi%d:%u", k, viDiff[k]);
     std::printf(" acc:%u q:%u i:%u p:%u pc:%u mac:%u status:%u clip:%u\n", accDiff, qDiff, iDiff, pDiff, pcDiff, macDiff,
                 statDiff, clipDiff);
+    std::printf("interpreter vi vs recorded:");
+    for (int k = 1; k < 16; ++k) if (iviDiff[k]) std::printf(" vi%d:%u", k, iviDiff[k]);
+    std::printf("\n");
     std::printf("decodeAll: %u kicks -> %u draw lists, %u A+D state writes\n", decodedKicks, lists_, stateWrites);
     std::printf("interpreter replay data memory == recorded: %u/%u\n", interpMemExact, total);
     std::printf("VU1 cycles: all kicks %llu, handled kicks %llu (%.1f%%)\n", cyc, nativeHandledCyc,

@@ -233,3 +233,8 @@ MC init prompt: guest checks /BASLUS-20565 on the card at boot (Chdir -4 when ab
 - 2026-12-31 (Codex, r6.39h A1 diagnostics): winbridge replay truncates log_tail and prints "Wrote" lines only for
   pngFrame <= 5, so capture progress past the first frames is invisible from the result json.
 - 2026-12-31: long halogen-desktop offscreen runs on lavapipe took a SIGTERM ~16.5-24 min into the exec session after their PNG captures (r6.39i A2/A3, /tmp/r6_39i/run{2,3}.log); captures always completed first - schedule gate captures early or judge such runs on their PNGs.
+- 2027-01-01 (Codex, r6.39j A3): an unidentified bare halogen-render run (HALOGEN_FTZ, pad_mash.txt pad script,
+  no FPLOG/GPU_DRAW/godmode markers) opened /tmp/r6_39j/a3_ingame.log ~02:38 and overwrote it in place (1.2 GB by
+  02:47, rc never collected; session 70183's contaminated check run had used that path). Evidence lost but the
+  numbers were logged. Lesson: give every run a unique log name; another harness may share this machine/tree.
+- 2027-01-01 (Codex, r6.39j): the deployed C:\halogen-winhost\halogen-windows-host.exe was replaced again at 03:42 by a build from no tree in this checkout (md5 67ec17e7..., matches no local build-winhost*; it carries 440 other [tmp] marker strings but zero 'r6.39j'), so it still lacks the 39j vi2 fix and the 39k hook fixes; both items' --win rows stay WAITS ON OWNER.

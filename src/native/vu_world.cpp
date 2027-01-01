@@ -36,6 +36,8 @@ namespace vuworld
 {
 uint64_t g_paths[8]; // path counters: 0x220 one-bone, two-bone, three-bone, four-bone switches
 uint64_t g_varBail = 0; // [tmp] r6.39j: 0x220 kicks taking the variant at 0x21d8 (flag word != 0)
+uint64_t g_varBailMulti = 0; // [tmp] r6.39j: variant kicks needing the multi-bone handler at 0x2510 (not ported)
+uint64_t g_varBailCull = 0; // [tmp] r6.39j: variant kicks entering a cull pass at 0x2670/0x2788 (not ported)
 namespace
 {
     constexpr uint32_t kQwords = 0x400u; // VU1 data memory is 1024 qwords
@@ -679,15 +681,175 @@ namespace
         return kHandled;
     }
 
+    // [tmp] r6.39j item 39j: native port of the 0x220 variant that enters at 0x21d8
+    // (q[1019].w != 0). One-bone path only: the multi-bone handler at 0x2510 and the
+    // cull select at 0x2430 (targets 0x2670/0x2788) bail to the interpreter. Every
+    // field decoded from the recorded kicks and checked against ps2_vu1_lower/upper.cpp.
+    Fallback run220Var(VU1State &st, uint8_t *data, std::vector<uint8_t> &gif)
+    {
+        Mem m{data};
+        auto s16 = [](int32_t v) { return static_cast<int32_t>(static_cast<int16_t>(v & 0xFFFF)); };
+        const uint32_t top = st.top & 0x3FFu, n = st.itop & 0x3FFu;
+        int32_t vi1 = static_cast<int32_t>(top), vi2 = static_cast<int32_t>(n);
+        V vf[32];
+        std::memcpy(vf, st.vf, sizeof(vf));
+        vf[0] = V{{0, 0, 0, 1}};
+        const V zero{{0, 0, 0, 0}};
+        m.q(1016u)[1] = 1u; // 0x21e8 (B delay slot): ISW vi3(=1) -> q[1016].y marks the variant
+        const uint32_t vi3 = top == 0x27Bu ? 0x181u : 0x2FCu; // 0x2208 IBEQ vi4(0x27b),vi1
+        // 0x2220-0x2248 upper SUBs zero vf13(xyz)-vf18; run() set the sticky Z for them.
+        vf[17] = vf[16] = vf[15] = vf[14] = zero;
+        for (int c = 0; c < 3; ++c) vf[13].l[c] = 0.0f; // SUB lanes=xyz: w survives
+        vf[18] = zero;
+        int32_t vi5 = s16(vi1 + vi2); // 0x2220 IADD vi5 = vi1+vi2 (vi2 = n)
+        vi5 = s16(vi5 + vi2);         // 0x2228
+        int32_t vi6 = s16(vi5 + vi2); // 0x2230
+        vi6 = s16(vi6 + 2);           // 0x2238 IADDIU vi6 += 2
+        { float h[4]; m.ld(static_cast<uint32_t>(vi6), h, 4); vf[4].l[1] = h[1]; vf[4].l[3] = h[3]; } // 0x2240 LQI vf4.yw <- q[u16(vi6)]
+        vi6 = s16(vi6 + 1);           // 0x2240 post-inc
+        vf[4].l[0] = fromInt(static_cast<int32_t>(m.q(1019u)[0])); // 0x2248 LQ vf4.x <- q[1019] (bitcast)
+        int32_t vi11 = m.iw(static_cast<uint32_t>(vi6 - 1), 2); // 0x2250 ILW vi11 <- q[vi6-1].z
+        int32_t vi10 = m.iw(static_cast<uint32_t>(vi6 - 1), 0); // 0x2258 ILW vi10 <- q[vi6-1].x
+        // 0x2260 iBit: i = bitcast(0x437f0000) = 255.0f; upper ITOF0 vf4.yw (scale 1)
+        vf[4].l[1] = itof(vf[4].l[1], 1.0f);
+        vf[4].l[3] = itof(vf[4].l[3], 1.0f);
+        vi2 = s16(vi2 + vi1); // 0x2268 IADD vi2 = n+top
+        vf[4].l[2] = add(vf[0].l[2], vf[4].l[0]); // 0x2268 ADDbc(0) vf4.z = vf0.z+vf4.x
+        int32_t vi7 = m.iw(static_cast<uint32_t>(vi5), 1); // 0x2270 ILW vi7 <- q[vi5].y
+        vf[4].l[0] = add(0.0f, 255.0f); // 0x2270 ADDi vf4.x = vf0.x + i(255)
+        // 0x2278 iBit: i = bitcast(0x60000000) = 2^65
+        int32_t vi9 = s16(vi1 + 1); // 0x2280 IADDIU vi9 = vi1+1 (handler sentinel)
+        vf[3].l[2] = add(0.0f, std::ldexp(1.0f, 65)); // 0x2280 ADDi vf3.z = vf0.z + i(2^65)
+        // 0x2288 iBit: i = bitcast(0x49008000) = 526336.0f (the value st.i keeps)
+        vi7 = s16(vi1 + vi7); // 0x2290 IADD vi7 = vi1+vi7
+        vf[3].l[0] = vf[3].l[1] = add(0.0f, 526336.0f); // 0x2290 ADDi vf3.xy = vf0.xy + i
+        int32_t vi8 = s16(vi2 + 2); // 0x2298 IADDIU vi8 = vi2+2 (loop end)
+        int32_t vi4 = 255;          // 0x22a8 IADDIU vi4 = vi0+255
+        vf[2].l[1] = fromInt(static_cast<int32_t>(m.q(1023u)[1])); // 0x22a0 LQ vf2.y <- q[1023] (bitcast)
+        m.ld(1015u, vf[1].l, 4);    // 0x22b0 LQ vf1 <- q[1015] (colour)
+        float acc[4] = {st.acc[0], st.acc[1], st.acc[2], st.acc[3]};
+        float q = st.q;
+        int32_t vi12 = 0;
+        do
+        { // 0x22b8 head ... 0x2358 IBNE vi8,vi1 -> 0x22b8
+            vi12 = m.iw(static_cast<uint32_t>(vi5), 1); // 0x22b8 ILW vi12 <- q[vi5].y
+            for (int c = 0; c < 3; ++c) vf[19].l[c] = add(vf[13].l[c], vf[3].l[c]); // 0x22b8 ADD vf19.xyz = vf13+vf3
+            { float h[4]; m.ld(static_cast<uint32_t>(vi1), h, 3); vf[21].l[0] = h[0]; vf[21].l[1] = h[1]; vf[21].l[2] = h[2]; } // 0x22c0 LQI vf21.xyz <- q[u16(vi1)]
+            vi1 = s16(vi1 + 1); // 0x22c0 post-inc
+            { float h[4]; m.ld(static_cast<uint32_t>(vi7), h, 3); vf[20].l[0] = h[0]; vf[20].l[1] = h[1]; vf[20].l[2] = h[2]; } // 0x22c8 LQI vf20.xyz <- q[u16(vi7)]
+            vi7 = s16(vi7 + 1); // 0x22c8 post-inc
+            q = divq(vf[0].l[3], vf[14].l[3]); // 0x22d0 DIV q = vf0.w / vf14.w
+            vi2 = s16(vi12 + static_cast<int32_t>(vi3)); // 0x22d8 IADD vi2 = vi12+vi3
+            vi12 = m.iw(static_cast<uint32_t>(vi5), 2); // 0x22e0 ILW vi12 <- q[vi5].z
+            for (int c = 0; c < 3; ++c) vf[21].l[c] = itof(vf[21].l[c], 16.0f); // 0x22e0 ITOF4 vf21.xyz
+            { float h[4]; m.ld(static_cast<uint32_t>(vi2 + 2), h, 3); vf[22].l[0] = h[0]; vf[22].l[1] = h[1]; vf[22].l[2] = h[2]; } // 0x22e8 LQ vf22.xyz <- q[vi2+2]
+            for (int c = 0; c < 3; ++c) vf[20].l[c] = itof(vf[20].l[c], 32768.0f); // 0x22e8 ITOF15 vf20.xyz
+            vi2 = m.iw(static_cast<uint32_t>(vi5), 0); // 0x22f0 ILW vi2 <- q[vi5].x
+            // 0x2300 IBEQ vi9,vi1 -> 0x2500; the delay pair 0x2308 runs on both paths:
+            vi12 = s16(vi12 + static_cast<int32_t>(vi3)); // 0x2308 IADD vi12 += vi3
+            for (int c = 0; c < 3; ++c) vf[13].l[c] = mul(vf[14].l[c], q); // 0x2308 MULq vf13.xyz = vf14.xyz*q
+            if ((vi1 & 0xFFFFu) == (static_cast<uint32_t>(vi9) & 0xFFFFu))
+            { // handler 0x2500: one bone when vi4 == vi11, else the multi-bone path at 0x2510
+                vf[3].l[3] = add(vf[4].l[3], vf[4].l[1]); // 0x2500 ADDbc(1) vf3.w = vf4.w+vf4.y
+                m.ld(static_cast<uint32_t>(vi10), vf[15].l, 4); // 0x2508 LQ vf15 <- q[vi10]
+                vf[14].l[1] = mul(vf[4].l[1], vf[2].l[1]); // 0x2508 MULbc(1) vf14.y = vf4.y*vf2.y
+                vf[14].l[3] = mul(vf[4].l[3], vf[2].l[1]); // 0x2508 MULbc(1): bc lane 1, so vf14.w also uses vf2.y
+                if ((vi4 & 0xFFFFu) != (static_cast<uint32_t>(vi11) & 0xFFFFu))
+                { // 0x2510 multi-bone handler: not ported
+                    if (++g_varBailMulti % 4096u == 0u)
+                        std::fprintf(stderr, "[tmp] r6.39j variant multi-bone bails %llu\n", (unsigned long long)g_varBailMulti);
+                    return kOtherPc;
+                }
+                // one-bone tail 0x24b8; the B at 0x24f0 rejoins section B at 0x2310
+                vi9 = m.iw(static_cast<uint32_t>(vi6 - 1), 3); // 0x24b8 ILW vi9 <- q[vi6-1].w
+                { float h[4]; m.ld(static_cast<uint32_t>(vi6), h, 4); vf[4].l[1] = h[1]; vf[4].l[3] = h[3]; } // 0x24c0 LQI vf4.yw <- q[u16(vi6)]
+                vi6 = s16(vi6 + 1); // 0x24c0 post-inc
+                m.ld(static_cast<uint32_t>(vi10 + 3), vf[18].l, 4); // 0x24c8 LQ vf18 <- q[vi10+3]
+                m.ld(static_cast<uint32_t>(vi10 + 2), vf[17].l, 4); // 0x24d0 LQ vf17 <- q[vi10+2]
+                vi9 = s16(vi9 + vi1); // 0x24d8 IADD vi9 += vi1 (re-arm the sentinel)
+                m.ld(static_cast<uint32_t>(vi10 + 1), vf[16].l, 4); // 0x24e0 LQ vf16 <- q[vi10+1]
+                vf[4].l[1] = itof(vf[4].l[1], 1.0f); // 0x24e0 ITOF0 vf4.yw
+                vf[4].l[3] = itof(vf[4].l[3], 1.0f);
+                vi10 = m.iw(static_cast<uint32_t>(vi6 - 1), 0); // 0x24e8 ILW vi10 <- q[vi6-1].x
+                vi11 = m.iw(static_cast<uint32_t>(vi6 - 1), 2); // 0x24f8 (B delay slot) ILW vi11 <- q[vi6-1].z
+            }
+            // section B 0x2310: every pass, also right after the one-bone tail
+            vi2 = s16(vi2 + static_cast<int32_t>(vi3)); // 0x2310 IADD vi2 += vi3
+            vf[19].l[3] = fromInt(s16(vi2)); // 0x2318 MFIR vf19.w <- s16(vi2)
+            for (int c = 0; c < 4; ++c) acc[c] = mul(vf[15].l[c], vf[20].l[0]); // 0x2318 MULAbc(0): ACC = vf15*vf20.x
+            vf[22].l[3] = fromInt(s16(vi12)); // 0x2320 MFIR vf22.w <- s16(vi12)
+            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[16].l[c], vf[20].l[1]); // 0x2320 MADDAbc(1) += vf16*vf20.y
+            m.st(static_cast<uint32_t>(vi12 + 1), vf[1].l); // 0x2328 SQ vf1 -> q[vi12+1]
+            const float z20 = vf[20].l[2]; // 0x2328 MADDbc(2): fd aliases ft, so take the old vf20.z first
+            for (int c = 0; c < 4; ++c) vf[20].l[c] = madd(acc[c], vf[17].l[c], z20);
+            vi5 = s16(vi5 + 1); // 0x2330 IADDIU vi5 += 1
+            m.st(static_cast<uint32_t>(vi2 + 2), vf[19].l); // 0x2338 SQ vf19 -> q[vi2+2]
+            m.st(static_cast<uint32_t>(vi12 + 2), vf[22].l); // 0x2340 SQ vf22 -> q[vi12+2]
+            for (int c = 0; c < 4; ++c) acc[c] = mul(vf[15].l[c], vf[21].l[0]); // 0x2340 MULAbc(0): ACC = vf15*vf21.x
+            m.st(static_cast<uint32_t>(vi2 + 1), vf[1].l); // 0x2348 SQ vf1 -> q[vi2+1]
+            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[20].l[c], vf[4].l[2]); // 0x2348 MADDAbc(2) += vf20*vf4.z
+            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[16].l[c], vf[21].l[1]); // 0x2350 MADDAbc(1) += vf16*vf21.y
+            for (int c = 0; c < 4; ++c) acc[c] = madd(acc[c], vf[17].l[c], vf[21].l[2]); // 0x2358 MADDAbc(2) += vf17*vf21.z
+            for (int c = 0; c < 4; ++c) vf[14].l[c] = madd(acc[c], vf[18].l[c], vf[0].l[3]); // 0x2360 MADDbc(3): vf14 = ACC + vf18*vf0.w (delay pair / fall-through, every pass)
+        } while ((vi1 & 0xFFFFu) != (static_cast<uint32_t>(vi8) & 0xFFFFu));
+        vi2 = m.iw(static_cast<uint32_t>(vi6 - 1), 0); // 0x2368 ILW vi2 <- q[vi6-1].x (stitch count; the register, not just a local)
+        const int32_t cnt = vi2;
+        if (m.iw(1022u, 3) != 0)
+        { // 0x2370 ILW vi1 <- q[1022].w; the 0x2430 cull select (0x2670/0x2788) is not ported
+            if (++g_varBailCull % 4096u == 0u)
+                std::fprintf(stderr, "[tmp] r6.39j variant cull bails %llu\n", (unsigned long long)g_varBailCull);
+            return kOtherPc; // the undo in run() restores memory and state
+        }
+        if (cnt != 0)
+        { // stitch copy loop 0x2398-0x2428: whole records to the output slots
+            vi4 = s16(vi6 + cnt); // 0x2398 IADD vi4 = vi6+vi2 (end)
+            do
+            {
+                vi7 = m.iw(static_cast<uint32_t>(vi6), 0); // 0x23a0 ILW vi7 <- q[vi6].x
+                vi8 = m.iw(static_cast<uint32_t>(vi6), 2); // 0x23a8 ILW vi8 <- q[vi6].z
+                vi2 = m.iw(static_cast<uint32_t>(vi6), 3); // 0x23b0 ILW vi2 <- q[vi6].w
+                vi5 = m.iw(static_cast<uint32_t>(vi6), 1); // 0x23b8 ILW vi5 <- q[vi6].y
+                vi7 = s16(vi7 + static_cast<int32_t>(vi3)); // 0x23c0
+                vi8 = s16(vi8 + static_cast<int32_t>(vi3)); // 0x23c8
+                vi2 = s16(vi2 + static_cast<int32_t>(vi3)); // 0x23d0
+                vi5 = s16(vi5 + static_cast<int32_t>(vi3)); // 0x23d8
+                vf[3].l[3] = fromInt(s16(vi5)); // 0x23e0 MFIR vf3.w <- s16(vi5)
+                { float h[4]; m.ld(static_cast<uint32_t>(vi8 + 2), h, 3); vf[2].l[0] = h[0]; vf[2].l[1] = h[1]; vf[2].l[2] = h[2]; } // 0x23e8 LQ vf2.xyz <- q[vi8+2]
+                { float h[4]; m.ld(static_cast<uint32_t>(vi7 + 2), h, 3); vf[3].l[0] = h[0]; vf[3].l[1] = h[1]; vf[3].l[2] = h[2]; } // 0x23f0 LQ vf3.xyz <- q[vi7+2]
+                vf[2].l[3] = fromInt(s16(vi2)); // 0x23f8 MFIR vf2.w <- s16(vi2)
+                vi6 = s16(vi6 + 1); // 0x2400 IADDIU vi6 += 1
+                m.st(static_cast<uint32_t>(vi5 + 1), vf[1].l); // 0x2408 SQ vf1 -> q[vi5+1]
+                m.st(static_cast<uint32_t>(vi5 + 2), vf[3].l); // 0x2410 SQ vf3 -> q[vi5+2]
+                m.st(static_cast<uint32_t>(vi2 + 2), vf[2].l); // 0x2418 SQ vf2 -> q[vi2+2]
+                m.st(static_cast<uint32_t>(vi2 + 1), vf[1].l); // 0x2428 (IBNE delay slot) SQ vf1 -> q[vi2+1], every pass
+            } while ((vi4 & 0xFFFFu) != (static_cast<uint32_t>(vi6) & 0xFFFFu)); // 0x2420 IBNE vi4,vi6 -> 0x23a0
+        }
+        m.ld(static_cast<uint32_t>(vi6), vf[1].l, 4); // 0x2480 LQ vf1 <- q[vi6]
+        vi1 = s16(static_cast<int32_t>(vi3) - 1);     // 0x2498 IADDI vi1 = vi3-1
+        m.st(static_cast<uint32_t>(vi1), vf[1].l);    // 0x24a0 SQ vf1 -> q[vi1]
+        gifBytes(m, static_cast<uint32_t>(static_cast<uint16_t>(vi1)), gif); // 0x24a8 XGKICK src=u16(vi1), E-bit halts after the delay slot
+        // Leave the registers as the microcode does (later programs may read them).
+        std::memcpy(st.vf[1], vf[1].l, sizeof(float) * 4 * 31);
+        std::memcpy(st.acc, acc, sizeof(acc));
+        st.i = 526336.0f; // the last iBit (0x2288); nothing on this path writes i after it
+        st.q = q;
+        const int32_t vis[13] = {0, vi1, vi2, static_cast<int32_t>(vi3), vi4, vi5, vi6, vi7, vi8,
+                                 vi9, vi10, vi11, vi12};
+        for (int k = 1; k < 13; ++k) st.vi[k] = vis[k]; // vi13-15: only the multi-bone path writes them
+        setFlags(st, vf[14].l, 0xFu); // last FMAC op: the 0x2360 MADD -> vf14 (dest xyzw)
+        st.pc = 0x24B8u; // after the E-bit XGKICK pair at 0x24a8 and its delay slot
+        return kHandled;
+    }
+
     // 0x220: bone palette, 3 directional lights, env UVs, kicks twice; mirrors loop 0x1cc8
     Fallback run220(VU1State &st, uint8_t *data, std::vector<uint8_t> &gif)
     {
         Mem m{data};
         if (m.iw(1019u, 3) != 0)
-        { // [tmp] r6.39j: count the variant bails, print every 4096
+        { // [tmp] r6.39j: count 0x220 kicks taking the variant at 0x21d8, print every 4096
             if (++g_varBail % 4096u == 0u)
                 std::fprintf(stderr, "[tmp] r6.39j 0x220 variant bails %llu\n", (unsigned long long)g_varBail);
-            return kOtherPc; // variant at 0x21d8
+            return run220Var(st, data, gif); // the variant entry at 0x21d8
         }
         const bool cull = m.iw(1022u, 3) != 0;     // cull pass at 0x20c0 after the stitch
         const uint32_t top = st.top & 0x3FFu, n = st.itop & 0x3FFu;
@@ -3333,7 +3495,7 @@ namespace
     // Code fingerprints: a program runs natively only on the microcode it was written from
     struct Known { uint32_t pc, a, b; uint64_t hash; };
     const Known kKnown[] = {
-        {0x230u, 0x28A0u, 0x3100u, 0x2bd64f21c793dd9dull}, {0x220u, 0x1BE0u, 0x21D8u, 0xb38b4dabe70a1cffull},
+        {0x230u, 0x28A0u, 0x3100u, 0x2bd64f21c793dd9dull}, {0x220u, 0x1BE0u, 0x28A0u, 0x02f00318b6cd9743ull},
         {0x210u, 0x1670u, 0x1BE0u, 0x58f1a39980c086e6ull}, {0x3CE0u, 0x3CE0u, 0x3FF8u, 0xba975b74acebfbc6ull},
         {0x3CE0u, 0x3CE0u, 0x3FF8u, 0x724f98dcc7e3c989ull},
         {0xF0u, 0x12D8u, 0x1328u, 0x174965c6c10eec75ull}, {0x20u, 0x11E0u, 0x1238u, 0x6ad344d04390c8d5ull},

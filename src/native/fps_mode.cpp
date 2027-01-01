@@ -320,7 +320,14 @@ constexpr uint32_t kFontPrintu = 0x173958u, kFontPrintuEnd = 0x173c04u;       //
 constexpr uint32_t kSubfontPrintu = 0x173408u, kSubfontPrintuEnd = 0x173954u; // and at 0x17370c/0x173728
 constexpr uint32_t kGetField = 0x191300u, kGetFieldEnd = 0x19130cu; // engineGetField__Fv
 PS2Runtime::RecompiledFunction g_fontPrintu = nullptr, g_subfontPrintu = nullptr, g_getField = nullptr;
-int g_inFont = 0; // EE thread only
+// The mirror hold must survive a yield: when the guest function suspends at a call
+// the hook's C++ frame unwinds while the function is still suspended, so the saved
+// value cannot live in weaveCall's locals. Per-range state (not one shared flag)
+// because _fontPrintu jals subfontPrintu at 0x173a9c/0x173b44: a shared flag would
+// let the inner call restore the outer's saved value early. EE thread only.
+struct MirrorHold { bool held = false; uint32_t saved = 0; };
+MirrorHold g_holdFont, g_holdSubfont;
+bool inFont() { return g_holdFont.held || g_holdSubfont.held; }
 bool g_fieldHold = false;
 constexpr uint32_t kFrameStartPacket = 0x18fac0u, kFrameStartPacketEnd = 0x18fdfcu; // frameStartPacket__FUibi
 PS2Runtime::RecompiledFunction g_frameStartPacket = nullptr;
@@ -330,7 +337,7 @@ PS2Runtime::RecompiledFunction g_frameStartPacket = nullptr;
 void getField(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 {
     g_getField(rdram, ctx, rt);
-    if (g_inFont || g_fieldHold) SET_GPR_S32(ctx, 2, 1);
+    if (inFont() || g_fieldHold) SET_GPR_S32(ctx, 2, 1);
 }
 
 // Field hold (HALOGEN_FIELD_HOLD=0: off): a progressive picture shows every line of each frame, so
@@ -344,20 +351,34 @@ void frameStartPacket(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
     g_frameStartPacket(rdram, ctx, rt);
 }
 
-void weaveCall(PS2Runtime::RecompiledFunction fn, uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
+// Arms the hold on entry (resume re-entry keeps the original saved value), runs
+// the function, and releases only when $ra lands outside the hooked range: a jal
+// from inside sets $ra to its fallthrough (inside), so that means the function
+// suspended at a call and the hold must stay until it really returns. A backedge
+// yield leaves $ra outside - a harmless misclassification: the resume pc is still
+// in range and re-entry re-arms.
+void weaveCall(PS2Runtime::RecompiledFunction fn, MirrorHold &hold, uint32_t lo, uint32_t hi,
+               uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 {
-    uint32_t saved;
-    std::memcpy(&saved, rdram + g_modeMirror, 4);
-    st32(rdram, g_modeMirror, 1u);
-    ++g_inFont;
+    if (!hold.held)
+    {
+        std::memcpy(&hold.saved, rdram + g_modeMirror, 4);
+        st32(rdram, g_modeMirror, 1u);
+        hold.held = true;
+    }
     fn(rdram, ctx, rt); // a yield returns here too; the resume pc is in the hooked range
-    --g_inFont;
-    st32(rdram, g_modeMirror, saved);
+    const uint32_t ra = GPR_U32(ctx, 31);
+    if (ra >= lo && ra <= hi) return; // suspended at a call: $ra is the fallthrough
+    st32(rdram, g_modeMirror, hold.saved);
+    hold.held = false;
 }
-void fontPrintu(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt) { weaveCall(g_fontPrintu, rdram, ctx, rt); }
+void fontPrintu(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
+{
+    weaveCall(g_fontPrintu, g_holdFont, kFontPrintu, kFontPrintuEnd, rdram, ctx, rt);
+}
 void subfontPrintu(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 {
-    weaveCall(g_subfontPrintu, rdram, ctx, rt);
+    weaveCall(g_subfontPrintu, g_holdSubfont, kSubfontPrintu, kSubfontPrintuEnd, rdram, ctx, rt);
 }
 
 void installFontWeave(PS2Runtime &runtime)
