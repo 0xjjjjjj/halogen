@@ -19,42 +19,31 @@ using fs_path = std::filesystem::path;
 namespace halogen::load_save {
 namespace {
 
-constexpr uint32_t kRunFrontEnd = 0x1c8098;      // runFrontEnd__Fv, once per front-end frame
-constexpr uint32_t kRunBrowser = 0x253f40;       // runBrowser__FPUs: 0 busy, 1 picked, <0 back
-constexpr uint32_t kLoadGameBrowser = 0x25ad38;  // MC_LoadGameBrowser__Fii(pad, fromTitle)
-constexpr uint32_t kMenuNm = 0x484ba0;           // menuNm: front-end screen id
-constexpr uint32_t kMenu = 0x484ba4;             // menu: current menu definition
-constexpr uint32_t kAttemptLoadGame = 0x486af0;  // attemptLoadGame (byte)
-constexpr uint32_t kBrowserSlot = 0x486c48;      // browserSlot: index into sortedDir
-constexpr uint32_t kSortedDir = 0x7f7d40;        // sortedDir: 10 sceMcTblGetDir (64 bytes)
+// Every guest address here comes from the profile at install (item 56; docs/engine-signatures.md).
+uint32_t g_menuNm = 0;          // menuNm: front-end screen id
+uint32_t g_menu = 0;            // menu: current menu definition
+uint32_t g_attemptLoadGame = 0; // attemptLoadGame (byte)
+uint32_t g_browserSlot = 0;     // browserSlot: index into sortedDir
+uint32_t g_sortedDir = 0;       // sortedDir: 10 sceMcTblGetDir (64 bytes)
 constexpr uint32_t kDirEntries = 10, kDirEntrySize = 64, kDirName = 0x20;
-// slotInfoHeaders: per sortedDir entry, 0x70 bytes, the save's level name first. runBrowser
-// (0x254668) ignores CROSS on a "gameComplete" save (an end-of-game save, not loadable here).
-constexpr uint32_t kSlotInfoHeaders = 0x8d0c08, kSlotInfoSize = 0x70;
-constexpr uint32_t kTitleMenuNm = 0, kTitleMenu = 0x4286e0;  // the title main menu (Start New Game...)
-// Item 31f: the data addresses above are resolved from the profile at install
-// time (anchor instructions in runFrontEnd/runBrowser); constants stay as
-// fallback. kTitleMenu is a data-table value with no code reference and stays
-// a constant (docs/engine-signatures.md).
-uint32_t g_menuNm = kMenuNm;
-uint32_t g_menu = kMenu;
-uint32_t g_attemptLoadGame = kAttemptLoadGame;
-uint32_t g_browserSlot = kBrowserSlot;
-uint32_t g_sortedDir = kSortedDir;
+// slotInfoHeaders: per sortedDir entry, the save's level name first; runBrowser skips "gameComplete"
+uint32_t g_slotInfoHeaders = 0, g_slotInfoSize = 0;
+constexpr uint32_t kTitleMenuNm = 0;
+uint32_t g_titleMenu = 0; // the title main menu (Start New Game...)
 
 PS2Runtime::RecompiledFunction g_runFrontEnd = nullptr;
 PS2Runtime::RecompiledFunction g_runBrowser = nullptr;
-uint32_t g_loadGameBrowserAddr = kLoadGameBrowser, g_runFrontEndAddr = kRunFrontEnd;
+uint32_t g_loadGameBrowserAddr = 0, g_runFrontEndAddr = 0;
 std::string g_slotName;
 enum class State { WaitTitle, CallBrowser, WaitBrowser, Done } g_state = State::WaitTitle;
 uint32_t g_callerRa = 0; // runFrontEnd's return address while MC_LoadGameBrowser runs
 int g_stableCalls = 0;
 uint32_t g_lastNm = 0xffffffffu, g_lastMenu = 0;
 // Play-mode report (item 37): after the pick, the first 120 vblanks with all three flags clear.
-constexpr uint32_t kFrontEndRunning = 0x483f30;  // frontEndRunning (int)
-constexpr uint32_t kGameLevelLoading = 0x484cd4; // gameLevelLoading (int)
-constexpr uint32_t kLoadScreenRunning = 0x4866cc; // coreLoadingScreenRunning (byte)
-constexpr uint32_t kLevelName = 0x34b660;        // levelName: the zone the main loop loads next
+uint32_t g_frontEndRunning = 0;   // frontEndRunning (int)
+uint32_t g_gameLevelLoading = 0;  // gameLevelLoading (int)
+uint32_t g_loadScreenRunning = 0; // coreLoadingScreenRunning (byte)
+uint32_t g_levelName = 0;         // levelName: the zone the main loop loads next
 uint32_t g_lastFlags = 0xffffffffu;
 uint64_t g_clearSince = 0;
 bool g_playReported = false, g_sawLoading = false;
@@ -74,12 +63,12 @@ bool pickSlot(uint8_t *rdram, PS2Runtime *rt)
     for (uint32_t i = 0; i < kDirEntries; ++i) {
         const char *name = reinterpret_cast<const char *>(rdram + g_sortedDir + i * kDirEntrySize + kDirName);
         if (strncmp(name, g_slotName.c_str(), 32) != 0) continue;
-        const char *level = reinterpret_cast<const char *>(rdram + kSlotInfoHeaders + i * kSlotInfoSize);
+        const char *level = reinterpret_cast<const char *>(rdram + g_slotInfoHeaders + i * g_slotInfoSize);
         static int waitHeader = 0; // headers fill after the list; pick anyway after 300 calls
         if (level[0] == 0 && ++waitHeader < 300) return false;
         if (strncmp(level, "gameComplete", 13) == 0) {
             std::cerr << "[load-save] v=" << tick(rt) << " " << g_slotName << " is a gameComplete save: the game's"
-                      << " browser does not load these (runBrowser 0x254668); not picked" << std::endl;
+                      << " browser does not load these (runBrowser skips them); not picked" << std::endl;
             g_state = State::Done;
             return false;
         }
@@ -109,7 +98,7 @@ void runFrontEnd(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
             g_lastMenu = menu;
             g_stableCalls = 0;
         }
-        if (nm == kTitleMenuNm && menu == kTitleMenu && ++g_stableCalls >= 30) {
+        if (nm == kTitleMenuNm && menu == g_titleMenu && ++g_stableCalls >= 30) {
             std::cerr << "[load-save] v=" << tick(rt) << " title menu up: MC_LoadGameBrowser(0, 1)" << std::endl;
             g_callerRa = GPR_U32(ctx, 31);
             SET_GPR_U32(ctx, 4, 0);
@@ -138,8 +127,8 @@ void runBrowser(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 void poll(const uint8_t *rdram, PS2Runtime *rt)
 {
     if (g_state != State::Done || g_playReported || g_slotName.empty()) return;
-    const uint32_t fe = rd32(rdram, kFrontEndRunning) != 0, ll = rd32(rdram, kGameLevelLoading) != 0;
-    const uint32_t ls = rdram[kLoadScreenRunning] != 0;
+    const uint32_t fe = rd32(rdram, g_frontEndRunning) != 0, ll = rd32(rdram, g_gameLevelLoading) != 0;
+    const uint32_t ls = rdram[g_loadScreenRunning] != 0;
     const uint32_t flags = fe | (ll << 1) | (ls << 2);
     const uint64_t v = tick(rt);
     if (flags != g_lastFlags) {
@@ -154,7 +143,7 @@ void poll(const uint8_t *rdram, PS2Runtime *rt)
     }
     if (!g_sawLoading || v < g_clearSince + 120) return;
     char zone[33] = {};
-    std::memcpy(zone, rdram + kLevelName, 32);
+    std::memcpy(zone, rdram + g_levelName, 32);
     std::cerr << "[load-save] play mode v=" << g_clearSince << " (clear since)" << (zone[0] ? " pending " : "")
               << zone << std::endl;
     g_playReported = true;
@@ -172,21 +161,30 @@ bool parse(const std::string &arg, std::string &card, int &slot)
 void install(PS2Runtime &runtime, int slot)
 {
     g_slotName = "BASLUS-20565_slot" + std::to_string(slot);
-    const uint32_t fe = profile::addr("runFrontEnd", kRunFrontEnd);
-    const uint32_t rb = profile::addr("runBrowser", kRunBrowser);
-    const uint32_t gb = profile::addr("MC_LoadGameBrowser", kLoadGameBrowser);
-    if (!fe || !rb || !gb)
-        return; // profile entry missing: load-save stays off (addr() logged it)
+    const uint32_t fe = profile::addr("runFrontEnd");
+    const uint32_t rb = profile::addr("runBrowser");
+    const uint32_t gb = profile::addr("MC_LoadGameBrowser");
+    g_menuNm = profile::addr("menuNm");
+    g_menu = profile::addr("menu");
+    g_attemptLoadGame = profile::addr("attemptLoadGame");
+    g_browserSlot = profile::addr("browserSlot");
+    g_sortedDir = profile::addr("sortedDir");
+    g_slotInfoHeaders = profile::addr("slotInfoHeaders");
+    g_slotInfoSize = profile::addr("slotInfoSize");
+    g_titleMenu = profile::addr("titleMenu");
+    g_frontEndRunning = profile::addr("frontEndRunning");
+    g_gameLevelLoading = profile::addr("gameLevelLoading");
+    g_loadScreenRunning = profile::addr("coreLoadingScreenRunning");
+    g_levelName = profile::addr("levelName");
+    if (!fe || !rb || !gb || !g_menuNm || !g_menu || !g_attemptLoadGame || !g_browserSlot || !g_sortedDir ||
+        !g_slotInfoHeaders || !g_slotInfoSize || !g_titleMenu || !g_frontEndRunning || !g_gameLevelLoading ||
+        !g_loadScreenRunning || !g_levelName)
+        return; // profile entry unresolved: load-save stays off (addr() logged it)
     if (!runtime.hasFunction(fe) || !runtime.hasFunction(rb) || !runtime.hasFunction(gb))
     {
         std::fprintf(stderr, "[load-save] 0x%x/0x%x/0x%x not found in ELF; load-save stays off\n", fe, rb, gb);
         return;
     }
-    g_menuNm = profile::addrOr("menuNm", kMenuNm);
-    g_menu = profile::addrOr("menu", kMenu);
-    g_attemptLoadGame = profile::addrOr("attemptLoadGame", kAttemptLoadGame);
-    g_browserSlot = profile::addrOr("browserSlot", kBrowserSlot);
-    g_sortedDir = profile::addrOr("sortedDir", kSortedDir);
     g_runFrontEnd = runtime.lookupFunction(fe);
     g_runBrowser = runtime.lookupFunction(rb);
     g_loadGameBrowserAddr = gb;

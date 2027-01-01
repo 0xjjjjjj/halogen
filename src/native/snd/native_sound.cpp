@@ -1,4 +1,5 @@
 #include "native_sound.h"
+#include "../profile.h"
 
 #include "ps2_runtime.h"
 #include "ps2x/iop/hello_hook.h"
@@ -17,9 +18,6 @@ namespace nativesound
 {
 namespace
 {
-constexpr uint32_t kSdRemote = 0x2e0478u;     // sceSdRemote (runtime stub today)
-constexpr uint32_t kSdTransToIop = 0x2e03d0u; // sceSdTransToIOP (halogen noop + dump)
-constexpr uint32_t kQueryMaxFree = 0x2dc420u; // sceSifQueryMaxFreeMemSize (sysmem RPC, dropped today)
 constexpr uint32_t kTickFirst = 480u;         // HELLO SetAlarm(10000 us)
 constexpr uint32_t kTick = 288u;              // HELLO re-arms its alarm at 6000 us
 constexpr uint32_t kStreams = 3u, kQueue = 32u;
@@ -495,19 +493,22 @@ bool install(PS2Runtime &runtime, Sink sink, void *user)
 {
     if (!enabled())
         return false;
-    if (!runtime.hasFunction(kSdRemote) || !runtime.hasFunction(kSdTransToIop))
+    // sceSdRemote (runtime stub today), sceSdTransToIOP (halogen noop + dump), and the sysmem query
+    const uint32_t sdRemoteAddr = profile::addr("sceSdRemote"), sdTransAddr = profile::addr("sceSdTransToIOP");
+    const uint32_t queryMaxFreeAddr = profile::addr("sceSifQueryMaxFreeMemSize");
+    if (!sdRemoteAddr || !sdTransAddr || !runtime.hasFunction(sdRemoteAddr) || !runtime.hasFunction(sdTransAddr))
     {
         std::fprintf(stderr, "[snd] sdremote not found; sound stays off\n");
         return false;
     }
     g_rt = &runtime;
     g_trace = std::getenv("HALOGEN_SND_TRACE") != nullptr;
-    g_origRemote = runtime.lookupFunction(kSdRemote);
-    g_origTrans = runtime.lookupFunction(kSdTransToIop);
-    runtime.replaceFunction(kSdRemote, sdRemote);
-    runtime.replaceFunction(kSdTransToIop, sdTransToIop);
-    if (runtime.hasFunction(kQueryMaxFree))
-        runtime.replaceFunction(kQueryMaxFree, queryMaxFree);
+    g_origRemote = runtime.lookupFunction(sdRemoteAddr);
+    g_origTrans = runtime.lookupFunction(sdTransAddr);
+    runtime.replaceFunction(sdRemoteAddr, sdRemote);
+    runtime.replaceFunction(sdTransAddr, sdTransToIop);
+    if (queryMaxFreeAddr && runtime.hasFunction(queryMaxFreeAddr))
+        runtime.replaceFunction(queryMaxFreeAddr, queryMaxFree);
     ps2x::iop::setHelloHook(helloHook);
     const char *wav = std::getenv("HALOGEN_AUDIO_WAV");
     if (wav && *wav && (g_wav.f = std::fopen(wav, "wb")) != nullptr)

@@ -11,11 +11,9 @@
 
 namespace
 {
-constexpr uint32_t kBindRpc = 0x2d80a0u; // sceSifBindRpc (recompiled EE sifrpc)
-constexpr uint32_t kCallRpc = 0x2d8270u; // sceSifCallRpc
 PS2Runtime::RecompiledFunction g_bindGen = nullptr;
 PS2Runtime::RecompiledFunction g_callGen = nullptr;
-uint32_t g_bindAddr = kBindRpc, g_callAddr = kCallRpc; // item 31e: profile-resolved
+uint32_t g_bindAddr = 0, g_callAddr = 0; // sceSifBindRpc / sceSifCallRpc, from the profile
 std::mutex g_mu;
 std::map<uint32_t, uint32_t> g_clientSid;
 std::map<std::pair<uint32_t, uint32_t>, uint64_t> g_calls;
@@ -88,8 +86,8 @@ void installNativeIop(PS2Runtime &runtime)
     g_stat = std::getenv("HALOGEN_IOPSTAT") != nullptr;
     if (!g_native && !g_stat)
         return;
-    const uint32_t bindAddr = profile::addr("sceSifBindRpc", kBindRpc);
-    const uint32_t callAddr = profile::addr("sceSifCallRpc", kCallRpc);
+    const uint32_t bindAddr = profile::addr("sceSifBindRpc");
+    const uint32_t callAddr = profile::addr("sceSifCallRpc");
     if (!bindAddr || !callAddr)
         return; // profile entry missing: native IOP stays off (addr() logged it)
     if (!runtime.hasFunction(bindAddr) || !runtime.hasFunction(callAddr))
