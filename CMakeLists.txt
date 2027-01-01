@@ -515,6 +515,15 @@ if(HALOGEN_HAVE_PARALLEL_GS)
         ${CMAKE_SOURCE_DIR}/vendor/parallel-gs/Granite/third_party/volk
         ${CMAKE_SOURCE_DIR}/vendor/parallel-gs/Granite/third_party/khronos/vulkan-headers/include
     )
+    # Item 39m: build id in the pipeline-cache filename (the blob itself validates the
+    # driver UUID). Configured once: re-run cmake after new commits to rotate the id.
+    execute_process(COMMAND git -C "${CMAKE_SOURCE_DIR}" rev-parse --short HEAD
+                    OUTPUT_VARIABLE HALOGEN_GIT_HASH OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    if(NOT HALOGEN_GIT_HASH)
+        set(HALOGEN_GIT_HASH "nogit")
+    endif()
+    target_compile_definitions(${HALOGEN_DESKTOP_TARGET} PRIVATE
+        HALOGEN_BUILD_ID="${HALOGEN_GIT_HASH}-${CMAKE_CXX_COMPILER_ID}")
     target_link_libraries(${HALOGEN_DESKTOP_TARGET} PRIVATE
         ${HALOGEN_LINK_GROUP_BEGIN}
         halogen_core

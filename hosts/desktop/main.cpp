@@ -945,6 +945,61 @@ void handOver(Device &device, gpudraw::MeshCache &c, const enginedraw::GpuFrame 
     c.failedTex.clear();
 }
 
+// halogen item 39m: on-disk VkPipelineCache. HALOGEN_PIPELINE_CACHE=0 turns it off.
+// The blob validates the driver UUID inside (Granite); the build id keys the filename
+// so a new build never loads a stale one.
+#ifndef HALOGEN_BUILD_ID
+#define HALOGEN_BUILD_ID "dev"
+#endif
+static std::string g_psoCachePath; // empty: the cache is off
+
+static std::string psoCacheDir()
+{
+#ifdef _WIN32
+    const char *base = std::getenv("LOCALAPPDATA");
+    if (!base || !*base)
+        base = std::getenv("APPDATA");
+    return base && *base ? std::string(base) + "\\halogen" : std::string();
+#else
+#ifdef __APPLE__
+    const char *home = std::getenv("HOME");
+    return home && *home ? std::string(home) + "/Library/Caches/halogen" : std::string();
+#else
+    const char *xdg = std::getenv("XDG_CACHE_HOME");
+    if (xdg && *xdg)
+        return std::string(xdg) + "/halogen";
+    const char *home = std::getenv("HOME");
+    return home && *home ? std::string(home) + "/.cache/halogen" : std::string();
+#endif
+#endif
+}
+
+static void psoCacheInit(Device &device)
+{
+    const char *off = std::getenv("HALOGEN_PIPELINE_CACHE");
+    if (off && std::atoi(off) == 0)
+        return;
+    const std::string dir = psoCacheDir();
+    if (dir.empty())
+        return;
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    g_psoCachePath = dir + "/pipeline_cache_" HALOGEN_BUILD_ID ".bin";
+    const bool loaded = device.init_pipeline_cache_file(g_psoCachePath);
+    std::fprintf(stderr, "[windows-host] pso cache %s: %s\n", g_psoCachePath.c_str(),
+                 loaded ? "loaded" : "fresh");
+}
+
+static void psoCacheSave(Device &device, const char *why)
+{
+    if (g_psoCachePath.empty())
+        return;
+    if (device.save_pipeline_cache_file(g_psoCachePath))
+        std::fprintf(stderr, "[windows-host] pso cache saved (%s)\n", why);
+    else
+        std::fprintf(stderr, "[windows-host] pso cache save failed (%s)\n", why);
+}
+
 // FPLOG mem line: process memory, device-local VRAM, and the sizes of the renderer's caches
 void logMem(Device &device, const gpudraw::MeshCache &c, double t)
 {
@@ -1306,6 +1361,7 @@ int main(int argc, char **argv)
     }
     if (device)
     {
+        psoCacheInit(*device); // halogen item 39m: warm VkPipelineCache from the last run
         if (!iface.init(device, GSOptions{}))
         {
             std::cerr << "[windows-host] GSInterface::init failed" << std::endl;
@@ -1555,6 +1611,8 @@ int main(int argc, char **argv)
     using clk = std::chrono::steady_clock;
     const auto runStart = clk::now();
     auto lastLog = runStart, loopMark = runStart;
+    uint64_t psoSavedCreates = 0; // halogen item 39m: periodic cache save state
+    auto psoLastSave = runStart;
     uint64_t stepNs = 0, vsyncNs = 0, pngNs = 0, sleepNs = 0, gifNs = 0;
     uint64_t lastEf = 0, lastPr = 0, lastWait = 0, lastWork = 0, lastIdle = 0;
     while (halogen_core_step(core, &pad, steps * frameNs) == 0 && (!platform || platform->alive(wsi)))
@@ -1595,6 +1653,11 @@ int main(int argc, char **argv)
                 ps2fpenv::report("5s", 0);
                 ps2prefault::reportBigNew("5s", 0);
                 logHostAudio("t");
+                { // halogen item 39m: driver pipeline creates and their wall time
+                    const auto st = get_pipeline_compile_stats();
+                    std::fprintf(stderr, "[windows-host] pso creates=%llu ms=%.1f\n",
+                                 (unsigned long long)st.creates, st.ms);
+                }
                 if (ftstat::on())
                 { // per engine frame (EE side) and per host loop pass; the run line covers t >= 90 s
                     std::vector<ftstat::Rec> recs;
@@ -2127,6 +2190,16 @@ int main(int argc, char **argv)
             std::this_thread::sleep_for(std::chrono::milliseconds(2)); // nothing to present: no FIFO wait
 
         ++steps;
+        if (device && !g_psoCachePath.empty() && (steps % 512) == 0)
+        { // halogen item 39m: save the cache periodically while new pipelines keep appearing
+            const auto st = get_pipeline_compile_stats();
+            if (st.creates != psoSavedCreates && clk::now() - psoLastSave >= std::chrono::seconds(120))
+            {
+                psoCacheSave(*device, "periodic");
+                psoSavedCreates = st.creates;
+                psoLastSave = clk::now();
+            }
+        }
         // Hot-plug: rescan whenever the joystick count changes (events are pumped by WSI).
         if (windowed && (steps % 60) == 0 && SDL_NumJoysticks() != host.joystickCount)
             rescanControllers(host);
@@ -2196,6 +2269,11 @@ int main(int argc, char **argv)
               << (dumpPath.empty() ? "" : (" transfers=" + std::to_string(host.dump.transfers()) +
                                           " vsyncs(gs)=" + std::to_string(host.dump.vsyncs())))
               << std::endl;
+    { // halogen item 39m: run totals for pipeline compiles
+        const auto st = get_pipeline_compile_stats();
+        std::fprintf(stderr, "[windows-host] pso run creates=%llu ms=%.1f\n",
+                     (unsigned long long)st.creates, st.ms);
+    }
     // destroy removes the temp cards, then frees the runtime, which can hang: bound it at 5 s, then
     // leave without static destructors (they also race an EE thread that ignored requestStop).
 #ifdef HALOGEN_PGO_GEN
@@ -2218,6 +2296,7 @@ int main(int argc, char **argv)
             host.iface->flush();
         }
         device->wait_idle();
+        psoCacheSave(*device, "exit"); // halogen item 39m: clean exit writes the cache
     }
     for (SDL_GameController *c : host.controllers)
         SDL_GameControllerClose(c);

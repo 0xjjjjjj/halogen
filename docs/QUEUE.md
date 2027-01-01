@@ -1415,6 +1415,33 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   clean exit and every few minutes. `HALOGEN_PIPELINE_CACHE=0` turns it off. Count compiles and their time in
   an FPLOG line (`pso`). **Gate:** regress passes; on the desktop via winbridge, a first run then a second run
   of s14:3 with CIRCLE mashing: compiles and stall ms before vs after (second run near 0); --win at merge.
+  - A1 2027-01-01 (Codex, supervised): implemented. Granite already had an on-disk pipeline cache
+    (cache://pipeline_cache.bin) but it is dead code under PARALLEL_GS_STANDALONE=ON (forces
+    GRANITE_VULKAN_SYSTEM_HANDLES=OFF), and halogen passed a null VkPipelineCache everywhere, so every
+    launch recompiled. Fix (vendor/parallel-gs/Granite, 4 files, +91): Device::init/save_pipeline_cache_file
+    (same blob format: driver UUID + hash prefix, stale-blob checks kept), and PipelineCache::create_pipeline
+    now counts creates and wall ms (every call is a real driver create; Granite caches Program objects first)
+    behind get_pipeline_compile_stats(). Host (hosts/desktop/main.cpp): psoCacheInit after device creation,
+    save on clean exit (after wait_idle) and every >=120 s while new pipelines appear; FPLOG `pso creates= ms=`
+    line every 5 s + `pso run` totals at exit; HALOGEN_PIPELINE_CACHE=0 off; cache dir per platform.
+    Build id in the filename from git short hash + compiler id (CMake HALOGEN_BUILD_ID; re-run cmake to rotate).
+    Both renderers share one Device, so one cache covers paraLLEl-GS and the gpu_draw draw list.
+  - A1 builds: halogen-desktop (build-render) and halogen-windows-host (build-winhost2) both green.
+    No Vulkan device in this sandbox, so no local run. The win exe carries the code
+    (`pso run creates` string; cache filename `pipeline_cache_954edee-GNU.bin`).
+  - A2 2027-01-01: local regress gates on the changed tree: `tools/regress.sh r5-39m-A1` 11/11 PASS
+    (det 336/336 identical, replay 776/776, sigdb 934/934, gclock pass, desktop linux+clang builds,
+    4 load-save smokes; wall 727 s; build-render/runs/regress/20270101-064439_r5-39m-A1, tsv r6.36 A107).
+  - WAITS ON OWNER: deploy build-winhost2/halogen-windows-host.exe to C:\halogen-winhost (C: is a
+    read-only 9p mount in this sandbox; winbridge has no deploy path and must not be worked around).
+    The gate measurement after deploy (first run = cold cache file, second run = warm; read the `pso`
+    lines in each result.json log_tail; delete %LOCALAPPDATA%\halogen\pipeline_cache_954edee-GNU.bin
+    between "before" measurements only):
+    `~/.local/bin/winbridge run-host --load-save oracle/saves/s14:3 --env HALOGEN_FPLOG=1
+     --env HALOGEN_HOSTCLOCK=1 --max-seconds 240` with a CIRCLE mash --pad-script (entries every ~20
+     presents from F600, the item-52/48 mash pattern), twice. Pass = run 1 `pso run creates=N ms=X`
+    with a visible stall contribution and run 2 the same creates at ms near 0, plus
+    `pso cache ...: loaded` in run 2. --win regress rows at merge per the lane rule.
 - [x] **47. Bring-your-own-disc packaging.** OWNER AGENTS. A public build must never contain game-derived code:
   the exe today statically links the recompiled Champions of Norrath code (a derivative of the game), and
   bin/disc data is the owner's. Make the release ship only our code, and build the game part on the user's
