@@ -88,6 +88,10 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/vendor/parallel-gs/CMakeLists.txt")
     add_subdirectory(vendor/parallel-gs EXCLUDE_FROM_ALL)
     set(HALOGEN_HAVE_PARALLEL_GS TRUE)
     find_package(SDL2 REQUIRED)
+    if(APPLE) # Granite's timer uses clock_nanosleep, which macOS lacks (item 53)
+        target_compile_options(granite-util PRIVATE
+            "SHELL:-include ${CMAKE_SOURCE_DIR}/hosts/desktop/macos_granite_compat.h")
+    endif()
 endif()
 
 # --- Recompiled game code ---

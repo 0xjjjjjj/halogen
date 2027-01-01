@@ -10,6 +10,7 @@
 
 #ifdef __APPLE__
 #include <mach-o/dyld.h> // _NSGetExecutablePath
+#include <mach/mach.h>   // task_info
 #endif
 
 namespace halogen::host
@@ -23,7 +24,14 @@ namespace halogen::host
     bool processMem(double &privMB, double &wsMB)
     {
 #ifdef __APPLE__
-        return false; // TODO 39i: task_vm_info phys_footprint; the mem line prints 0 on macOS for now
+        // phys_footprint is Activity Monitor's "Memory" (private); resident_size the working set
+        task_vm_info_data_t vm{};
+        mach_msg_type_number_t n = TASK_VM_INFO_COUNT;
+        if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&vm), &n) != KERN_SUCCESS)
+            return false;
+        privMB = double(vm.phys_footprint) / 1048576.0;
+        wsMB = double(vm.resident_size) / 1048576.0;
+        return true;
 #else
         // /proc/self/statm field 2: resident pages. RSS stands in for both the
         // private and the working-set figure (no private-bytes counter here).

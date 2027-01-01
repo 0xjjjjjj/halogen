@@ -1329,6 +1329,38 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     make the cutscene fire every run (3 of 16 here).
   - 2026-12-31 (item 51): per-vertex lighting of world polysets and models now runs in the vertex shaders;
     laptop walk with the thread on 59.85/58.78, worker 3.6 ms per engine frame (main 6.7-7.5).
+- [ ] **53. macOS windowed host.** OWNER AGENTS. hosts/desktop (SDL2 + Vulkan) native on the MacBook (M1 Pro,
+  macOS 15.8, Apple clang 17) in a window through MoltenVK (LunarG SDK 1.4.370.0), 60 engine fps in Kelethin
+  enhanced. PARTIAL 2026-12-31 (agent/macwin, vendor agent/macwin): enhanced and the paraLLEl-GS picture both
+  run and hold 60; the guest-clock (original) path crashes the guest at ef 851.
+  - Build: `cmake -S . -B build-desktop -G Ninja -DCMAKE_BUILD_TYPE=Release -DRECOMP_DIR=... -DCMAKE_PREFIX_PATH=
+    $VULKAN_SDK` plus the desktop-configure flags; `ninja halogen-desktop` (SDL2 from Homebrew was picked up).
+    Fixes: Granite util/timer.cpp uses clock_nanosleep (absent on macOS): hosts/desktop/macos_granite_compat.h
+    is force-included into granite-util on APPLE only; vendor ps2_fpenv.cpp includes <ucontext.h> only for the
+    x86 trap handlers; vendor ps2_prefault.cpp finds the exe's __TEXT via getsegmentdata on Apple (no link.h /
+    dl_iterate_phdr); src/native/ee_sampler.cpp's non-Linux arm gains the attachWorker no-op (the sampvu hook
+    from item 51). platform_posix.cpp: processMem from task_vm_info (phys_footprint, resident_size).
+  - Run: hosts/desktop/play-mac.sh (play.bat settings, FPS_MODE=60, `kelethin` / `cave` shortcuts). The SDK is
+    not system-installed, so the launcher sets DYLD_LIBRARY_PATH and VK_ICD_FILENAMES=MoltenVK_icd.json
+    (HALOGEN_MAC_ICD=kosmickrisp picks Mesa's ICD, untested). A window opens from an ssh session while the
+    owner is logged in. Retina: SDL_WINDOW_ALLOW_HIGHDPI on APPLE (HALOGEN_MAC_HIDPI=0 off), swapchain and
+    Vulkan renderer at 2560x1792 for the 1280x896 window.
+  - MoltenVK: Granite already sets portability enumeration/subset; paraLLEl-GS needed no change. First run
+    showed 16-37 "Stalled compile" pipelines of 0.15-1.05 s each in the first 30 s (MSL + Metal compile); later
+    runs 0 (Metal's shader cache). A persistent VkPipelineCache would cover a cold cache.
+  - Numbers (window, Kelethin s10:0, FPLOG 5 s rows t=35-96): enhanced 2560x1792 efps mean 59.87 min 59.57,
+    busy_ms 4.05 (max 4.18); enhanced repeat 59.93/59.66, busy 4.03; paraLLEl-GS picture (HALOGEN_GPU_DRAW=0)
+    efps 60.00/59.80, busy 3.39, pps ~54. Audio via SDL 48 kHz: underruns only during the load.
+  - Pictures: screencapture from ssh has no Screen Recording permission (wallpaper only), so correctness is from
+    an offscreen run (`--png-dir`, HALOGEN_WINHOST_PGS_IDLE=0): G (enhanced, 1920x1080) and H (paraLLEl-GS,
+    640x448) at presents 2900-2901 viewed, both the Kelethin platform scene, matching the Windows pair.
+  - OPEN: HALOGEN_HOSTCLOCK=0 (play-original settings, and guest clock alone on the fast path) crashes the guest
+    right after the load-save title menu (MC_LoadGameBrowser): `[guest-branch:missing-target] DirectJump
+    target=0x19c` at ef 851/852 every run; HOSTCLOCK=1 never does. Not checked off the Mac (regress has no
+    guest-clock desktop smoke). OPEN: the window's picture itself wants an owner glance; keyboard/pad input
+    not exercised by the agent.
+  - Linux note: hosts/desktop/main.cpp references eesamp::attachWorker (sampvu) but src/native/ee_sampler.cpp's
+    Linux arm does not define it either, so the Linux halogen-desktop link is expected to fail at main.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
   Partial run 2026-12-29 on the Demon Stone prototype already in `bin/` (SLUS_208.04, Stormfront's licensed

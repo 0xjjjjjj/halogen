@@ -1064,9 +1064,14 @@ int main(int argc, char **argv)
             std::cerr << "[windows-host] SDL_Init failed: " << SDL_GetError() << std::endl;
             return 1;
         }
+        Uint32 winFlags = SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE;
+#ifdef __APPLE__
+        // Retina: native-pixel swapchain and Vulkan renderer; HALOGEN_MAC_HIDPI=0: off
+        if (!(std::getenv("HALOGEN_MAC_HIDPI") && std::atoi(std::getenv("HALOGEN_MAC_HIDPI")) == 0))
+            winFlags |= SDL_WINDOW_ALLOW_HIGHDPI;
+#endif
         window = SDL_CreateWindow("halogen - Champions of Norrath", SDL_WINDOWPOS_CENTERED,
-                                  SDL_WINDOWPOS_CENTERED, 1280, 896,
-                                  SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE);
+                                  SDL_WINDOWPOS_CENTERED, 1280, 896, winFlags);
         if (!window || !Context::init_loader(nullptr))
         {
             std::cerr << "[windows-host] no Vulkan window available; use --png-dir or --gs-dump"
