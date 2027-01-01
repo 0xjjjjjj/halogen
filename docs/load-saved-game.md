@@ -17,11 +17,18 @@ cd build-render && HALOGEN_HOSTCLOCK=1 timeout 300 ./halogen-render ../bin/disc/
   so the downloaded card is never written. SLOT is the slot file number (0-3), not the browser entry.
 - No pad script and no HOSTCLOCK_FROM needed. HUD by present frame ~2100-2500 (s10:0 ~2100, s10:3 ~2300),
   against ~4800 for the pad route below (frame numbers vary a little run to run).
-- How: once runFrontEnd shows the title main menu (menuNm 0, menu 0x4286e0) for 30 calls, the host
-  calls the game's MC_LoadGameBrowser(0, 1) and sets attemptLoadGame, as the title's Load Saved Game
-  entry does (runFrontEnd 0x1c8ed8). asyncLoadGame then checks the card, reads the slot into the save
-  buffer (0x81e240), runs loadRamSlot and leaves the front end as usual; the only stand-in is the
-  browser: runBrowser returns 1 with browserSlot set to the slot file's sortedDir index (CROSS).
+- How: once runFrontEnd shows the title main menu (menuNm 0, menu 0x4286e0) for 30 calls, the hook
+  at runFrontEnd's entry sends the guest into the game's MC_LoadGameBrowser(0, 1) in place of that
+  frame's runFrontEnd, with $ra pointing back at runFrontEnd's entry; the return lands in the hook
+  again, which restores the caller's $ra, sets attemptLoadGame and runs the frame, as the title's
+  Load Saved Game entry does (runFrontEnd 0x1c8ed8). asyncLoadGame then checks the card, reads the
+  slot into the save buffer (0x81e240), runs loadRamSlot and leaves the front end as usual; the only
+  stand-in is the browser: once the slot file lists, runBrowser's entry returns 1 with browserSlot
+  set to its sortedDir index (CROSS) without running that frame.
+- Both hooks act at entry only (item 54): generated code yields at calls and backedges and returns
+  early with the resume pc inside, so "after g_runFrontEnd" was mid-function. On the guest clock
+  every call yielded, the host's nested MC_LoadGameBrowser call yielded too, and the restored pc
+  left its frame on the stack: the game later returned to 0x19c (missing target at ef ~851).
 - Two-player saves load both players (s11 slot0 Nick and Tapeworm, s12 slot0 LUCIFER and KANE).
 - Checked: s10:0 Kelethin, s10:3 faydark1, s11:0 faydark1, s12:0 gnomehub, all with HUD; s10:0 walks
   with `--pad-script` SDOWN presses from 2900.

@@ -30,6 +30,7 @@ namespace eesamp
         if (v && std::strstr(v, "samp"))
             std::fprintf(stderr, "[eesamp] WARNING: the EE sampler is Linux-only; not arming\n");
     }
+    void attachWorker() {} // FPLOG sampvu (item 51): Windows-only; macOS links the no-op
     void report() {}
 }
 #else // __linux__
@@ -438,5 +439,6 @@ namespace
         print("bincl", g_bincl, 200, g_busy);
         print("bcaller", g_bcaller, 60, g_busy);
     }
+    void attachWorker() {} // FPLOG sampvu (item 51) samples the worker on Windows only
 }
 #endif // __linux__

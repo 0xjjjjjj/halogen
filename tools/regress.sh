@@ -13,6 +13,8 @@
 #   replay : halogen-grind-replay --all oracle/traces
 #   sigdb  : tools/sigdb.py selftest
 # then four load-save smokes (s10:0 s04:1 s10:3 s12:0), 60 s each in fast config, in parallel.
+#   gclock : (beside det) s10:0 load-save on the guest clock (HALOGEN_HOSTCLOCK unset), 120 s:
+#            play mode reached, no missing-target jump, engine frames advancing over the last 15 s.
 # Smoke pass = "[profile] ok" logged, engine fps > 0 over the last 15 s, no fplog gap > 10 s.
 # Prints a PASS/FAIL table and appends one row to docs/results.tsv. Exit 0 iff all selected rows pass.
 set -u
@@ -20,7 +22,7 @@ cd "$(dirname "$0")/.." || exit 1
 # macOS has no coreutils timeout: SIGTERM after N s and exit 124, as GNU timeout does.
 command -v timeout > /dev/null || timeout() { perl -e '$t = shift; $p = fork; if (!$p) { exec @ARGV or die "exec: $!\n" } $hit = 0; $SIG{ALRM} = sub { $hit = 1; kill "TERM", $p }; alarm $t; waitpid $p, 0; exit($hit ? 124 : ($? & 127) ? 128 + ($? & 127) : $? >> 8)' "$@"; }
 label=${1:-regress}
-only=det,replay,sigdb,smoke
+only=det,replay,sigdb,smoke,gclock
 while [ $# -gt 0 ]; do
   case "$1" in
     --only) only="$2"; shift ;;
@@ -56,6 +58,13 @@ fi
 if want replay; then
   ( cd "$bd" && timeout 1500 ./halogen-grind-replay --all ../oracle/traces \
       > "../$out/replay.log" 2>&1; echo $? > "../$out/replay.rc" ) &
+  pids+=($!)
+fi
+# --- guest-clock load-save smoke (item 54): the host clock hid a load-save hook bug for weeks
+if want gclock; then
+  ( cd "$bd" && timeout 120 env -u HALOGEN_HOSTCLOCK HALOGEN_ENGINE_DRAW=replace HALOGEN_FPLOG=1 \
+      ./halogen-render ../bin/disc/SLUS_205.65 --max-calls 0 --load-save ../oracle/saves/s10:0 \
+      > "../$out/gclock.log" 2>&1 ) &
   pids+=($!)
 fi
 # --- signature database selftest
@@ -128,14 +137,16 @@ if want win; then
   if [ ! -d "$winhost_build" ]; then
     for s in s10:0 s04:1; do win_res+=("$s FAIL(build) no $winhost_build"); done
   else
-    ninja -C "$winhost_build" ${REGRESS_WINHOST_TARGETS:-halogen-windows-host} > "$out/win-build.log" 2>&1 \
-      && make winhost-deploy WINHOST_BUILD="$winhost_build" >> "$out/win-build.log" 2>&1
-    brc=$?
+    ninja -C "$winhost_build" ${REGRESS_WINHOST_TARGETS:-halogen-windows-host} > "$out/win-build.log" 2>&1
+    nrc=$?
+    brc=$nrc
+    [ "$nrc" = 0 ] && { make winhost-deploy WINHOST_BUILD="$winhost_build" >> "$out/win-build.log" 2>&1; brc=$?; }
     # Sandbox workaround (rule 6): /mnt/c may be read-only here even though the
     # winbridge Windows side can write C:\halogen-winhost. If the copy failed but
     # the deployed exe is byte-identical to what we just built, the host winbridge
     # runs IS the new build, so continue; anything else fails the row.
-    if [ "$brc" != 0 ]; then
+    # A failed ninja build always fails the row; only a failed deploy copy may be excused.
+    if [ "$brc" != 0 ] && [ "$nrc" = 0 ]; then
       if cmp -s "$winhost_build/halogen-windows-host.exe" /mnt/c/halogen-winhost/halogen-windows-host.exe 2>/dev/null; then
         echo "deploy: /mnt/c read-only, deployed exe identical to $winhost_build build; continuing" >> "$out/win-build.log"
         brc=0
@@ -392,6 +403,20 @@ if want sigdb; then
   rc=$(cat "$out/sigdb.rc" 2>/dev/null || echo 1)
   st=$([ "$rc" = 0 ] && echo PASS || echo FAIL)
   record sigdb "$st" "$(tail -1 "$out/sigdb.log")"
+fi
+if want gclock; then
+  g="$out/gclock.log"
+  gmiss=$(grep -ac "missing-target" "$g")
+  gplay=$(grep -ac "\[load-save\] play mode" "$g")
+  # engine frames over the last 15 s of fplog samples
+  gef=$(sed -nE 's/.*fplog t=([0-9.]+) (present|vb)=([0-9]+) ef=([0-9]+).*/\1 \4/p' "$g" | awk '
+    { t[NR]=$1; e[NR]=$2 } END { if (NR < 2) { print 0; exit }
+      i = NR; while (i > 1 && t[NR] - t[i-1] <= 15) i--; print e[NR] - e[i] }')
+  st=PASS
+  if [ "$gmiss" != 0 ]; then st="FAIL(missing-target)"
+  elif [ "$gplay" = 0 ]; then st="FAIL(no-play-mode)"
+  elif [ "${gef:-0}" -le 0 ]; then st="FAIL(frozen)"; fi
+  record gclock "$st" "s10:0 guest clock 120 s: play mode $gplay, missing-target $gmiss, ef +$gef in last 15 s"
 fi
 if want gvh; then
   for line in "${gvh_res[@]:-}"; do

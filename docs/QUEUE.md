@@ -1271,6 +1271,73 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     (FrostStorm msg_run, P_AddParticle, VU0 programs) versus the 4.9M budget, and whether the VU1/DMA waits
     are charged as EE cycles. Then: native 0x220 variant 0x21d8 (interpreted, ~6 kicks a frame in some
     fights; uses FSAND), the tap copy in enginetex::append (~5% of the worker), gpuFx on another thread.
+  - 2026-12-31: the guest-time lead is done in item 52 (EE cycle rate, 50% in host-clock mode): mash 60 on the
+    laptop with the thread on.
+- [ ] **52. Guest time in the ice spell mash (EE cycle rate).** OWNER AGENTS. Goal: mashing the ice spell in
+  s14:3 holds 60 efps on the laptop in both renderers without changing game speed elsewhere. **Gate:** regress
+  --win 10/10 (det 336/336); laptop A/B vs main (mash, both renderers: efps mean/min, busy, vblanks per frame);
+  Kelethin and cave walks cover the same ground in the same wall time; audio and cutscenes in sync.
+  PROVISIONAL 2026-12-31 (agent/guesttime, vendor agent/guesttime).
+  - Measured (FPLOG token `gtime`: guest cycles per engine frame split into generated code, idle skips,
+    catch-up jumps and pace waits, plus the top charged guest pcs; `ppos`: player 1 position each second).
+    No VU1/DMA/VIF/GS wait is charged as EE cycles: every guest cycle comes from the generated code's
+    instruction counts (eeCharge of the whole function at entry, loop bodies at back edges) or from idle
+    skips. Laptop mash at the old rate: 5.2-7.2M generated cycles per engine frame against the 4.9M vblank
+    (100% of frames over), idle 0, 1.3-1.6 pace waits and 8-12 ms asleep per frame, 1.26-1.49 vblanks per
+    frame, 41-48 efps. The cost is world collision and drawing for the ice chunks and particles, not the
+    spell's own code: worldFindHeight 12%, drawWorldPolyset 12%, worldFindPointHeight 9%, vqDecompress 8%,
+    worldClipCubeToFrustum 7%, drawSingleParticles 3%, P_AddParticle 2%, reloadDMA 2% (a 622-instruction
+    function charged in full on each of ~96 calls a frame). Kelethin idle fight: 2.7M per frame.
+  - Fix: `HALOGEN_EE_CYCLE_RATE=P` (vendor EeScheduler): in host-clock mode generated code is charged P% of
+    its instruction count (an EE overclock, as PCSX2's EE cycle rate), default 50, 100 = old behaviour.
+    Det mode (HALOGEN_DET) and runs without HOSTCLOCK never scale. Guest time per vblank stays one vblank
+    (idle skips and catch-up fill it), so the IOP, timers and T0 (max of wall and guest) keep wall time;
+    the engine's 60 fps mode steps the AI once per engine frame, so game speed follows efps.
+  - Laptop at 50%: mash 2.6-2.75M per frame (p95 3.1M), 0 pace waits, 1.00 vblanks per frame, 59.99/59.81
+    even with gtime on (rows r6.52).
+  - A/B, laptop, back to back under one lock hold (main = halogen-windows-host.emitgpu-main.exe): mash
+    enhanced main 51.20/49.33, 47.50/36.19 (busy p50 10.3/13.1 ms, vb 1/2 = 2173/571, 1308/1005, 322/335
+    pace waits per 300 vblanks) -> branch 59.99/59.86, 59.99/59.82 (busy 11.4/12.4, vb 1/2 = 3310/2,
+    3275/22, 0 pace waits). Original renderer main 43.35/36.67 (vb 1/2 = 1267/1025) -> 51.47/47.86
+    (2290/514, 0 pace waits): what is left there is host cost (EE busy p50 19.2 ms), not guest time.
+  - Game speed: Kelethin s10:0 walk (present-keyed pad) rate 100 vs 50: same route at the same 2 s marks,
+    path 2337 vs 2365 units, 59.8/60.0 efps; cave s04:1: path 1749 vs 1748, same endpoints at the same
+    seconds. Audio: 150.0 s of samples in 150 s wall in every run, underruns 3-10 per run on both sides.
+    Boss cutscene (s14:3 pad_walk): 1472 engine frames over wall 65-90.1 s, as main's 1473 over 65-90.2 s.
+  - Gates: regress --win 10/10, det 336/336 identical (r6.36 A82). Not checked: FMV movies (they pace on
+    vblanks, which stay wall-clock) and menus at 50%.
+  - NEXT: the original renderer's host cost in the mash (EE busy 19 ms); an owner playtest of the 50%
+    default (menus, movies).
+- [ ] **50. paraLLEl stall with the VU1 thread.** OWNER AGENTS. With `HALOGEN_VU1_THREAD=1` (on in play.bat since
+  8edb24e) the original renderer (GPU_DRAW=0, or the window after F9 / a held SELECT) froze for good on the laptop
+  (gs_wait 98%, item 49 A3). **Gate:** laptop, thread on, s14:3 and s04:1, original mode and a run that switches
+  renderer mid-run, 10 minutes each, no permanent stall, 3 repeats; regress --win 10/10, det 336/336.
+  - A1 2026-12-31 (agent/vu1pgs): cause and fix (native-render.md "paraLLEl stall with the VU1 thread"). The GS
+    producer (EE, VU1 worker or tap worker) waited up to 200 ms per transfer over the 24 MB host queue cap while
+    holding the GS state mutex; the host thread, the only one draining, was blocked on that mutex in its core step
+    (`latchHostPresentationFrame`): a livelock, permanent with the thread (the worker retakes the mutex at once),
+    10-60 s without it (the t 15-30 stall in A3). After 20 ms over the cap the producer now drains the queue into
+    paraLLEl itself (51c432e; `HALOGEN_WINHOST_SELFDRAIN=0` old). Laptop s14:3 GPU_DRAW=0 thread on, same exe:
+    9.28/0.10 efps (frozen from t 17) -> 59.59/56.36. Vendor a53f45c: `vu1thread::waitDrained` counts its waiters
+    (one bool let a second waiter sleep forever); one EE freeze in 1 of 6 runs of GPU_DRAW=1 GPU_PRESENT=0 with the
+    thread before it, 0 of 4 after (not proven to be that bug; FPLOG `stalldump` prints all stacks if it recurs).
+    FPLOG token `f9everyN` is the offscreen F9 test (switch every N presents).
+  - Gate runs (laptop, final exe, 600 s each, efps mean/min over t >= 30 s; F9 runs switch every 30 s, s14 casts
+    every 2 s with GODMODE=2): s14:3 original (GPU_DRAW=0) 59.91/53.16, 59.88/54.44, 59.91/55.37;
+    s14:3 F9 switch 59.50/36.53, 48.82/38.97, 59.66/35.71; s04:1 original 53.09/35.62, 43.84/29.82, 55.80/34.89;
+    s04:1 F9 switch 51.73/32.40, 28.75/15.37, 34.04/15.77. 12/12 with no paraLLEl stall (gs_wait max 63.7%,
+    recovers); the cave original runs self-drained 979-3568 times each. After merging origin/main
+    a6c4242, one repeat: s14 original 59.88/55.76, s14 F9 59.56/35.58, s04 original 53.37/35.50, s04 F9 29.31/20.72.
+  - Regress --win 10/10, det 336/336 identical: build-render/runs/regress/20261231-190851_vu1pgs2, and after
+    merging origin/main a6c4242 (emitgpu) 20261231-205034_vu1pgs3.
+  - OPEN: the cave with GPU_DRAW=1 and the thread (F9-switch runs) settles into 3-4 vblanks per engine frame
+    (pace ef_int 1.0 -> 3.8, efps 12-20) after t 240-550 and never recovers, EE busy 14-20 ms, gs_wait ~1%,
+    FINISH late 0, VU1 frame-end waits flat: the EE idles, so not the GS feed. Seen in 5 of 6 such runs (two of the
+    gate's three, the merged repeat, two earlier), 1 of 1 thread-off control did not. GPU_DRAW=0 runs
+    with the thread and the thread-off F9 control (44.25/31.31, EE-bound 23 ms) stay at ef_int 1.0-1.9. Next:
+    FPLOG `ftdist` / `[tstep]` (fps_mode.cpp) on such a run to see whether T0 (HOSTCLOCK max(wall, guest)) or
+    lfvb drifts; compare item 30's cave degradation and item 51's finding (EE sleeping in pacing, guest
+    clock ahead of wall time).
 - [ ] **49. Boss cutscene slowdown and ground tile shading.** OWNER AGENTS. Owner laptop playtest 2026-12-31
   (play-fight.bat, enhanced): (1) walking NW from the s14:3 save stone into the boss cutscene slows down a lot;
   the original renderer runs well there; (2) the lighting of the square ground tiles is inconsistent from tile
@@ -1345,11 +1412,70 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     thread stalled paraLLEl for good at t 65 (gs_wait 98%, the known desktop-cave stall); without it
     paraLLEl also stalled at t 15-30 but recovered, so play-original.bat stays off and F9 in a thread-on
     window may hit that stall (open).
+  - A4 2026-12-31 (agent/vu1pgs): mashing with the VU1 thread on, laptop, s14:3 pad CIRCLE every 40 frames,
+    GODMODE=2, 150 s, efps mean/min over t >= 30 s, busy ms: enhanced (gpulive) 49.11/42.92 15.39; original
+    after F9 (GPU_DRAW=1, GPU_PRESENT=0) 48.50/46.31 12.36; GPU_DRAW=0 53.98/44.05 12.70. Same exe, thread off:
+    enhanced 35.05/29.83 23.56, original after F9 32.63/29.51 28.38. Logs /tmp/vu1pgs/ice_*.log. The first
+    thread-on F9 run froze the EE (item 50).
   - NEXT LEAD: the paraLLEl feed stall with the VU1 thread (needed before F9 is safe); per-vertex lighting
     of world polysets on the GPU (emit's biggest leaf); native 0x3cf0. A save beside the boss arena would
     make the cutscene fire every run (3 of 16 here).
   - 2026-12-31 (item 51): per-vertex lighting of world polysets and models now runs in the vertex shaders;
     laptop walk with the thread on 59.85/58.78, worker 3.6 ms per engine frame (main 6.7-7.5).
+- [ ] **53. macOS windowed host.** OWNER AGENTS. hosts/desktop (SDL2 + Vulkan) native on the MacBook (M1 Pro,
+  macOS 15.8, Apple clang 17) in a window through MoltenVK (LunarG SDK 1.4.370.0), 60 engine fps in Kelethin
+  enhanced. PARTIAL 2026-12-31 (agent/macwin, vendor agent/macwin): enhanced and the paraLLEl-GS picture both
+  run and hold 60; the guest-clock (original) path crashes the guest at ef 851.
+  - Build: `cmake -S . -B build-desktop -G Ninja -DCMAKE_BUILD_TYPE=Release -DRECOMP_DIR=... -DCMAKE_PREFIX_PATH=
+    $VULKAN_SDK` plus the desktop-configure flags; `ninja halogen-desktop` (SDL2 from Homebrew was picked up).
+    Fixes: Granite util/timer.cpp uses clock_nanosleep (absent on macOS): hosts/desktop/macos_granite_compat.h
+    is force-included into granite-util on APPLE only; vendor ps2_fpenv.cpp includes <ucontext.h> only for the
+    x86 trap handlers; vendor ps2_prefault.cpp finds the exe's __TEXT via getsegmentdata on Apple (no link.h /
+    dl_iterate_phdr); src/native/ee_sampler.cpp's non-Linux arm gains the attachWorker no-op (the sampvu hook
+    from item 51). platform_posix.cpp: processMem from task_vm_info (phys_footprint, resident_size).
+  - Run: hosts/desktop/play-mac.sh (play.bat settings, FPS_MODE=60, `kelethin` / `cave` shortcuts). The SDK is
+    not system-installed, so the launcher sets DYLD_LIBRARY_PATH and VK_ICD_FILENAMES=MoltenVK_icd.json
+    (HALOGEN_MAC_ICD=kosmickrisp picks Mesa's ICD, untested). A window opens from an ssh session while the
+    owner is logged in. Retina: SDL_WINDOW_ALLOW_HIGHDPI on APPLE (HALOGEN_MAC_HIDPI=0 off), swapchain and
+    Vulkan renderer at 2560x1792 for the 1280x896 window.
+  - MoltenVK: Granite already sets portability enumeration/subset; paraLLEl-GS needed no change. First run
+    showed 16-37 "Stalled compile" pipelines of 0.15-1.05 s each in the first 30 s (MSL + Metal compile); later
+    runs 0 (Metal's shader cache). A persistent VkPipelineCache would cover a cold cache.
+  - Numbers (window, Kelethin s10:0, FPLOG 5 s rows t=35-96): enhanced 2560x1792 efps mean 59.87 min 59.57,
+    busy_ms 4.05 (max 4.18); enhanced repeat 59.93/59.66, busy 4.03; paraLLEl-GS picture (HALOGEN_GPU_DRAW=0)
+    efps 60.00/59.80, busy 3.39, pps ~54. Audio via SDL 48 kHz: underruns only during the load.
+  - Pictures: screencapture from ssh has no Screen Recording permission (wallpaper only), so correctness is from
+    an offscreen run (`--png-dir`, HALOGEN_WINHOST_PGS_IDLE=0): G (enhanced, 1920x1080) and H (paraLLEl-GS,
+    640x448) at presents 2900-2901 viewed, both the Kelethin platform scene, matching the Windows pair.
+  - OPEN: HALOGEN_HOSTCLOCK=0 (play-original settings, and guest clock alone on the fast path) crashes the guest
+    right after the load-save title menu (MC_LoadGameBrowser): `[guest-branch:missing-target] DirectJump
+    target=0x19c` at ef 851/852 every run; HOSTCLOCK=1 never does. Not checked off the Mac (regress has no
+    guest-clock desktop smoke). FIXED by item 54 (load-save hook, not the Mac). OPEN: the window's picture itself wants an owner glance; keyboard/pad input
+    not exercised by the agent.
+  - Linux note: hosts/desktop/main.cpp references eesamp::attachWorker (sampvu) but src/native/ee_sampler.cpp's
+    Linux arm does not define it either, so the Linux halogen-desktop link is expected to fail at main.
+- [x] **54. Guest-clock --load-save crash at 0x19c.** OWNER AGENTS. TICKED 2026-12-31 (agent/guestclock). Without
+  HALOGEN_HOSTCLOCK (the guest clock, play-original.bat), every `--load-save` run jumped to missing target 0x19c
+  right after the title menu (ef ~851, every save, Linux/macOS/Windows; PARKING r6.39d and r6.39g side finding).
+  - Root cause: src/load_save.cpp, not the clock. The runFrontEnd hook called the original and then acted as if
+    it had returned, but generated code yields at calls and backedges and returns early with the resume pc
+    inside. On the guest clock every hooked call yielded (5 of 5 probed: pc 0x165e10, 0x193538, 0x3044fc,
+    0x191300), and the host's nested MC_LoadGameBrowser call yielded too (at pushPause 0x25b970); callGuest then
+    restored pc, leaving MC_LoadGameBrowser's frame on the stack and runFrontEnd's epilogue loading $ra from
+    the wrong slot (0x19c, sp 0x1fffc40, crash reached via drawTexture's return). The host clock only made the
+    first segment finish more often. runBrowser's "force v0 after the original" had the same flaw.
+  - Fix: both hooks act at entry only. runFrontEnd: after 30 stable title entries the guest is sent into
+    MC_LoadGameBrowser(0, 1) with $ra = runFrontEnd's entry; the return lands in the hook, which restores the
+    caller's $ra, sets attemptLoadGame and runs the frame (the game's own order at 0x1c8ed8). runBrowser:
+    once the slot lists, return 1 with browserSlot set without running that frame.
+  - Gate: 5 min guest clock, no missing-target. Linux headless plain config: s10:0 play mode v1310, ef 2154 at
+    t 281; s04:1 v1498, ef 2264; s14:3 v1489, ef 2648 (plain config is ~4 efps there); plain boot ef 13674
+    (51 efps) (/tmp/gc/f_*.log). Windows desktop (winbridge, FPLOG only): s10:0 ef 17146 at t 296 (58 efps),
+    s04:1 ef 10436 (31), s14:3 ef 14556 (43) (/tmp/gc/win_gc_*.host.log). Pre-fix binary on the new smoke:
+    missing-target 1, no play mode (/tmp/gc/old_gclock.log).
+  - Regress: new `gclock` check (default on, runs beside det): s10:0 guest clock 120 s, pass = play mode,
+    no missing-target, engine frames advancing over the last 15 s. `tools/regress.sh guestclock --win` 11/11
+    (the usual 10 plus gclock), det 336/336 identical, replay 776/776, win s10:0/s04:1 60.0 efps.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
   Partial run 2026-12-29 on the Demon Stone prototype already in `bin/` (SLUS_208.04, Stormfront's licensed
