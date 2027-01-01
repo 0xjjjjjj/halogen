@@ -437,24 +437,37 @@ endif()
 
 if(HALOGEN_HAVE_PARALLEL_GS AND NOT WIN32)
     # HALOGEN_GPU_DRAW renderer on Linux Vulkan, fed by record-mode files (docs/native-render.md 5)
-    add_executable(halogen-ed-gpu tools/enginedraw/ed_gpu.cpp hosts/windows/gpu_draw.cpp hosts/windows/gpu_draw_fx.cpp
-        hosts/windows/gpu_draw_tex.cpp
-        hosts/windows/gpu_draw_2d.cpp src/native/engine_2d_classify.cpp)
+    add_executable(halogen-ed-gpu tools/enginedraw/ed_gpu.cpp hosts/desktop/gpu_draw.cpp hosts/desktop/gpu_draw_fx.cpp
+        hosts/desktop/gpu_draw_tex.cpp
+        hosts/desktop/gpu_draw_2d.cpp src/native/engine_2d_classify.cpp)
     target_include_directories(halogen-ed-gpu PRIVATE
-        ${CMAKE_SOURCE_DIR}/hosts/windows
+        ${CMAKE_SOURCE_DIR}/hosts/desktop
         ${CMAKE_SOURCE_DIR}/src/native
     )
     target_link_libraries(halogen-ed-gpu PRIVATE granite-vulkan granite-util granite-volk)
 endif()
 
 if(HALOGEN_HAVE_PARALLEL_GS)
-    add_executable(halogen-windows-host
-        hosts/windows/main.cpp
-        hosts/windows/ee_sampler.cpp
-        hosts/windows/gpu_draw.cpp
-        hosts/windows/gpu_draw_tex.cpp
-        hosts/windows/gpu_draw_fx.cpp
-        hosts/windows/gpu_draw_2d.cpp  # HUD pass
+    # Item 39i: one desktop host for Windows, Linux and macOS. Windows keeps the
+    # target name halogen-windows-host (launchers, winbridge and regress build it
+    # by name); Linux/macOS build the same sources as halogen-desktop. The OS
+    # boundary is platform_win.cpp / platform_posix.cpp plus the two EE sampler
+    # ports: Windows' thread-suspend sampler here, src/native's signal-based one
+    # on Linux (macOS takes its no-op arm).
+    if(WIN32)
+        set(HALOGEN_DESKTOP_TARGET halogen-windows-host)
+        set(HALOGEN_DESKTOP_PLATFORM hosts/desktop/platform_win.cpp hosts/desktop/ee_sampler.cpp)
+    else()
+        set(HALOGEN_DESKTOP_TARGET halogen-desktop)
+        set(HALOGEN_DESKTOP_PLATFORM hosts/desktop/platform_posix.cpp src/native/ee_sampler.cpp)
+    endif()
+    add_executable(${HALOGEN_DESKTOP_TARGET}
+        hosts/desktop/main.cpp
+        ${HALOGEN_DESKTOP_PLATFORM}
+        hosts/desktop/gpu_draw.cpp
+        hosts/desktop/gpu_draw_tex.cpp
+        hosts/desktop/gpu_draw_fx.cpp
+        hosts/desktop/gpu_draw_2d.cpp  # HUD pass
         hosts/shared/halogen_gs_dump.cpp
         src/native/vu_world.cpp  # strong HalogenNativeVu1: HALOGEN_NATIVE_VU works in this host
     src/native/engine_draw.cpp  # draw list (item 25); the core installs it
@@ -469,7 +482,7 @@ if(HALOGEN_HAVE_PARALLEL_GS)
     src/native/engine_2d_classify.cpp
         vendor/PS2Recomp/ps2xRuntime/src/lib/game_overrides_champions_of_norrath.cpp
     )
-    target_include_directories(halogen-windows-host PRIVATE
+    target_include_directories(${HALOGEN_DESKTOP_TARGET} PRIVATE
         ${CMAKE_SOURCE_DIR}/hosts/shared
         ${CMAKE_SOURCE_DIR}/src/native
         ${CMAKE_SOURCE_DIR}/vendor/parallel-gs/gs
@@ -480,7 +493,7 @@ if(HALOGEN_HAVE_PARALLEL_GS)
         ${CMAKE_SOURCE_DIR}/vendor/parallel-gs/Granite/third_party/volk
         ${CMAKE_SOURCE_DIR}/vendor/parallel-gs/Granite/third_party/khronos/vulkan-headers/include
     )
-    target_link_libraries(halogen-windows-host PRIVATE
+    target_link_libraries(${HALOGEN_DESKTOP_TARGET} PRIVATE
         ${HALOGEN_LINK_GROUP_BEGIN}
         halogen_core
         ${HALOGEN_GAME_LIB}
@@ -521,7 +534,7 @@ endif()
 
 # --- Game module hosts (item 47) ---
 if(HALOGEN_GAME_MODULE)
-    foreach(t halogen-render halogen-gui halogen-grind-replay halogen-reference-host halogen-windows-host)
+    foreach(t halogen-render halogen-gui halogen-grind-replay halogen-reference-host ${HALOGEN_DESKTOP_TARGET})
         if(TARGET ${t})
             set_target_properties(${t} PROPERTIES ENABLE_EXPORTS ON)
             if(NOT WIN32)

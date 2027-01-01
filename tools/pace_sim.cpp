@@ -1,4 +1,4 @@
-// frame_pacer.h on synthetic rates; g++ -O2 -std=c++20 -I hosts/windows tools/pace_sim.cpp
+// frame_pacer.h on synthetic rates; g++ -O2 -std=c++20 -I hosts/desktop tools/pace_sim.cpp
 #include "frame_pacer.h"
 
 #include <random>

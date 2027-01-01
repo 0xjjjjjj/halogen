@@ -1,4 +1,4 @@
-// [tmp] item 39d: Linux port of the Windows EE sampler (hosts/windows/ee_sampler.cpp).
+// [tmp] item 39d: Linux port of the Windows EE sampler (hosts/desktop/ee_sampler.cpp).
 // HALOGEN_FPLOG=..samp.. : a sampler thread pthread_kills the EE thread with SIGRTMIN
 // every ~1 ms once the start delay has passed (HALOGEN_SAMP_DELAY seconds, default 60;
 // HALOGEN_SAMP_INTERVAL_US overrides the 1 ms cadence). The handler runs on an alternate
@@ -23,8 +23,9 @@
 
 namespace eesamp
 {
-    void attach()
+    void attach(bool announce) // item 39i: announce is Windows-only; ignored here
     {
+        (void)announce;
         const char *v = std::getenv("HALOGEN_FPLOG");
         if (v && std::strstr(v, "samp"))
             std::fprintf(stderr, "[eesamp] WARNING: the EE sampler is Linux-only; not arming\n");
@@ -257,7 +258,7 @@ namespace
                                  g_eeTid,
                                  (long long)std::chrono::duration_cast<std::chrono::seconds>(
                                      std::chrono::steady_clock::now() - t0).count(),
-                                 g_samples);
+                                 (unsigned long long)g_samples);
                     break;
                 }
             }
@@ -328,8 +329,9 @@ namespace
 
 } // namespace
 
-    void attach()
+    void attach(bool announce) // item 39i: announce is Windows-only; ignored here
     {
+        (void)announce;
         bool expected = false;
         if (!g_armed.compare_exchange_strong(expected, true))
             return;

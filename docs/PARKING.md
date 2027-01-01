@@ -230,3 +230,4 @@ MC init prompt: guest checks /BASLUS-20565 on the card at boot (Chdir -4 when ab
   (0.317); the Linux-dump -> winbridge-replay route was abandoned after 7 calibrations.
 - 2026-12-31 (Codex, r6.39h A1 diagnostics): winbridge replay truncates log_tail and prints "Wrote" lines only for
   pngFrame <= 5, so capture progress past the first frames is invisible from the result json.
+- 2026-12-31: long halogen-desktop offscreen runs on lavapipe took a SIGTERM ~16.5-24 min into the exec session after their PNG captures (r6.39i A2/A3, /tmp/r6_39i/run{2,3}.log); captures always completed first - schedule gate captures early or judge such runs on their PNGs.

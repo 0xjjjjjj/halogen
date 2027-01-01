@@ -39,6 +39,7 @@
 #include "halogen_gs_dump.h"
 #include "halogen_padscript.h"
 #include "halogen_platform.h"
+#include "platform.h"  // item 39i: OS-specific bits (timers, mem, env, exe path)
 
 #include <atomic>
 #include <algorithm>
@@ -454,9 +455,9 @@ static bool openHostAudio()
 {
     const char *fpl = std::getenv("HALOGEN_FPLOG");
     if (fpl && std::strstr(fpl, "audio"))
-        _putenv_s("HALOGEN_AUDIO", "1"); // winbridge passes FPLOG only; the core reads HALOGEN_AUDIO
+        halogen::host::setEnv("HALOGEN_AUDIO", "1"); // winbridge passes FPLOG only; the core reads HALOGEN_AUDIO
     if (!std::getenv("HALOGEN_AUDIO") && !std::getenv("HALOGEN_DET"))
-        _putenv_s("HALOGEN_AUDIO", "1"); // on by default; =0 off; det runs stay silent
+        halogen::host::setEnv("HALOGEN_AUDIO", "1"); // on by default; =0 off; det runs stay silent
     const char *a = std::getenv("HALOGEN_AUDIO");
     if (!a || std::atoi(a) <= 0)
         return false;
@@ -782,17 +783,6 @@ void usage(const char *prog)
               << "HALOGEN_FPS_MODE=auto|60|30: the engine's frame mode (auto: the game's own logic).\n";
 }
 
-// 1 ms timers for the run: at the default 15.6 ms the EE's vblank waits overslept by up to 12 ms
-void requestFineTimers()
-{
-#ifdef _WIN32
-    using TimeFn = UINT(WINAPI *)(UINT); // winmm loaded late: raylib's PlaySound clashes at link
-    HMODULE wm = LoadLibraryA("winmm.dll");
-    auto tbp = wm ? reinterpret_cast<TimeFn>(GetProcAddress(wm, "timeBeginPeriod")) : nullptr;
-    const UINT rc = tbp ? tbp(1) : UINT(-1);
-    std::fprintf(stderr, "[windows-host] timer resolution 1 ms: %s\n", rc == 0 ? "ok" : "failed");
-#endif
-}
 
 bool parseRange(const std::string &r, uint64_t &lo, uint64_t &hi)
 {
@@ -864,15 +854,7 @@ void handOver(Device &device, gpudraw::MeshCache &c, const enginedraw::GpuFrame 
 void logMem(Device &device, const gpudraw::MeshCache &c, double t)
 {
     double priv = 0, ws = 0;
-#ifdef _WIN32
-    PROCESS_MEMORY_COUNTERS_EX pm{};
-    pm.cb = sizeof(pm);
-    using Pmi = BOOL(WINAPI *)(HANDLE, PROCESS_MEMORY_COUNTERS *, DWORD); // kernel32 since Windows 7: no psapi
-    static const auto pmi = reinterpret_cast<Pmi>(
-        reinterpret_cast<void *>(GetProcAddress(GetModuleHandleA("kernel32.dll"), "K32GetProcessMemoryInfo")));
-    if (pmi && pmi(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS *>(&pm), sizeof(pm)))
-        priv = double(pm.PrivateUsage) / 1048576.0, ws = double(pm.WorkingSetSize) / 1048576.0;
-#endif
+    halogen::host::processMem(priv, ws); // false where unsupported: the line prints 0
     HeapBudget b[VK_MAX_MEMORY_HEAPS] = {};
     device.get_memory_budget(b);
     const auto &mp = device.get_memory_properties();
@@ -1160,11 +1142,11 @@ int main(int argc, char **argv)
     std::string fixedCards;
     if (mcRoot.empty() && loadSave.empty())
     {
-        char mod[MAX_PATH] = {};
-        if (GetModuleFileNameA(nullptr, mod, MAX_PATH))
+        const std::string exe = halogen::host::executablePath();
+        if (!exe.empty())
         {
             namespace fs = std::filesystem;
-            const fs::path cards = fs::path(mod).parent_path() / "cards";
+            const fs::path cards = fs::path(exe).parent_path() / "cards";
             std::error_code ec;
             if (!fs::is_directory(cards / "mc0", ec))
             {
@@ -1217,7 +1199,7 @@ int main(int argc, char **argv)
     }
     host.profile = std::getenv("HALOGEN_FPLOG") != nullptr;
     if (!(host.profile && std::strstr(std::getenv("HALOGEN_FPLOG"), "coarsetimer")))
-        requestFineTimers(); // FPLOG token coarsetimer: the old default, for comparison
+        halogen::host::requestFineTimers(); // FPLOG token coarsetimer: the old default, for comparison
     const gpudraw::Options gpuOpt = gpudraw::optionsFromEnv(); // used with HALOGEN_GPU_DRAW=1 offscreen
     enginedraw::GpuFrame gf;
     gpudraw::MeshCache gpuMeshes;

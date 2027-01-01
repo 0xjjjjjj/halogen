@@ -5,6 +5,7 @@ DEPLOY_TO ?= /mnt/c/halogen-run
 LLVM_MINGW := /tmp/llvm-mingw-20250910-ucrt-ubuntu-22.04-x86_64
 
 WINHOST_BUILD := build-win
+DESKTOP_BUILD ?= build-desktop
 WINHOST_LLVM_BUILD := build-winhost-llvm
 WINHOST_DEPLOY ?= /mnt/c/halogen-winhost
 RECOMP_DIR ?= $(HOME)/git/halogen/output/champions-of-norrath-stable
@@ -12,7 +13,7 @@ RECOMP_DIR ?= $(HOME)/git/halogen/output/champions-of-norrath-stable
 # empty = off. make winhost-llvm-configure HALOGEN_SYMBOL_ORDERING=/abs/path.txt && make winhost-llvm-build
 HALOGEN_SYMBOL_ORDERING ?=
 
-.PHONY: winhost-mod-configure winhost-mod-build recomp-win recomp-linux release-windows release-linux release-macos gpudraw-shaders winhost-configure winhost-build winhost-deploy winhost-llvm-configure winhost-llvm-build winhost-pgo-gen winhost-pgo-train winhost-pgo winhost-pgo-all win-configure win-build win-package win-deploy win-run win-all clean-win render boot-check
+.PHONY: desktop-configure desktop-build winhost-mod-configure winhost-mod-build recomp-win recomp-linux release-windows release-linux release-macos gpudraw-shaders winhost-configure winhost-build winhost-deploy winhost-llvm-configure winhost-llvm-build winhost-pgo-gen winhost-pgo-train winhost-pgo winhost-pgo-all win-configure win-build win-package win-deploy win-run win-all clean-win render boot-check
 
 LABEL ?= run
 SECONDS ?= 25
@@ -65,7 +66,7 @@ clean-win:
 # Windows host (item 18): Ubuntu mingw-w64 GCC cross build, deployed to C:\halogen-winhost.
 winhost-configure:
 	cmake -S . -B $(WINHOST_BUILD) -G Ninja \
-		-DCMAKE_TOOLCHAIN_FILE=$(CURDIR)/hosts/windows/mingw-w64-gcc.cmake \
+		-DCMAKE_TOOLCHAIN_FILE=$(CURDIR)/hosts/desktop/mingw-w64-gcc.cmake \
 		-DCMAKE_BUILD_TYPE=Release -DSDL2_DIR=/mnt/c/SDL2-2.32.10/cmake \
 		-DRECOMP_DIR=$(RECOMP_DIR) -DGRANITE_VULKAN_DXGI_INTEROP=OFF \
 		-DPS2X_ENABLE_FFMPEG=OFF -DPS2X_ENABLE_DEBUG_UI=OFF -DPS2X_ENABLE_LTO=OFF \
@@ -81,6 +82,20 @@ gpudraw-shaders:
 
 winhost-build:
 	ninja -C $(WINHOST_BUILD) -j16 halogen-windows-host
+
+# Desktop host (item 39i): the same sources natively on Linux/macOS (target
+# halogen-desktop; Windows keeps the halogen-windows-host name above).
+desktop-configure:
+	cmake -S . -B $(DESKTOP_BUILD) -G Ninja \
+		-DCMAKE_BUILD_TYPE=Release \
+		-DRECOMP_DIR=$(RECOMP_DIR) \
+		-DPS2X_ENABLE_FFMPEG=OFF -DPS2X_ENABLE_DEBUG_UI=OFF -DPS2X_ENABLE_LTO=OFF \
+		-DPS2X_ENABLE_SCCACHE=OFF -DPS2X_ENABLE_AGRESSIVE_LOGS=OFF \
+		-DFETCHCONTENT_SOURCE_DIR_RAYLIB=$(HOME)/git/halogen/build-render/_deps/raylib-src \
+		-DFETCHCONTENT_FULLY_DISCONNECTED=ON $(DESKTOP_CMAKE_EXTRA)
+
+desktop-build:
+	ninja -C $(DESKTOP_BUILD) -j8 halogen-desktop
 
 # Windows host with llvm-mingw clang (item 39b): same flags as winhost-*, separate build dir.
 winhost-llvm-configure:
@@ -101,8 +116,8 @@ winhost-deploy:
 	mkdir -p $(WINHOST_DEPLOY)/tests/fixtures
 	cp $(WINHOST_BUILD)/halogen-windows-host.exe /mnt/c/SDL2-2.32.10/lib/x64/SDL2.dll $(WINHOST_DEPLOY)/
 	if [ -f $(WINHOST_BUILD)/halogen-game.dll ]; then cp $(WINHOST_BUILD)/halogen-game.dll $(WINHOST_DEPLOY)/; fi
-	cp hosts/windows/play.bat hosts/windows/play-original.bat hosts/windows/play-kelethin.bat \
-		hosts/windows/play-cave.bat $(WINHOST_DEPLOY)/
+	cp hosts/desktop/play.bat hosts/desktop/play-original.bat hosts/desktop/play-kelethin.bat \
+		hosts/desktop/play-cave.bat $(WINHOST_DEPLOY)/
 	cp -r tests/fixtures/mc-empty $(WINHOST_DEPLOY)/tests/fixtures/
 
 # Profile-guided gcc build (item 43): instrument, train on the laptop, rebuild with pgo-data/profile.

@@ -1,8 +1,8 @@
 #!/bin/sh
-# HALOGEN_GPU_DRAW effect shaders to hosts/windows/gpu_draw_fx_spv.h (separate from gpu_draw_spv.h).
+# HALOGEN_GPU_DRAW effect shaders to hosts/desktop/gpu_draw_fx_spv.h (separate from gpu_draw_spv.h).
 set -e
-src=hosts/windows/shaders
-out=hosts/windows/gpu_draw_fx_spv.h
+src=hosts/desktop/shaders
+out=hosts/desktop/gpu_draw_fx_spv.h
 tmp=$(mktemp -d)
 {
     echo "// Generated from shaders/gpu_draw_fx.{vert,frag} by 'make gpudraw-shaders'; do not edit."

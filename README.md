@@ -49,7 +49,7 @@ runtime (vendor/PS2Recomp/ps2xRuntime)
    +-- engine draw hooks (src/native/engine_draw.cpp): meshes decoded once from the game's packets
    |       |
    |       v
-   |   enhanced Vulkan renderer (hosts/windows/gpu_draw.cpp)
+   |   enhanced Vulkan renderer (hosts/desktop/gpu_draw.cpp)
    v
 hosts: halogen-render (Linux reference, offscreen)  |  halogen-windows-host (window, controller)
 ```
@@ -164,7 +164,7 @@ made while playing persist between sessions instead of vanishing with a temp fol
 
 ```
 src/            hosts' shared core, native layers (src/native/), readable rewrites (src/game/)
-hosts/windows/  Windows host: SDL window, controller, paraLLEl-GS, enhanced renderer
+hosts/desktop/  Windows host: SDL window, controller, paraLLEl-GS, enhanced renderer
 include/        halogen_grind.h (rewrite helpers) and shared headers
 tools/          grind pipeline, frame scoring, trace and draw-list tools
 configs/        ps2xRecomp configs

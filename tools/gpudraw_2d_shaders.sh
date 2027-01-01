@@ -1,8 +1,8 @@
 #!/bin/sh
-# HALOGEN_GPU_DRAW HUD shaders: GLSL to the embedded SPIR-V header hosts/windows/gpu_draw_2d_spv.h.
+# HALOGEN_GPU_DRAW HUD shaders: GLSL to the embedded SPIR-V header hosts/desktop/gpu_draw_2d_spv.h.
 set -e
-src=hosts/windows/shaders
-out=hosts/windows/gpu_draw_2d_spv.h
+src=hosts/desktop/shaders
+out=hosts/desktop/gpu_draw_2d_spv.h
 tmp=$(mktemp -d)
 {
     echo "// Generated from shaders/gpu_draw_2d.{vert,frag} by tools/gpudraw_2d_shaders.sh; do not edit."

@@ -1,8 +1,8 @@
 #!/bin/sh
-# HALOGEN_GPU_DRAW texture shader: GLSL to hosts/windows/gpu_draw_tex_spv.h (own header: fewer merges).
+# HALOGEN_GPU_DRAW texture shader: GLSL to hosts/desktop/gpu_draw_tex_spv.h (own header: fewer merges).
 set -e
-src=hosts/windows/shaders
-out=hosts/windows/gpu_draw_tex_spv.h
+src=hosts/desktop/shaders
+out=hosts/desktop/gpu_draw_tex_spv.h
 tmp=$(mktemp -d)
 {
     echo "// Generated from shaders/gpu_draw_tex.frag by 'make gpudraw-shaders'; do not edit."

@@ -1,5 +1,5 @@
 # Cross toolchain: llvm-mingw clang (UCRT, native TLS) -> x86_64 Windows exe.
-# Round 6 item 39b: same sources and flags as hosts/windows/mingw-w64-gcc.cmake,
+# Round 6 item 39b: same sources and flags as hosts/desktop/mingw-w64-gcc.cmake,
 # but clang's native thread_local avoids __emutls_get_address/pthread_getspecific.
 # Override the toolchain root with -DLLVM_MINGW_ROOT=... or $LLVM_MINGW_ROOT.
 if(NOT LLVM_MINGW_ROOT)

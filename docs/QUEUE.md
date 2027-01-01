@@ -1142,6 +1142,41 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   `--load-save oracle/saves/s10:0 --png-dir` for 60 s and writes G and H frames matching the Windows host's
   look (attach a pair); a macOS build is NOT required from you (the owner's agent does it on the Mac), but
   keep the code clang/libc++ clean (build with clang on Linux too). Log rows in docs/results.tsv.
+  - A1 2026-12-31 (agent/codex-r6): idle-mode offscreen run, presents=809/1000 s png=0 (GS backpressure once
+    scene flows) -> discard. Details: results.tsv r6.39i A1; log /tmp/r6_39i/run1.log.
+  - A2 2026-12-31: `HALOGEN_WINHOST_PGS_IDLE=0` (draw-everything, the warm-GPU Windows path) captured and
+    viewed G+H at presents 2900-2901 (kelethin platform scene) -> keep. results.tsv r6.39i A2.
+  - A3 2026-12-31: second identical run captured and viewed the same pair; winbridge pair at the same
+    presents (deployed exe) shows the same scene state -> keep. results.tsv r6.39i A3.
+  - Findings: no GPU on this machine (lavapipe only; VK_ICD_FILENAMES=lvp_icd.json required); offscreen idle
+    mode backpressures, PGS_IDLE=0 moves presents at ~2.5/s so a capture needs ~16-20 min, not the gate's
+    60 s (deviation documented here). Long halogen-desktop exec sessions took a SIGTERM after capture in A2
+    (~16.5 min) and A3 (~24 min elapsed); PNGs always completed first - judge such runs on their PNGs.
+    Migration fixes found en route: platform_win.cpp needed <psapi.h> (caught by mingw -fsyntax-only before
+    any Windows build); src/native/ee_sampler.cpp %llu cast for clang -Wformat. The migrated tree cross-builds
+    for Windows clean ([61/61] link, pre-existing vendor warnings only) and build-desktop rebuilds with zero
+    warnings in our files. /mnt/c is a read-only 9p mount from WSL, so the winhost exe cannot be deployed
+    from here (see WAITS ON OWNER).
+  - WAITS ON OWNER: regress --win must run the migrated exe. `make winhost-deploy` cannot copy
+    build-winhost2/halogen-windows-host.exe to C:\halogen-winhost (/mnt/c read-only; winbridge has no deploy
+    command and must not be worked around), and regress's read-only-/mnt/c fallback would pass the win rows
+    against the stale pre-migration exe, which is not evidence for this item - so --win was not run here.
+    Owner: deploy from a session that can write C:\, then re-run tools/regress.sh --win; tick 39i on 10/10
+    with win smokes ~60 efps and gmode-diff ~83% (s10:0) / ~99.6% (s04:1) as in r6.36 A71/A75. Linux-side
+    gate evidence is complete: two viewed G+H pairs matching the winbridge pair, clang-clean Linux build,
+    local regress rows in results.tsv (8/8 PASS, det 336/336 identical: build-render/runs/regress/20261231-165703_r6-39i).
+  - Update 2026-12-31 17:30 (Codex, supervised): C:\halogen-winhost was redeployed at 16:46:54 (exe + all
+    play*.bat + SDL2.dll refreshed), but the deployed exe is still pre-migration: nm -C shows no
+    halogen::host::{requestFineTimers,processMem,setEnv,executablePath} symbols there while
+    build-winhost2/halogen-windows-host.exe has all of them (6 incl. guard/bss); deployed md5
+    92661b4f481977e3894e1e215b0f7d4a matches no local build dir and no archived copy in the deploy
+    folder, and it predates build-winhost2's link (16:54:58). The migrated exe to deploy is
+    build-winhost2/halogen-windows-host.exe, md5 d1b7a76a1095d8147430de7441fcafdb ([61/61] link,
+    zero warnings in our files). regress --win still not run (rule 6: the read-only-/mnt/c fallback
+    would pass the win rows against the pre-migration exe, dropping what the gate measures).
+    Owner action unchanged: copy that exe to C:\halogen-winhost from a session that can write C:\,
+    then tools/regress.sh --win; tick on 10/10 with win smokes ~60 efps, gmode-diff ~83% (s10:0) /
+    ~99.6% (s04:1).
 - [x] **47. Bring-your-own-disc packaging.** OWNER AGENTS. A public build must never contain game-derived code:
   the exe today statically links the recompiled Champions of Norrath code (a derivative of the game), and
   bin/disc data is the owner's. Make the release ship only our code, and build the game part on the user's
