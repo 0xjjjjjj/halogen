@@ -47,6 +47,62 @@ void transform(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
     std::memcpy(rdram + g_planes, saved, sizeof(saved)); // the game's own planes stay the base
 }
 
+// Anamorphic widescreen for paraLLEl (the PCSX2 patch's two floats), only for the call
+std::atomic<float> g_squeeze{1.0f};
+PS2Runtime::RecompiledFunction g_viewOrig = nullptr, g_partOrig = nullptr;
+uint32_t g_viewAddr = 0, g_partAddr = 0, g_viewScale = 0, g_partScale = 0;
+
+void squeezed(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt, PS2Runtime::RecompiledFunction orig, uint32_t at)
+{
+    const float s = g_squeeze.load(std::memory_order_relaxed);
+    if (!(s < 0.999f && s > 0.1f))
+    {
+        orig(rdram, ctx, rt);
+        return;
+    }
+    float saved, v;
+    std::memcpy(&saved, rdram + at, 4);
+    v = saved * s;
+    std::memcpy(rdram + at, &v, 4);
+    orig(rdram, ctx, rt);
+    std::memcpy(rdram + at, &saved, 4);
+}
+
+void viewMatrices(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
+{
+    if (ctx->pc != g_viewAddr) return g_viewOrig(rdram, ctx, rt);
+    squeezed(rdram, ctx, rt, g_viewOrig, g_viewScale);
+}
+
+void particles(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
+{
+    if (ctx->pc != g_partAddr) return g_partOrig(rdram, ctx, rt);
+    squeezed(rdram, ctx, rt, g_partOrig, g_partScale);
+}
+
+// HALOGEN_PGS_WIDESCREEN=0: no projection hooks (the host then never squeezes)
+bool pgsWanted()
+{
+    const char *e = std::getenv("HALOGEN_PGS_WIDESCREEN");
+    return !(e && *e == '0');
+}
+
+void installSqueeze(PS2Runtime &runtime)
+{
+    const uint32_t view = profile::addr("worldSetViewMatricies"), part = profile::addr("P_DrawParticles");
+    const uint32_t vs = profile::addr("viewScaleX"), ps = profile::addr("particleScaleX");
+    if (!view || !part || !vs || !ps || !runtime.hasFunction(view) || !runtime.hasFunction(part))
+    {
+        std::fprintf(stderr, "[drawdist] pgs widescreen: projection entries missing; 4:3 only\n");
+        return;
+    }
+    g_viewAddr = view, g_partAddr = part, g_viewScale = vs & 0x1FFFFFFu, g_partScale = ps & 0x1FFFFFFu;
+    g_viewOrig = runtime.lookupFunction(view);
+    runtime.registerFunction(view, viewMatrices);
+    g_partOrig = runtime.lookupFunction(part);
+    runtime.registerFunction(part, particles);
+}
+
 // FPLOG token dmabudget: DMA list left at worldDrawWorld, and its early stops (< 3000 left, +0x4dc)
 PS2Runtime::RecompiledFunction g_drawWorldOrig = nullptr, g_polysetOrig = nullptr;
 uint32_t g_listCap = 0, g_listBase = 0, g_listCur = 0; // the game's DMA list words (profile)
@@ -113,9 +169,11 @@ float aspectFromEnv()
 
 void setViewAspect(float aspect) { g_aspect.store(aspect, std::memory_order_relaxed); }
 
+void setSqueeze(float s) { g_squeeze.store(s, std::memory_order_relaxed); } // any time, also before install
+
 bool wide() { return g_wide; }
 
-void install(PS2Runtime &runtime)
+void install(PS2Runtime &runtime, bool pgsWide)
 {
     const char *gpu = std::getenv("HALOGEN_GPU_DRAW");
     const bool gpuOn = gpu && std::atoi(gpu) != 0;
@@ -137,7 +195,9 @@ void install(PS2Runtime &runtime)
     }
     if (e && !want && std::strcmp(e, "ps2") != 0)
         std::fprintf(stderr, "[drawdist] HALOGEN_DRAW_DISTANCE=%s unknown (ps2|wide); ps2\n", e);
-    if (!want) return;
+    const bool pgs = pgsWide && pgsWanted();
+    if (pgs) installSqueeze(runtime);
+    if (!want && !(pgs && !(e && std::strcmp(e, "ps2") == 0))) return; // ps2: PS2 cull even when widened
     const uint32_t transformAddr = profile::addr("worldTransformFrustum");
     if (!transformAddr)
         return; // profile entry missing (addr() logged it); ps2 cull kept
@@ -151,7 +211,7 @@ void install(PS2Runtime &runtime)
     g_planes = profile::addr("frustumPlanes");
     if (!g_planes)
         return; // addr() logged it; ps2 cull kept
-    g_aspect.store(aspectFromEnv());
+    if (want) g_aspect.store(aspectFromEnv()); // pgs only: the host's value (0 until it widens them)
     runtime.registerFunction(transformAddr, transform);
     g_wide = true;
     std::fprintf(stderr, "[drawdist] wide: side planes x%.3f (view aspect %.4f)\n",

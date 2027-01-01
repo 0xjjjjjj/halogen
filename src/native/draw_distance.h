@@ -5,9 +5,11 @@ class PS2Runtime;
 
 namespace drawdist
 {
-    // wide (default with HALOGEN_GPU_DRAW=1): hook worldTransformFrustum; ps2: nothing installed
-    void install(PS2Runtime &runtime);
+    // wide (default with GPU_DRAW=1): hook worldTransformFrustum; pgsWide (core): also the projection
+    void install(PS2Runtime &runtime, bool pgsWide = false);
     // Display aspect of the GPU view now (host, any thread); <= 4:3 or 0 keeps the PS2 planes
     void setViewAspect(float aspect);
     bool wide(); // the hook is installed
+    // HALOGEN_PGS_WIDESCREEN: view and particle x focal times s (4:3 / aspect); 1 = the PS2's
+    void setSqueeze(float s);
 }
