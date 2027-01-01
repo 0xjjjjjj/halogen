@@ -7,4 +7,5 @@ namespace eesamp
     void attach(bool announce = false);
     void attachWorker(); // FPLOG token sampvu: on the VU1 worker, sample it instead of the EE
     void report(); // stop and print the top functions (exe RVAs) to stderr
+    void dumpThreads(const char *why); // [tmp] every other thread's stack (exe RVAs)
 }

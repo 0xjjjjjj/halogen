@@ -1670,10 +1670,43 @@ below 4:3 the hook calls the original unchanged. Top, bottom, near and far are n
 - **Why off by default**: desktop Windows cave (s04:1) with the GPU shared with the local LLM
   (2026-12-30 night): with the thread on, paraLLEl feed stalls at t=30 and the run stays at 18-23
   efps (2 of 2 runs, frame 2600 not reached in 300 s); with it off the same stalls clear (35 efps;
-  60 in a run minutes earlier). Not understood yet; Kelethin was unaffected.
+  60 in a run minutes earlier). Not understood yet; Kelethin was unaffected. Explained 2026-12-31
+  (agent/vu1pgs, next section): a GS queue livelock, fixed in the Windows host.
 - **Next lead**: split the worker into a VU1 stage and a GS stage (GS frontend, tap feed, HUD tap)
   with a second ordered ring; gpuFx reads the GS state at its kick, so that read needs the GS
   stage to have reached the kick.
+
+## paraLLEl stall with the VU1 thread (2026-12-31, agent/vu1pgs)
+
+- **Cause: a livelock between the GS producer and the host thread.** The core hands each GS
+  transfer to `onGsTransfer` (hosts/windows/main.cpp) from the thread that runs the GS frontend
+  (the EE, the VU1 worker with `HALOGEN_VU1_THREAD=1`, or the tap worker with GPU_DRAW), inside
+  `GS::processGIFPacket`, so with the GS state mutex held. Over the 24 MB queue cap it waited up
+  to 200 ms per transfer for the host thread to drain. The host thread drains only between core
+  steps, and `halogen_core_step` -> `extractFrame` -> `latchHostPresentationFrame` takes that same
+  mutex: the host blocked in its step (host% step 88-100) while the producer waited out 200 ms per
+  packet (EE gs_wait 98-99.9%). With the thread on the worker runs kicks back to back and retakes
+  the mutex at once, so the host almost never got it: permanent. Without the thread the EE runs
+  game code between kicks, so the same stall cleared after 10-60 s (bossground bO1: t 15-50).
+- **Fix**: after 20 ms over the cap the producer takes `gsMutex` (try_lock) and drains the queue
+  into paraLLEl itself (Granite thread index 0, as the feed thread). `HALOGEN_WINHOST_SELFDRAIN=0`
+  restores the old wait; the 5 s `feed` line counts `capwaits` and `selfdrains`.
+- **A/B** (laptop, s14:3 pad_nw6, GPU_DRAW=0, thread on, same exe, 170 s, t >= 30 s; efps
+  mean/min): SELFDRAIN=0 9.28/0.10 (frozen from t 17, 805 cap waits); default 59.59/56.36
+  (10 cap waits, all self-drained).
+- **Second fix (vendor `ps2_vu1_thread.cpp`)**: `waitDrained` marked its waiter with one bool; the
+  first of two waiters to leave cleared it and the worker stopped notifying the other, which then
+  slept forever. Now a count. A run with GPU_DRAW=1, GPU_PRESENT=0 (the picture after F9, no
+  takes) and the thread froze the EE for good at ef 855 (t 18, host still presenting, EE busy 0)
+  in 1 of 6 runs before this fix, 0 of 4 after (plus 6 F9-switch runs of 600 s); the freeze was not caught with a stack, so the
+  link is not proven. FPLOG token `stalldump` prints every thread's stack (exe RVAs) when engine
+  frames stop.
+- **F9 test offscreen**: FPLOG token `f9everyN` switches pictures every N presents (no takes while
+  the original shows), as F9 or a held SELECT does in the window.
+- **Open: cave 3-vblank latch with the thread.** In 5 of 6 thread-on s04:1 F9-switch runs of 600 s
+  the engine settled at 3-4 vblanks per frame from t 240-550 (ef_int up to 3.8, efps 12-20) with the
+  EE busy only 12-18 ms and gs_wait ~1%; FINISH late 0. The thread-off control ran 40-44 efps at
+  23 ms (EE-bound) and never latched. Looks like item 30's lfvb stickiness, not the GS feed.
 
 ## HUD gauge shake and cutscene HUD (2026-12-30, agent/hudgauge)
 

@@ -127,9 +127,13 @@ struct WinHost
     // paraLLEl idle (the Vulkan picture is shown): fed with no drawing kicks (enginetex::forwardCompact),
     // so its state, VRAM uploads, CLUTs and transfers stay current but it draws nothing.
     std::atomic<bool> pgsIdle{false};
+    // Over the cap the producer feeds paraLLEl itself (HALOGEN_WINHOST_SELFDRAIN=0: only waits, 200 ms)
+    bool selfDrain = true;
+    std::atomic<uint64_t> capWaits{0}, selfDrains{0};
 };
 
 WinHost *g_host = nullptr;
+bool drainGsLocked(WinHost &host);
 
 void onGsTransfer(void *user, uint8_t path, const uint8_t *data, uint32_t size,
                   uint64_t frame)
@@ -146,9 +150,29 @@ void onGsTransfer(void *user, uint8_t path, const uint8_t *data, uint32_t size,
         using clk = std::chrono::steady_clock;
         const auto t0 = clk::now();
         std::unique_lock<std::mutex> lk(host->queueMutex);
-        if (host->queueCap && host->gsQueue.size() > host->queueCap) // 200 ms bound: never a hard hang
-            host->queueDrained.wait_for(lk, std::chrono::milliseconds(200),
-                                        [host] { return host->gsQueue.size() <= host->queueCap; });
+        const auto under = [host] { return host->gsQueue.size() <= host->queueCap; };
+        if (host->queueCap && !under())
+        {
+            host->capWaits.fetch_add(1, std::memory_order_relaxed);
+            if (!host->selfDrain) // old: 200 ms bound, the host thread drains
+                host->queueDrained.wait_for(lk, std::chrono::milliseconds(200), under);
+            // The host thread may be waiting on a GS lock this thread holds: after 20 ms, feed paraLLEl here
+            while (host->selfDrain && !under() && !host->queueDrained.wait_for(lk, std::chrono::milliseconds(20), under))
+            {
+                lk.unlock();
+                {
+                    std::unique_lock<std::mutex> gl(host->gsMutex, std::try_to_lock);
+                    if (gl.owns_lock())
+                    {
+                        static thread_local bool registered = false; // Granite: index 0, gsMutex serializes
+                        if (!registered) Util::register_thread_index(0), registered = true;
+                        drainGsLocked(*host);
+                        host->selfDrains.fetch_add(1, std::memory_order_relaxed);
+                    }
+                }
+                lk.lock();
+            }
+        }
         const auto t1 = clk::now();
         std::vector<uint8_t> &q = host->gsQueue;
         const uint32_t hdr[2] = {path, size};
@@ -1134,6 +1158,8 @@ int main(int argc, char **argv)
         iface.set_frame_context_period(fcp ? uint32_t(std::atoi(fcp)) : 8u);
         if (const char *cap = std::getenv("HALOGEN_WINHOST_QUEUE_MB")) // 0: unbounded (old behavior)
             host.queueCap = size_t(std::atoi(cap)) << 20;
+        if (const char *sd = std::getenv("HALOGEN_WINHOST_SELFDRAIN"))
+            host.selfDrain = std::atoi(sd) != 0;
         if (fpl && std::atoi(fpl) >= 2) // FPLOG=2: GPU ms per paraLLEl stage in the fplog pgs line
         {
             DebugMode dm;
@@ -1332,6 +1358,7 @@ int main(int argc, char **argv)
     auto mixT = std::chrono::steady_clock::now();
     ImageHandle fadeTmp[2];
     SelectGate selGate;
+    uint64_t f9Last = ~0ull;
     uint64_t ipuSeen = 0;
     auto ipuAt = std::chrono::steady_clock::now() - std::chrono::seconds(10);
     auto frameStart = std::chrono::steady_clock::now();
@@ -1368,6 +1395,9 @@ int main(int argc, char **argv)
                              (unsigned long long)pr, (unsigned long long)ef, (ef - lastEf) / dt,
                              (pr - lastPr) / dt, pct(stepNs), pct(gifNs), pct(vsyncNs), pct(pngNs), pct(sleepNs),
                              pct(wait - lastWait), pct(work - lastWork), busyMs);
+                static int stallDumps = 0; // [tmp] FPLOG token stalldump: thread stacks when ef stops (twice)
+                if (ef == lastEf && ef > 0 && stallDumps < 2 && fplTok && std::strstr(fplTok, "stalldump"))
+                    ++stallDumps, eesamp::dumpThreads("engine frames stopped");
                 lastLog = now;
                 lastEf = ef;
                 lastPr = pr;
@@ -1404,10 +1434,11 @@ int main(int argc, char **argv)
                     passMs.clear();
                 }
                 std::fprintf(stderr, "[windows-host] feed pkts=%llu MB=%.1f image=%llu image_ms=%.1f slow=%llu slow_ms=%.1f"
-                             " idle=%d\n",
+                             " idle=%d capwaits=%llu selfdrains=%llu\n",
                              (unsigned long long)host.feedPackets, host.feedBytes / 1e6,
                              (unsigned long long)host.feedImage, host.feedImageNs / 1e6,
-                             (unsigned long long)host.feedSlow, host.feedSlowNs / 1e6, int(host.pgsIdle.load()));
+                             (unsigned long long)host.feedSlow, host.feedSlowNs / 1e6, int(host.pgsIdle.load()),
+                             (unsigned long long)host.capWaits.exchange(0), (unsigned long long)host.selfDrains.exchange(0));
                 host.feedPackets = host.feedBytes = host.feedSlow = host.feedSlowNs = 0;
                 {
                     char nv[96], pc[96];
@@ -1493,6 +1524,18 @@ int main(int argc, char **argv)
         if (windowed) gateSelect(selGate, pad, host.padHeld.buttons, selectHoldMs);
         if (const uint64_t mb = g_ipuMacroblocks.load(std::memory_order_relaxed); mb != ipuSeen)
             ipuSeen = mb, ipuAt = clk::now(); // a PSS movie decoded a frame
+        static const uint64_t f9Every = [&] { // FPLOG token f9everyN, offscreen: F9 every N presents (switch test)
+            const char *t = !windowed && fplTok ? std::strstr(fplTok, "f9every") : nullptr;
+            return t ? std::strtoull(t + 7, nullptr, 10) : 0ull;
+        }();
+        if (f9Every && host.lastPresent != ~0ull && host.lastPresent > 0 && host.lastPresent % f9Every == 0 &&
+            host.lastPresent != f9Last)
+        {
+            f9Last = host.lastPresent;
+            g_toggleReq = true;
+            std::fprintf(stderr, "[windows-host] f9 test: switch at present %llu to %s\n",
+                         (unsigned long long)f9Last, g_enhanced ? "original" : "enhanced");
+        }
         if (g_toggleReq.exchange(false))
         {
             if (clk::now() - ipuAt < std::chrono::seconds(1))
@@ -1727,7 +1770,8 @@ int main(int argc, char **argv)
                 }
                 // FPLOG token gpulive: every engine frame handed over and drawn, as in the window
                 static const bool gpuLive = fplTok && std::strstr(fplTok, "gpulive");
-                const bool liveFrame = gpuLive && enginedraw::gpuEnabled() && !(f + 60 >= pngLo && f <= pngHi);
+                const bool liveFrame = gpuLive && enginedraw::gpuEnabled() && !(f + 60 >= pngLo && f <= pngHi) &&
+                                       (g_enhanced || !f9Every); // f9 test: no takes while the original shows
                 if (liveFrame) took = enginedraw::gpuTake(gf);
                 if (took)
                 { // gf stays the newest: presents outpace engine frames
