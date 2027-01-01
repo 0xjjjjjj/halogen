@@ -130,10 +130,33 @@ struct WinHost
     // Over the cap the producer feeds paraLLEl itself (HALOGEN_WINHOST_SELFDRAIN=0: only waits, 200 ms)
     bool selfDrain = true;
     std::atomic<uint64_t> capWaits{0}, selfDrains{0};
+    // GSLOCK 4 (default): the feeder alone feeds paraLLEl; vsyncs are queued in the stream
+    bool queuedVsync = false;
+    bool feedTiming = false; // FPLOG token feedtime: time each fed packet (slow= and image_ms=)
+    Device *device = nullptr; // the feeder advances the frame context after each queued vsync
+    std::mutex vsyncMutex;
+    std::condition_variable vsyncCv;
+    uint64_t vsyncDone = 0; // the newest present the feeder scanned out, plus one
+    uint64_t feedYields = 0;
+    // HALOGEN_FEEDREC=PATH,A,B: paraLLEl's state at present A, then the fed stream through B
+    FILE *recFile = nullptr;
+    uint64_t recFrom = 0, recTo = 0;
+    int recState = 0; // 0 waiting, 1 recording, 2 done
+};
+
+constexpr uint32_t kFeedRecMagic = 0x52464748u; // "HGFR"
+constexpr uint32_t kVramBytes = 4u << 20;
+
+constexpr uint32_t kVsyncMark = 0xffffffffu; // gsQueue record path: a queued vsync (VsyncRec)
+struct VsyncRec
+{
+    halogen_gs_regs regs;
+    uint64_t frame;
 };
 
 WinHost *g_host = nullptr;
-bool drainGsLocked(WinHost &host);
+bool drainGsLocked(WinHost &host, std::unique_lock<std::mutex> *yieldLock = nullptr);
+void doVsync(GSInterface &iface, const halogen_gs_regs &regs, WinHost &host);
 
 void onGsTransfer(void *user, uint8_t path, const uint8_t *data, uint32_t size,
                   uint64_t frame)
@@ -209,9 +232,8 @@ void onGsTransfer(void *user, uint8_t path, const uint8_t *data, uint32_t size,
                           host->dumpHi);
 }
 
-// Queued mode: hand everything the EE thread queued so far to paraLLEl. Caller holds gsMutex, so
-// the swap and the feed stay in queue order across the feed and host threads.
-bool drainGsLocked(WinHost &host)
+// Feed what the EE queued so far, in order. Caller holds gsMutex; yieldLock lends it to the host
+bool drainGsLocked(WinHost &host, std::unique_lock<std::mutex> *yieldLock)
 {
     thread_local std::vector<uint8_t> d;
     {
@@ -226,7 +248,54 @@ bool drainGsLocked(WinHost &host)
     {
         uint32_t hdr[2];
         std::memcpy(hdr, d.data() + off, 8);
-        if (host.profile)
+        if (yieldLock && host.hostWants.load(std::memory_order_acquire))
+        {
+            yieldLock->unlock();
+            while (host.hostWants.load(std::memory_order_acquire))
+                std::this_thread::yield();
+            yieldLock->lock();
+            ++host.feedYields;
+        }
+        if (host.recState == 1)
+            std::fwrite(d.data() + off, 1, 8 + hdr[1], host.recFile);
+        if (hdr[0] == kVsyncMark)
+        {
+            VsyncRec rec;
+            std::memcpy(&rec, d.data() + off + 8, sizeof(rec));
+            doVsync(*host.iface, rec.regs, host);
+            {
+                std::lock_guard<std::mutex> lk(host.vsyncMutex);
+                host.vsyncDone = rec.frame + 1;
+            }
+            host.vsyncCv.notify_all();
+            if (yieldLock && host.device) // paraLLEl just flushed: no command buffer of it is open
+                host.device->next_frame_context();
+            if (host.recFile && host.recState == 0 && rec.frame + 1 >= host.recFrom)
+            { // snapshot: VRAM, registers, GIF paths, then the records that follow
+                const uint32_t h[2] = {kFeedRecMagic, kVramBytes};
+                std::fwrite(h, 4, 2, host.recFile);
+                std::fwrite(host.iface->map_vram_read(0, kVramBytes), 1, kVramBytes, host.recFile);
+                std::fwrite(&host.iface->get_register_state(), 1, sizeof(RegisterState), host.recFile);
+                for (uint32_t i = 0; i < 4; ++i)
+                    std::fwrite(&host.iface->get_gif_path(i), 1, sizeof(GIFPath), host.recFile);
+                host.recState = 1;
+                std::fprintf(stderr, "[feedrec] recording from present %llu\n", (unsigned long long)rec.frame + 1);
+            }
+            else if (host.recState == 1 && rec.frame >= host.recTo)
+            {
+                std::fclose(host.recFile);
+                host.recFile = nullptr;
+                host.recState = 2;
+                std::fprintf(stderr, "[feedrec] done at present %llu\n", (unsigned long long)rec.frame);
+            }
+        }
+        else if (host.profile && !host.feedTiming)
+        { // counts only: two clock reads a packet cost the feeder ~1% (FPLOG token feedtime: timed)
+            host.iface->gif_transfer(hdr[0], d.data() + off + 8, hdr[1]);
+            ++host.feedPackets;
+            host.feedBytes += hdr[1];
+        }
+        else if (host.profile)
         {
             const auto t0 = clk::now();
             host.iface->gif_transfer(hdr[0], d.data() + off + 8, hdr[1]);
@@ -262,6 +331,7 @@ bool drainGsLocked(WinHost &host)
 void feedLoop(WinHost &host)
 {
     Util::register_thread_index(0); // shares index 0 with the host thread; gsMutex serializes them
+    eesamp::attachHost();
     while (!host.feedStop.load(std::memory_order_relaxed))
     {
         if (host.hostWants.load(std::memory_order_acquire))
@@ -271,8 +341,8 @@ void feedLoop(WinHost &host)
         }
         bool fed;
         {
-            std::lock_guard<std::mutex> gsLock(host.gsMutex);
-            fed = drainGsLocked(host);
+            std::unique_lock<std::mutex> gsLock(host.gsMutex);
+            fed = drainGsLocked(host, host.queuedVsync ? &gsLock : nullptr);
         }
         if (!fed)
             std::this_thread::sleep_for(std::chrono::microseconds(500));
@@ -993,6 +1063,99 @@ void printFtdist(const char *label, const std::vector<ftstat::Rec> &recs, size_t
 
 } // namespace
 
+// --feed-replay PATH --png-dir D: a FEEDREC stream, HALOGEN_REPLAY_PASSES times (PNGs: first pass)
+int feedReplay(Device &device, GSInterface &iface, WinHost &host, const std::string &path,
+               const std::string &pngDir, const PngStampSet &pngSet)
+{
+    const int passes = std::max(1, std::getenv("HALOGEN_REPLAY_PASSES") ? std::atoi(std::getenv("HALOGEN_REPLAY_PASSES")) : 2);
+    using clk = std::chrono::steady_clock;
+    std::vector<uint8_t> buf;
+    for (int pass = 0; pass < passes; ++pass)
+    {
+        FILE *f = std::fopen(path.c_str(), "rb");
+        if (f) std::setvbuf(f, nullptr, _IOFBF, 8u << 20); // before the first read
+        uint32_t h[2] = {};
+        if (!f || std::fread(h, 4, 2, f) != 2 || h[0] != kFeedRecMagic || h[1] != kVramBytes)
+        {
+            std::fprintf(stderr, "[replay] cannot read %s\n", path.c_str());
+            return 1;
+        }
+        void *vram = iface.map_vram_write(0, kVramBytes);
+        bool ok = std::fread(vram, 1, kVramBytes, f) == kVramBytes;
+        iface.end_vram_write(0, kVramBytes);
+        iface.write_register(RegisterAddr::TEXFLUSH, uint64_t(0)); // as paraLLEl's dump parser
+        ok = ok && std::fread(&iface.get_register_state(), 1, sizeof(RegisterState), f) == sizeof(RegisterState);
+        for (uint32_t i = 0; i < 4; ++i)
+            ok = ok && std::fread(&iface.get_gif_path(i), 1, sizeof(GIFPath), f) == sizeof(GIFPath);
+        iface.clobber_register_state();
+        if (pass == std::min(1, passes - 1))
+            eesamp::attachHost(); // FPLOG samp,samphost (HALOGEN_SAMP_DELAY=0): the timed pass
+        (void)iface.consume_stall_stats();
+        std::vector<double> perPresent;
+        uint64_t packets = 0, bytes = 0, feedNs = 0, frameNs = 0, pngs = 0;
+        const auto t0 = clk::now();
+        uint32_t hdr[2];
+        while (ok && std::fread(hdr, 4, 2, f) == 2)
+        {
+            buf.resize(hdr[1]);
+            if (std::fread(buf.data(), 1, hdr[1], f) != hdr[1])
+                break;
+            if (hdr[0] == kVsyncMark)
+            {
+                VsyncRec rec;
+                std::memcpy(&rec, buf.data(), sizeof(rec));
+                const auto v0 = clk::now();
+                doVsync(iface, rec.regs, host);
+                frameNs += uint64_t((clk::now() - v0).count());
+                perPresent.push_back(frameNs / 1e6);
+                frameNs = 0;
+                if (pass == 0 && pngSet.contains(rec.frame) && host.latestScanout.image)
+                {
+                    char name[32];
+                    std::snprintf(name, sizeof(name), "frame_%06llu_H.png", (unsigned long long)rec.frame);
+                    pngs += saveScanout(device, *host.latestScanout.image, (std::filesystem::path(pngDir) / name).string());
+                }
+                device.next_frame_context();
+                continue;
+            }
+            const auto p0 = clk::now();
+            iface.gif_transfer(hdr[0], buf.data(), hdr[1]);
+            const uint64_t ns = uint64_t((clk::now() - p0).count());
+            feedNs += ns;
+            frameNs += ns;
+            ++packets;
+            bytes += hdr[1];
+        }
+        std::fclose(f);
+        iface.flush();
+        device.wait_idle();
+        const double wall = std::chrono::duration<double>(clk::now() - t0).count();
+        std::vector<double> sorted = perPresent;
+        std::sort(sorted.begin(), sorted.end());
+        const auto pct = [&](double q) { return sorted.empty() ? 0.0 : sorted[size_t(q * double(sorted.size() - 1))]; };
+        double sum = 0.0;
+        for (double v : perPresent) sum += v;
+        std::fprintf(stderr, "[replay] pass=%d presents=%zu packets=%llu MB=%.1f feed_ms=%.1f wall_s=%.2f MB/s=%.1f"
+                     " per present ms mean/p50/p90/max=%.2f/%.2f/%.2f/%.2f pngs=%llu\n", pass, perPresent.size(),
+                     (unsigned long long)packets, bytes / 1e6, feedNs / 1e6, wall, bytes / 1e6 / wall,
+                     perPresent.empty() ? 0.0 : sum / double(perPresent.size()), pct(0.5), pct(0.9), pct(1.0),
+                     (unsigned long long)pngs);
+        const StallStats st = iface.consume_stall_stats();
+        static const char *names[STALL_COUNT] = {"wait_tl", "submit", "nextfc", "render", "mkimage", "cacheup",
+                                                 "transfer", "pressure"};
+        std::string line = "[replay] stall";
+        for (int i = 0; i < STALL_COUNT; ++i)
+        {
+            char b[64];
+            std::snprintf(b, sizeof(b), " %s=%llu/%.1f", names[i], (unsigned long long)st.count[i], st.ns[i] / 1e6);
+            line += b;
+        }
+        std::fprintf(stderr, "%s\n", line.c_str());
+    }
+    eesamp::report();
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
 #if defined(PS2X_GAME_MODULE_HOST)
@@ -1003,7 +1166,7 @@ int main(int argc, char **argv)
     ps2prefault::runIfEnabled();
     std::string elf, cdRoot, mcRoot, padSpec;
     bool padEngine = false;
-    std::string dumpPath, pngDir, loadSave;
+    std::string dumpPath, pngDir, loadSave, replayPath;
     uint64_t maxFrames = 0;
     uint64_t pngLo = 0, pngHi = ~0ull;
     PngStampSet pngSet;
@@ -1020,6 +1183,7 @@ int main(int argc, char **argv)
         else if (a == "--pad-script") padSpec = next();
         else if (a == "--pad-script-engine") padEngine = true;
         else if (a == "--gs-dump") dumpPath = next();
+        else if (a == "--feed-replay") replayPath = next();
         else if (a == "--png-dir") pngDir = next();
         else if (a == "--load-save") loadSave = next();
         else if (a == "--png-frames")
@@ -1148,6 +1312,7 @@ int main(int argc, char **argv)
             return 1;
         }
         host.iface = &iface;
+        if (offscreen) host.device = device; // a window's begin_frame advances it instead
         // The guest's local-to-host reads come from the core's VRAM, never paraLLEl's: skip its GPU wait.
         Hacks hacks;
         hacks.unsynced_readbacks = true;
@@ -1166,7 +1331,22 @@ int main(int argc, char **argv)
             dm.timestamps = true;
             iface.set_debug_mode(dm);
         }
+        if (const char *fr = std::getenv("HALOGEN_FEEDREC"))
+        { // PATH,A,B
+            const std::string v = fr;
+            const size_t c1 = v.find(','), c2 = c1 == std::string::npos ? c1 : v.find(',', c1 + 1);
+            if (c2 != std::string::npos && (host.recFile = std::fopen(v.substr(0, c1).c_str(), "wb")))
+            {
+                std::setvbuf(host.recFile, nullptr, _IOFBF, 8u << 20);
+                host.recFrom = std::strtoull(v.c_str() + c1 + 1, nullptr, 10);
+                host.recTo = std::strtoull(v.c_str() + c2 + 1, nullptr, 10);
+            }
+            else
+                std::fprintf(stderr, "[feedrec] bad HALOGEN_FEEDREC (PATH,A,B) or cannot open: %s\n", fr);
+        }
     }
+    if (!replayPath.empty())
+        return feedReplay(*device, iface, host, replayPath, pngDir, pngSet);
 
     // Item 39f: a windowed run without --mc-root/--load-save keeps its card in a fixed
     // folder next to the exe (cards/mc0, seeded from the empty-card fixture when present)
@@ -1230,17 +1410,21 @@ int main(int argc, char **argv)
         cfg.load_save_slot = loadSave[c + 1] - '0';
     }
     host.profile = std::getenv("HALOGEN_FPLOG") != nullptr;
+    host.feedTiming = host.profile && std::strstr(std::getenv("HALOGEN_FPLOG"), "feedtime");
     if (host.profile && std::strstr(std::getenv("HALOGEN_FPLOG"), "sampvu")) vuworld::g_workerKickHook = eesamp::attachWorker;
     if (!(host.profile && std::strstr(std::getenv("HALOGEN_FPLOG"), "coarsetimer")))
         halogen::host::requestFineTimers(); // FPLOG token coarsetimer: the old default, for comparison
     const gpudraw::Options gpuOpt = gpudraw::optionsFromEnv(); // used with HALOGEN_GPU_DRAW=1 offscreen
     enginedraw::GpuFrame gf;
     gpudraw::MeshCache gpuMeshes;
-    // HALOGEN_WINHOST_GSLOCK=1: EE thread feeds paraLLEl directly; =3: feed thread (default when warm);
-    // 2 (default otherwise): the host thread feeds each step
-    const int gsLockMode = std::getenv("HALOGEN_WINHOST_GSLOCK") ? std::atoi(std::getenv("HALOGEN_WINHOST_GSLOCK")) : 2;
+    // HALOGEN_WINHOST_GSLOCK: 1 EE feeds, 2 host step feeds, 3 feed thread, 4 (default) queued vsyncs
+    const int gsLockMode = std::getenv("HALOGEN_WINHOST_GSLOCK") ? std::atoi(std::getenv("HALOGEN_WINHOST_GSLOCK")) : 4;
     host.directGs = gsLockMode == 1;
-    bool feedThread = host.iface && gsLockMode == 3;
+    bool feedThread = host.iface && (gsLockMode == 3 || gsLockMode == 4);
+    host.queuedVsync = host.iface && gsLockMode == 4;
+    if (host.queuedVsync)
+        host.selfDrain = false; // the feeder may hold a part-fed batch: no other thread feeds
+
     if (const char *e = std::getenv("HALOGEN_GPU_DRAW")) g_enhanced = std::atoi(e) != 0; // Vulkan picture default
     if (const char *e = std::getenv("HALOGEN_GPU_PRESENT")) g_enhanced = std::atoi(e) != 0;
     // paraLLEl idles while the Vulkan picture is shown (HALOGEN_WINHOST_PGS_IDLE=0 or FPLOG token pgsfull:
@@ -1265,14 +1449,15 @@ int main(int argc, char **argv)
                       n.find("Max-Q") == std::string::npos && n.find("Mobile") == std::string::npos;
     }
     const bool gpuDrawEnv = std::getenv("HALOGEN_GPU_DRAW") && std::atoi(std::getenv("HALOGEN_GPU_DRAW"));
-    if (classicWarm && gpuDrawEnv && host.iface && !std::getenv("HALOGEN_WINHOST_GSLOCK"))
-        feedThread = true; // a warm paraLLEl takes the whole stream: a host-step drain falls behind
     const char *fadeEnv = std::getenv("HALOGEN_CLASSIC_FADE_MS"), *holdEnv = std::getenv("HALOGEN_CLASSIC_HOLD_MS");
     const double fadeMs = fadeEnv ? std::max(0.0, std::atof(fadeEnv)) : 200.0;
     const int selectHoldMs = holdEnv ? std::atoi(holdEnv) : 500; // 0: SELECT always reaches the game
     if (host.iface && gpuDrawEnv)
         std::fprintf(stderr, "[windows-host] classic switch: warm=%d feed thread=%d fade=%.0f ms select hold=%d ms\n",
                      int(classicWarm), int(feedThread), fadeMs, selectHoldMs);
+    if (host.iface)
+        std::fprintf(stderr, "[windows-host] paraLLEl feed: gslock=%d feed thread=%d queued vsync=%d\n", gsLockMode,
+                     int(feedThread), int(host.queuedVsync));
 
     halogen_host_ops ops{};
     ops.gs_transfer = &onGsTransfer;
@@ -1290,6 +1475,8 @@ int main(int argc, char **argv)
 
     if (feedThread)
         host.feeder = std::thread(feedLoop, std::ref(host));
+    else
+        eesamp::attachHost();
     // Pacing (item 30): window loop once per FIFO refresh; offscreen simulates it on the 60 Hz loop
     const char *paceEnv = std::getenv("HALOGEN_PACE");
     const bool pace = !(paceEnv && std::atoi(paceEnv) == 0);
@@ -1434,11 +1621,13 @@ int main(int argc, char **argv)
                     passMs.clear();
                 }
                 std::fprintf(stderr, "[windows-host] feed pkts=%llu MB=%.1f image=%llu image_ms=%.1f slow=%llu slow_ms=%.1f"
-                             " idle=%d capwaits=%llu selfdrains=%llu\n",
+                             " idle=%d capwaits=%llu selfdrains=%llu yields=%llu\n",
                              (unsigned long long)host.feedPackets, host.feedBytes / 1e6,
                              (unsigned long long)host.feedImage, host.feedImageNs / 1e6,
                              (unsigned long long)host.feedSlow, host.feedSlowNs / 1e6, int(host.pgsIdle.load()),
-                             (unsigned long long)host.capWaits.exchange(0), (unsigned long long)host.selfDrains.exchange(0));
+                             (unsigned long long)host.capWaits.exchange(0), (unsigned long long)host.selfDrains.exchange(0),
+                             (unsigned long long)host.feedYields);
+                host.feedYields = 0;
                 host.feedPackets = host.feedBytes = host.feedSlow = host.feedSlowNs = 0;
                 {
                     char nv[96], pc[96];
@@ -1585,7 +1774,7 @@ int main(int argc, char **argv)
                 enginetex::setForwardHidden(hidden);
             }
         }
-        if (host.iface && !host.directGs && (!feedThread || presented))
+        if (host.iface && !host.directGs && !host.queuedVsync && (!feedThread || presented))
         {
             const auto d0 = clk::now();
             lockGs();
@@ -1595,10 +1784,32 @@ int main(int argc, char **argv)
         if (host.iface && (presented || fifoPaced))
         {
             const auto v0 = clk::now();
-            if (!gsLock.owns_lock() && (presented || !fifoPaced))
-                lockGs(); // refresh clock: device work only, never a wait, under the lock
-            if (presented)
-                doVsync(*host.iface, regs, host);
+            if (host.queuedVsync)
+            { // the feeder scans out at this point of the stream; a PNG present waits for it
+                if (presented)
+                {
+                    const VsyncRec rec{regs, host.lastPresent};
+                    const uint32_t hdr[2] = {kVsyncMark, uint32_t(sizeof(rec))};
+                    std::lock_guard<std::mutex> lk(host.queueMutex);
+                    const auto *h = reinterpret_cast<const uint8_t *>(hdr);
+                    const auto *r = reinterpret_cast<const uint8_t *>(&rec);
+                    host.gsQueue.insert(host.gsQueue.end(), h, h + 8);
+                    host.gsQueue.insert(host.gsQueue.end(), r, r + sizeof(rec));
+                }
+                if (presented && offscreen && pngSet.contains(host.lastPresent))
+                {
+                    std::unique_lock<std::mutex> lk(host.vsyncMutex);
+                    host.vsyncCv.wait_for(lk, std::chrono::seconds(10),
+                                          [&] { return host.vsyncDone > host.lastPresent; });
+                }
+            }
+            else
+            {
+                if (!gsLock.owns_lock() && (presented || !fifoPaced))
+                    lockGs(); // refresh clock: device work only, never a wait, under the lock
+                if (presented)
+                    doVsync(*host.iface, regs, host);
+            }
             vsyncNs += uint64_t((clk::now() - v0).count());
             ScanoutResult local;
             {
@@ -1744,6 +1955,8 @@ int main(int argc, char **argv)
             if (offscreen)
             {
                 const uint64_t f = host.lastPresent;
+                if (!gsLock.owns_lock())
+                    lockGs(); // PNG readback and the frame context below are device work
                 if (pngSet.contains(f) && local.image)
                 {
                     const auto p0 = clk::now();
@@ -1838,13 +2051,16 @@ int main(int argc, char **argv)
                                  size_t(std::count_if(gf.draws.begin(), gf.draws.end(),
                                                       [](const auto &d) { return (d.tex.prim & 0x20u) != 0; })));
                 }
-                device->next_frame_context();
+                if (!host.queuedVsync) // GSLOCK 4: the feeder does it after each vsync
+                    device->next_frame_context();
             }
             else if (fifoPaced && !show && !(mix > 0.0 && mix < 1.0) && shownImg &&
                      clk::now() - lastPresentAt < std::chrono::milliseconds(250))
             { // the refresh clock: FIFO keeps the held picture up; no present, no wait
             }
-            else if ((gsLock.owns_lock() || (lockGs(), true)) && wsi.begin_frame())
+            else if ((gsLock.owns_lock() || (lockGs(), true)) &&
+                     (!host.queuedVsync || (host.iface->flush(), true)) && // begin_frame drains open cmds
+                     wsi.begin_frame())
             {
                 lastPresentAt = clk::now();
                 if (drawdist::wide())

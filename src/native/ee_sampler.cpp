@@ -31,6 +31,7 @@ namespace eesamp
             std::fprintf(stderr, "[eesamp] WARNING: the EE sampler is Linux-only; not arming\n");
     }
     void attachWorker() {} // FPLOG sampvu (item 51): Windows-only; macOS links the no-op
+    void attachHost() {}   // FPLOG samphost: Windows-only
     void dumpThreads(const char *) {} // FPLOG stalldump: Windows-only
     void report() {}
 }
@@ -441,6 +442,7 @@ namespace
         print("bcaller", g_bcaller, 60, g_busy);
     }
     void attachWorker() {} // FPLOG sampvu (item 51) samples the worker on Windows only
+    void attachHost() {}   // FPLOG samphost: Windows-only
     void dumpThreads(const char *) {} // FPLOG stalldump: Windows-only
 }
 #endif // __linux__

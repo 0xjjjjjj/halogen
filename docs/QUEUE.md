@@ -1654,6 +1654,43 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   - Left for M3: grind bodies (7897 CoN literals; body-gated), struct offsets inside native rewrites, vendor probe
     tables, game-id strings; cross-build matching needs fuzzy anchors plus a call-graph check at load (struct
     layouts differ between builds); after a merge that adds a grind override run `python3 tools/sigdb.py profile`.
+- [ ] **55. Original renderer cost on the laptop.** OWNER AGENTS. Goal: the original renderer (paraLLEl-GS) holds
+  60 efps on the laptop in the cave (s04:1 walk, was 38-46 mean, lows 30-37) and in the s14:3 ice mash, VU1 thread
+  on, HOSTCLOCK. **Gate:** regress --win 11/11 (det 336/336); laptop A/B back to back vs main, cave and mash, GPU_DRAW=0
+  and F9-style (GPU_DRAW=1 GPU_PRESENT=0): efps mean/min, gs_wait, host step; paraLLEl frames identical.
+  PROVISIONAL 2027-01-01 (agent/pgscost; vendor parallel-gs agent/pgscost, PS2Recomp unchanged).
+  - Measured (FPLOG token samphost: the sampler on the thread that feeds paraLLEl): the default feed (GSLOCK 2,
+    the host thread drains each step) was a lock convoy. The EE waits for gsQueue space inside
+    GS::processGIFPacket, holding the GS state mutex; the host thread, the only drainer, blocks on that mutex in
+    halogen_core_step (latchHostPresentationFrame) 27-50% of the time, until the EE self-drains after 20 ms.
+    Slow phases: host step 53%, gif 33%, sleep 12%; EE gs_wait 58%. The old feed thread (GSLOCK=3) lifted the
+    cave to 57.7/50.7 but starved presents (pps 14: the feeder holds gsMutex for a whole 24 MB batch).
+  - Fix 1 (host, default GSLOCK 4): a feed thread is paraLLEl's only feeder. A present queues its vsync (regs +
+    stamp) in gsQueue and the feeder scans out at that point of the stream (the packets before the present, as
+    drain-then-vsync did); it hands gsMutex to the host between packets; no EE self-drain; offscreen the feeder
+    advances the frame context after each vsync, a window flushes paraLLEl before begin_frame (Granite's
+    next_frame_context waits for open command buffers: an early build deadlocked there). GSLOCK=2/3 as before.
+  - Fix 2 (paraLLEl, fed stream 700 MB/s, ~100K primitives a frame): CoN's tristrip layouts UV+XYZF2,
+    RGBAQ+UV+XYZ2 x4, UV/NOP/RGBAQ/XYZF2 went through the per-qword dispatch: a generic PACKED vertex handler
+    plus four fixed-list handlers (PGS_FAST_VERTEX=0 off); pressure flush at 32K primitives, not 4096
+    (PGS_FLUSH_PRIMS=N); the per-primitive clean-state checks inlined. The optimized-handler loop count now uses
+    the qwords left in the transfer (size / nreg could run past it).
+  - Tools: HALOGEN_FEEDREC=PATH,A,B records paraLLEl's state and the fed stream, `--feed-replay PATH --png-dir D`
+    replays it deterministically (HALOGEN_REPLAY_PASSES); FPLOG token feedtime restores per-packet feed timing
+    (now off: ~1% of the feeder); HALOGEN_SAMP_DELAY / HALOGEN_SAMP_US / HALOGEN_SAMP_NPC for the sampler.
+  - Frames: two laptop recordings (cave presents 2000-2240, 2.5 GB; the heaviest view 8800-9040, 2.6 GB)
+    replayed with upstream paraLLEl and each change: all scanout PNGs md5-identical. Feed time, median of 6
+    passes: 3863 -> 3278 ms (cave), 6902 -> 4493 ms (heavy view). The host change does not alter the stream.
+  - Laptop A/B (rows r6.55 A4, main = pgscost-base, branch = pgscost-r5): cave original 300 s 52.08/37.16
+    (gs_wait 22.4%, host step 21%, pps 39) -> 60.00/59.80 (gs_wait 1.7%, step 4%, pps 60); mash original
+    59.79/57.60 pps 47 -> 59.89/57.68 pps 60; cave F9-style 52.19/47.12 pps 32 -> 59.94/58.64; mash F9-style
+    59.28/54.23 pps 42 -> 59.33/56.63 pps 60. Regress --win 11/11, det 336/336 identical
+    (build-render/runs/regress/20270101-051908_pgscost). F9 switch test (f9every600, 300 s): 29 switches,
+    59.53/51.33, no stall; live PNGs (H and G) written.
+  - Left: the F9-style mash is EE-bound (busy 16 ms with the tap and emit, gs_wait 2.4%); the mash's one dip is its
+    first casts (t 35, busy 8.7 ms: paraLLEl pipeline compiles). Window mode with GSLOCK 4 is untested (ssh runs are
+    offscreen): the shown scanout may trail the newest present by the feeder's backlog; owner playtest. Linux
+    halogen-desktop links again (no-op dumpThreads), see item 53's note.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
   Partial run 2026-12-29 on the Demon Stone prototype already in `bin/` (SLUS_208.04, Stormfront's licensed
