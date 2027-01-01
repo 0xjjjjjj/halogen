@@ -1827,6 +1827,40 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   SPU2 state, timers, the native layer's own state (meshes, texture cache, water, fps mode), and the card.
   Hotkeys in the window (e.g. F5 save, F7 load) plus `--load-state FILE` for tests. Gate: save in the s14 fight,
   load it 10 times, every load reaches the same frame hash within N frames on Linux headless; det unchanged.
+- [ ] **57. Enhanced renderer in the live window: stop-motion in the cutscene, ice mash and camera turns.** OWNER
+  AGENTS. Owner laptop playtest 2027-01-01 (play-fight.bat, live window, often maximized): the original renderer runs
+  fine; the enhanced one "starts off great", then from the mini-boss cutscene on, mashing the ice spell and turning
+  the camera, drops to "sub 10 fps", the character jumping between positions. Our offscreen runs held ~60 efps.
+  **Gate:** regress --win all pass (det 336/336); laptop WINDOWED A/B vs main through the cutscene, ice mash and a
+  walk: efps mean/min, pictures shown per second, presents/s, busy, gs_wait, GPU load. PROVISIONAL 2027-01-01
+  (agent/livewin; vendor parallel-gs at 7f7fd6c for the item 58 merge, PS2Recomp unchanged).
+  - Windowed runs on the laptop: `tools/blade_window.sh` (scheduled task in the owner's session, `/it`; maximize,
+    display wake, nvidia-smi, pad file; docs/native-render.md "Windowed runs on the laptop"), `tools/blade_summ.py`.
+    `HALOGEN_TEST_TELEPORT=142.4,4140.2,-116.0` + stick west fires the cutscene every run. play.bat keeps
+    `logs\last.log` / `prev.log` of every owner run (FPLOG 1,ppos).
+  - Cause (owner's own log and ours): efps stayed 53-60 while the window showed 2-10 new pictures per second. Each
+    Vulkan picture is finished on the texture tap worker behind the frame's GS stream, one capture at a time; when
+    the worker fell behind (queue at its 96 MB cap, host textures thrashing the 512 MB cap) the picture rate became
+    1 / backlog. The worker was behind because world draws re-decode 2.5-3.8 GB of texels per 300 frames in these
+    scenes (crops of T8 atlas pages whose content changes as tiles stream in), plus re-decodes of textures moved to
+    another slot. Not the GPU (16-25% busy), not the swapchain, GSLOCK 4, lighting or the pacer.
+  - Fixes (default on): captures pipelined (`HALOGEN_GPU_PIPE=4`); a backlogged tap (> 16 MB) reuses a key's image
+    from <= 8 tap frames ago (`HALOGEN_GPU_TEX_STALE`); slot-free source key (`_SRCKEY`) and image id from it
+    (`_SRCID`); CLUT reload memo (`_CLUTMEMO`). FPLOG: `gfps`/`tapq` on the fplog line, `tapstat`, `samptap`.
+  - Laptop windowed A/B (rows r6.57), one merged exe, the five switches off (main's behaviour) vs on, same teleport
+    and pads, shown pictures per second mean/min at t >= 30 s: cutscene + mash 55.73/5.60 -> 60.12/59.35; camera
+    sweep + mash 22.89/2.00 -> 58.60/51.96 (efps 52.85/43.97 -> 60.13/59.93); the same maximized (1920 x 1027)
+    19.58/2.00 -> 57.25/40.59 (efps 50.56/39.37 -> 60.16/59.79); walk 59.81/56.76 -> 60.15/59.95. Pipeline depth
+    1 / 2 / 4 (camera sweep): 39.45 / 49.41 / 58.12 shown. GPU 13-24% busy throughout.
+  - Left: (1) the pipeline adds latency while the tap is behind (G/H agreement in the offscreen sweep 0.922 main,
+    0.858 branch, 0.946 with PIPE=1): the G picture lags by the backlog (<= 17-33 MB here); lowering the 16 MB
+    stale threshold or a cheaper tap (texel decode 15%, hashing 14%, image uploads 15-22%) would cut it. (2) The
+    grey-ground flash between loading/death screens was not reproduced (offscreen s14:3 load: G and H fade in the
+    same; white/untextured draws 0 in every log); needs a death or area change with FPLOG in the owner's log.
+    (3) With the laptop display asleep (vblank waits stop blocking, refresh 16 ms) both main and branch stall the
+    window pipeline (0 pictures, gs_wait 60%): the host holds gsMutex across a blocking present; only seen with the
+    display off (blade_window.sh wakes it first).
+
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
   Partial run 2026-12-29 on the Demon Stone prototype already in `bin/` (SLUS_208.04, Stormfront's licensed

@@ -2049,23 +2049,41 @@ scenario: CIRCLE every 40 engine frames while walking west, and the right stick 
 
 ### Laptop A/B, windowed (1280 x 896 unless noted), back to back, t >= 30 s, 150 s each
 
-main = this branch's base (79fcaa9) built here, `halogen-windows-host.livewin-main.exe`; teleport + west walk
-with CIRCLE mash (cut), plus right-stick sweeps (cam), the pad_nw6 walk from the save stone (walk); rows r6.57.
+One exe (this branch merged with main 40bab75) with the five switches off (`HALOGEN_GPU_PIPE=1
+HALOGEN_GPU_TEX_STALE=0 _SRCKEY=0 _SRCID=0 _CLUTMEMO=0`, main's behaviour) and on, the same teleport and pads:
+west walk with CIRCLE every 40 frames into the cutscene (cut), the same with right-stick sweeps every 90 frames
+(cam), and the pad_nw6 walk from the save stone (walk); rows r6.57. (An earlier A/B against main's exe started
+main at the save stone: main has no teleport, so those main rows are a different, lighter scene.)
 
-| scene | exe | efps mean / min | shown / s mean / min | flip p99 | busy ms | tap queue max |
+| scene | fixes | efps mean / min | shown / s mean / min | flip p99 | busy ms | tap queue max |
 |---|---|---|---|---|---|---|
-| cut | main | 59.95 / 53.58 | 52.62 / 3.40 | 65 ms | 10.75 | - |
-| cut | branch | 60.18 / 59.95 | 60.15 / 59.40 | 22 ms | 8.83 | 10.8 MB |
-| cam | main | 59.35 / 49.96 | 45.43 / 2.40 | 109 ms | 11.06 | - |
-| cam | branch | 60.17 / 59.94 | 58.12 / 51.16 | 29 ms | 8.76 | 22.4 MB |
-| cam, maximized 1920 x 1027 | main | 56.92 / 40.59 | 26.45 / 2.20 | 242 ms | 13.75 | - |
-| cam, maximized 1920 x 1027 | branch | 60.15 / 59.95 | 57.18 / 47.96 | 35 ms | 9.04 | 32.8 MB |
-| walk | main | 60.17 / 59.95 | 60.10 / 58.60 | 21 ms | 7.58 | - |
-| walk | branch | 60.14 / 59.95 | 60.12 / 59.95 | 21 ms | 5.77 | 1.8 MB |
+| cut | off | 60.07 / 57.39 | 55.73 / 5.60 | 46 ms | 9.50 | 26.9 MB |
+| cut | on | 60.16 / 59.95 | 60.12 / 59.35 | 23 ms | 9.27 | 12.2 MB |
+| cam | off | 52.85 / 43.97 | 22.89 / 2.00 | 352 ms | 14.45 | 96.2 MB |
+| cam | on | 60.13 / 59.93 | 58.60 / 51.96 | 30 ms | 8.74 | 18.7 MB |
+| cam, maximized 1920 x 1027 | off | 50.56 / 39.37 | 19.58 / 2.00 | 367 ms | 16.51 | 96.1 MB |
+| cam, maximized 1920 x 1027 | on | 60.16 / 59.79 | 57.25 / 40.59 | 34 ms | 8.24 | 52.8 MB |
+| walk | off | 60.18 / 59.95 | 59.81 / 56.76 | 22 ms | 6.07 | 2.3 MB |
+| walk | on | 60.14 / 59.95 | 60.15 / 59.95 | 20 ms | 7.39 | 2.0 MB |
+| cam | main 40bab75 + teleport only | 56.08 / 47.36 | 26.43 / 2.00 | 300 ms | 12.56 | - |
+| cut | main 40bab75 + teleport only | 59.93 / 52.78 | 54.33 / 6.40 | 64 ms | 10.82 | - |
 
-pps 239-242 (core presents at the 240 Hz refresh) and GPU utilization 16-25% in every run.
+pps 237-245 (core presents at the 240 Hz refresh) and GPU utilization 13-24% in every run.
 
 G/H check (offscreen, same teleport + sweep, 20 pairs at presents 2400-5250): main median 0.922; branch 0.858;
 branch with `HALOGEN_GPU_PIPE=1` 0.946; branch with `HALOGEN_GPU_TEX_STALE=0` 0.871. The stale reuse does not cost
 picture agreement; the pipeline does: the G picture lags the scanout by the tap backlog while the camera turns
 (the worst pair shows the same view shifted, no wrong textures).
+
+Pipeline depth, windowed camera sweep (shown per second mean / min): `HALOGEN_GPU_PIPE=1` 39.45 / 14.19, 2 49.41 /
+29.19, 4 (default) 58.12 / 51.16.
+
+### Left
+
+- Latency while the tap is behind (the G/H lag above); a lower stale threshold or a cheaper tap (texel decode
+  15%, hashing 14%, image uploads 15-22% of the worker) would cut it.
+- The grey ground flash between loading or death screens: not reproduced (offscreen s14:3 load, G and H fade in
+  alike; no white or untextured draws in any log). Needs a death or area change in the owner's FPLOG log.
+- With the laptop display asleep the DXGI vblank wait stops blocking (refresh reads 16 ms) and main and this
+  branch both stall the window (0 pictures, gs_wait 60%): the host holds gsMutex across a blocking present.
+  Seen only with the display off; `tools/blade_window.sh` nudges the mouse first (`tools/blade_wake.ps1`).
