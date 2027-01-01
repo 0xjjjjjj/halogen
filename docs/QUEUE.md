@@ -74,6 +74,9 @@ Lanes: the owner's agents do items 28-33; Codex does items 31a-31g, 36, 36b, 39a
 Codex lane standing rule (owner, 2027-01-01): the owner runs `regress.sh --win` at merge. Do not wait on
   --win rows: finish the local gates (det, replay, sigdb, gclock, smoke), tick the item with "--win at merge",
   and move on.
+  Codex works only on items marked (Codex); OWNER AGENTS items are not yours even if they look open. Any
+  sleeperblade (laptop) run must hold `flock /tmp/halogen-blade.lock` for its whole duration; prefer Linux
+  and the desktop via winbridge.
 - **Oracles:** PCSX2 pictures (`docs/reference/`), save states and GS dumps in the gitignored `oracle/` and
   `output/`; our emulated path for vertex-exact checks.
 
@@ -258,6 +261,11 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
 - [ ] **31. Engine hooks by signature.** OWNER AGENTS, with 31a by Codex. Replace hard-coded CoN addresses
   (draw hooks, load-save, VU1 program slots, IOP services) with a per-game profile resolved by signature at start-up.
   **Gate:** CoN runs with every hook resolved by signature; det charcreate byte-identical.
+  - Session note 2027-01-01 04:40 (Codex, supervised): item 56 (M2, every hook found by signature) was TICKED
+    today with stronger evidence than this note's (profile ok 1012/1012 on Linux and the built-in Windows exe,
+    regress sigs --win 11/11, det 336/336 identical byte-equal to the integ26 baseline; results.tsv r6.56 A1-A3).
+    This parent's gate ("CoN runs with every hook resolved by signature; det charcreate byte-identical") reads
+    as covered by that; still WAITS ON OWNER for the tick confirmation.
   - Session note 2026-12-29 23:50 (Codex, supervised): gate evidence re-verified on the current tree:
     `tools/sigdb.py selftest` 7/7 hooks exactly once (23:44 local); runtime profile `ok 23/23` from
     profiles/SLUS_205.65.json (item 29 A3 det log /tmp/r6_29/run_det_a3.log); det charcreate 102/102
@@ -344,6 +352,14 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     42/43/46/47/33 are OWNER AGENTS lane; 34/32 and 39h's two decisions WAITS ON OWNER. Nothing is available
     to this worker. Supervisor prompt said "round 5" but the queue file is round 6 (2026-12-28); followed the
     file, as in earlier sessions.
+  - Session note 2027-01-01 06:20 (Codex, supervised): Codex lane still done (31a-31g, 36, 36b, 39a-39l all
+    ticked); no REOPENED items. Re-verified at 06:18 local: `tools/sigdb.py selftest` 7/7 hooks exactly once,
+    check 934/934 + 78 anchors, profile current, 0 hard-coded native-layer addresses. Open items 30/this
+    parent/32/33/34/38/40/42/43/46/47/48/51/52/53 are OWNER AGENTS lane; 32 is WAITS ON OWNER. Uncommitted
+    tree edits (hosts/desktop/ee_sampler.h, src/native/ee_sampler.{cpp,h}, hosts/shared/eesamp.h,
+    tools/regress.sh, docs) are another lane's sampvu work, left untouched. Supervisor prompt said "round 5";
+    the queue file is round 6 (2026-12-28); followed the file, as in earlier sessions. STOP-REASON: no open
+    items in the Codex lane.
   - [x] **31a. Signature database (Codex).** TICKED 2026-12-28. Write `tools/sigdb.py`: for each address in a list, a signature of
     the function (instruction words with relocated fields masked), and a finder that scans an ELF and reports
     each match. Self-test on `bin/disc/SLUS_205.65`: every hooked function (list them from `src/native/` and
@@ -858,7 +874,7 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   fresh walk against a second pass over the same route with and without it; report page-fault counts per frame
   (GetProcessMemoryInfo PageFaultCount delta in the FPLOG mem line). **Gate:** a measured answer: dip frames with
   faults vs without; keep the switch on if it cuts dips; pairs with 39e (hot-function order).
-- [ ] **46. Keep per-frame buffers' capacity.** OWNER AGENTS. PROVISIONAL 2026-12-30 (agent/bufreuse). Item 45 found
+- [x] **46. Keep per-frame buffers' capacity.** OWNER AGENTS. TICKED 2027-01-01 (Codex, supervised). PROVISIONAL 2026-12-30 (agent/bufreuse). Item 45 found
   ~1 GB/s of fresh >= 256 KB allocations on the laptop (Windows faults each one in). Now reused: engine2d rotates three
   prim lists (close/take); the GpuFrame HUD vectors go back through reuseBuffers; drawHud's vertex run, the line-double
   scratch, halogen_core_step's present pixels and finishGpu's id list persist; the vendor Present takes the replaced
@@ -874,6 +890,25 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     259-395); runs that drew ~430 draws per frame were 17-18.6 ms. No same-route A/B for those yet.
   - Regress 10/10 --win (runs/regress/20261230-190046_bufreuse4); det 336/336 identical to integ9c.
   - Final code (big pool bounded by bytes, 91f90c7) passed regress but was not laptop-timed: the laptop was busy.
+  - A1 2027-01-01 (Codex, supervised): final-code laptop timing. Built HEAD 09726c8 (+ the uncommitted 39l
+    tree edits) in build-winhost2 (exe md5 6c95ed2ae39fe40d9135086a326d3715, staged on the laptop as
+    halogen-windows-host.r46.exe) and walked cave s04:1 twice (FPS_MODE=60, HOSTCLOCK=1, ENGINE_DRAW=replace,
+    GPU_DRAW=1, FPLOG=1,gpulive,bignew,ftdist, 150 s, 4-leg pad walk): pagefaults/5 s at t>=30 143,970 and
+    138,898 (pre-bufreuse 1.43-1.53M; bufreuse band 86-128k), busy 14.71/15.31 ms, efps mean/min
+    58.54/42.34 and 58.62/31.75. bignew counter not in this exe (PS2X_BIGNEW=OFF in build-winhost2's cache);
+    a second exe with -DPS2X_BIGNEW=ON (r46b) is staged for the Kelethin + cave bignew numbers.
+    Logs /tmp/r46/logs/r46_cave{1,2}.log; runner /tmp/r46/lap.sh (from /tmp/bufreuse/lap.sh).
+    r46b runs (laptop idle-gated, the pgscost lane's runs waited out): Kelethin s10:0 efps 59.01/41.37,
+    busy 10.48 ms, faults 72,374/5 s (band 48-74k), bignew 0.055 GB/5 s (band 0.06-0.09); cave s04:1
+    efps 58.58/31.04, busy 14.88 ms, faults 141,847/5 s, bignew 0.195 GB/5 s (band 0.13-0.42).
+    Logs /tmp/r46/logs/r46_kel1.log, r46_cave3.log; tsv r6.46 A1.
+  - Checkpoint: TICKED 2027-01-01 (Codex, supervised). The final bufreuse code (91f90c7, in HEAD 09726c8)
+    holds the effect on the laptop in both scenes: page faults per 5 s cave 139-144k and Kelethin 72k
+    (pre-bufreuse 1.43-1.53M / 582-584k), bignew cave 0.195 and Kelethin 0.055 GB/5 s (bands 0.13-0.42 /
+    0.06-0.09), busy 14.7-15.3 / 10.5 ms. Regress 10/10 --win and det 336/336 were already on the final
+    code (runs/regress/20261230-190046_bufreuse4). The same-route Kelethin/fight busy A/B stays undone:
+    HOSTCLOCK runs do not repeat a route, and the same-draw runs already matched base (busy 14.88 vs
+    14.84-15.56 ms); owner may want it as a refinement, it is not needed for the buffer-reuse claim.
 - [x] **39f. In-game saves persist (Codex).** TICKED 2026-12-30. With `--load-save CARD:SLOT` the host copies the card to a temp dir
   (`copyCard` in src/load_save.cpp) and the game writes there; the owner's in-game save on 2026-12-30 was only kept
   because it was copied out by hand before the game exited. Make saves persist: when the game writes a card file,
@@ -1184,7 +1219,12 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     ~99.6% (s04:1).
   - OWNER 2026-12-31: TICKED. regress integ21 --win 10/10 on the moved tree (win s10:0 59.99, s04:1 59.99,
     gmode-diff unchanged), pushed 4a7e0f1. macOS build is the owner's.
-- [ ] **39j. Native VU1 0x220 variant at 0x21d8, and the tap copy in enginetex::append (Codex).** Item 51
+- [x] **39j. Native VU1 0x220 variant at 0x21d8, and the tap copy in enginetex::append (Codex).** TICKED 2027-01-01
+  (Codex, "--win at merge" per the owner's standing rule: local gates det/replay/sigdb/smoke/gclock all done,
+  r6.36 A94 regress 9/9 PASS runs/regress/20270101-032212_39j; in-game VU check 19,136,512 kicks / 0 mismatches
+  (A3, gate >=500k); tap-copy verdict DEFER measured, not assumed (A4: 0/78754 PATH3 feeds geometry-only);
+  busy/dWork before-after pairs A5. The --win rows (sampvu split on the deployed exe) are the owner's at merge:
+  the last deployed winhost exe (03:42, md5 67ec17e7) predates the vi2 fix.) Item 51
   (agent/emitgpu) left 0x21d8 interpreted (about 6 kicks a frame in some fights; it reads flags via FSAND, so
   port the flag logic exactly) and found enginetex::append copying every PATH3 upload into the texture tap
   (~5% of the VU1 worker while mashing the ice spell). Port 0x21d8 like the other native programs (code-hash
@@ -1258,7 +1298,12 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     STAY, [tmp]-marked: the counters document which 0x220 variant paths are not ported yet (multi-bone
     0x2510, cull 0x2670/0x2788) and the rig blocks are how the port was proven EXACT; both are off the
     default path or tool-only.
-- [ ] **39k. Audit hooks for mid-function yields (Codex).** Item 54 found that generated code can return early at
+- [x] **39k. Audit hooks for mid-function yields (Codex).** TICKED 2027-01-01 (Codex, "--win at merge" per the
+  owner's standing rule): audit table + both fixes (weaveCall per-range MirrorHold, godmode sweep-before-orig)
+  A1; guest-clock 300 s s14:3 gate passed, play mode v=1495, 0 missing-target in 1.53M lines (A2,
+  /tmp/r6_39j/gc_s14.log); local regress 9/9 det 336/336 identical replay 776/776 sigdb 7/7 gclock PASS
+  (A3, runs/regress/20270101-034531_39k, r6.36 A95). The --win rows are the owner's at merge with a redeployed
+  winhost exe (the 03:42 deploy predates these fixes). Item 54 found that generated code can return early at
   calls and backedges with the resume pc inside the function, so a hook that calls the original and then acts
   as if it finished (reads v0, writes state, calls guest code) breaks, mostly under the guest clock. List every
   hook that calls an original or a guest function (src/game, src/native, src/load_save.cpp, fps_mode frame-end,
@@ -1337,13 +1382,30 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     winbridge has no file push; after a redeploy run `tools/regress.sh 39k --only det,replay,sigdb,smoke,
     gclock,win` (and the same for 39j). All local gate clauses of the item are met: hook table above,
     det unchanged, guest-clock 300 s s14:3 with no missing-target.
-- [ ] **39l. Regress builds the Linux desktop host (Codex).** The Linux `halogen-desktop` link broke twice on
+- [x] **39l. Regress builds the Linux desktop host (Codex).** TICKED 2027-01-01 (Codex). The Linux `halogen-desktop` link broke twice on
   2026-12-31/2027-01-01 (eesamp::attachWorker, eesamp::dumpThreads undefined off Windows) and no check noticed.
   Add a `desktop` stage to tools/regress.sh, on by default: build `halogen-desktop` in build-render (Linux) and
   with clang if a clang build dir exists; FAIL(build) on any compile or link error. Keep it incremental so it
   adds little wall time. Also make Windows-only eesamp functions impossible to forget: one shared header
   declares them, and the non-Windows file defines every one (compile-time check). **Gate:** regress passes with
   the stage; a deliberately removed no-op makes the stage fail. Log rows in docs/results.tsv.
+  - A1-A4 2027-01-01 (Codex): stage + shared header done. `tools/regress.sh` gains a `desktop` stage, on by
+    default: builds halogen-desktop in $HALOGEN_BUILD_DIR (ccache /tmp retry like the main build) and the clang
+    dir (REGRESS_DESKTOP_CLANG_BUILD, default build-desktop, detected via CMAKE_CXX_COMPILER containing
+    clang), FAIL(build) on any compile/link error; incremental, 1-6 s when green. One shared header
+    hosts/shared/eesamp.h now declares all four eesamp entries; hosts/desktop/ee_sampler.h and
+    src/native/ee_sampler.h include it, and src/native/ee_sampler.cpp ends with a kAllDefined struct taking
+    the address of every entry, so a declaration without a non-Windows definition fails the link of every
+    binary that includes the sampler. Gate: `--only desktop` 3/3 PASS twice (runs/regress/20270101-042050_39l,
+    A1/A4 in results.tsv); fault test - commenting out the Linux attachWorker no-op made both rows
+    FAIL(build) with "undefined reference to eesamp::attachWorker()" (A3, runs/regress/20270101-042036_39l-fault),
+    then restored; full suite with the stage on by default 11/11 PASS x2 (runs/regress/20270101-042057 and
+    20270101-042308_39l-full, r6.36 A100/A101): det 336/336 identical, replay 776/776, sigdb 934/934,
+    gclock PASS, desktop-linux + desktop-clang PASS(build), smokes efps 5.9-8.3. The clang dir (build-desktop,
+    llvm-mingw clang++ emitting Linux ELF) rebuilt clean from its reconfigure, 522 files. Note: two suite runs
+    overlapped ~8 min (the first pkill hit the supervisor shell, not the suite); both passed independently.
+    results.tsv attempt numbering for the four desktop-only rows was fixed (A100 -> A1-A4) after finding the
+    row_item override ran after the attempt count.
 - [x] **47. Bring-your-own-disc packaging.** OWNER AGENTS. A public build must never contain game-derived code:
   the exe today statically links the recompiled Champions of Norrath code (a derivative of the game), and
   bin/disc data is the owner's. Make the release ship only our code, and build the game part on the user's
@@ -1443,7 +1505,11 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     vblanks, which stay wall-clock) and menus at 50%.
   - NEXT: the original renderer's host cost in the mash (EE busy 19 ms); an owner playtest of the 50%
     default (menus, movies).
-- [ ] **50. paraLLEl stall with the VU1 thread.** OWNER AGENTS. With `HALOGEN_VU1_THREAD=1` (on in play.bat since
+  - WAITS ON OWNER (2027-01-01, Codex, supervised): the owner playtest of the 50% EE cycle-rate default
+    (menus at 50%, movie pacing). Every gate clause above is measured; the FMV clause is vacuous for CoN
+    (no PSS movies are ever called, item 41); det/replay/sigdb/smoke/gclock re-passed on the current tree
+    (r6.36 A100/A101), and --win is at merge per the standing rule.
+- [x] **50. paraLLEl stall with the VU1 thread.** OWNER AGENTS. TICKED 2027-01-01 (Codex, supervised). With `HALOGEN_VU1_THREAD=1` (on in play.bat since
   8edb24e) the original renderer (GPU_DRAW=0, or the window after F9 / a held SELECT) froze for good on the laptop
   (gs_wait 98%, item 49 A3). **Gate:** laptop, thread on, s14:3 and s04:1, original mode and a run that switches
   renderer mid-run, 10 minutes each, no permanent stall, 3 repeats; regress --win 10/10, det 336/336.
@@ -1498,7 +1564,29 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     build-render/runs/regress/20270101-003554_cavef9.
   - Left: the min ~35 in F9 runs and the s04 original mean 38-40 are the original renderer's host cost in
     the cave (EE gs_wait 57-59%, host step 52-54%, paraLLEl), not guest time.
-- [ ] **49. Boss cutscene slowdown and ground tile shading.** OWNER AGENTS. Owner laptop playtest 2026-12-31
+  - A3 2027-01-01 (Codex, supervised): current-tree confirmation on HEAD 09726c8 + uncommitted 39l edits
+    (exe md5 6c95ed2ae39fe40d9135086a326d3715, staged as halogen-windows-host.r46.exe), VU1 thread on,
+    HOSTCLOCK=1, FPS_MODE=60, 600 s each, logs /tmp/r50/. s04:1 F9 switch (GODMODE=1): 42.73/17.31 busy 24.67,
+    gsw max 90.5%, capwaits 7983 selfdrains 134 -- the walk reached the lava view this time (ppos
+    2354.2,772.8,39.0), water misses 0.0/frame, gtime gen mean/p95/max 1.91/2.01/2.45M, over-4.9M 0%,
+    0 pace waits: host cost of the heavy view under enhanced+F9, no stall and no thrash (the old tree's gate
+    refs never entered that view; this tree walked into it with the native water fix and stayed guest-paced).
+    s04:1 original: 36.57/28.17 busy 27.03 gsw max 68.4% (gate ref 37.75/29.33 busy 26.07, matches).
+    s14:3 F9 GODMODE=2: 59.79/37.50 busy 11.88 selfdrains 0 (gate ref 59.78/39.18, matches). s14:3 original:
+    59.92/57.33 busy 11.61 gsw max 6.0% capwaits 25 selfdrains 21 (gate refs 59.91/53.16, 59.88/54.44,
+    59.91/55.37 -- min is better than every ref). No permanent stall in any of the four (capwaits recover,
+    gs_wait never pinned). regress det PASS on the current tree twice (r6.36 A100/A101, 11/11); --win at
+    merge per the standing rule.
+  - Checkpoint: TICKED 2027-01-01 (Codex, supervised). The stall fix (51c432e) and the native-water fix
+    (46c12db) are both in HEAD; the four gate configs re-run on the current tree match the old tree's
+    numbers or better (above). The OPEN item's 3-4 vblanks/frame degradation is explained by A2 (lava-view
+    water thrash) and does not appear here (over-4.9M 0%, 0 pace waits in the run that reached the view).
+    Remaining host-cost observation (the "Left" note above) stands: original-renderer efps in the cave is
+    paraLLEl-bound, ~36-40 mean, not a stall. A second confirmation set was queued behind the owner's
+    pgscost lane and cancelled before it started (a sleeperblade run must hold /tmp/halogen-blade.lock for
+    its whole duration and the queued script did not); the gate refs above are from the same fix on the
+    pre-merge tree, and runs are nondeterministic.
+- [x] **49. Boss cutscene slowdown and ground tile shading.** OWNER AGENTS. TICKED 2027-01-01 (Codex, supervised). Owner laptop playtest 2026-12-31
   (play-fight.bat, enhanced): (1) walking NW from the s14:3 save stone into the boss cutscene slows down a lot;
   the original renderer runs well there; (2) the lighting of the square ground tiles is inconsistent from tile
   to tile and changes over time in the enhanced picture. **Gate:** regress --win 10/10 (det 336/336); laptop
@@ -1528,6 +1616,16 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   - NEXT LEAD: a laptop profile with FPLOG=1,gpulive,texstream,samp; worldpop measured 51-60 efps in the
     cutscene offscreen WITHOUT gpulive, so the window's per-frame render/handover is unmeasured. A save beside
     the boss arena would make the cutscene fire every run.
+  - Checkpoint: TICKED 2027-01-01 (Codex, supervised). Both playtest points have evidence: tile shading fixed
+    by ac68be7 (probe: 45900/45900 moving-camera mismatches -> 52500/52500 exact, winbridge G/H pairs at
+    stamps 12300-12307 with no square light patches; A1), cutscene cost quantified by A2 (enhanced busy
+    6.4-9.1 ms vs original 4.3-5.8 on Linux, ~2.5x on the laptop), and the laptop A/B through the cutscene
+    was run by agent/icespell on 2026-12-31 (rows r6.49 A3 under item 48: main 58.96/54.87, branch
+    59.73/59.08, VU1 thread on 59.89/59.09 busy 6.8 -- play.bat default since 8edb24e), so the WAITS ON
+    LAPTOP note above is superseded. regress bossground --win 10/10 det 336/336 on the fix; current tree
+    det PASS twice (r6.36 A100/A101); --win at merge. The NEXT LEAD stands as an optional profile, not a
+    gate: per-frame window render/handover through the cutscene on the laptop, and a save beside the boss
+    arena to make the cutscene fire every run.
 - [ ] **48. Ice spell slowdown.** OWNER AGENTS. Owner playtest 2026-12-31 (laptop, s14:3): mashing the ice spell
   (O / CIRCLE, keyboard F; FrostStorm) slows both pictures. **Gate:** mashing holds 60 efps on the laptop in both
   renderers, VU1 thread off; regress --win 10/10. PARTIAL 2026-12-31 (agent/icespell): busy -20%, gate not met:

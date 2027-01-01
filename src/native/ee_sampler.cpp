@@ -444,3 +444,23 @@ namespace
     void dumpThreads(const char *) {} // FPLOG stalldump: Windows-only
 }
 #endif // __linux__
+
+// [tmp] item 39l: every entry declared in the shared hosts/shared/eesamp.h must have a
+// definition above, or any binary linking this file fails to link here. The Linux
+// halogen-desktop link broke twice (2026-12-31, 2027-01-01) on a declaration with no
+// non-Windows definition and nothing caught it until a user built the host; this makes
+// the same omission fail the build of every target that links the sampler.
+namespace eesamp
+{
+namespace
+{
+    struct AllDefined
+    {
+        void (*attach)(bool);
+        void (*attachWorker)();
+        void (*report)();
+        void (*dumpThreads)(const char *);
+    };
+    [[maybe_unused]] const AllDefined kAllDefined = { &attach, &attachWorker, &report, &dumpThreads };
+}
+}

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One-command regression suite (QUEUE round 6, item 36).
-# Usage: tools/regress.sh [LABEL] [--only det,replay,sigdb,smoke,win,gvh] [--win]
+# Usage: tools/regress.sh [LABEL] [--only det,replay,sigdb,smoke,gclock,desktop,win,gvh] [--win]
 #   --win adds the Windows-host smokes (item 36b): build+deploy halogen-windows-host
 #   (build-winhost2), then winbridge run-host for s10:0 (frames 2900-2901) and
 #   s04:1 (frames 2600-2601). Pass = rc 0, frame_N_G.png and frame_N_H.png exist,
@@ -15,6 +15,9 @@
 # then four load-save smokes (s10:0 s04:1 s10:3 s12:0), 60 s each in fast config, in parallel.
 #   gclock : (beside det) s10:0 load-save on the guest clock (HALOGEN_HOSTCLOCK unset), 120 s:
 #            play mode reached, no missing-target jump, engine frames advancing over the last 15 s.
+#   desktop: (item 39l) build halogen-desktop in HALOGEN_BUILD_DIR, plus the clang build
+#            dir (REGRESS_DESKTOP_CLANG_BUILD, default build-desktop) when it is configured
+#            with clang; FAIL(build) on any compile or link error. Incremental.
 # Smoke pass = "[profile] ok" logged, engine fps > 0 over the last 15 s, no fplog gap > 10 s.
 # Prints a PASS/FAIL table and appends one row to docs/results.tsv. Exit 0 iff all selected rows pass.
 set -u
@@ -22,7 +25,7 @@ cd "$(dirname "$0")/.." || exit 1
 # macOS has no coreutils timeout: SIGTERM after N s and exit 124, as GNU timeout does.
 command -v timeout > /dev/null || timeout() { perl -e '$t = shift; $p = fork; if (!$p) { exec @ARGV or die "exec: $!\n" } $hit = 0; $SIG{ALRM} = sub { $hit = 1; kill "TERM", $p }; alarm $t; waitpid $p, 0; exit($hit ? 124 : ($? & 127) ? 128 + ($? & 127) : $? >> 8)' "$@"; }
 label=${1:-regress}
-only=det,replay,sigdb,smoke,gclock
+only=det,replay,sigdb,smoke,gclock,desktop
 while [ $# -gt 0 ]; do
   case "$1" in
     --only) only="$2"; shift ;;
@@ -46,6 +49,32 @@ if ! cmake --build "$bd" -j8 --target halogen-render halogen-grind-replay > "$ou
     echo "BUILD FAIL"; grep -E 'error' "$out/build.txt" "$out/build2.txt" 2>/dev/null | head -15; exit 2
   fi
 fi
+fi
+# --- desktop host build (item 39l): the Linux halogen-desktop link broke twice on an
+# eesamp declaration with no non-Windows definition and no check noticed. Serial after the
+# main build (never two cmake invocations in one build dir); incremental, ~seconds when green.
+desktop_res=()
+if want desktop; then
+  dlog="$out/desktop-build.log"
+  echo "== desktop build ($bd halogen-desktop)" > "$dlog"
+  if cmake --build "$bd" -j8 --target halogen-desktop >> "$dlog" 2>&1; then
+    desktop_res+=("linux PASS(build) $bd")
+  elif CCACHE_DIR=/tmp/ccache cmake --build "$bd" -j8 --target halogen-desktop >> "$dlog" 2>&1; then
+    desktop_res+=("linux PASS(build) $bd (ccache retry)")
+  else
+    desktop_res+=("linux FAIL(build) $bd")
+  fi
+  cdir=${REGRESS_DESKTOP_CLANG_BUILD:-build-desktop}
+  if [ -f "$cdir/CMakeCache.txt" ] && grep -q 'CMAKE_CXX_COMPILER:.*clang' "$cdir/CMakeCache.txt"; then
+    echo "== desktop build (clang $cdir halogen-desktop)" >> "$dlog"
+    if cmake --build "$cdir" -j8 --target halogen-desktop >> "$dlog" 2>&1; then
+      desktop_res+=("clang PASS(build) $cdir")
+    else
+      desktop_res+=("clang FAIL(build) $cdir")
+    fi
+  else
+    desktop_res+=("clang SKIP(no clang build dir)")
+  fi
 fi
 echo "== build ok, starting checks (det/replay/sigdb in parallel)"
 
@@ -418,6 +447,13 @@ if want gclock; then
   elif [ "${gef:-0}" -le 0 ]; then st="FAIL(frozen)"; fi
   record gclock "$st" "s10:0 guest clock 120 s: play mode $gplay, missing-target $gmiss, ef +$gef in last 15 s"
 fi
+if want desktop; then
+  for line in "${desktop_res[@]}"; do
+    s=${line%% *}; rest=${line#* }; st=${rest%% *}; detail=${rest#* }
+    case "$st" in SKIP*) printf "%-8s %-6s %s\n" "desktop-$s" "SKIP" "$detail"; continue;; esac
+    record "desktop-$s" "$st" "$detail (see desktop-build.log)"
+  done
+fi
 if want gvh; then
   for line in "${gvh_res[@]:-}"; do
     [ -n "$line" ] || continue
@@ -449,6 +485,7 @@ echo "== $npass/$ntot checks pass; wall ${wall}s; logs: $out"
 row_item=r6.36
 if want win && ! want det && ! want replay && ! want sigdb && ! want smoke; then row_item=r6.36b; fi
 if want gvh && ! want det && ! want replay && ! want sigdb && ! want smoke && ! want win; then row_item=r6.39h; fi
+if want desktop && ! want det && ! want replay && ! want sigdb && ! want smoke && ! want win && ! want gvh && ! want gclock; then row_item=r6.39l; fi
 prev=$(grep -c "	${row_item}	" docs/results.tsv 2>/dev/null || true)
 attempt="A$(( ${prev:-0} + 1 ))"
 state=$([ "$npass" = "$ntot" ] && echo PASS || echo FAIL)
