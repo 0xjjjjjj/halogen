@@ -44,9 +44,10 @@ uint32_t g_sortedDir = kSortedDir;
 
 PS2Runtime::RecompiledFunction g_runFrontEnd = nullptr;
 PS2Runtime::RecompiledFunction g_runBrowser = nullptr;
-PS2Runtime::RecompiledFunction g_loadGameBrowser = nullptr;
+uint32_t g_loadGameBrowserAddr = kLoadGameBrowser, g_runFrontEndAddr = kRunFrontEnd;
 std::string g_slotName;
-enum class State { WaitTitle, WaitBrowser, Done } g_state = State::WaitTitle;
+enum class State { WaitTitle, CallBrowser, WaitBrowser, Done } g_state = State::WaitTitle;
+uint32_t g_callerRa = 0; // runFrontEnd's return address while MC_LoadGameBrowser runs
 int g_stableCalls = 0;
 uint32_t g_lastNm = 0xffffffffu, g_lastMenu = 0;
 // Play-mode report (item 37): after the pick, the first 120 vblanks with all three flags clear.
@@ -67,64 +68,69 @@ uint32_t rd32(const uint8_t *rdram, uint32_t a)
     return v;
 }
 
-// Call a guest function from an override, keeping the override's own return state.
-void callGuest(PS2Runtime::RecompiledFunction fn, uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt,
-               uint32_t a0, uint32_t a1)
+// The slot file's sortedDir index once the browser lists it (and its header), else false.
+bool pickSlot(uint8_t *rdram, PS2Runtime *rt)
 {
-    const __m128i ra = ctx->r[31], v0 = ctx->r[2], r4 = ctx->r[4], r5 = ctx->r[5];
-    const uint32_t pc = ctx->pc;
-    SET_GPR_U32(ctx, 4, a0);
-    SET_GPR_U32(ctx, 5, a1);
-    SET_GPR_U32(ctx, 31, pc);
-    fn(rdram, ctx, rt);
-    ctx->r[31] = ra;
-    ctx->r[2] = v0;
-    ctx->r[4] = r4;
-    ctx->r[5] = r5;
-    ctx->pc = pc;
-}
-
-void runFrontEnd(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
-{
-    g_runFrontEnd(rdram, ctx, rt);
-    if (g_state != State::WaitTitle) return;
-    const uint32_t nm = rd32(rdram, g_menuNm), menu = rd32(rdram, g_menu);
-    if (nm != g_lastNm || menu != g_lastMenu) {
-        std::cerr << "[load-save] v=" << tick(rt) << " menuNm=" << nm << " menu=0x" << std::hex << menu << std::dec << std::endl;
-        g_lastNm = nm;
-        g_lastMenu = menu;
-        g_stableCalls = 0;
-    }
-    if (nm != kTitleMenuNm || menu != kTitleMenu) return;
-    if (++g_stableCalls < 30) return;  // let the title menu settle in before leaving it
-    std::cerr << "[load-save] v=" << tick(rt) << " title menu up: MC_LoadGameBrowser(0, 1)" << std::endl;
-    callGuest(g_loadGameBrowser, rdram, ctx, rt, 0, 1);
-    rdram[g_attemptLoadGame] = 1;
-    g_state = State::WaitBrowser;
-}
-
-void runBrowser(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
-{
-    g_runBrowser(rdram, ctx, rt);
-    if (g_state != State::WaitBrowser) return;
     for (uint32_t i = 0; i < kDirEntries; ++i) {
         const char *name = reinterpret_cast<const char *>(rdram + g_sortedDir + i * kDirEntrySize + kDirName);
         if (strncmp(name, g_slotName.c_str(), 32) != 0) continue;
         const char *level = reinterpret_cast<const char *>(rdram + kSlotInfoHeaders + i * kSlotInfoSize);
         static int waitHeader = 0; // headers fill after the list; pick anyway after 300 calls
-        if (level[0] == 0 && ++waitHeader < 300) return;
+        if (level[0] == 0 && ++waitHeader < 300) return false;
         if (strncmp(level, "gameComplete", 13) == 0) {
             std::cerr << "[load-save] v=" << tick(rt) << " " << g_slotName << " is a gameComplete save: the game's"
                       << " browser does not load these (runBrowser 0x254668); not picked" << std::endl;
             g_state = State::Done;
-            return;
+            return false;
         }
         std::cerr << "[load-save] v=" << tick(rt) << " browser lists " << g_slotName << " at " << i << ": picked" << std::endl;
         std::memcpy(rdram + g_browserSlot, &i, 4);
-        SET_GPR_S32(ctx, 2, 1);
         g_state = State::Done;
+        return true;
+    }
+    return false;
+}
+
+// Hooks act at entry only: generated code yields mid-function, so "after the call" is not after it
+void runFrontEnd(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
+{
+    if (g_state == State::CallBrowser) {
+        // MC_LoadGameBrowser returned here; then as the menu entry: attemptLoadGame, rest of frame
+        SET_GPR_U32(ctx, 31, g_callerRa);
+        rdram[g_attemptLoadGame] = 1;
+        g_state = State::WaitBrowser;
+    }
+    if (g_state == State::WaitTitle) {
+        const uint32_t nm = rd32(rdram, g_menuNm), menu = rd32(rdram, g_menu);
+        if (nm != g_lastNm || menu != g_lastMenu) {
+            std::cerr << "[load-save] v=" << tick(rt) << " menuNm=" << nm << " menu=0x" << std::hex << menu
+                      << std::dec << std::endl;
+            g_lastNm = nm;
+            g_lastMenu = menu;
+            g_stableCalls = 0;
+        }
+        if (nm == kTitleMenuNm && menu == kTitleMenu && ++g_stableCalls >= 30) {
+            std::cerr << "[load-save] v=" << tick(rt) << " title menu up: MC_LoadGameBrowser(0, 1)" << std::endl;
+            g_callerRa = GPR_U32(ctx, 31);
+            SET_GPR_U32(ctx, 4, 0);
+            SET_GPR_U32(ctx, 5, 1);
+            SET_GPR_U32(ctx, 31, g_runFrontEndAddr); // guest-level call, returns to this entry
+            ctx->pc = g_loadGameBrowserAddr;
+            g_state = State::CallBrowser;
+            return;
+        }
+    }
+    g_runFrontEnd(rdram, ctx, rt);
+}
+
+void runBrowser(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
+{
+    if (g_state == State::WaitBrowser && pickSlot(rdram, rt)) {
+        SET_GPR_S32(ctx, 2, 1); // picked: return 1 as CROSS on the entry does
+        ctx->pc = GPR_U32(ctx, 31);
         return;
     }
+    g_runBrowser(rdram, ctx, rt);
 }
 
 } // namespace
@@ -183,7 +189,8 @@ void install(PS2Runtime &runtime, int slot)
     g_sortedDir = profile::addrOr("sortedDir", kSortedDir);
     g_runFrontEnd = runtime.lookupFunction(fe);
     g_runBrowser = runtime.lookupFunction(rb);
-    g_loadGameBrowser = runtime.lookupFunction(gb);
+    g_loadGameBrowserAddr = gb;
+    g_runFrontEndAddr = fe;
     runtime.registerFunction(fe, runFrontEnd);
     runtime.registerFunction(rb, runBrowser);
 }

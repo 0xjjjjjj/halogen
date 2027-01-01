@@ -1429,10 +1429,32 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   - OPEN: HALOGEN_HOSTCLOCK=0 (play-original settings, and guest clock alone on the fast path) crashes the guest
     right after the load-save title menu (MC_LoadGameBrowser): `[guest-branch:missing-target] DirectJump
     target=0x19c` at ef 851/852 every run; HOSTCLOCK=1 never does. Not checked off the Mac (regress has no
-    guest-clock desktop smoke). OPEN: the window's picture itself wants an owner glance; keyboard/pad input
+    guest-clock desktop smoke). FIXED by item 54 (load-save hook, not the Mac). OPEN: the window's picture itself wants an owner glance; keyboard/pad input
     not exercised by the agent.
   - Linux note: hosts/desktop/main.cpp references eesamp::attachWorker (sampvu) but src/native/ee_sampler.cpp's
     Linux arm does not define it either, so the Linux halogen-desktop link is expected to fail at main.
+- [x] **54. Guest-clock --load-save crash at 0x19c.** OWNER AGENTS. TICKED 2026-12-31 (agent/guestclock). Without
+  HALOGEN_HOSTCLOCK (the guest clock, play-original.bat), every `--load-save` run jumped to missing target 0x19c
+  right after the title menu (ef ~851, every save, Linux/macOS/Windows; PARKING r6.39d and r6.39g side finding).
+  - Root cause: src/load_save.cpp, not the clock. The runFrontEnd hook called the original and then acted as if
+    it had returned, but generated code yields at calls and backedges and returns early with the resume pc
+    inside. On the guest clock every hooked call yielded (5 of 5 probed: pc 0x165e10, 0x193538, 0x3044fc,
+    0x191300), and the host's nested MC_LoadGameBrowser call yielded too (at pushPause 0x25b970); callGuest then
+    restored pc, leaving MC_LoadGameBrowser's frame on the stack and runFrontEnd's epilogue loading $ra from
+    the wrong slot (0x19c, sp 0x1fffc40, crash reached via drawTexture's return). The host clock only made the
+    first segment finish more often. runBrowser's "force v0 after the original" had the same flaw.
+  - Fix: both hooks act at entry only. runFrontEnd: after 30 stable title entries the guest is sent into
+    MC_LoadGameBrowser(0, 1) with $ra = runFrontEnd's entry; the return lands in the hook, which restores the
+    caller's $ra, sets attemptLoadGame and runs the frame (the game's own order at 0x1c8ed8). runBrowser:
+    once the slot lists, return 1 with browserSlot set without running that frame.
+  - Gate: 5 min guest clock, no missing-target. Linux headless plain config: s10:0 play mode v1310, ef 2154 at
+    t 281; s04:1 v1498, ef 2264; s14:3 v1489, ef 2648 (plain config is ~4 efps there); plain boot ef 13674
+    (51 efps) (/tmp/gc/f_*.log). Windows desktop (winbridge, FPLOG only): s10:0 ef 17146 at t 296 (58 efps),
+    s04:1 ef 10436 (31), s14:3 ef 14556 (43) (/tmp/gc/win_gc_*.host.log). Pre-fix binary on the new smoke:
+    missing-target 1, no play mode (/tmp/gc/old_gclock.log).
+  - Regress: new `gclock` check (default on, runs beside det): s10:0 guest clock 120 s, pass = play mode,
+    no missing-target, engine frames advancing over the last 15 s. `tools/regress.sh guestclock --win` 11/11
+    (the usual 10 plus gclock), det 336/336 identical, replay 776/776, win s10:0/s04:1 60.0 efps.
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
   Partial run 2026-12-29 on the Demon Stone prototype already in `bin/` (SLUS_208.04, Stormfront's licensed
