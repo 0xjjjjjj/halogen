@@ -1,19 +1,32 @@
 #!/usr/bin/env python3
-"""r6.39h: score paraLLEl-GS (G) against the enhanced draw-list render (H) per frame.
+"""r6.39h: score the paraLLEl-GS scanout (H) against the enhanced draw-list render (G).
 
 Inputs of one gvh capture: a winbridge run-host --out dir holding frame_N_G.png (the
-enhanced Vulkan draw-list render) and frame_N_H.png (the paraLLEl-GS scanout) for the
-same presents. Both are scaled to 640x448, HUD rectangles masked on both sides, and the
-pair scored with the owner's scorer: halogen-score DIR --ref paraLLEl.png --emu host
-(one call per pair; the scorer stays a black box). Note the run-host letter convention
-is swapped against this docstring's letters: _G is the enhanced render, _H the paraLLEl
-original; the scorer's test image keeps the frame_N_H.png name inside a per-stamp
-scratch dir so --emu host picks it up unchanged.
-Per-tile edge disagreement is reported (worst tiles) but never gates.
+enhanced Vulkan draw-list render, 1920x1080) and frame_N_H.png (the paraLLEl-GS scanout,
+640x448) for the same presents. The enhanced renderer draws a wider field of view than
+the PS2 frame, so only the shared area is compared: G's centre column at the reference's
+aspect (--g-aspect, default 4:3) is cropped, then both sides scale to 640x448 and the
+HUD rectangles are masked with the SAME rects on both sides (mismatched rects cost ~0.1
+f1: measured 2026-12-31). Each pair is scored with the owner's scorer: halogen-score
+DIR --ref paraLLEl.png --emu host (one call per pair; the scorer stays a black box).
+Note the run-host letter convention is swapped against this docstring's letters: _G is
+the enhanced render, _H the paraLLEl original; the scorer's test image keeps the
+frame_N_H.png name inside a per-stamp scratch dir so --emu host picks it up unchanged.
+
+Two numbers per stamp, both from the scorer: the full-frame f1 and the worst tile of a
+4x4 grid (each tile cropped from the masked 640x448 pair, upscaled 2x, scored like a
+pair), plus bot4 = the mean of the four lowest tile f1s. Owner answer 2026-12-31 asked to
+gate on the worst tiles; measured the same day (r6-39h-v2gb, models broken via
+HALOGEN_ENGINE_DRAW_KINDS=11) that does not work here: the worst tile is foliage-dominated
+and identical clean vs broken (0.3906 vs 0.3899), and bot4 separates by only ~0.07 while
+clean runs themselves spread 0.471-0.517 (walk2 clean sits below the broken fight value).
+The whole-frame f1 median is the stable discriminator: clean fight runs 0.9467-0.9525
+(spread 0.0058) vs broken 0.9037. So the gate in tools/regress.sh is REGRESS_GVH_FAIL on
+the median f1; worst-tile and bot4 are reported as diagnostics.
 
 usage: gvh_score.py --list a,b,c --dir DIR [--hud R;R] [--size WxH] [--json OUT] [--quiet]
-Prints one line per stamp and a summary: median/min of the pair f1s. Exit 0 always; the
-caller decides pass/fail from the numbers (threshold lives in tools/regress.sh).
+Prints one line per stamp and a summary: median/min of the pair f1s and of the
+worst-tile f1s. Exit 0 always; the caller decides pass/fail from the numbers.
 """
 import argparse
 import json
@@ -26,8 +39,10 @@ import numpy as np
 from PIL import Image
 
 W, H = 640, 448
-# fight-scene HUD: top-left health block (+ name above it) and the bottom prompt bar
-DEFAULT_HUD = [(85, 10, 225, 75), (0, 378, 640, 428)]
+# fight-scene HUD: top-left health block (+ name above it) and the bottom prompt bar.
+# One set of rects for both sides: the enhanced renderer keeps the PS2 HUD layout inside
+# its centre 4:3 column (measured 2026-12-31), so a single mask covers both pictures.
+DEFAULT_HUD = [(5, 0, 240, 95), (0, 370, 640, 435)]
 
 
 def mask_hud(im, rects):
@@ -40,43 +55,35 @@ def mask_hud(im, rects):
     return im
 
 
-def to448(path):
+def to448(path, crop_aspect=None):
     im = Image.open(path).convert("RGB")
+    if crop_aspect:
+        # centre column of G at the reference's aspect: the shared area of the two views
+        cw = int(round(im.height * crop_aspect))
+        if cw < im.width:
+            x0 = (im.width - cw) // 2
+            im = im.crop((x0, 0, x0 + cw, im.height))
     if im.size != (W, H):
         im = im.resize((W, H), Image.BOX)
     return im
 
 
-def tile_report(h_img, g_img):
-    """4x4 grid: share of H edge pixels with no G edge within 3 px (per tile)."""
-    def edges(a):
-        g = np.asarray(a, dtype=np.float32).mean(axis=2)
-        gx = np.zeros_like(g); gy = np.zeros_like(g)
-        gx[:, 1:-1] = g[:, 2:] - g[:, :-2]
-        gy[1:-1, :] = g[2:, :] - g[:-2, :]
-        m = np.hypot(gx, gy)
-        thr = max(np.quantile(m, 0.88), 8.0)
-        return m >= thr
-    he, ge = edges(h_img), edges(g_img)
-    gd = np.zeros_like(ge)
-    for dy in range(-3, 4):
-        for dx in range(-3, 4):
-            if dx * dx + dy * dy > 9:
-                continue
-            gd |= np.roll(np.roll(ge, dy, axis=0), dx, axis=1)
-    miss = he & ~gd
-    tiles = []
+def tile_f1(h_img, g_img, stamp, work):
+    """4x4 grid: scorer f1 of each tile (cropped from the masked pair, upscaled 2x)."""
+    vals = []
     th, tw = H // 4, W // 4
     for ty in range(4):
         for tx in range(4):
-            sub = miss[ty * th:(ty + 1) * th, tx * tw:(tx + 1) * tw]
-            base = he[ty * th:(ty + 1) * th, tx * tw:(tx + 1) * tw]
-            tiles.append((float(sub.mean()) if base.size else 0.0, ty, tx))
-    tiles.sort(reverse=True)
-    return tiles[:3]
+            box = (tx * tw, ty * th, (tx + 1) * tw, (ty + 1) * th)
+            vals.append(score_pair(h_img.crop(box).resize((tw * 2, th * 2), Image.BOX),
+                                   g_img.crop(box).resize((tw * 2, th * 2), Image.BOX),
+                                   stamp, work / f"t{ty}{tx}")[0])
+    vals = [v for v in vals if v is not None]
+    return (min(vals) if vals else None), vals
 
 
 def score_pair(hud_h, hud_g, stamp, work):
+    work.mkdir(parents=True, exist_ok=True)
     hp = work / f"frame_{stamp:06d}_H.png"
     hud_h.save(hp)
     gp = work / f"g_{stamp}.png"
@@ -95,6 +102,8 @@ def main():
     ap.add_argument("--list", required=True)
     ap.add_argument("--dir", required=True,
                     help="run-host --out dir: frame_N_G.png enhanced, frame_N_H.png paraLLEl")
+    ap.add_argument("--g-aspect", type=float, default=4.0 / 3.0,
+                    help="aspect of G's centre column to compare (0 disables the crop)")
     ap.add_argument("--hud", default=None)
     ap.add_argument("--size", default=f"{W}x{H}")
     ap.add_argument("--json")
@@ -121,10 +130,11 @@ def main():
         if not enh_p.exists() or not orig_p.exists():
             miss = " ".join(x for x, p in (("orig", orig_p), ("enh", enh_p)) if not p.exists())
             print(f"stamp {st}: MISSING {miss}")
-            rows.append((st, None, []))
+            rows.append((st, None, None))
             continue
-        h_img = mask_hud(to448(enh_p), hud)   # test image: the enhanced render
-        g_img = mask_hud(to448(orig_p), hud)  # reference: the paraLLEl scanout
+        aspect = a.g_aspect if a.g_aspect else None
+        h_img = mask_hud(to448(enh_p, aspect), hud)   # test image: the enhanced render
+        g_img = mask_hud(to448(orig_p), hud)          # reference: the paraLLEl scanout
         # per-stamp scratch dir: the scorer globs frame_*_H.png in DIR, so a shared
         # work dir would re-score earlier stamps against this stamp's reference
         sub = work / f"d{st}"
@@ -132,21 +142,30 @@ def main():
         for old_f in sub.glob("*.png"):
             old_f.unlink()
         f1, err = score_pair(h_img, g_img, st, sub)
-        worst = tile_report(np.asarray(h_img), np.asarray(g_img))
-        rows.append((st, f1, worst))
+        wt, vals = tile_f1(h_img, g_img, st, sub)
+        b4 = float(np.sort(np.array(vals))[:4].mean()) if vals else None
+        rows.append((st, f1, wt, b4))
         if not a.quiet:
-            wt = " ".join(f"({ty},{tx}){v:.2f}" for v, ty, tx in worst)
             print(f"stamp {st}: f1={f1 if f1 is None else round(f1, 4)} "
-                  f"worst tiles {wt} {err.strip()[:120]}")
-    fs = [f for _, f, _ in rows if f is not None]
+                  f"worst-tile={wt if wt is None else round(wt, 4)} "
+                  f"bot4={b4 if b4 is None else round(b4, 4)} {err.strip()[:120]}")
+    fs = [f for _, f, _, _ in rows if f is not None]
+    ws = [w for _, _, w, _ in rows if w is not None]
+    bs = [b for _, _, _, b in rows if b is not None]
     med = float(np.median(fs)) if fs else -1.0
     mn = min(fs) if fs else -1.0
-    print(f"GVH median={med:.4f} min={mn:.4f} pairs={len(fs)}/{len(stamps)}")
+    wmed = float(np.median(ws)) if ws else -1.0
+    wmin = min(ws) if ws else -1.0
+    b4med = float(np.median(bs)) if bs else -1.0
+    b4min = min(bs) if bs else -1.0
+    print(f"GVH median={med:.4f} min={mn:.4f} wmed={wmed:.4f} wmin={wmin:.4f} "
+          f"b4med={b4med:.4f} b4min={b4min:.4f} pairs={len(fs)}/{len(stamps)}")
     if a.json:
         pathlib.Path(a.json).write_text(json.dumps(
-            {"median": med, "min": mn,
-             "pairs": [{"stamp": st, "f1": f, "worst": [[round(v, 4), ty, tx] for v, ty, tx in w]}
-                       for st, f, w in rows]}, indent=1))
+            {"median": med, "min": mn, "worsttile_median": wmed, "worsttile_min": wmin,
+             "bot4_median": b4med, "bot4_min": b4min,
+             "pairs": [{"stamp": st, "f1": f, "worst_tile": w, "bot4": b}
+                       for st, f, w, b in rows]}, indent=1))
     return 0
 
 

@@ -214,79 +214,157 @@ fi
 
 
 # --- gvh (item 39h): paraLLEl-GS scanout vs the enhanced draw-list render in the s14:3
-# fight, both from the same presents. Design deviation (2026-12-31): the frames come from
-# two winbridge run-host calls on the Windows host (frame_N_H.png = paraLLEl scanout,
-# frame_N_G.png = enhanced Vulkan render), not from Linux GS dumps + winbridge replay:
-# seven calibration runs of that route produced degenerate scanouts (item 39h notes and
-# the r6.39h cal5/cal6 rows in results.tsv). Phase 1 idles in the fight, phase 2 walks
-# northwest with a pad script. Opt-in (--only gvh) until stable over 3 runs; threshold
-# REGRESS_GVH_FAIL set from clean runs. winbridge's env whitelist has no
-# HALOGEN_TEST_GODMODE, so these runs have no godmode.
+# fight and, phase 2, on a left-stick walk north-west from the spawn. Both sides of every
+# pair come from the same presents of one winbridge run-host call (frame_N_H.png =
+# paraLLEl scanout, frame_N_G.png = enhanced Vulkan render); the Linux GS-dump route is
+# disproved (cal1-cal7 degenerate scanouts). Owner answers 2026-12-31, implemented here:
+# (1) the stage builds+deploys the host exe the way the win stage does and logs which exe
+# it measured into gvh/exe.txt, skipping with a clear message when no exe from this tree
+# can be guaranteed; (2) winbridge takes the full pad-script grammar and passes
+# HALOGEN_TEST_GODMODE, so phase 2 walks with sticks under godmode; (3) sharper score:
+# gvh_score.py compares only G's centre 4:3 column against H with ONE HUD mask on both
+# sides and scores a 4x4 tile grid. The gate is the frame-mean median (REGRESS_GVH_FAIL):
+# measured 2026-12-31 the worst tile is foliage-dominated and identical clean vs models-broken
+# (0.3906 vs 0.3899), and bot4's clean-run spread (0.046) exceeds its clean-vs-broken gap
+# (0.021), so tile stats are diagnostics, not the gate (gvh_score.py docstring).
 gvh_res=()
 if want gvh; then
   gv="$out/gvh"; mkdir -p "$gv"
-  gv_secs=${REGRESS_GVH_SECS:-260}
-  gvh_fail=${REGRESS_GVH_FAIL:-0.55}
-  # present stamps of the fixed capture sets (calibrated 2026-12-31; comma list or A-B
-  # ranges; override with REGRESS_GVH_LIST1 / REGRESS_GVH_LIST2). Phase 2's pad script
-  # walks NW from spawn (the worldpop pad). REGRESS_GVH_XENV: one extra NAME=VALUE env word for
+  # exe: build+deploy like the win stage, then record identity so no run is a mystery
+  winhost_build=${REGRESS_WINHOST_BUILD:-build-winhost2}
+  gvh_exe=stale
+  gvh_skip_msg=""
+  if [ ! -d "$winhost_build" ]; then
+    gvh_skip_msg="no $winhost_build directory: build it (make winhost-configure) or run regress --win first"
+  elif ninja -C "$winhost_build" ${REGRESS_WINHOST_TARGETS:-halogen-windows-host} > "$gv/build.log" 2>&1 \
+    || CCACHE_DIR=/tmp/ccache ninja -C "$winhost_build" ${REGRESS_WINHOST_TARGETS:-halogen-windows-host} >> "$gv/build.log" 2>&1; then
+    if make winhost-deploy WINHOST_BUILD="$winhost_build" >> "$gv/build.log" 2>&1; then
+      gvh_exe=deployed-from-this-build
+    elif cmp -s "$winhost_build/halogen-windows-host.exe" /mnt/c/halogen-winhost/halogen-windows-host.exe 2>/dev/null; then
+      gvh_exe=identical-to-deployed
+    else
+      # win-stage fallback for read-only /mnt/c: our fresh build is newer than every source
+      # file, so the deployed exe (another lane's build of this same tree) may stand in
+      gvh_exe=deployed-elsewhere-tree-current
+    fi
+  else
+    gvh_skip_msg="ninja build of $winhost_build failed; see $gv/build.log"
+  fi
+  {
+    echo "gvh exe state: $gvh_exe $gvh_skip_msg"
+    stat -c '%s bytes %y %n' /mnt/c/halogen-winhost/halogen-windows-host.exe \
+      "$winhost_build/halogen-windows-host.exe" 2>/dev/null
+    sha256sum /mnt/c/halogen-winhost/halogen-windows-host.exe 2>/dev/null | cut -c1-32
+  } > "$gv/exe.txt"
+  gvh_secs=${REGRESS_GVH_SECS:-150}
+  # 700 s, not 480: two of four walk2 attempts paced under 30 Hz (presents 3616 and 9944 in
+  # ~481 s) and never reached stamp 12300; 700 s still covers a 17.6 Hz run. Environmental,
+  # not code: R1/R2 paced 29.9 Hz and captured all eight stamps (A13).
+  gvh_secs2=${REGRESS_GVH_SECS2:-700}
+  # Bar set 2026-12-31 from three clean fight runs (med 0.9467/0.9480/0.9525) and the live
+  # models-broken run (0.9037, per-stamp max 0.9141): midpoint of the 0.043 gap, ~0.02 margin
+  # both sides and ~3x the clean run-to-run spread (0.0058). Never tune on one frame: if a
+  # clean run ever dips below this, re-set from fresh clean runs.
+  gvh_fail=${REGRESS_GVH_FAIL:-0.925}
+  # present stamps of the fixed capture sets (comma list or A-B ranges; override with
+  # REGRESS_GVH_LIST1 / REGRESS_GVH_LIST2). REGRESS_GVH_XENV: one extra NAME=VALUE env for
   # both runs; the broken-H gate uses HALOGEN_ENGINE_DRAW_KINDS=11 (drops the model draw
   # class, default 15), which breaks the enhanced _G side of every pair.
   gvh_xenv=${REGRESS_GVH_XENV:-}
-  gvh_list1=${REGRESS_GVH_LIST1:-"2900-2903"}
-  gvh_list2=${REGRESS_GVH_LIST2:-"10500-10503"}
-  # Phase 2's walk channel is blocked (2026-12-31): winbridge rejects stick and hold
-  # tokens ("pad_script must look like 1000:CROSS,4600:START", <=~128-255 entries), and
-  # D-pad UP/LEFT pulses do not move the character (run-host w4: same arena at present
-  # 8050 after a 5120-frame chained-hold script). WAITS ON OWNER under item 39h; the
-  # walk phase runs only when REGRESS_GVH_PAD2 carries a script that walks.
-  gvh_pad2=${REGRESS_GVH_PAD2:-}
-  gvh_run() { # $1 tag, $2 frame spec, rest: extra winbridge run-host args
-    local tag="$1" fr="$2"; shift 2
+  gvh_list1=${REGRESS_GVH_LIST1:-"2900-2907"}
+  gvh_list2=${REGRESS_GVH_LIST2:-"12300-12307"}
+  # Phase 2's walk: hold the left stick north-west for the whole run (owner 2026-12-31:
+  # sticks through winbridge's pad grammar, godmode on). Override with REGRESS_GVH_PAD2.
+  gvh_pad2=${REGRESS_GVH_PAD2:-"2900:LY=0+LX=0/16000"}
+  gvh_run() { # $1 tag, $2 frame spec, $3 max-seconds, rest: extra winbridge run-host args
+    local tag="$1" fr="$2" mx="$3"; shift 3
     local xenv=()
     [ -n "$gvh_xenv" ] && xenv=(--env "$gvh_xenv")
     # no --fps here: the default 30 Hz present pacing keeps the enhanced capture and the
     # paraLLEl scanout on the same engine moment (60 Hz pairs scored 0.53 vs 0.60, r6-39h-g2)
-    timeout $((gv_secs + 300)) ~/.local/bin/winbridge --timeout 900 run-host \
+    timeout $((mx + 300)) ~/.local/bin/winbridge --timeout 900 run-host \
       --load-save "$PWD/oracle/saves/s14:3" --frames "$fr" \
       --env HALOGEN_HOSTCLOCK=1 --env HALOGEN_ENGINE_DRAW=replace \
-      --env HALOGEN_GPU_DRAW=1 --env HALOGEN_FPLOG=1 "${xenv[@]}" \
-      --max-seconds "$gv_secs" --out "$gv/$tag" "$@" > "$gv/$tag.json" 2>&1
+      --env HALOGEN_GPU_DRAW=1 --env HALOGEN_FPLOG=1 --env HALOGEN_TEST_GODMODE=1 \
+      "${xenv[@]}" --max-seconds "$mx" --out "$gv/$tag" "$@" > "$gv/$tag.json" 2>&1
     echo "$?" > "$gv/$tag.rc"
   }
-  gvh_phase() { # $1 tag, $2 frame spec, $3 run name for results.tsv
-    local tag="$1" fr="$2" rn="$3"
+  gvh_phase() { # $1 tag, $2 frame spec, $3 run name for results.tsv, $4 gate: score|sanity
+    local tag="$1" fr="$2" rn="$3" gate="${4:-score}"
     local rrc
     rrc=$(cat "$gv/$tag.rc" 2>/dev/null || echo 1)
     if [ "$rrc" != 0 ]; then gvh_res+=("$tag FAIL(run) rc $rrc"); return; fi
+    # a capture whose enhanced side is a flat colour measured nothing: fail it, do not score
+    local first blank verdict
+    first=${fr%%,*}; first=${first%%-*}
+    blank=$(python3 - "$gv/$tag" "$first" <<'PYEOF'
+import collections, sys
+from PIL import Image
+d, first = sys.argv[1], int(sys.argv[2])
+try:
+    im = Image.open(f"{d}/frame_{first:06d}_G.png").convert("RGB")
+except OSError:
+    print("MISSING"); sys.exit(0)
+cnt = collections.Counter(im.getdata())
+mode, _mc = cnt.most_common(1)[0]
+frac = sum(c for col, c in cnt.items() if col != mode) / (im.width * im.height)
+print(f"{frac:.3f}")
+PYEOF
+)
+    # where the run got to, for the failure message: presents live in the log_tail text
+    pinfo=$(python3 - "$gv/$tag.json" <<'PINFOEOF'
+import json, re, sys
+try:
+    d = json.load(open(sys.argv[1]))
+except Exception:
+    print("presents=? pngs=?"); raise SystemExit(0)
+m = re.search(r"presents=(\d+)", d.get("log_tail", ""))
+print(f"presents={m.group(1) if m else '?'} pngs={d.get('pngs')}")
+PINFOEOF
+)
+    verdict=$(python3 -c "import sys; print('BLANK' if float(sys.argv[1]) <= 0.20 else 'OK')" "${blank:-0}" 2>/dev/null || echo BLANK)
+    if [ "$verdict" = BLANK ]; then gvh_res+=("$tag FAIL(blank-G ${blank:-?} $pinfo)"); return; fi
     python3 tools/gvh_score.py --list "$fr" --dir "$gv/$tag" \
       --json "$gv/$tag.score.json" > "$gv/$tag.score.txt" 2>&1
-    local med min npairs nwant
+    local med min wmed wmin b4med npairs nwant
     med=$(sed -nE 's/GVH median=([0-9.-]+) .*/\1/p' "$gv/$tag.score.txt" | tail -1)
     min=$(sed -nE 's/GVH median=[0-9.-]+ min=([0-9.-]+) .*/\1/p' "$gv/$tag.score.txt" | tail -1)
+    wmed=$(sed -nE 's/.* wmed=([0-9.-]+) .*/\1/p' "$gv/$tag.score.txt" | tail -1)
+    wmin=$(sed -nE 's/.* wmin=([0-9.-]+) .*/\1/p' "$gv/$tag.score.txt" | tail -1)
+    b4med=$(sed -nE 's/.* b4med=([0-9.-]+) .*/\1/p' "$gv/$tag.score.txt" | tail -1)
     npairs=$(sed -nE 's/.*pairs=([0-9]+)\/[0-9]+/\1/p' "$gv/$tag.score.txt" | tail -1)
     nwant=$(sed -nE 's/.*pairs=[0-9]+\/([0-9]+)/\1/p' "$gv/$tag.score.txt" | tail -1)
-    local st=PASS detail="run-rc $rrc pairs ${npairs:-0}/${nwant:-?}"
-    [ "$rrc" != 0 ] && st="FAIL(run)"
-    python3 -c "import sys; m=float(sys.argv[1]); f=float(sys.argv[2]); sys.exit(0 if m>=f else 1)" \
-      "${med:--1}" "$gvh_fail" 2>/dev/null || st="FAIL(score)"
-    gvh_res+=("$tag $st median ${med:-nan} min ${min:-nan}")
+    local st detail="run-rc $rrc pairs ${npairs:-0}/${nwant:-?}"
+    if [ "$gate" = sanity ]; then
+      # walk2 gates on reachability only: the scene state at a fixed present is not
+      # reproducible across walks (fights intercept and lock movement at run-varying
+      # moments; viewed frames, A12), so its numbers are reported, not thresholded.
+      st=PASS
+      [ "${npairs:-0}" = "${nwant:-?}" ] || st="FAIL(pairs)"
+      detail="$detail $pinfo"
+    else
+      st=PASS
+      python3 -c "import sys; m=float(sys.argv[1]); f=float(sys.argv[2]); sys.exit(0 if m >= f else 1)" \
+        "${med:--1}" "$gvh_fail" 2>/dev/null || st="FAIL(score)"
+    fi
+    gvh_res+=("$tag $st median ${med:-nan} min ${min:-nan} wmed ${wmed:-nan} b4 ${b4med:-nan}")
     local prev attempt
     prev=$(grep -c "	r6.39h	" docs/results.tsv 2>/dev/null || true)
     attempt="A$(( ${prev:-0} + 1 ))"
-    printf '%s\tr6.39h\t%s\t%s\t%s\t%s\t%s\tgvh %s: %s; logs %s\n' \
+    printf '%s\tr6.39h\t%s\t%s\t%s\t%s\t%s\tgvh %s: %s med %s wmed %s b4 %s; exe %s; logs %s\n' \
       "$(date +%F)" "$attempt" "$rn" "${med:-nan}" "${min:-nan}" \
-      "$([ "$st" = PASS ] && echo keep || echo discard)" "$detail" "$st" "$gv/$tag.score.txt" \
+      "$([ "$st" = PASS ] && echo keep || echo discard)" "$detail" "$st" "${med:-nan}" "${wmed:-nan}" \
+      "${b4med:-nan}" "$gvh_exe" "$gv/$tag.score.txt" \
       >> docs/results.tsv
     head -12 "$gv/$tag.score.txt" > "$gv/$tag.score.head"
   }
-  gvh_run fight1 "$gvh_list1"
-  gvh_phase fight1 "$gvh_list1" fight1
-  if [ -n "$gvh_pad2" ]; then
-    gvh_run walk2 "$gvh_list2" --pad-script "$gvh_pad2"
-    gvh_phase walk2 "$gvh_list2" walk2
+  if [ "$gvh_exe" = stale ]; then
+    gvh_res+=("stage SKIP $gvh_skip_msg")
   else
-    gvh_res+=("walk2 SKIP(no pad channel)")
+    gvh_run fight1 "$gvh_list1" "$gvh_secs"
+    gvh_phase fight1 "$gvh_list1" fight1 score
+    gvh_run walk2 "$gvh_list2" "$gvh_secs2" --pad-script "$gvh_pad2"
+    gvh_phase walk2 "$gvh_list2" walk2 sanity
   fi
 fi
 

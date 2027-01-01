@@ -18,6 +18,7 @@ namespace gpudraw
         bool skinned = true;     // HALOGEN_GPU_DRAW_SKIN=0: polysets only
         bool light = true;       // HALOGEN_GPU_DRAW_LIGHT=0: vertex colour 0x80 (unlit) instead of the VU's
         uint32_t evictAge = 600; // drop GPU meshes not drawn in this many handed-over frames (0 = never)
+        bool cpuLight = false;   // the EE's colours for GPU-lit draws (HALOGEN_GPU_LIGHT_CHECK's second pass)
     };
     // HALOGEN_GPU_DRAW_SIZE=WxH[,A,B], _ASPECT=A:B or float, _SX / _SY override the GS half extents
     Options optionsFromEnv();
@@ -87,4 +88,6 @@ namespace gpudraw
     Stats &stats();
     // RGBA8 copy of a TRANSFER_SRC image (waits for the GPU)
     bool readback(Vulkan::Device &device, const Vulkan::Image &img, std::vector<uint8_t> &rgba);
+    // HALOGEN_GPU_LIGHT_CHECK: the frame with the shader's lighting and with the EE's; prints the pixel diff
+    void lightCheck(Vulkan::Device &device, const MeshCache &cache, const enginedraw::GpuFrame &frame, const Options &opt);
 }

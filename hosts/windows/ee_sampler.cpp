@@ -226,10 +226,26 @@ namespace
         CloseHandle(snap);
     }
 
+    bool vuOnly() // FPLOG token sampvu: sample the VU1 worker thread instead of the EE
+    {
+        const char *f = std::getenv("HALOGEN_FPLOG");
+        return f && std::strstr(f, "sampvu");
+    }
+
+    void attachWorker()
+    {
+        if (!wanted() || !vuOnly()) return;
+        HANDLE h = nullptr;
+        DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &h,
+                        THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, 0);
+        if (g_ee.exchange(h)) return;
+        g_thread = std::thread(loop);
+    }
+
     void attach(bool announce)
     {
         static bool announced = false;
-        if (!wanted() || announced || (g_ee.load() && !announce)) return;
+        if (!wanted() || vuOnly() || announced || (g_ee.load() && !announce)) return;
         announced = announce;
         HANDLE h = nullptr;
         DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &h,
