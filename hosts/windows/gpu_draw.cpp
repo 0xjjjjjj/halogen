@@ -230,6 +230,8 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
     vl.input_mask = 0x27u;
     vl.output_mask = 0x7u;
     vl.push_constant_size = 96;
+    vl.sets[0].storage_buffer_mask = 1u; // light rows of GPU-lit draws
+    vl.sets[0].meta[0].array_size = 1;
     fl.input_mask = 0x7u;
     fl.output_mask = 0x1u;
     Program *prog = device.request_program(kGpuDrawVert, sizeof(kGpuDrawVert), kGpuDrawFrag, sizeof(kGpuDrawFrag),
@@ -276,6 +278,7 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
     }
     // Frames without colours (older dumps): one 0x80 colour for every vertex (stride 0)
     static const uint8_t kGrey[4] = {0x80, 0x80, 0x80, 0x80};
+    static const uint8_t kGrey16[16] = {};
     BufferHandle grey;
     if (!cols)
     {
@@ -285,9 +288,30 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
         bi.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
         grey = device.create_buffer(bi, kGrey);
     }
-    auto bindColours = [&](const enginedraw::GpuFrame::Draw &d) {
-        if (cols) cmd->set_vertex_binding(1, *cols, VkDeviceSize(d.colBase) * 4u, 4);
-        else cmd->set_vertex_binding(1, *grey, 0, 0);
+    // Palette and light rows as one storage buffer (skinned draws and GPU-lit draws read it)
+    BufferHandle pal;
+    if (!frame.draws.empty() && !frame.palette.empty())
+    {
+        BufferCreateInfo bi{};
+        bi.domain = BufferDomain::Device;
+        bi.size = frame.palette.size() * sizeof(float);
+        bi.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+        pal = device.create_buffer(bi, frame.palette.data());
+        if (!pal)
+        { // allocation can fail on 8 GB cards next to paraLLEl-GS: skip this frame's skinned draws
+            static bool warned = false;
+            if (!warned) std::fprintf(stderr, "[gpudraw] palette buffer allocation failed\n");
+            warned = true;
+        }
+    }
+    // Instance 1 + 2 * row (+1: env UV): the shader lights a lit == 2 draw from its rows; 0: vertex colours
+    uint32_t drawIndex = 0;
+    auto bindColours = [&](const enginedraw::GpuFrame::Draw &d) -> uint32_t {
+        const uint32_t cpu = opt.cpuLight && drawIndex < frame.cpuCol.size() ? frame.cpuCol[drawIndex] : ~0u;
+        const uint32_t base = d.lit == 2u ? cpu : d.colBase;
+        if (cols && base != ~0u) cmd->set_vertex_binding(1, *cols, VkDeviceSize(base) * 4u, 4);
+        else cmd->set_vertex_binding(1, grey ? *grey : *cols, 0, 0);
+        return d.lit == 2u && pal && !opt.cpuLight ? 1u + 2u * d.colBase : 0u;
     };
     if (!frame.draws.empty() && (cols || grey)) // no colour buffer (out of memory): no 3D this frame
     {
@@ -307,8 +331,19 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
         pc.scale[1] = pj.sy;
         pc.scale[2] = opt.near;
         const float offX = pj.offX, offY = pj.offY;
-        for (const auto &d : frame.draws)
+        BufferHandle noRows; // no palette: the world shader's binding still needs a buffer
+        if (!pal)
         {
+            BufferCreateInfo bi{};
+            bi.domain = BufferDomain::Device;
+            bi.size = 16;
+            bi.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+            noRows = device.create_buffer(bi, kGrey16);
+        }
+        if (pal || noRows) cmd->set_storage_buffer(0, 0, pal ? *pal : *noRows);
+        for (size_t di = 0; di < frame.draws.size(); ++di)
+        {
+            const auto &d = frame.draws[di];
             auto e = cache.entries.find(d.mesh);
             if (d.skinned) continue;
             ++stats().draws;
@@ -318,7 +353,8 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
                 continue;
             }
             cmd->set_vertex_binding(0, *e->second.vbo, 0, 8 * sizeof(float));
-            bindColours(d);
+            drawIndex = uint32_t(di);
+            const uint32_t inst = bindColours(d);
             cmd->set_index_buffer(*e->second.ibo, 0, VK_INDEX_TYPE_UINT32);
             std::memcpy(pc.m, d.m, sizeof(pc.m));
             std::memcpy(pc.row, d.row, 3 * sizeof(float));
@@ -326,28 +362,12 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
             pc.scale[3] = offY;
             cmd->push_constants(&pc, 0, sizeof(pc));
             if (texProg && !bindDrawState(*cmd, cache, d)) { ++stats().noTex; continue; }
-            cmd->draw_indexed(e->second.count);
+            cmd->draw_indexed(e->second.count, 1, 0, 0, inst);
         }
         // Skinned draws (0x210 objects and characters): palette rows as one storage buffer
-        Program *skin = opt.skinned && !frame.palette.empty() ? skinProgram(device) : nullptr;
+        Program *skin = opt.skinned && pal ? skinProgram(device) : nullptr;
         Program *texSkin = skin ? texturedProgram(device, true) : nullptr;
         if (texSkin) skin = texSkin;
-        BufferHandle pal;
-        if (skin)
-        {
-            BufferCreateInfo bi{};
-            bi.domain = BufferDomain::Device;
-            bi.size = frame.palette.size() * sizeof(float);
-            bi.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-            pal = device.create_buffer(bi, frame.palette.data());
-            if (!pal)
-            { // allocation can fail on 8 GB cards next to paraLLEl-GS: skip this frame's skinned draws
-                static bool warned = false;
-                if (!warned) std::fprintf(stderr, "[gpudraw] palette buffer allocation failed\n");
-                warned = true;
-                skin = nullptr;
-            }
-        }
         if (skin)
         {
             cmd->set_program(skin);
@@ -365,18 +385,17 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
             sp.off[1] = offY;
             // 0x220 env-map pass (GS order: before the base pass), UV from envUv instead of the mesh
             static const bool envOn = envEnabled();
-            std::vector<int32_t> envOf(envOn && texSkin && !frame.envUv.empty() ? frame.draws.size() : 0u, -1);
+            std::vector<int32_t> envOf(envOn && texSkin && !frame.envDraws.empty() ? frame.draws.size() : 0u, -1);
             for (size_t i = 0; i < frame.envDraws.size(); ++i)
                 if (frame.envDraws[i].draw < envOf.size()) envOf[frame.envDraws[i].draw] = int32_t(i);
             BufferHandle envBuf;
-            if (!envOf.empty())
+            if (!envOf.empty() && !frame.envUv.empty())
             {
                 BufferCreateInfo bi{};
                 bi.domain = BufferDomain::Device;
                 bi.size = frame.envUv.size() * sizeof(float);
                 bi.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
-                envBuf = device.create_buffer(bi, frame.envUv.data());
-                if (!envBuf) envOf.clear();
+                envBuf = device.create_buffer(bi, frame.envUv.data()); // null: CPU env UVs skipped
             }
             for (size_t di = 0; di < frame.draws.size(); ++di)
             {
@@ -390,7 +409,8 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
                     continue;
                 }
                 cmd->set_vertex_binding(0, *e->second.vbo, 0, 16 * sizeof(float));
-                bindColours(d);
+                drawIndex = uint32_t(di);
+                const uint32_t inst = bindColours(d);
                 cmd->set_index_buffer(*e->second.ibo, 0, VK_INDEX_TYPE_UINT32);
                 sp.info[0] = d.palBase;
                 sp.scale[3] = d.palScale;
@@ -400,17 +420,21 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
                     const auto &ed = frame.envDraws[size_t(envOf[di])];
                     enginedraw::GpuFrame::Draw env = d;
                     env.tex = ed.tex;
-                    cmd->set_vertex_attrib(2, 2, VK_FORMAT_R32G32_SFLOAT, 0);
-                    cmd->set_vertex_binding(2, *envBuf, VkDeviceSize(ed.uvBase) * 8u, 8);
-                    if (bindDrawState(*cmd, cache, env))
+                    const bool cpuUv = !inst && ed.uvBase != ~0u && envBuf; // else the shader's env UV
+                    if (cpuUv)
+                    {
+                        cmd->set_vertex_attrib(2, 2, VK_FORMAT_R32G32_SFLOAT, 0);
+                        cmd->set_vertex_binding(2, *envBuf, VkDeviceSize(ed.uvBase) * 8u, 8);
+                    }
+                    if ((cpuUv || inst) && bindDrawState(*cmd, cache, env))
                     {
                         cmd->set_depth_test(true, false); // the base pass draws over it at the same depth
-                        cmd->draw_indexed(e->second.count);
+                        cmd->draw_indexed(e->second.count, 1, 0, 0, inst ? inst + 1u : 0u);
                     }
-                    cmd->set_vertex_attrib(2, 0, VK_FORMAT_R32G32_SFLOAT, 24);
+                    if (cpuUv) cmd->set_vertex_attrib(2, 0, VK_FORMAT_R32G32_SFLOAT, 24);
                 }
                 if (texSkin && !bindDrawState(*cmd, cache, d)) { ++stats().noTex; continue; }
-                cmd->draw_indexed(e->second.count);
+                cmd->draw_indexed(e->second.count, 1, 0, 0, inst);
             }
         }
         if (atlas.img) stats().shadows += drawShadows(device, *cmd, frame, atlas, pj.sx, pj.sy, opt.near, offX, offY);
@@ -444,6 +468,30 @@ ImageHandle render(Device &device, const MeshCache &cache, const enginedraw::Gpu
                        VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
     device.submit(cmd);
     return color;
+}
+
+void lightCheck(Device &device, const MeshCache &cache, const enginedraw::GpuFrame &frame, const Options &opt)
+{
+    Options cpu = opt;
+    cpu.cpuLight = true;
+    auto a = render(device, cache, frame, opt), b = render(device, cache, frame, cpu);
+    std::vector<uint8_t> pa, pb;
+    if (!a || !b || !readback(device, *a, pa) || !readback(device, *b, pb) || pa.size() != pb.size()) return;
+    uint64_t px = 0, over2 = 0;
+    int maxd = 0;
+    for (size_t i = 0; i + 4u <= pa.size(); i += 4u)
+    {
+        int d = 0;
+        for (int c = 0; c < 3; ++c) d = std::max(d, std::abs(int(pa[i + c]) - int(pb[i + c])));
+        px += d != 0;
+        over2 += d > 2;
+        maxd = std::max(maxd, d);
+    }
+    size_t gpuLit = 0;
+    for (const auto &d : frame.draws) gpuLit += d.lit == 2u;
+    std::fprintf(stderr, "[gpudraw] lightcheck ef=%llu draws=%zu gpu-lit=%zu pixels=%zu differ=%llu (>2: %llu) max=%d\n",
+                 static_cast<unsigned long long>(frame.frame), frame.draws.size(), gpuLit, pa.size() / 4u,
+                 static_cast<unsigned long long>(px), static_cast<unsigned long long>(over2), maxd);
 }
 
 bool readback(Device &device, const Image &img, std::vector<uint8_t> &rgba)
