@@ -1703,10 +1703,38 @@ below 4:3 the hook calls the original unchanged. Top, bottom, near and far are n
   frames stop.
 - **F9 test offscreen**: FPLOG token `f9everyN` switches pictures every N presents (no takes while
   the original shows), as F9 or a held SELECT does in the window.
-- **Open: cave 3-vblank latch with the thread.** In 5 of 6 thread-on s04:1 F9-switch runs of 600 s
-  the engine settled at 3-4 vblanks per frame from t 240-550 (ef_int up to 3.8, efps 12-20) with the
-  EE busy only 12-18 ms and gs_wait ~1%; FINISH late 0. The thread-off control ran 40-44 efps at
-  23 ms (EE-bound) and never latched. Looks like item 30's lfvb stickiness, not the GS feed.
+- **Cave 3-vblank latch with the thread**: not a latch and not the thread; see "Cave slowdown: water
+  sim buffer thrash" below (agent/cavef9).
+
+## Cave slowdown: water sim buffer thrash (item 50, 2027-01-01, agent/cavef9)
+
+- **What the "latch" was.** The pad-scripted cave walk (pad_cave_10m, engine-frame keyed) sometimes
+  pins the player against the rock near (2400, 780), in view of a lava field. FPLOG `gtime` there
+  (current main, cycle rate 50%): generated guest cycles 11.7M per engine frame (2M elsewhere),
+  100% of frames over the 4.9M vblank, 2.8 pace waits and 20 ms asleep per frame, 2.44 vblanks per
+  frame, 24 efps, EE busy 20 ms. The top charged pc is 0x178960, the inner loop of `smoothPatch`
+  (0x178840): 1.87G of the 2.89G guest cycles per 10 s. At the old 100% rate that is 23M per frame,
+  the 3-4 vblanks per frame of the vu1pgs runs. It is permanent only because the player stays
+  there; which runs reach that spot is down to pad timing, so renderer and thread only changed the
+  route (the thread-off control walked elsewhere).
+- **Mechanism.** Each water/lava polyset needs a 0x12b0-byte sim buffer from a pool of 48
+  (`worldAllocateWaterPatches`, count at gp-0x38c0). `drawWaterPatch` (0x178ac0) keeps them in an
+  LRU; a patch without one takes the oldest and calls `smoothPatch`, which builds a fresh 32x32
+  height grid ramped from the four neighbours' edges (1024 iterations, ~134K charged cycles). With
+  more patches in view than the pool holds, every draw evicts one drawn later the same frame: in
+  the pinned view ~120 patches a frame were drawn and ~115 missed (estimated from the charged pcs).
+  A capped pool (`HALOGEN_WATER_POOL=16`, test only) reproduces it anywhere in the cave: every draw
+  misses (FPLOG `water`: draws = misses = 35-48 a frame).
+- **Fix: `smoothPatch` in C++** (`src/native/water.cpp`), the same operations through the
+  runtime's PS2 float helpers (FPU_MUL_S / ADD_S / DIV_S / CVT), charged 2000 guest cycles a call.
+  On by default with HALOGEN_HOSTCLOCK set and HALOGEN_DET unset; `HALOGEN_NATIVE_WATER=0` runs
+  the game's own code, `=check` runs both on each call and compares the buffer: 34260 of 34260
+  calls identical in the pool-16 thrash on Linux (1 in 450 yielded mid-loop and was skipped).
+  The thrash itself stays (the game resets those patches' ripples, as on the PS2); only its cost
+  goes.
+- **A/B** (laptop, s04:1 F9 switch, pool 16, 300 s): original smoothPatch 4.6-5.8M guest cycles
+  per frame at 38-47 misses, up to 100% of frames over the vblank, 0.9-1.3 pace waits per frame;
+  native 1.0-1.9M at the same miss counts, 0 over, 0 pace waits.
 
 ## HUD gauge shake and cutscene HUD (2026-12-30, agent/hudgauge)
 
