@@ -1204,6 +1204,36 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     (FrostStorm msg_run, P_AddParticle, VU0 programs) versus the 4.9M budget, and whether the VU1/DMA waits
     are charged as EE cycles. Then: native 0x220 variant 0x21d8 (interpreted, ~6 kicks a frame in some
     fights; uses FSAND), the tap copy in enginetex::append (~5% of the worker), gpuFx on another thread.
+- [ ] **50. paraLLEl stall with the VU1 thread.** OWNER AGENTS. With `HALOGEN_VU1_THREAD=1` (on in play.bat since
+  8edb24e) the original renderer (GPU_DRAW=0, or the window after F9 / a held SELECT) froze for good on the laptop
+  (gs_wait 98%, item 49 A3). **Gate:** laptop, thread on, s14:3 and s04:1, original mode and a run that switches
+  renderer mid-run, 10 minutes each, no permanent stall, 3 repeats; regress --win 10/10, det 336/336.
+  - A1 2026-12-31 (agent/vu1pgs): cause and fix (native-render.md "paraLLEl stall with the VU1 thread"). The GS
+    producer (EE, VU1 worker or tap worker) waited up to 200 ms per transfer over the 24 MB host queue cap while
+    holding the GS state mutex; the host thread, the only one draining, was blocked on that mutex in its core step
+    (`latchHostPresentationFrame`): a livelock, permanent with the thread (the worker retakes the mutex at once),
+    10-60 s without it (the t 15-30 stall in A3). After 20 ms over the cap the producer now drains the queue into
+    paraLLEl itself (51c432e; `HALOGEN_WINHOST_SELFDRAIN=0` old). Laptop s14:3 GPU_DRAW=0 thread on, same exe:
+    9.28/0.10 efps (frozen from t 17) -> 59.59/56.36. Vendor a53f45c: `vu1thread::waitDrained` counts its waiters
+    (one bool let a second waiter sleep forever); one EE freeze in 1 of 6 runs of GPU_DRAW=1 GPU_PRESENT=0 with the
+    thread before it, 0 of 4 after (not proven to be that bug; FPLOG `stalldump` prints all stacks if it recurs).
+    FPLOG token `f9everyN` is the offscreen F9 test (switch every N presents).
+  - Gate runs (laptop, final exe, 600 s each, efps mean/min over t >= 30 s; F9 runs switch every 30 s, s14 casts
+    every 2 s with GODMODE=2): s14:3 original (GPU_DRAW=0) 59.91/53.16, 59.88/54.44, 59.91/55.37;
+    s14:3 F9 switch 59.50/36.53, 48.82/38.97, 59.66/35.71; s04:1 original 53.09/35.62, 43.84/29.82, 55.80/34.89;
+    s04:1 F9 switch 51.73/32.40, 28.75/15.37, 34.04/15.77. 12/12 with no paraLLEl stall (gs_wait max 63.7%,
+    recovers); the cave original runs self-drained 979-3568 times each. After merging origin/main
+    a6c4242, one repeat: s14 original 59.88/55.76, s14 F9 59.56/35.58, s04 original 53.37/35.50, s04 F9 29.31/20.72.
+  - Regress --win 10/10, det 336/336 identical: build-render/runs/regress/20261231-190851_vu1pgs2, and after
+    merging origin/main a6c4242 (emitgpu) 20261231-205034_vu1pgs3.
+  - OPEN: the cave with GPU_DRAW=1 and the thread (F9-switch runs) settles into 3-4 vblanks per engine frame
+    (pace ef_int 1.0 -> 3.8, efps 12-20) after t 240-550 and never recovers, EE busy 14-20 ms, gs_wait ~1%,
+    FINISH late 0, VU1 frame-end waits flat: the EE idles, so not the GS feed. Seen in 5 of 6 such runs (two of the
+    gate's three, the merged repeat, two earlier), 1 of 1 thread-off control did not. GPU_DRAW=0 runs
+    with the thread and the thread-off F9 control (44.25/31.31, EE-bound 23 ms) stay at ef_int 1.0-1.9. Next:
+    FPLOG `ftdist` / `[tstep]` (fps_mode.cpp) on such a run to see whether T0 (HOSTCLOCK max(wall, guest)) or
+    lfvb drifts; compare item 30's cave degradation and item 51's finding (EE sleeping in pacing, guest
+    clock ahead of wall time).
 - [ ] **49. Boss cutscene slowdown and ground tile shading.** OWNER AGENTS. Owner laptop playtest 2026-12-31
   (play-fight.bat, enhanced): (1) walking NW from the s14:3 save stone into the boss cutscene slows down a lot;
   the original renderer runs well there; (2) the lighting of the square ground tiles is inconsistent from tile
@@ -1278,6 +1308,11 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     thread stalled paraLLEl for good at t 65 (gs_wait 98%, the known desktop-cave stall); without it
     paraLLEl also stalled at t 15-30 but recovered, so play-original.bat stays off and F9 in a thread-on
     window may hit that stall (open).
+  - A4 2026-12-31 (agent/vu1pgs): mashing with the VU1 thread on, laptop, s14:3 pad CIRCLE every 40 frames,
+    GODMODE=2, 150 s, efps mean/min over t >= 30 s, busy ms: enhanced (gpulive) 49.11/42.92 15.39; original
+    after F9 (GPU_DRAW=1, GPU_PRESENT=0) 48.50/46.31 12.36; GPU_DRAW=0 53.98/44.05 12.70. Same exe, thread off:
+    enhanced 35.05/29.83 23.56, original after F9 32.63/29.51 28.38. Logs /tmp/vu1pgs/ice_*.log. The first
+    thread-on F9 run froze the EE (item 50).
   - NEXT LEAD: the paraLLEl feed stall with the VU1 thread (needed before F9 is safe); per-vertex lighting
     of world polysets on the GPU (emit's biggest leaf); native 0x3cf0. A save beside the boss arena would
     make the cutscene fire every run (3 of 16 here).
