@@ -29,6 +29,7 @@
 #include "gs_interface.hpp"
 
 #include "draw_distance.h"
+#include "vu_world.h"
 #include "ee_sampler.h"
 #include "frame_pacer.h"
 #include "runtime/ps2_fpenv.h"
@@ -1216,6 +1217,7 @@ int main(int argc, char **argv)
         cfg.load_save_slot = loadSave[c + 1] - '0';
     }
     host.profile = std::getenv("HALOGEN_FPLOG") != nullptr;
+    if (host.profile && std::strstr(std::getenv("HALOGEN_FPLOG"), "sampvu")) vuworld::g_workerKickHook = eesamp::attachWorker;
     if (!(host.profile && std::strstr(std::getenv("HALOGEN_FPLOG"), "coarsetimer")))
         requestFineTimers(); // FPLOG token coarsetimer: the old default, for comparison
     const gpudraw::Options gpuOpt = gpudraw::optionsFromEnv(); // used with HALOGEN_GPU_DRAW=1 offscreen
@@ -1752,6 +1754,10 @@ int main(int argc, char **argv)
                     }
                     handOver(*device, gpuMeshes, gf, gpuOpt.evictAge);
                     if (liveFrame && !gf.draws.empty()) gpudraw::render(*device, gpuMeshes, gf, gpuOpt);
+                    static const bool lcheck = [] { const char *v = std::getenv("HALOGEN_GPU_LIGHT_CHECK"); return v && std::atoi(v); }();
+                    static uint64_t lchecks = 0;
+                    if (lcheck && !gf.draws.empty() && lchecks++ % 120u == 0u)
+                        gpudraw::lightCheck(*device, gpuMeshes, gf, gpuOpt);
                 }
                 if (enginedraw::gpuEnabled() && pngSet.contains(f) && !gf.draws.empty())
                 { // the newest engine frame drawn before this present, next to the scanout
@@ -1760,6 +1766,15 @@ int main(int argc, char **argv)
                     const gpudraw::Options &opt = gpuOpt;
                     auto img = gpudraw::render(*device, gpuMeshes, gf, opt);
                     const bool ok = img && saveScanout(*device, *img, (std::filesystem::path(pngDir) / name).string());
+                    if (const char *lc = std::getenv("HALOGEN_GPU_LIGHT_CHECK"); ok && lc && std::atoi(lc))
+                    { // the EE's lighting of the same frame (frame_N_C.png)
+                        gpudraw::Options cpu = opt;
+                        cpu.cpuLight = true;
+                        char cname[32];
+                        std::snprintf(cname, sizeof(cname), "frame_%06llu_C.png", static_cast<unsigned long long>(f));
+                        if (auto ci = gpudraw::render(*device, gpuMeshes, gf, cpu))
+                            saveScanout(*device, *ci, (std::filesystem::path(pngDir) / cname).string());
+                    }
                     if (img && local.image && fplTok && std::strstr(fplTok, "fadetest"))
                     { // the window's crossfade at its midpoint, offscreen (frame_N_X.png)
                         static ImageHandle tmp[2];

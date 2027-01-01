@@ -6,6 +6,7 @@ layout(location = 2) in vec2 aUv;     // texels
 layout(location = 3) in vec4 aBone;   // VU data rows of up to 4 palette matrices
 layout(location = 4) in vec4 aWeight; // header weights (times scale); x < 0: one bone, weight 1
 layout(location = 5) in vec4 aCol;    // RGBAQ bytes from the VU lighting (UNORM: 0x80 = 128/255)
+// Also the light rows of GPU-lit draws (instance 1 + 2 * row + env): vf5, vf6-8, vf9-12, (cap, env x, y)
 layout(std430, set = 0, binding = 0) readonly buffer Palette { vec4 rows[]; } pal;
 layout(push_constant) uniform PC
 {
@@ -23,7 +24,7 @@ mat4 bone(float r)
 }
 void main()
 {
-    mat4 m;
+    precise mat4 m;
     if (aWeight.x < 0.0) m = bone(aBone.x);
     else
     {
@@ -35,4 +36,21 @@ void main()
     vNrm = mat3(m) * aNrm;
     vUv = aUv;
     vCol = aCol * (255.0 / 128.0);
+    if (gl_InstanceIndex > 0)
+    { // engine_draw.cpp bones(): rotated normal, 4 directional lights, cap; 0x220 env UV
+        int b = (gl_InstanceIndex - 1) >> 1;
+        vec3 n = aNrm / 32768.0;
+        precise vec3 nr = vec3(m[0].x * n.x + m[1].x * n.y + m[2].x * n.z, m[0].y * n.x + m[1].y * n.y + m[2].y * n.z,
+                               m[0].z * n.x + m[1].z * n.y + m[2].z * n.z);
+        vec4 k = pal.rows[b + 8];
+        precise vec4 d = max(pal.rows[b + 1] * nr.x + pal.rows[b + 2] * nr.y + pal.rows[b + 3] * nr.z, 0.0);
+        precise vec4 v = min(pal.rows[b] + (pal.rows[b + 4] * d.x + pal.rows[b + 5] * d.y + pal.rows[b + 6] * d.z +
+                                            pal.rows[b + 7] * d.w), k.x);
+        vCol = vec4(floatBitsToUint(v) & 0xFFu) / 128.0;
+        if (((gl_InstanceIndex - 1) & 1) != 0)
+        {
+            precise vec2 e = vec2(nr.x * k.y + 524480.0, nr.y * k.z + 524480.0);
+            vUv = e - 524288.0;
+        }
+    }
 }

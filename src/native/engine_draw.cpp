@@ -527,9 +527,22 @@ namespace
     // Skinned meshes (0x210 kicks in replace mode): the palette rows the VU had, per kick
     struct GpuKick { uint64_t key; uint32_t gen; int32_t lo; float scale; std::vector<float> rows;
                      enginetex::DrawState tex; std::vector<uint8_t> col;
-                     enginetex::DrawState envTex; std::vector<float> env; }; // 0x220 env pass, texels
+                     enginetex::DrawState envTex; std::vector<float> env; // 0x220 env pass, texels
+                     float light[9][4]; bool gpuLit; }; // gpuLit: the shader lights it from `light`
     // col: RGBA per stored vertex; m: the kick's clip rows vf1-vf4 (which draw of the key it was)
-    struct PolyKick { enginetex::DrawState tex; std::vector<uint8_t> col; float m[4][4]; int32_t row[3]; bool used; };
+    struct PolyKick { enginetex::DrawState tex; std::vector<uint8_t> col; float m[4][4]; int32_t row[3]; bool used;
+                      float light[12][4]; bool gpuLit; };
+    // HALOGEN_GPU_LIGHT=0: the EE lights the GPU copy; HALOGEN_GPU_LIGHT_CHECK=1: both, for the host's check
+    bool gpuLight()
+    {
+        static const bool on = [] { const char *v = std::getenv("HALOGEN_GPU_LIGHT"); return !v || std::atoi(v) != 0; }();
+        return on;
+    }
+    bool gpuLightCheck()
+    {
+        static const bool on = [] { const char *v = std::getenv("HALOGEN_GPU_LIGHT_CHECK"); return v && std::atoi(v) != 0; }();
+        return on;
+    }
     // polyset key -> state and colours of each kick this frame (instances lit by different lights)
     struct PolyKicks // the first n are this frame's; the rest keep their col capacity for reuse
     {
@@ -593,8 +606,8 @@ namespace
     }
 
     void gpuKick(const Mesh &m, const uint8_t *data, const enginetex::DrawState &tex, std::vector<uint8_t> &col,
-                 const enginetex::DrawState &envTex, const std::vector<float> &env)
-    {
+                 const enginetex::DrawState &envTex, const std::vector<float> &env, const float (*light)[4])
+    { // light: the shader's rows (GpuKick::light), else null and col/env carry the EE's results
         uint32_t lo = 1023u, hi = 0u;
         for (const Mesh::MBatch &b : m.mb)
             for (size_t e = 0; e + 4u <= b.hdr.size(); e += 4u)
@@ -616,8 +629,10 @@ namespace
         k.tex = tex;
         k.envTex = envTex;
         k.col.assign(col.begin(), col.end());
+        k.gpuLit = light != nullptr;
+        if (light) std::memcpy(k.light, light, sizeof(k.light));
         k.env.clear();
-        if (envTex.texId)
+        if (envTex.texId && env.size() == m.pos.size() / 3u * 2u)
         { // per stored vertex: env UV in texels (the 524288.0 bias off)
             k.env.resize(env.size());
             for (size_t i = 0; i < env.size(); ++i) k.env[i] = env[i] - 524288.0f;
@@ -721,6 +736,16 @@ namespace
                 for (const Vertex &v : m.verts) std::memcpy(o, col->data() + v.pos * 4u, 4), o += 4;
             }
         };
+        // A GPU-lit draw: its light rows into the palette; the check keeps the EE colours beside it
+        auto lightRows = [&f, &colours](const Mesh &m, const float *rows, uint32_t n, const std::vector<uint8_t> &col,
+                                        GpuFrame::Draw &d) {
+            uint32_t cpu = ~0u;
+            if (gpuLightCheck() && col.size() == m.pos.size() / 3u * 4u) colours(m, &col, d), cpu = d.colBase;
+            if (gpuLightCheck()) f.cpuCol.resize(f.draws.size(), ~0u), f.cpuCol.push_back(cpu);
+            d.lit = 2u;
+            d.colBase = static_cast<uint32_t>(f.palette.size() / 4u);
+            f.palette.insert(f.palette.end(), rows, rows + n * 4u);
+        };
         if (g_rt)
         {
             const GSDebugSnapshot snap = g_rt->gs().getDebugSnapshot(); // a reference into a temporary dangled
@@ -818,7 +843,8 @@ namespace
                 if (n && at240 + n <= k240.size()) d.tex = k240[at240];
                 at240 += n;
             }
-            colours(m, pk ? &pk->col : nullptr, d);
+            if (pk && pk->gpuLit) lightRows(m, pk->light[0], 12u, pk->col, d);
+            else colours(m, pk ? &pk->col : nullptr, d);
             f.draws.push_back(d);
         }
         std::vector<GpuKick> kicks;
@@ -870,17 +896,20 @@ namespace
             d.palBase = static_cast<int32_t>(f.palette.size() / 4u) - k.lo;
             d.palScale = k.scale;
             d.tex = k.tex;
-            colours(m, &k.col, d);
             f.palette.insert(f.palette.end(), k.rows.begin(), k.rows.end());
-            if (!k.env.empty() && k.env.size() == m.pos.size() / 3u * 2u)
-            { // 0x220 env pass: the context-2 state and one env UV per mesh vertex
+            if (k.gpuLit) lightRows(m, k.light[0], 9u, k.col, d);
+            else colours(m, &k.col, d);
+            const bool cpuEnv = !k.env.empty() && k.env.size() == m.pos.size() / 3u * 2u;
+            if (k.envTex.texId && (cpuEnv || k.gpuLit))
+            { // 0x220 env pass: the context-2 state and one env UV per mesh vertex (~0u: the shader's)
                 GpuFrame::EnvDraw e{};
                 e.draw = static_cast<uint32_t>(f.draws.size());
-                e.uvBase = static_cast<uint32_t>(f.envUv.size() / 2u);
+                e.uvBase = cpuEnv ? static_cast<uint32_t>(f.envUv.size() / 2u) : ~0u;
                 e.tex = k.envTex;
-                for (const Vertex &v : m.verts)
-                    f.envUv.insert(f.envUv.end(), k.env.begin() + v.pos * 2u, k.env.begin() + v.pos * 2u + 2u);
-                if (e.tex.texId) f.envDraws.push_back(e);
+                if (cpuEnv)
+                    for (const Vertex &v : m.verts)
+                        f.envUv.insert(f.envUv.end(), k.env.begin() + v.pos * 2u, k.env.begin() + v.pos * 2u + 2u);
+                f.envDraws.push_back(e);
             }
             f.draws.push_back(d);
         }
@@ -1251,8 +1280,8 @@ namespace
 {
     // 0x210 (run210 loop 0x1740): bone palette from the header, lights vf5-vf12, cap qword 1023.w
     void bones(const Mesh &m, const VU1State &st, const uint8_t *data, std::vector<float> &scr,
-               std::vector<float> &rgba, std::vector<float> &env, const uint8_t *want = nullptr)
-    { // want: per vertex, 0 = its screen position is never read (trimmed GIF); null: every vertex
+               std::vector<float> &rgba, std::vector<float> &env, const uint8_t *want, bool lightAll)
+    { // want: per vertex, 0 = the GIF never reads it (trimmed); null: every vertex. lightAll: colours anyway
         auto row = [&](uint32_t a, float *v) { std::memcpy(v, data + (a & 0x3FFu) * 16u, 16); };
         float k1023[4], k1022[4];
         row(1023u, k1023);
@@ -1266,52 +1295,53 @@ namespace
             size_t e = 0;
             auto entry = [&](uint32_t lane) -> uint32_t { return e < entries ? b.hdr[e * 4u + lane] : 0u; };
             float M[4][4] = {};
-            uint32_t next = 0;
+            uint32_t next = 0, a0 = 0, a1 = 0, a2 = 0, a3 = 0, c0 = 0, c1 = 0, c2 = 0, c3 = 0;
+            bool more = false, dirty = false; // dirty: the header entry is read, its matrix not built yet
             for (uint32_t j = 0; j < b.npos; ++j)
             {
                 if (j == next)
                 {
-                    const uint32_t a0 = entry(0), a1 = entry(1), a2 = entry(2), a3 = entry(3);
+                    a0 = entry(0), a1 = entry(1), a2 = entry(2), a3 = entry(3);
                     ++e;
-                    if (a2 == 0xFFu)
-                    {
-                        for (int r = 0; r < 4; ++r) row(a0 + r, M[r]);
-                        next = j + a3;
-                    }
-                    else
-                    {
-                        const float wy = static_cast<float>(a1) * scale, ww = static_cast<float>(a3) * scale;
-                        for (int r = 0; r < 4; ++r)
-                        {
-                            float pa[4], pb[4];
-                            row(a0 + r, pa);
-                            row(a2 + r, pb);
-                            for (int c = 0; c < 4; ++c) M[r][c] = pb[c] * ww + pa[c] * wy;
-                        }
-                        if (static_cast<float>(a3) + static_cast<float>(a1) != 255.0f)
-                        { // third and fourth bones from the next header entry
-                            const uint32_t c0 = entry(0), c1 = entry(1), c2 = entry(2), c3 = entry(3);
-                            ++e;
-                            const float wy2 = static_cast<float>(c1) * scale, ww2 = static_cast<float>(c3) * scale;
-                            for (int r = 0; r < 4; ++r)
-                            {
-                                float pc[4], pd[4];
-                                row(c0 + r, pc);
-                                for (int c = 0; c < 4; ++c) M[r][c] = pc[c] * wy2 + M[r][c];
-                                if (c2 == 0xFFu) continue;
-                                row(c2 + r, pd);
-                                for (int c = 0; c < 4; ++c) M[r][c] = pd[c] * ww2 + M[r][c];
-                            }
-                        }
-                        next = j + 1u;
-                    }
+                    more = a2 != 0xFFu && static_cast<float>(a3) + static_cast<float>(a1) != 255.0f;
+                    if (more) c0 = entry(0), c1 = entry(1), c2 = entry(2), c3 = entry(3), ++e;
+                    next = a2 == 0xFFu ? j + a3 : j + 1u;
+                    dirty = true;
                 }
                 const size_t i = b.pos0 + j;
+                const bool pos = !want || want[i];
+                if (!pos && !lightAll) continue;
+                if (dirty && a2 == 0xFFu)
+                    for (int r = 0; r < 4; ++r) row(a0 + r, M[r]);
+                else if (dirty)
+                {
+                    const float wy = static_cast<float>(a1) * scale, ww = static_cast<float>(a3) * scale;
+                    for (int r = 0; r < 4; ++r)
+                    {
+                        float pa[4], pb[4];
+                        row(a0 + r, pa);
+                        row(a2 + r, pb);
+                        for (int c = 0; c < 4; ++c) M[r][c] = pb[c] * ww + pa[c] * wy;
+                    }
+                    if (more)
+                    { // third and fourth bones from the next header entry
+                        const float wy2 = static_cast<float>(c1) * scale, ww2 = static_cast<float>(c3) * scale;
+                        for (int r = 0; r < 4; ++r)
+                        {
+                            float pc[4], pd[4];
+                            row(c0 + r, pc);
+                            for (int c = 0; c < 4; ++c) M[r][c] = pc[c] * wy2 + M[r][c];
+                            if (c2 == 0xFFu) continue;
+                            row(c2 + r, pd);
+                            for (int c = 0; c < 4; ++c) M[r][c] = pd[c] * ww2 + M[r][c];
+                        }
+                    }
+                }
+                dirty = false;
                 float p[3], n[3];
                 for (int c = 0; c < 3; ++c) p[c] = static_cast<float>(m.pos[i * 3 + c]) / 16.0f;
                 for (int c = 0; c < 3; ++c) n[c] = static_cast<float>(m.nrm[i * 3 + c]) / 32768.0f;
                 float clip[4], nr[3], d[4];
-                const bool pos = !want || want[i];
                 for (int c = 0; c < 4 && pos; ++c)
                 {
                     float acc = M[0][c] * p[0];
@@ -1411,9 +1441,10 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
             for (uint32_t r = b.nloop > 4u ? b.nloop - 4u : 0u; r < b.nloop; ++r)
                 if (const int32_t pi = m.recs[b.rec0 + r].pos; pi >= 0 && size_t(pi) < npos) want[size_t(pi)] = 1;
     }
-    if (model) bones(m, st, data, scr, rgba, env, model && trim ? want.data() : nullptr);
-    enginetex::DrawState ts, envTs;
     const bool gpuNow = g_gpu && fxLive(); // no capture this frame: no texture state, colours, palette
+    const bool shade = gpuNow && gpuLight(), eeCol = !shade || gpuLightCheck(); // eeCol: EE colours too
+    if (model) bones(m, st, data, scr, rgba, env, trim ? want.data() : nullptr, gpuNow && eeCol);
+    enginetex::DrawState ts, envTs;
     if (gpuNow && enginetex::enabled() && !m.mb.empty())
     {
         const Mesh::MBatch &b0 = m.mb[0];
@@ -1440,34 +1471,37 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
         for (int c = 0; c < 3; ++c)
             p[c] = static_cast<float>(static_cast<int32_t>(m.pos[i * 3 + c]) + (m.offsetMode == 1 ? s.row[c] : 0)) / 16.0f;
     };
-    for (size_t i = 0; i < npos && !model && (lit || !trim); ++i)
+    auto light = [&](size_t i, const float *p) {
+        // 4 point lights (SoA vf6-8), colours vf9-12, falloff (d^2 - vf5) * vf15, N.L for vi13 lanes
+        float att[4];
+        const float n0 = m.nrm[i * 3] / 32768.0f, n1 = m.nrm[i * 3 + 1] / 32768.0f, n2 = m.nrm[i * 3 + 2] / 32768.0f;
+        for (int l = 0; l < 4; ++l)
+        {
+            const float dx = st.vf[6][l] - p[0], dy = st.vf[7][l] - p[1], dz = st.vf[8][l] - p[2];
+            const float d2 = dx * dx + dy * dy + dz * dz;
+            float a = std::max((d2 - st.vf[5][l]) * st.vf[15][l], 0.0f);
+            if ((st.vi[13] & (0x80 >> l)) && d2 > 0.0f)
+            { // light vector scaled to 255 (RSQRT 255), dot with the s8/32768 normal, floor vf18
+                const float k = 255.0f / std::sqrt(d2);
+                const float dot = (dx * k) * n0 + (dy * k) * n1 + (dz * k) * n2;
+                a *= std::min(std::max(dot, st.vf[18][l]), 1.0f);
+            }
+            att[l] = std::min(a, 1.0f);
+        }
+        for (int c = 0; c < 4; ++c)
+        {
+            float v = base[c];
+            for (int l = 0; l < 4; ++l) v += st.vf[9 + l][c] * att[l];
+            rgba[i * 4 + c] = std::min(std::max(v, 8388608.0f), 8388863.0f);
+        }
+    };
+    // Every vertex when the GIF carries them all or the EE colours the GPU copy; else in the record loop
+    const bool allLit = lit && (!trim || (gpuNow && eeCol));
+    for (size_t i = 0; i < npos && !model && (allLit || !trim); ++i)
     {
         float p[3];
         local(i, p);
-        if (lit)
-        { // 4 point lights (SoA vf6-8), colours vf9-12, falloff (d^2 - vf5) * vf15, N.L for vi13 lanes
-            float att[4];
-            const float n0 = m.nrm[i * 3] / 32768.0f, n1 = m.nrm[i * 3 + 1] / 32768.0f, n2 = m.nrm[i * 3 + 2] / 32768.0f;
-            for (int l = 0; l < 4; ++l)
-            {
-                const float dx = st.vf[6][l] - p[0], dy = st.vf[7][l] - p[1], dz = st.vf[8][l] - p[2];
-                const float d2 = dx * dx + dy * dy + dz * dz;
-                float a = std::max((d2 - st.vf[5][l]) * st.vf[15][l], 0.0f);
-                if ((st.vi[13] & (0x80 >> l)) && d2 > 0.0f)
-                { // light vector scaled to 255 (RSQRT 255), dot with the s8/32768 normal, floor vf18
-                    const float k = 255.0f / std::sqrt(d2);
-                    const float dot = (dx * k) * n0 + (dy * k) * n1 + (dz * k) * n2;
-                    a *= std::min(std::max(dot, st.vf[18][l]), 1.0f);
-                }
-                att[l] = std::min(a, 1.0f);
-            }
-            for (int c = 0; c < 4; ++c)
-            {
-                float v = base[c];
-                for (int l = 0; l < 4; ++l) v += st.vf[9 + l][c] * att[l];
-                rgba[i * 4 + c] = std::min(std::max(v, 8388608.0f), 8388863.0f);
-            }
-        }
+        if (allLit) light(i, p);
         if (!trim) project(i, p);
     }
     if (gpuNow)
@@ -1484,8 +1518,33 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
             }
         }
         static std::vector<uint8_t> modelCol; // EE thread only, like scr/rgba above
+        static const std::vector<float> noEnv;
         std::vector<uint8_t> &col = pk ? pk->col : modelCol;
-        if (model || pk)
+        if (!eeCol) col.clear();
+        float rows[12][4]; // the shader's light rows (GpuKick::light, PolyKick::light)
+        if (shade && model)
+        {
+            float k1023[4], k1022[4];
+            std::memcpy(k1023, data + 1023u * 16u, 16);
+            std::memcpy(k1022, data + 1022u * 16u, 16);
+            std::memcpy(rows[0], st.vf[5], 16);
+            for (int r = 0; r < 3; ++r) std::memcpy(rows[1 + r], st.vf[6 + r], 16);
+            for (int r = 0; r < 4; ++r) std::memcpy(rows[4 + r], st.vf[9 + r], 16);
+            const float k[4] = {k1023[3], k1022[0] * 64.0f, k1022[1] * 64.0f, 0.0f};
+            std::memcpy(rows[8], k, 16);
+        }
+        else if (shade)
+        {
+            std::memcpy(rows[0], colour, 16);
+            for (int r = 0; r < 3; ++r) std::memcpy(rows[1 + r], st.vf[6 + r], 16);
+            std::memcpy(rows[4], st.vf[5], 16);
+            std::memcpy(rows[5], st.vf[15], 16);
+            std::memcpy(rows[6], st.vf[18], 16);
+            for (int r = 0; r < 4; ++r) std::memcpy(rows[7 + r], st.vf[9 + r], 16);
+            const int32_t info[4] = {st.vi[13], lit ? 1 : 0, 0, 0};
+            std::memcpy(rows[11], info, 16);
+        }
+        if ((model || pk) && eeCol)
         {
             col.resize(npos * 4u);
             for (size_t i = 0; i < npos; ++i)
@@ -1497,11 +1556,13 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
                     col[i * 4u + c] = static_cast<uint8_t>(bits & 0xFFu);
                 }
         }
-        if (model) gpuKick(m, data, ts, col, envTs, env); // palette for the GPU copy (cleared at each frame end)
+        if (model) gpuKick(m, data, ts, col, envTs, eeCol ? env : noEnv, shade ? rows : nullptr); // palette
         else if (pk)
         {
             pk->tex = ts;
             pk->used = false;
+            pk->gpuLit = shade;
+            if (shade) std::memcpy(pk->light, rows, sizeof(pk->light));
             for (int r = 0; r < 4; ++r) std::memcpy(pk->m[r], st.vf[1 + r], 16);
             std::memcpy(pk->row, s.row, 12); // STROW: tiles share the clip rows
         }
@@ -1534,6 +1595,7 @@ bool emit(VU1State &st, const uint8_t *data, std::vector<uint8_t> &gif)
                 float p[3];
                 local(static_cast<size_t>(rc.pos), p);
                 project(static_cast<size_t>(rc.pos), p);
+                if (lit && !allLit) light(static_cast<size_t>(rc.pos), p);
             }
             const uint32_t uv[4] = {rc.u, rc.v, 0u, 0u};
             std::memcpy(o, uv, 16);

@@ -133,11 +133,8 @@ Program *texturedProgram(Device &device, bool skinned)
     vl.input_mask = skinned ? 0x3Fu : 0x27u;
     vl.output_mask = 0x7u;
     vl.push_constant_size = skinned ? 48 : 96;
-    if (skinned)
-    {
-        vl.sets[0].storage_buffer_mask = 1u;
-        vl.sets[0].meta[0].array_size = 1;
-    }
+    vl.sets[0].storage_buffer_mask = 1u; // palette and light rows (world draws: lights only)
+    vl.sets[0].meta[0].array_size = 1;
     fl.input_mask = 0x7u;
     fl.output_mask = 0x1u;
     fl.push_constant_size = 128;
