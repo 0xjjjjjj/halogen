@@ -1023,30 +1023,125 @@ static std::string psoCacheDir()
 #endif
 }
 
+// halogen item 39m: driver pipeline creates and their wall time, counted at the device table
+struct PsoStats { uint64_t creates; double ms; };
+static std::atomic<uint64_t> g_psoCreates{0}, g_psoNs{0};
+static PFN_vkCreateGraphicsPipelines g_psoRealGraphics = nullptr;
+static PFN_vkCreateComputePipelines g_psoRealCompute = nullptr;
+
+static PsoStats psoStats()
+{
+    return {g_psoCreates.load(), double(g_psoNs.load()) / 1e6};
+}
+
+static void psoCount(std::chrono::steady_clock::time_point t0, uint32_t n)
+{
+    g_psoCreates += n;
+    g_psoNs += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now() - t0).count());
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL psoCreateGraphics(VkDevice dev, VkPipelineCache cache,
+    uint32_t n, const VkGraphicsPipelineCreateInfo *info, const VkAllocationCallbacks *alloc,
+    VkPipeline *out)
+{
+    const auto t0 = std::chrono::steady_clock::now();
+    const VkResult r = g_psoRealGraphics(dev, cache, n, info, alloc, out);
+    psoCount(t0, n);
+    return r;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL psoCreateCompute(VkDevice dev, VkPipelineCache cache,
+    uint32_t n, const VkComputePipelineCreateInfo *info, const VkAllocationCallbacks *alloc,
+    VkPipeline *out)
+{
+    const auto t0 = std::chrono::steady_clock::now();
+    const VkResult r = g_psoRealCompute(dev, cache, n, info, alloc, out);
+    psoCount(t0, n);
+    return r;
+}
+
+// Granite calls through the Context's table at each create, so patching it counts every one.
+static void psoHookTable(Device &device)
+{
+    auto &table = const_cast<VolkDeviceTable &>(device.get_device_table());
+    if (g_psoRealGraphics || !table.vkCreateGraphicsPipelines || !table.vkCreateComputePipelines)
+        return;
+    g_psoRealGraphics = table.vkCreateGraphicsPipelines;
+    g_psoRealCompute = table.vkCreateComputePipelines;
+    table.vkCreateGraphicsPipelines = psoCreateGraphics;
+    table.vkCreateComputePipelines = psoCreateCompute;
+}
+
+static bool psoReadFile(const std::string &path, std::vector<uint8_t> &data)
+{
+    FILE *f = std::fopen(path.c_str(), "rb");
+    if (!f)
+        return false;
+    uint8_t buf[1 << 16];
+    size_t got;
+    while ((got = std::fread(buf, 1, sizeof(buf), f)) > 0)
+        data.insert(data.end(), buf, buf + got);
+    const bool ok = !std::ferror(f);
+    std::fclose(f);
+    return ok && !data.empty();
+}
+
 static void psoCacheInit(Device &device)
 {
+    psoHookTable(device);
     const char *off = std::getenv("HALOGEN_PIPELINE_CACHE");
     if (off && std::atoi(off) == 0)
         return;
     const std::string dir = psoCacheDir();
     if (dir.empty())
+    {
+        std::fprintf(stderr, "[windows-host] pso cache off: no cache dir in the environment\n");
         return;
+    }
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
     g_psoCachePath = dir + "/pipeline_cache_" HALOGEN_BUILD_ID ".bin";
-    const bool loaded = device.init_pipeline_cache_file(g_psoCachePath);
-    std::fprintf(stderr, "[windows-host] pso cache %s: %s\n", g_psoCachePath.c_str(),
-                 loaded ? "loaded" : "fresh");
+    std::vector<uint8_t> data;
+    const bool have = psoReadFile(g_psoCachePath, data);
+    // a missing file still needs a fresh VkPipelineCache: without one the save has nothing to read
+    const bool ok = have ? device.init_pipeline_cache(data.data(), data.size())
+                         : device.init_pipeline_cache(nullptr, 0);
+    if (!ok && have)
+        device.init_pipeline_cache(nullptr, 0); // unreadable blob: start fresh
+    const bool binaries = device.get_device_features().pipeline_binary_features.pipelineBinaries;
+    std::fprintf(stderr, "[windows-host] pso cache %s: %s (%zu bytes, %s)\n",
+                 g_psoCachePath.c_str(), have && ok ? "loaded" : "fresh", data.size(),
+                 binaries ? "binaries" : "legacy");
 }
 
 static void psoCacheSave(Device &device, const char *why)
 {
     if (g_psoCachePath.empty())
         return;
-    if (device.save_pipeline_cache_file(g_psoCachePath))
-        std::fprintf(stderr, "[windows-host] pso cache saved (%s)\n", why);
-    else
-        std::fprintf(stderr, "[windows-host] pso cache save failed (%s)\n", why);
+    const size_t size = device.get_pipeline_cache_size();
+    std::vector<uint8_t> data(size);
+    bool ok = size && device.get_pipeline_cache_data(data.data(), size);
+    if (ok)
+    { // write a temp file, then rename: a crash mid-save never leaves a torn cache
+        const std::string tmp = g_psoCachePath + ".tmp";
+        FILE *f = std::fopen(tmp.c_str(), "wb");
+        ok = f && std::fwrite(data.data(), 1, size, f) == size;
+        if (f)
+            ok = (std::fclose(f) == 0) && ok;
+        std::error_code ec;
+        if (ok)
+            std::filesystem::rename(tmp, g_psoCachePath, ec);
+        if (ok && ec)
+        { // some runtimes refuse to rename over an existing file
+            std::filesystem::remove(g_psoCachePath, ec);
+            ec.clear();
+            std::filesystem::rename(tmp, g_psoCachePath, ec);
+        }
+        ok = ok && !ec;
+    }
+    std::fprintf(stderr, "[windows-host] pso cache %s (%s, %zu bytes)\n",
+                 ok ? "saved" : "save failed", why, size);
 }
 
 // FPLOG mem line: process memory, device-local VRAM, and the sizes of the renderer's caches
@@ -1725,7 +1820,7 @@ int main(int argc, char **argv)
                 ps2prefault::reportBigNew("5s", 0);
                 logHostAudio("t");
                 { // halogen item 39m: driver pipeline creates and their wall time
-                    const auto st = get_pipeline_compile_stats();
+                    const auto st = psoStats();
                     std::fprintf(stderr, "[windows-host] pso creates=%llu ms=%.1f\n",
                                  (unsigned long long)st.creates, st.ms);
                 }
@@ -2302,9 +2397,10 @@ int main(int argc, char **argv)
         ++steps;
         if (device && !g_psoCachePath.empty() && (steps % 512) == 0)
         { // halogen item 39m: save the cache periodically while new pipelines keep appearing
-            const auto st = get_pipeline_compile_stats();
+            const auto st = psoStats();
             if (st.creates != psoSavedCreates && clk::now() - psoLastSave >= std::chrono::seconds(120))
             {
+                std::lock_guard<std::mutex> lk(host.gsMutex); // gsMutex serializes device work
                 psoCacheSave(*device, "periodic");
                 psoSavedCreates = st.creates;
                 psoLastSave = clk::now();
@@ -2380,7 +2476,7 @@ int main(int argc, char **argv)
                                           " vsyncs(gs)=" + std::to_string(host.dump.vsyncs())))
               << std::endl;
     { // halogen item 39m: run totals for pipeline compiles
-        const auto st = get_pipeline_compile_stats();
+        const auto st = psoStats();
         std::fprintf(stderr, "[windows-host] pso run creates=%llu ms=%.1f\n",
                      (unsigned long long)st.creates, st.ms);
     }
