@@ -1904,6 +1904,31 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     window pipeline (0 pictures, gs_wait 60%): the host holds gsMutex across a blocking present; only seen with the
     display off (blade_window.sh wakes it first).
 
+- [x] **60. No paraLLEl-GS shader priming load during play.** OWNER AGENTS. TICKED 2027-01-02 (agent/pgsprime;
+  vendor parallel-gs agent/pgsprime df65ed2 on 7f7fd6c, PS2Recomp unchanged). Item 39m found paraLLEl-GS primes
+  ~10k ubershader variants at init, which the laptop compiles on 6 threads all session in both renderers.
+  - Measured (laptop windowed, s14:3 teleport, west + CIRCLE mash, camera sweeps; private LOCALAPPDATA per exe):
+    main burns ~180 s of compile time per 30 s of play (+85 creates per 5 s) cold and warm, classic too; a per-build
+    cache only ends it after ~5 sessions (~10k creates), and every new build id starts over. None of the primed
+    variants is used: the game binds 4 ubershader variants (6 with classic), and on NVIDIA the dispatch asks for
+    subgroup [0,6] at 1x while the prime enumerates [2-4,6]. Upstream (to e687f14) only adds
+    PGS_SKIP_COMPILATION_TASKS=1 (skip all); nothing cherry-picked.
+  - Fix: GSOptions::prime All (upstream) / List / Off and record_variants in paraLLEl-GS (the small vram_copy,
+    upload and binning sets are always primed; the task split rounds up). The host primes a built-in seed (the 6
+    variants) plus `pgs_variants.txt` in the cache dir (program, subgroup, spec 0-7; stable across builds), adds
+    each new variant the dispatches bind and saves when it grows and at exit. `HALOGEN_PGS_PRIME=all` restores the
+    upstream prime, `0` primes none. FPLOG `pso` line: `pgsvar=` (variants used so far).
+  - Laptop A/B warm, cam: compile ms over the run 720791 -> 94, sync (render thread) stalls 3/167 ms -> 0, shown
+    pictures/s mean/min 54.02/26.80 -> 59.28/54.77, busy 11.03 -> 8.52 ms, flip p99 39.1 -> 27.6 ms. Classic: efps
+    46.95/38.58 -> 51.64/40.70, busy 20.30 -> 17.51. F9 (15 switches) and first-use stalls: the same hashes and
+    sizes as main (non-ubershader paraLLEl and gpu_draw pipelines). Fresh app cache with the seed: 966 ms, no
+    stalls. Rows r6.60 A1-A7.
+  - Gate: regress pgsprime --win 12/12, det 336/336 identical (r6.36 A117; s10:0 tail efps 7.74 was the PNG
+    capture window, --only win rerun 59.99, r6.36b A21). Byte identity of live frames is not testable (two main-mode
+    laptop runs already differ); primed pipelines carry the hash the dispatch looks up, so the same create info.
+  - Left: the first use of non-ubershader paraLLEl shaders (up to ~270 ms, classic start / first F9 on a cold
+    driver) and gpu_draw pipelines still compile on the render thread, as on main; a recorded list for those or
+    compile-on-a-worker with a fallback would cover them. Classic on the laptop is still 40-52 efps (item 55).
 - [ ] **32. Second game scan.** OWNER AGENTS. WAITS ON OWNER: a disc image of Champions: Return to Arms or Justice
   League Heroes. Run 31a's finder on it and report how many engine functions and VU1 programs match.
   Partial run 2026-12-29 on the Demon Stone prototype already in `bin/` (SLUS_208.04, Stormfront's licensed
