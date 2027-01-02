@@ -176,7 +176,6 @@ bool extractFrame(PS2Runtime& runtime, std::vector<uint8_t>& outPixels,
             if (fc.active && outH >= fc.fieldRows)
                 lineDoubleField(outPixels, outW, fc.fieldRows, outH);
         }
-        std::cerr << "[debug] copyLatched returned true: " << outW << "x" << outH << " size=" << outPixels.size() << std::endl;
         // Debug: check if the frame has any non-zero content
         static int debugCount = 0;
         if (debugCount++ < 10) {
