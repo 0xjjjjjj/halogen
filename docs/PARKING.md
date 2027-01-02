@@ -238,3 +238,16 @@ MC init prompt: guest checks /BASLUS-20565 on the card at boot (Chdir -4 when ab
   02:47, rc never collected; session 70183's contaminated check run had used that path). Evidence lost but the
   numbers were logged. Lesson: give every run a unique log name; another harness may share this machine/tree.
 - 2027-01-01 (Codex, r6.39j): the deployed C:\halogen-winhost\halogen-windows-host.exe was replaced again at 03:42 by a build from no tree in this checkout (md5 67ec17e7..., matches no local build-winhost*; it carries 440 other [tmp] marker strings but zero 'r6.39j'), so it still lacks the 39j vi2 fix and the 39k hook fixes; both items' --win rows stay WAITS ON OWNER.
+- 2027-01-01 (Codex, r6.39n): tests/test_gen_recomp_stubs.py TestRealData expects 329 generated stub files in
+  output/champions-of-norrath-upstream, finds 324 (pre-existing this round; not touched by the savestate work).
+- 2027-01-01 (Codex, r6.39n): det charcreate content drifts +2 engine frames between the 2026-12-30 tree
+  (/tmp/r6_37/frames_det) and today's tree (profiles 23 -> 1016 signature-resolved overrides from items
+  56 M2/58 committed 01-01 15:23; also Dec-31 vendor EE/VIF/GIF commits) - content matches at +2 with
+  ~2e-5 residual, not a 39n effect (scoped vs unconditional bind byte-identical 51/51). Cross-day det
+  regressions need a re-baseline; bisect which commit shifts it if it matters.
+- 2027-01-01 (Codex, r5.39m A3): halogen-desktop offscreen (--png-dir) on Linux/lavapipe SIGSEGVs in the exit
+  path after "[windows-host] pso run creates=" and before "[gpudraw] totals": it happens inside
+  halogen_core_destroy/device teardown (/tmp/r5_39m/run_cold.log, run_short.log, both EXIT=139). Not a 39m effect
+  (the cache code only reads/writes a file); it makes the exit-time VkPipelineCache save unreachable on Linux, so
+  39m now also writes the cache when the run loop stops. Whoever owns host teardown should look at it.
+- 2027-01-02 (Codex, r5.39m): winbridge run-host's env whitelist has no HALOGEN_PIPELINE_CACHE and C: is read-only from this sandbox, so a cold-cache measurement through the bridge needs an owner whitelist entry or a one-time delete of %LOCALAPPDATA%\halogen\pipeline_cache_<buildid>.bin; the 39m gate itself passed on integ/upstream-sync 71163e2 (tsv r6.39m A1-A4), and this checkout's pre-fix tree crashes (EXIT=139) on its first cache save.

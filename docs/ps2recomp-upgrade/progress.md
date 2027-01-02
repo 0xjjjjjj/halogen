@@ -1648,3 +1648,41 @@ Open contradiction to resolve with runtime probes (A8f): the HELLO RPC handler (
 dispatches on `$3 = $16 & 0xfff0`, but `callFunction` zero-initializes CpuState and sets only
 gpr[4..7],[28],[29],[31], so $16 should be 0 (dispatch key 0) - yet the right cases execute.
 Probes: handleRpc args, gpr[16] at RPC-server entry, SetAlarm call args.
+
+## Savestates phase 1 (item 39n), round 6 (2027-01-01, Codex)
+
+Load path fixed and gated. Vendor state after cleanup: 11 files, 888 insertions, 0 deletions - all
+functional (ps2_savestate.h TLV helper, EeScheduler writeState/readState + quiescent hook, GS frontend
+and GifArbiter queue save/load, PS2Memory EE-timer hooks, PS2Runtime extras incl. guest heap, host src/
+savestate.{h,cpp} + main wiring). Every [tmp] 39n probe (EeScheduler LOOP/STATE/PICK/NEST/WAKE/IRQ/MATCH/
+COMPLETE + save/load summaries, Sync.cpp SIG, ps2_memory CHAIN/AUTO/IMPL/PPT/QCAUSE, Pad PADLOG) removed;
+the pre-existing r3k/r3i/r3w/r4b [tmp] prints belong to other rounds and stay.
+
+Two load bugs fixed this round:
+1. Headless load never bound the GIF arbiter (m_gifArbiter null -> autoProcessTransfers=false), so a bare
+   guest CHCR store orphaned its pending GIF transfer, no DMAC cause 2 fired, reloadDMA never signalled
+   sema 6 and thread 1 parked forever. Fixed host-side: syncCoreSubsystems() after memory().initialize()
+   in src/main_headless_render.cpp (mirrors PS2Runtime::initialize()). No vendor change needed.
+2. libpad port state is host-global in Kernel/Stubs/Pad.cpp; a load process never runs boot-time
+   scePadPortOpen, so the game saw "no controller" and halted at ef 1533. Fixed in vendor:
+   ps2_stubs::writePadPortSavestate/readPadPortSavestate, captured in PS2Runtime extras (version 2; v1
+   loads with ports closed). This is host-input state, not IOP state - the documented IOP gap remains.
+
+Determinism note for anyone comparing runs: HALOGEN_HOSTCLOCK=1 without HALOGEN_DET paces vblanks on wall
+time by design (EeScheduler eeHostClockMode), so fight-window straight runs do not reproduce across
+processes (0% hash match, save vsyncTick 4168..4222). Use --deterministic for savestate comparisons;
+then straight-vs-straight is 100% and loaded runs match their save source 100% over ef 1500..2100 (five
+loads, gate logs /tmp/r6_39n_gate_load1..5.log).
+
+Round 6 close-out (A5): the A3(1) bind call is now scoped under --load-state (g_haveLoadState) in
+src/main_headless_render.cpp - normal boots keep the lazy boot-stub bind. Gate re-verified on the scoped
+binary with a fresh save (/tmp/ss39n/v6ref, ef=1500 vb=1598): two loads 600/600 (100%) vs the straight
+ref and identical to each other. det charcreate attribution: the scoped run is md5-identical 51/51 with
+the unconditional-call run (frames_det vs frames_det2), so the bind call is neutral for normal boots.
+Both differ from the 2026-12-30 r6.37 baseline as a consistent +2-engine-frame phase shift (49/51 frames
+best-match at +2, residual ~2e-5), i.e. environmental drift since Dec 30: profiles/SLUS_205.65.json grew
+23 -> 1016 signature-resolved overrides (items 56 M2 / 58, committed 01-01 15:23) plus the Dec-31 vendor
+EE/VIF/GIF commits; every other 39n code path is flag-gated and inert in normal runs (vendor diff is
+886 insertions, 0 deletions; the run-loop quiescent block is guarded by m_quiescentCallback). Parked in
+docs/PARKING.md. boot-check on the final binary: frames 659/664, non-black 624/629, GsSetCrt 1,
+gs_kick_lines 96, display_fbp 280, 0 lump-not-found, 0 exceptions - within the historical family.

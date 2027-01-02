@@ -1043,6 +1043,8 @@ static void psoCacheSave(Device &device, const char *why)
 {
     if (g_psoCachePath.empty())
         return;
+    std::fprintf(stderr, "[windows-host] [tmp] pso saving %s (%s)\n", g_psoCachePath.c_str(), why);
+    std::fflush(stderr);
     if (device.save_pipeline_cache_file(g_psoCachePath))
         std::fprintf(stderr, "[windows-host] pso cache saved (%s)\n", why);
     else
@@ -2300,10 +2302,10 @@ int main(int argc, char **argv)
             std::this_thread::sleep_for(std::chrono::milliseconds(2)); // nothing to present: no FIFO wait
 
         ++steps;
-        if (device && !g_psoCachePath.empty() && (steps % 512) == 0)
-        { // halogen item 39m: save the cache periodically while new pipelines keep appearing
+        if (device && !g_psoCachePath.empty() && (steps % 256) == 0)
+        { // halogen item 39m: save the cache while new pipelines keep appearing (>= 30 s apart: a run that crashes keeps the blob it already has)
             const auto st = get_pipeline_compile_stats();
-            if (st.creates != psoSavedCreates && clk::now() - psoLastSave >= std::chrono::seconds(120))
+            if (st.creates != psoSavedCreates && clk::now() - psoLastSave >= std::chrono::seconds(30))
             {
                 psoCacheSave(*device, "periodic");
                 psoSavedCreates = st.creates;
@@ -2338,6 +2340,13 @@ int main(int argc, char **argv)
             else frameStart = now;
         }
         loopMark = clk::now();
+    }
+    if (device && !g_psoCachePath.empty() && get_pipeline_compile_stats().creates != psoSavedCreates)
+    { // halogen item 39m: the loop stopped with new pipelines - write them now. The Linux offscreen
+      // exit path segfaults in device teardown after halogen_core_destroy, so the exit-time save
+      // below never runs there and this is the only write such a run gets.
+        psoCacheSave(*device, "stop");
+        psoSavedCreates = get_pipeline_compile_stats().creates;
     }
 
     host.feedStop = true;

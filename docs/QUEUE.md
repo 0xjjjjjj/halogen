@@ -360,6 +360,16 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     tools/regress.sh, docs) are another lane's sampvu work, left untouched. Supervisor prompt said "round 5";
     the queue file is round 6 (2026-12-28); followed the file, as in earlier sessions. STOP-REASON: no open
     items in the Codex lane.
+  - Session note 2027-01-02 02:16 (Codex, supervised): Codex lane still done (31a-31g, 36, 36b, 39a-39n all
+    ticked); no REOPENED items. Re-verified at 02:15 local: `tools/sigdb.py selftest` 7/7 hooks exactly once,
+    check 938/938 + 78 anchors, profile current, 0 hard-coded native-layer addresses. All 17 open queue items
+    (30/this parent/32/33/34/38/40/42/43/48/51/52/53/55/57/58/59) are OWNER AGENTS lane; 32 and this parent
+    WAITS ON OWNER. Uncommitted tree edits (src/savestate.{cpp,h}, src/main_headless_render.cpp,
+    hosts/desktop/main.cpp, CMakeLists.txt, the 39m/39n queue+results+PARKING notes, vendor PS2Recomp diff of
+    +886 lines in gs_frontend/gif_arbiter/ps2_runtime/Pad.h) are other lanes' live work (item 57/58 parallel-gs
+    and savestate phase 2), left untouched; nothing was built or scored this session. Supervisor prompt said
+    "round 5"; the queue file is round 6 (2026-12-28); followed the file, as in earlier sessions.
+    STOP-REASON: no open items in the Codex lane.
   - [x] **31a. Signature database (Codex).** TICKED 2026-12-28. Write `tools/sigdb.py`: for each address in a list, a signature of
     the function (instruction words with relocated fields masked), and a finder that scans an ELF and reports
     each match. Self-test on `bin/disc/SLUS_205.65`: every hooked function (list them from `src/native/` and
@@ -1406,7 +1416,7 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     overlapped ~8 min (the first pkill hit the supervisor shell, not the suite); both passed independently.
     results.tsv attempt numbering for the four desktop-only rows was fixed (A100 -> A1-A4) after finding the
     row_item override ran after the attempt count.
-- [ ] **39m. Vulkan pipeline cache on disk (Codex).** First launches stall on shader pipeline compiles: the
+- [x] **39m. Vulkan pipeline cache on disk (Codex).** First launches stall on shader pipeline compiles: the
   Mac (item 53) saw 16-37 compiles of 0.15-1.05 s in the first 30 s on a cold cache, and the laptop's first
   ice-spell casts dip (item 55). Save and load a VkPipelineCache for both renderers (our draw list in
   hosts/desktop/gpu_draw*.cpp, and paraLLEl-GS/Granite, which has its own cache hooks) in a per-user cache
@@ -1442,6 +1452,32 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
      presents from F600, the item-52/48 mash pattern), twice. Pass = run 1 `pso run creates=N ms=X`
     with a visible stall contribution and run 2 the same creates at ms near 0, plus
     `pso cache ...: loaded` in run 2. --win regress rows at merge per the lane rule.
+  - A3 2027-01-01 (agent/psocache, owner's agent): the --win smokes failed rc 5 (integ33b). Cause: with no
+    cache file Granite never made a VkPipelineCache (its init is compiled out), so the exit save fell into
+    the pipeline-binary serializer and called a null vkGetPipelineKeyKHR; 0xC0000005 reaches winbridge as
+    rc 5. Fix, host only (Granite untouched, Codex's Granite diff dropped): a fresh cache when the file is
+    missing, file read/write in main.cpp over Device::init/get_pipeline_cache_* (temp file + rename),
+    `pso` counters by wrapping vkCreate{Graphics,Compute}Pipelines in the device table, periodic save under
+    gsMutex. Init line now says loaded/fresh, bytes and legacy/binaries (4090 and laptop: legacy).
+  - Gate: desktop winbridge s14:3, CIRCLE every 40 frames, 200 s: cold `pso run creates=10155 ms=22502.6`
+    (10139 of them at the paraLLEl-GS prime before t=5 s; in game +16 creates 22.6 ms), warm `loaded
+    (18528971 bytes)` creates=10155 ms=2883.4 (in game +16 at 2.1 ms). Control with HALOGEN_PIPELINE_CACHE=0:
+    ms=3021.8, so on the desktop the NVIDIA driver cache already covered it, and an empty app cache bypasses
+    it: the first launch of each build pays ~20 s of summed compile thread time (~0.6 s wall). Laptop
+    windowed 90 s: cold creates=1452 ms=544663, warm 2770 ms=541112 (first 5 s: 64 vs 1490). The laptop
+    compiles paraLLEl-GS's ~10k primed ubershader variants at ~15/s on ~6 threads the whole session; the
+    cache now carries them across runs (~1300 added per run). `tools/regress.sh psocache --win` 12/12,
+    det 336/336 identical, both win smokes rc 0 with `pso cache saved` (tsv r6.39m A1-A4, r6.36 A114).
+  - Session note 2027-01-02 (Codex, supervised): this checkout (46c5d57 + uncommitted 39n work) lags
+    integ/upstream-sync: 71163e2 - the deployed C:\halogen-winhost exe's build id, i.e. the cache file
+    pipeline_cache_71163e2-GNU.bin on the desktop - carries the fix and the gate above; the tick is
+    recorded here so the queue matches reality (owner merges the branch). Re-checks of THIS tree on
+    lavapipe (no GPU in this sandbox): two 200 s s14:3 mash runs, both cold because the exit save
+    crashes first - pso run creates=6831 ms=91103.9, then 93635.3 with EXIT=139 inside
+    "pso saving (stop)" and no file written (the null-VkPipelineCache exit-save bug 2b83e3e fixed),
+    so this tree cannot produce a warm run locally (logs /tmp/r5_39m/cold_local.log, warm1_local.log).
+    winbridge run-host also rejects HALOGEN_PIPELINE_CACHE (env whitelist, rc 2) and C: is read-only
+    here, so a cold-side bridge measurement needs an owner whitelist entry or one cache-file delete.
 - [x] **47. Bring-your-own-disc packaging.** OWNER AGENTS. A public build must never contain game-derived code:
   the exe today statically links the recompiled Champions of Norrath code (a derivative of the game), and
   bin/disc data is the owner's. Make the release ship only our code, and build the game part on the user's
@@ -1847,7 +1883,7 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     first casts (t 35, busy 8.7 ms: paraLLEl pipeline compiles). Window mode with GSLOCK 4 is untested (ssh runs are
     offscreen): the shown scanout may trail the newest present by the feeder's backlog; owner playtest. Linux
     halogen-desktop links again (no-op dumpThreads), see item 53's note.
-- [ ] **39n. Savestates phase 1: Linux headless (Codex).** The first, Linux-only slice of item 59. In
+- [x] **39n. Savestates phase 1: Linux headless (Codex).** The first, Linux-only slice of item 59. In
   halogen-render (src/main_headless_render.cpp), add `--save-state FILE@EF` (save when engine frame EF ends)
   and `--load-state FILE`. Save at the frame boundary after all guest threads are parked at known waits:
   EE RAM and scratchpad, every guest thread's context and kernel objects (threads, semas, alarms, the
@@ -1858,6 +1894,91 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   HALOGEN_TEST_GODMODE=1), load it 5 times: each load runs 600 engine frames without a crash, and with a fixed
   pad script the frame hashes after load match a straight run from the same save point as closely as the
   runtime's determinism allows (report the match); det unchanged. Windows hotkeys come later (owner lane).
+  - Design 2027-01-01 (Codex, supervised), A1: capture list and where each piece lives.
+    File format: TLV sections (u32 tag, u64 len, bytes), magic "HLGS", version, save-time vsyncTick.
+    Sections: EE RAM 32MB + scratchpad 16KB + IOP RAM 2MB + GS VRAM 4MB (PS2Memory public ptrs);
+    VU0/VU1 code+data; VU1State (public state()) for vu0()/vu1(); GSRegisters, VIF0/1 regs, DMA regs x10,
+    io-register map, TLB entries, EE timers, PATH3 FIFO + pending GIF/VIF transfers (PS2Memory public);
+    GS frontend draw state (private -> new vendor save/load on GS); GIF arbiter queue (private -> new
+    vendor accessor); EeScheduler kernel state (threads with full R5900Context, wait reason+payload,
+    semaphores, event flags, alarms, INTC/DMAC handlers, ready queues, cycles, vsync fields, deadlines
+    rescheduled by cycle, pending invocations; std::function payloads dropped and counted) via new vendor
+    save/load; guest heap blocks + layout (new PS2Runtime accessor). Save point: a new scheduler hook runs
+    the capture callback on the EE executor thread at the top of EeScheduler::run()'s loop (after
+    processPendingEvents, before the next dispatch) once vsyncTick >= target - there no guest function is
+    executing and every other thread is parked. NOT captured in phase 1 (documented gaps): IOP CPU/kernel/
+    SPU2/module-runtime state (ps2xIOP is a pimpl composite; only its 2MB RAM is saved), VU in-flight
+    latency pipeline queues, GSCpuBackend/raster internals (rebuilt from VRAM+regs), audio backend queues
+    (audio may glitch after load), HALOGEN_VU1_THREAD worker queue (thread off for these runs).
+    Native-layer caches: process-fresh on load and keyed to guest RAM which is restored exactly, so they
+    rebuild correctly with no action. Trigger: --save-state FILE@EF (vsyncTick anchor) or FILE@+N (N engine
+    frames after [load-save] play mode); --load-state FILE restores before EeScheduler::run(). Gate hashes:
+    new --frame-hash mode prints one FNV hash of the 4MB GS VRAM per engine frame (drawWaitFinished hook)
+    keyed by vsyncTick; compare loaded runs vs a reference run that saves-and-continues at the same point.
+  - Implementation 2027-01-01 (Codex), A2: first pass, anchor corrected vs A1; the load path was still
+    broken after it (two gaps fixed in A3 below). Trigger/hash anchor is the
+    FPLOG engine-frame counter (drawWaitFinished entries at 0x15faa0), NOT vsyncTick: recon showed vb 1500 at
+    t=25 s is pre-fight while ef 1500 (t~84 s) is mid-fight, and the gate says ef 1500. --save-state FILE@EF
+    re-arms a scheduler quiescent callback until g_engineFrames >= EF, then writes; --save-continue keeps the
+    run going. --load-state FILE is applied on the dispatch thread after EeScheduler::reset() and before
+    run() (EeScheduler::readState asserts the executor thread); the file's save-time engine-frame count is
+    restored into g_engineFrames so hash keys line up between the saving and loaded runs. --frame-hash-from/to
+    EF prints "[framehash] ef=N hash=0x..." per engine frame in the window (FNV-1a over 4MB GS VRAM, computed
+    at drawWaitFinished entry on the EE thread) and stops the run after the window. Vendor edits: new
+    ps2_savestate.h (TLV writer/reader), EeScheduler writeState/readState/requestQuiescentCallback (+522),
+    GS::writeState/readState (guest-visible draw state under m_stateMutex), GifArbiter queue save/load,
+    PS2Memory EE-timer hooks, PS2Runtime write/readSavestateExtras (guest heap blocks, layout scalars,
+    syscall overrides/mirrors, exit handlers - all POD). Host: src/savestate.{h,cpp} (file format + driver),
+    main wiring, CMakeLists. Known phase-1 gaps as in A1 (IOP internals beyond RAM, std::function payloads
+    dropped and counted, audio queues may glitch after load). Build note: ccache's dir is outside the
+    sandbox write roots - build with CCACHE_DISABLE=1.
+  - Findings and fixes 2027-01-01 (Codex, supervised), A3: load ran but froze at ef 1533 in the s14 fight with
+    the game dialog "There is no controller in controller port 1" (WORDS.TXT 1862). Two gaps found and fixed.
+    (1) Arbiter bind: in a load run m_gifArbiter/m_gifPacketCallback are NULL, so autoProcessTransfers=false
+    and a direct guest CHCR store (orphan chain) is pushed to m_pendingGifTransfers but never drained -> no
+    DMAC cause 2 -> reloadDMA never signals sema 6 -> thread 1 parks in WaitSema(6) forever. Fix: call
+    runtime.syncCoreSubsystems() right after memory().initialize() in main_headless_render.cpp (mirrors
+    PS2Runtime::initialize(), ps2_runtime.cpp:866). After it, a load of a clean probe save matched its
+    straight run 100% (282/282, window ef 200..500). (2) Pad ports: the host-side libpad port state
+    (open/analogMode/dmaAddr...) lives in Kernel/Stubs/Pad.cpp globals; a load process never executes the
+    boot-time scePadPortOpen, so every port read came back CLOSED and the game halted asking for a pad. Fix:
+    new ps2_stubs::writePadPortSavestate/readPadPortSavestate (Pad.{h,cpp}), captured in PS2Runtime extras
+    (format version 2; v1 still loads with ports left closed). Vendor diff after removing every [tmp] 39n
+    probe: 11 files, 888 insertions, 0 deletions (savestate capture + pad accessors only).
+  - Gate run 2027-01-01 (Codex), A4: HOSTCLOCK=1 without HALOGEN_DET is wall-paced by design (vblanks at
+    60 Hz wall time, EeScheduler.cpp:103; CoN T0 counts max(wall,guest), ps2_memory.cpp), so straight runs
+    in the fight do not reproduce each other across processes (measured 0% hash match, save-point vsyncTick
+    4168..4222) and load-vs-ref hashes are meaningless there. With --deterministic the two straight runs
+    matched 46/46 and loads matched their own save source 45/45 (windows ef 1500..1545; two loads per the
+    two-run rule). Full gate on the cleaned binary's save format: save s14:3 at ef 1500 (HOSTCLOCK=1,
+    GODMODE=1, --deterministic), reference 601 hashes ef 1500..2100 all unique; five loads each ran 600
+    engine frames EXIT=0 and matched 600/600 (100%) - logs /tmp/r6_39n_gate_ref.log, /tmp/r6_39n_gate_load1..5.log.
+    Post-cleanup re-verification: straight+two loads again 100%/identical (/tmp/r6_39n_v5ref.log, v5load,
+    v5load2). boot-check 39n-pad-port-savestate: 685 frames, 681 non-black, 0 exceptions, 0 lump-not-found.
+    pytest: 98 passed, 2 failed (test_gen_recomp_stubs stub-count, pre-existing, see PARKING). Known phase-1
+    gaps remain as in A1 (IOP internals beyond RAM, VU in-flight queues, audio queues). [keep]
+  - Scope + attribution 2027-01-01 (Codex, supervised), A5: the A3(1) bind call is scoped under
+    --load-state (g_haveLoadState) in main_headless_render.cpp; normal boots keep the lazy boot-stub bind.
+    Gate re-verified on the scoped binary with a fresh save (/tmp/ss39n/v6ref, ef=1500 vb=1598): two
+    loads 600/600 (100%) vs the straight ref and identical to each other (/tmp/r6_39n_v6ref.log, v6load,
+    v6load2). det charcreate attribution: the scoped run is md5-identical 51/51 with the unconditional-call
+    run (/tmp/r6_39n/frames_det vs frames_det2), so the bind call is neutral for normal boots; both differ
+    from the 2026-12-30 r6.37 baseline (/tmp/r6_37/frames_det) as a consistent +2-engine-frame phase shift
+    (49/51 frames best-match at +2, residual ~2e-5; levelName log f=54 vs f=58) - environmental tree drift
+    since Dec 30 (profiles 23 -> 1016 signature-resolved overrides, items 56 M2/58 committed 01-01 15:23;
+    Dec-31 vendor EE/VIF/GIF commits), not the savestate work: every other 39n path is flag-gated and inert
+    in normal runs (vendor diff 886 insertions, 0 deletions; run-loop quiescent block guarded by
+    m_quiescentCallback). Parked in PARKING.md. boot-check on the final binary (39n-scoped-bind, -r2):
+    frames 659/664, non-black 624/629, GsSetCrt 1, gs_kick_lines 96, display_fbp 280, lump 0, exceptions 0
+    - within the historical family (frames 660-686). Untracked new files to git-add when committing:
+    src/savestate.{h,cpp}, vendor ps2xRuntime/include/runtime/ps2_savestate.h.
+  - Checkpoint: TICKED 2027-01-01. Gate met on the cleaned binary: save s14:3 at ef 1500 (HOSTCLOCK=1,
+    GODMODE=1, --deterministic), five loads x 600 engine frames EXIT=0, each 600/600 (100%) frame-hash
+    match vs the straight ref (/tmp/r6_39n_gate_ref.log, gate_load1..5.log); re-verified after scoping the
+    bind call (v6ref + two loads, 600/600 and identical). The ef 1533 freeze (arbiter bind) and the "no
+    controller" halt (pad-port capture, extras v2) are fixed; det unchanged by 39n (charcreate byte-identical
+    across the scoping change; the +2-ef drift vs the Dec-30 baseline is environmental, see A5). Known
+    phase-1 gaps as in A1 (IOP internals beyond RAM, VU in-flight queues, audio queues). [keep]
 - [ ] **59. Savestates.** OWNER AGENTS. Owner, 2027-01-01: tests cannot reliably reach scenes (the s14:3 walk
   to the mini-boss cutscene gets blocked by goblins). Save and load a full state at a frame boundary like
   PCSX2: EE RAM, scratchpad, CPU context of every guest thread (they run on host threads, so park all of them

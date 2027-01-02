@@ -6,6 +6,7 @@
 #include "runtime/ps2_vu1_thread.h"
 #include "halogen_grind.h"
 #include "load_save.h"
+#include "savestate.h"  // item 39n: --save-state/--load-state
 #include "native/engine_draw.h"
 #include "ps2_runtime.h"
 #include "native_raster.h"
@@ -66,6 +67,19 @@ static int g_frameCount = 0;
 static std::atomic<uint64_t> g_engineFrames{0};
 static PS2Runtime::RecompiledFunction g_drawWaitFinishedGen = nullptr;
 static uint32_t g_fplogPc = 0; // drawWaitFinished address the hook was installed at (item 31f)
+// Item 39n: savestates (--save-state FILE@EF / --load-state FILE) and the
+// per-engine-frame VRAM hash used to compare a loaded run with a straight one.
+static std::string g_saveStatePath;
+static uint64_t g_saveStateEf = 0;
+static bool g_saveStateContinue = false;
+static std::string g_loadStatePath;
+static halogen::savestate::LoadedFile g_loadState;
+static bool g_haveLoadState = false;
+static bool g_frameHashMode = false;
+static uint64_t g_frameHashFrom = 0;
+static uint64_t g_frameHashTo = 0;
+static std::atomic<bool> g_savestateStop{false};
+static int g_savestateExitCode = 0;
 // Item 38: creature model draws per engine frame (Creature::draw calls), avg and max per log.
 static std::atomic<uint32_t> g_creatureDraws{0};
 static std::atomic<uint32_t> g_creatureMax{0};
@@ -81,11 +95,24 @@ static void fplogCreatureDraw(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 static void fplogDrawWaitFinished(uint8_t *rdram, R5900Context *ctx, PS2Runtime *rt)
 {
     if (ctx->pc == g_fplogPc) {
-        g_engineFrames.fetch_add(1, std::memory_order_relaxed);
+        const uint64_t ef = g_engineFrames.fetch_add(1, std::memory_order_relaxed) + 1;
         const uint32_t n = g_creatureDraws.exchange(0, std::memory_order_relaxed);
         g_creatureSum.fetch_add(n, std::memory_order_relaxed);
         if (n > g_creatureMax.load(std::memory_order_relaxed))
             g_creatureMax.store(n, std::memory_order_relaxed);
+        // Item 39n: hash GS VRAM once per engine frame inside the gate window;
+        // stop the run after the window so both sides of a comparison end alike.
+        if (g_frameHashMode) {
+            if (ef >= g_frameHashFrom && ef <= g_frameHashTo) {
+                if (const uint8_t *vram = rt->memory().getGSVRAM())
+                    std::cerr << "[framehash] ef=" << ef << " hash=0x" << std::hex
+                              << halogen::savestate::hashVram(vram, PS2_GS_VRAM_SIZE)
+                              << std::dec << std::endl;
+            } else if (ef > g_frameHashTo) {
+                g_savestateStop.store(true, std::memory_order_relaxed);
+                rt->requestStop();
+            }
+        }
     }
     g_drawWaitFinishedGen(rdram, ctx, rt);
 }
@@ -454,6 +481,15 @@ static void printUsage(const char* prog)
               << "  --sync-saves SRC TMP   Copy files the game wrote in TMP into SRC-saved/\n"
               << "                         (SRC is never modified) and exit.\n"
               << "  --dump-frames DIR Write each frame to PPM in this directory\n"
+              << "  --save-state FILE@EF\n"
+              << "                         Write the full machine state to FILE at EF engine\n"
+              << "                         frames (drawWaitFinished entries); stops after the\n"
+              << "                         save unless --save-continue is given.\n"
+              << "  --save-continue       Keep running after --save-state wrote its file\n"
+              << "  --load-state FILE     Boot directly from a --save-state file instead of\n"
+              << "                         playing from the ELF entry point\n"
+              << "  --frame-hash-from EF  Start of the per-engine-frame VRAM hash window\n"
+              << "  --frame-hash-to EF    End (inclusive); the run stops after it\n"
               << "  --help           Show this message\n"
               << std::endl;
 }
@@ -590,6 +626,32 @@ int main(int argc, char* argv[])
             frameDirStr = argv[++i];
             g_frameDir = frameDirStr;
             std::filesystem::create_directories(g_frameDir);
+        } else if (arg == "--save-state" && i + 1 < argc) {
+            const std::string spec = argv[++i];
+            const size_t at = spec.rfind('@');
+            if (at == std::string::npos || at == 0 || at + 1 >= spec.size()) {
+                std::cerr << "save-state: expected FILE@ENGINE_FRAMES" << std::endl;
+                return 1;
+            }
+            g_saveStatePath = spec.substr(0, at);
+            g_saveStateEf = std::strtoull(spec.c_str() + at + 1, nullptr, 10);
+            if (g_saveStateEf == 0) {
+                std::cerr << "save-state: bad engine-frame number in " << spec << std::endl;
+                return 1;
+            }
+            std::cout << "[render] save-state: " << g_saveStatePath << " at ef " << g_saveStateEf
+                      << std::endl;
+        } else if (arg == "--save-continue") {
+            g_saveStateContinue = true;
+            std::cout << "[render] save-state: continuing after save" << std::endl;
+        } else if (arg == "--load-state" && i + 1 < argc) {
+            g_loadStatePath = argv[++i];
+        } else if (arg == "--frame-hash-from" && i + 1 < argc) {
+            g_frameHashMode = true;
+            g_frameHashFrom = std::strtoull(argv[++i], nullptr, 10);
+        } else if (arg == "--frame-hash-to" && i + 1 < argc) {
+            g_frameHashMode = true;
+            g_frameHashTo = std::strtoull(argv[++i], nullptr, 10);
         } else if (arg == "--help" || arg == "-h") {
             printUsage(argv[0]);
             return 0;
@@ -606,6 +668,16 @@ int main(int argc, char* argv[])
         std::cerr << "Error: no ELF file specified" << std::endl;
         printUsage(argv[0]);
         return 1;
+    }
+
+    // Item 39n: read the savestate file up front so a bad path fails fast.
+    if (!g_loadStatePath.empty()) {
+        if (!halogen::savestate::loadFile(g_loadStatePath, g_loadState))
+            return 1;
+        g_haveLoadState = true;
+        std::cout << "[render] load-state: " << g_loadStatePath << " (vsyncTick="
+                  << g_loadState.saveVsyncTick << ", ef=" << g_loadState.saveEngineFrames << ")"
+                  << std::endl;
     }
 
     // Signal handlers
@@ -632,6 +704,20 @@ int main(int argc, char* argv[])
         return 1;
     }
 
+    // Item 39n: PS2Runtime::initialize() binds the core subsystems (GS, GIF arbiter,
+    // vu1thread callbacks) right after memory init. Headless skipped that call, so the
+    // GIF arbiter was only bound lazily by boot stubs; a --load-state run skips boot and
+    // the first direct GIF_CHCR store then orphaned its chain (autoProcessTransfers false
+    // -> no DMAC cause 2 -> the frame-end sema never signalled). Bind here like
+    // initialize(), but only for --load-state runs: normal boots keep the lazy bind path
+    // they have always used.
+    if (g_haveLoadState) {
+        if (!runtime.syncCoreSubsystems()) {
+            std::cerr << "[render] FATAL: failed to bind core subsystems" << std::endl;
+            return 1;
+        }
+    }
+
     std::cout << "[render] Loading ELF: " << elfPath << std::endl;
     if (!runtime.loadELF(elfPath)) {
         std::cerr << "[render] FATAL: failed to load ELF" << std::endl;
@@ -648,7 +734,9 @@ int main(int argc, char* argv[])
         if (mcRootArg.empty()) return 1;
     }
     static const bool fplog = std::getenv("HALOGEN_FPLOG") != nullptr;
-    if (fplog) {
+    // Item 39n: --save-state/--frame-hash need the engine-frame counter too.
+    const bool needEngineFrames = fplog || !g_saveStatePath.empty() || g_frameHashMode;
+    if (needEngineFrames) {
         const uint32_t wfAddr = profile::addr("drawWaitFinished");
         if (wfAddr && runtime.hasFunction(wfAddr))
         {
@@ -656,6 +744,8 @@ int main(int argc, char* argv[])
             g_fplogPc = wfAddr;
             runtime.registerFunction(wfAddr, fplogDrawWaitFinished);
         }
+    }
+    if (fplog) {
         g_creatureDrawPc = profile::addr("creatureDraw");
         if (g_creatureDrawPc && runtime.hasFunction(g_creatureDrawPc)) {
             g_creatureDrawGen = runtime.lookupFunction(g_creatureDrawPc);
@@ -843,13 +933,63 @@ int main(int argc, char* argv[])
     int exitCode = 0;
 
     try {
+        // Item 39n: --save-state FILE@EF captures the full machine state at the
+        // first quiescent point after EF engine frames. The callback re-arms
+        // itself until the counter reaches the target, then writes the file;
+        // without --save-continue it stops the run there.
+        std::function<void()> savestateArm;
+        if (!g_saveStatePath.empty()) {
+            savestateArm = [&runtime, &savestateArm]() {
+                if (g_engineFrames.load(std::memory_order_relaxed) < g_saveStateEf) {
+                    runtime.eeScheduler().requestQuiescentCallback(savestateArm);
+                    return;
+                }
+                const uint64_t ef = g_engineFrames.load(std::memory_order_relaxed);
+                const bool ok = halogen::savestate::save(runtime, g_saveStatePath, ef);
+                std::cerr << "[savestate] " << (ok ? "saved" : "SAVE FAILED") << " ef=" << ef
+                          << " vsyncTick="
+                          << runtime.memory().gs().vsyncTick.load(std::memory_order_relaxed)
+                          << " -> " << g_saveStatePath << std::endl;
+                if (!ok)
+                    g_savestateExitCode = 1;
+                if (!g_saveStateContinue) {
+                    g_savestateStop.store(true, std::memory_order_relaxed);
+                    runtime.requestStop();
+                }
+            };
+        }
+
         // Run EE scheduler in a thread so we can extract frames on the main thread
         std::thread dispatchThread([&]() {
             ps2fpenv::threadStart("ee");
             eesamp::attach(); // [tmp] item 39d: this thread is the EE; HALOGEN_FPLOG=samp arms it
             try {
                 runtime.eeScheduler().reset(rdram, ctx);
-                runtime.eeScheduler().run();
+                bool stateOk = true;
+                if (g_haveLoadState) {
+                    // Item 39n: replace the boot state with the saved machine
+                    // state (memory, VUs, GS, kernel). This runs after reset()
+                    // and before run() because EeScheduler::readState must be
+                    // on the executor thread. The engine-frame counter is
+                    // restored too so hash keys line up with the saving run.
+                    stateOk = halogen::savestate::apply(runtime, g_loadState);
+                    if (stateOk) {
+                        g_engineFrames.store(g_loadState.saveEngineFrames,
+                                             std::memory_order_relaxed);
+                        std::cerr << "[savestate] applied " << g_loadStatePath << ": ef="
+                                  << g_loadState.saveEngineFrames << " vsyncTick="
+                                  << g_loadState.saveVsyncTick << std::endl;
+                    }
+                }
+                if (!stateOk) {
+                    std::cerr << "[render] FATAL: savestate apply failed; not running" << std::endl;
+                    g_savestateExitCode = 1;
+                    g_savestateStop.store(true, std::memory_order_relaxed);
+                } else {
+                    if (!g_saveStatePath.empty())
+                        runtime.eeScheduler().requestQuiescentCallback(savestateArm);
+                    runtime.eeScheduler().run();
+                }
             } catch (const std::exception& e) {
                 std::cerr << "[render] EXCEPTION in dispatch: " << e.what() << std::endl;
                 dumpCPUState(ctx, e.what());
@@ -869,6 +1009,8 @@ int main(int argc, char* argv[])
         while (!platform->shouldClose() && !g_signalReceived) {
             // Check call limit
             if (g_maxCalls && g_callCount >= g_maxCalls) break;
+            // Item 39n: save-and-stop or the frame-hash window finished.
+            if (g_savestateStop.load(std::memory_order_relaxed)) break;
 
             // det mode: release the vblank handled last iteration, then wait for the next one.
             if (g_det) {
@@ -1389,5 +1531,5 @@ int main(int argc, char* argv[])
               << ctx.pc << std::dec << std::endl;
 
     g_runtime = nullptr;
-    return exitCode;
+    return exitCode != 0 ? exitCode : g_savestateExitCode;
 }

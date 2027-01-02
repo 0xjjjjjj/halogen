@@ -324,6 +324,7 @@ add_executable(halogen-render
     src/main_headless_render.cpp
     hosts/shared/halogen_gs_dump.cpp  # r6.39h: shared PCSX2-format GS dump writer
     src/load_save.cpp  # --load-save CARD:SLOT
+    src/savestate.cpp  # --save-state/--load-state (item 39n)
     ${HALOGEN_GAME_SOURCES}
     src/core/halogen_display.cpp  # shared display decode (round 5 item 5)
     $<IF:$<PLATFORM_ID:Darwin>,src/platform_cpu.cpp,src/platform_null.cpp>
