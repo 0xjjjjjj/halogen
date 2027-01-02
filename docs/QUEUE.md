@@ -70,7 +70,7 @@ Non-goals: a readable decompilation of the whole game (item 13b is stopped), onl
 other projects. Why the games slow down (research 2026-12-28): on PS2 the engine drops to a 30/25 fps mode when a
 frame does not fit (big battles, particles); under PCSX2 it is far worse in caves, near fires and chasms because
 the game reads the render target back to the CPU (PCSX2 Q2 2016 report) and thrashes textures.
-Lanes: the owner's agents do items 28-33; Codex does items 31a-31g, 36, 36b, 39a-39o.
+Lanes: the owner's agents do items 28-33; Codex does items 31a-31g, 36, 36b, 39a-39p.
 Codex lane standing rule (owner, 2027-01-01): the owner runs `regress.sh --win` at merge. Do not wait on
   --win rows: finish the local gates (det, replay, sigdb, gclock, smoke), tick the item with "--win at merge",
   and move on.
@@ -2022,6 +2022,15 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     Evidence: build-render/runs/regress/20270102-112329_r6-39o-A1, /tmp/r6_39o/both_a5b.log +
     both_a5b.tsv, rows r6.39o A1-A5 in results.tsv. Residual scope (recompiled bodies with no
     candidate window) parked in docs/PARKING.md.
+- [ ] **39p. Savestates phase 2: the desktop host (Codex).** Bring 39n's capture/restore into hosts/desktop
+  (the Windows, Linux and macOS host): F5 saves to the per-user cache folder (states/<card>-<slot>-N.hst, keep
+  the last 5), F7 loads the newest, `--load-state FILE` loads at start; a short on-screen or log notice. Also
+  capture what the desktop host adds on top of the headless core: the enhanced renderer's caches can be dropped
+  and rebuilt on load, paraLLEl-GS state must be re-synced from GS registers and VRAM, audio queues flushed.
+  Pad hotkeys: hold Select and press L1/R1 = save/load (check they do not clash with the Select field-hold
+  toggle). Test on Linux `halogen-desktop` offscreen (lavapipe is slow but fine) with a pad script that saves,
+  walks, loads: frames after load must match frames after the save point as 39n showed headless. **Gate:**
+  regress passes (--win at merge); the Linux desktop save/load test above; det unchanged.
 - [ ] **59. Savestates.** OWNER AGENTS. Owner, 2027-01-01: tests cannot reliably reach scenes (the s14:3 walk
   to the mini-boss cutscene gets blocked by goblins). Save and load a full state at a frame boundary like
   PCSX2: EE RAM, scratchpad, CPU context of every guest thread (they run on host threads, so park all of them
