@@ -566,12 +566,16 @@ class Deriver:
         r["c"] = context_hash(self.con.words(fa, ce // 4), cs)
 
 
-def decode_at(elf, r, anchors, gp):
-    """(value, why) for one anchored non-func recipe in elf."""
+def decode_at(elf, r, anchors, gp, no_context=False):
+    """(value, why) for one anchored non-func recipe in elf.
+
+    no_context skips the context-hash gate; cross_match uses it for recipes
+    whose anchor resolved only fuzzily (the surrounding code may have drifted
+    while the anchor itself is sound)."""
     base = anchors.get(r.get("anchor"))
     if base is None:
         return None, "anchor %s unresolved" % r.get("anchor")
-    if "c" in r:
+    if "c" in r and not no_context:
         w = elf.words(base, r["cs"] // 4 + r["cn"])
         if w is None or context_hash(w, r["cs"]) != r["c"]:
             return None, "context differs at %s+0x%x" % (r["anchor"], r["cs"])
@@ -834,3 +838,305 @@ def expected(recipes, fmap, gpmap):
         else:
             out[n] = a
     return out
+
+
+# ---------------------------------------------------------------------------
+# Item 39o: cross-build fuzzy matching. The exact layer (resolve above) needs
+# a mask_v2-identical window; across engine builds struct strides and stack
+# offsets drift, so the window misses even when the function is unchanged in
+# every other respect. The fuzzy layer matches unresolved func recipes by
+# loose word comparison plus two anchors that survive recompilation: string
+# references the body materialises, and call-graph edges to functions already
+# resolved in this build (exact or an earlier fuzzy round). A candidate is
+# accepted only when it is the strict best, has zero call-graph mismatches,
+# stays within the structural-drift budget (2 + window/20 words), and scores
+# at least FUZZY_MIN_SCORE. Rounds repeat so a newly resolved
+# func becomes an anchor for the anchored (data/code/ret) recipes, which are
+# re-decoded from the enlarged anchor set each round.
+# ---------------------------------------------------------------------------
+
+FUZZY_MIN_SCORE = 16      # ~ one string anchor plus a few words, or 3+ call edges
+FUZZY_IMM_DRIFT = 0x80    # largest stack/struct offset drift still counted as a match
+FUZZY_CMP_WORDS = 160     # word-by-word comparison window
+
+
+def _string_ranges(elf):
+    r = S.read_data_ranges(elf.blob)
+    if r:
+        return r
+    return [(v, v + 4 * len(ws), b"".join(struct.pack("<I", w) for w in ws))
+            for v, ws in elf.segs]
+
+
+def abs_strings(elf, ranges, words):
+    """Strings the word list materialises via lui/ori|addiu absolute pairs."""
+    out = set()
+    for i in range(len(words) - 1):
+        val, _why = S.decode_data(words[i], words[i + 1], "abs", 0)
+        if val is None:
+            continue
+        st = S.string_at(ranges, val)
+        if st:
+            out.add(st)
+    return out
+
+
+def func_facts(con, recipes):
+    """name -> body words, jal sites and string refs for every func recipe.
+
+    Also returns (facts, callers): callers maps a CoN func address to
+    [(caller recipe name, site offset)] from every other recipe body's j/jal
+    sites - the caller-side half of the call-graph anchor."""
+    ranges = _string_ranges(con)
+    facts = {}
+    for n, r in recipes.items():
+        if r["kind"] != "func":
+            continue
+        a = r["addr"]
+        size = con.size_at.get(a, 0)
+        nw = max(1, min(size // 4 if size else 64, 8192))
+        words = con.words(a, nw) or []
+        if not words:
+            continue
+        callees = {}
+        for i, w in enumerate(words):
+            if (w >> 26) == 3:
+                callees[4 * i] = jump_target(a + 4 * i, w)
+        facts[n] = dict(addr=a, size=size, words=words, callees=callees,
+                        strs=abs_strings(con, ranges, words))
+    callers = {}
+    for n, f in facts.items():
+        for off, t in f["callees"].items():
+            if t != f["addr"]:
+                callers.setdefault(t, []).append((n, off))
+    return facts, callers
+
+
+def fuzzy_candidate_bases(elf, con, fact, loose_after=0):
+    """Body-base addresses where this func's distinctive windows land.
+
+    Key windows are the 4-word weak patterns of the body that are rarest in
+    CoN itself (prologues are everywhere, so they sort last). `loose_after`
+    allows keys seen up to that many times in CoN once the strict pass finds
+    nothing.
+    """
+    ci = con.weak_index()
+    keyed = []
+    seen = set()
+    ws = fact["words"]
+    for i in range(max(1, len(ws) - 3)):
+        key = tuple(weak(w) for w in ws[i:i + 4])
+        if key in seen:
+            continue
+        seen.add(key)
+        keyed.append((len(ci.get(key, ())), i, key))
+    keyed.sort()
+    ti = elf.weak_index()
+    bases = set()
+    for cap in (8, 64):
+        for _cnt, i, key in keyed:
+            if _cnt > cap:
+                break
+            for p in ti.get(key, ()):
+                bases.add(p - 4 * i)
+        if bases:
+            break
+    return bases
+
+
+def score_fuzzy(fact, elf, base, ranges_t, res_addr, callers_of=None, val=None):
+    """(score, struct_mism, call_mism, n_str_shared) of one candidate base.
+
+    struct_mism counts word-level disagreements (register/scheduling drift
+    between builds); call_mism counts jal sites landing on a resolved
+    function other than the CoN callee's resolution. Caller-side anchors: a
+    resolved recipe caller whose CoN body calls this func should jal to the
+    candidate at the same site offset (+3 each; a different resolved target
+    there is a mismatch). res_addr maps CoN func addresses resolved in this
+    build to their target addresses; val maps recipe names to values."""
+    size_words = max(1, min(fact["size"] // 4 if fact["size"] else len(fact["words"]),
+                            FUZZY_CMP_WORDS))
+    tw = elf.words(base, size_words)
+    if tw is None:
+        return None
+    score = smism = cmism = 0
+    ws = fact["words"]
+    n = min(len(ws), len(tw))
+    for j in range(n):
+        a, b = ws[j], tw[j]
+        if a == b:
+            score += 2
+            continue
+        oa, ob = a >> 26, b >> 26
+        if oa != ob or oa == 0:
+            smism += 1
+            continue
+        if oa in (2, 3):
+            continue                      # jump: scored through the callee anchors
+        if oa == 0x0F:
+            continue                      # lui imm: an absolute address, moves per build
+        if oa in IMM_OPS:
+            if ((a >> 21) & 31) == ((b >> 21) & 31) and ((a >> 16) & 31) == ((b >> 16) & 31):
+                if abs(sx16(a & 0xFFFF) - sx16(b & 0xFFFF)) <= FUZZY_IMM_DRIFT:
+                    score += 1            # re-derived stack/struct offset
+                else:
+                    smism += 1
+            else:
+                smism += 1
+            continue
+        smism += 1
+    for off, t in fact["callees"].items():
+        ta = res_addr.get(t)
+        if ta is None or off // 4 >= len(tw):
+            continue
+        w = tw[off // 4]
+        if (w >> 26) != 3:
+            continue
+        t2 = jump_target(base + off, w)
+        if t2 == ta:
+            score += 3
+        else:
+            # The CoN callee is resolved here; a different target at this site
+            # contradicts the call graph whether or not that target is known.
+            cmism += 1
+    n_str = 0
+    if len(fact["strs"]) >= 2:
+        full = elf.words(base, max(1, min(fact["size"] // 4 if fact["size"] else 256, 4096))) or []
+        n_str = len(fact["strs"] & abs_strings(elf, ranges_t, full))
+        score += 4 * min(n_str, 5)
+    if callers_of and val:
+        for cname, coff in callers_of.get(fact["addr"], ()):
+            cv = val.get(cname)
+            if cv is None or coff // 4 >= len(tw):
+                continue
+            w = elf.word(cv + coff)
+            if w is None or (w >> 26) != 3:
+                continue
+            t2 = jump_target(cv + coff, w)
+            if t2 == base:
+                score += 3
+            else:
+                cmism += 1
+    return score, smism, cmism, n_str
+
+
+def _redecode_anchored(elf, recipes, anchors, gp, no_context=False):
+    """Anchored non-func recipes and rel entries against the current anchors."""
+    out = {}
+    for n, r in recipes.items():
+        if r["kind"] == "func" or n == "_gp" or "base" in r or r["how"] == "slot":
+            continue
+        v, why = decode_at(elf, r, anchors, gp, no_context=no_context)
+        out[n] = (v, why)
+    for n, r in recipes.items():
+        if "base" not in r:
+            continue
+        b = anchors.get(r["base"])
+        out[n] = ((b + r["off"]) if b is not None else None,
+                  None if b is not None else "base unresolved")
+    return out
+
+
+def cross_match(elf, recipes, con=None, min_score=FUZZY_MIN_SCORE, max_rounds=8):
+    """name -> (value, status, why) with status in exact|fuzzy|refused|wrong.
+
+    `wrong` is set by the closing call-graph consistency pass: a resolved func
+    whose jal sites disagree with the resolved callees of its CoN body. Those
+    are refused and removed from the resolved set.
+    """
+    con = con or Elf(CON)
+    ranges_t = _string_ranges(elf)
+    facts, callers_of = func_facts(con, recipes)
+    base = resolve(elf, recipes, body=False)
+    val = {n: base[n][0] for n in recipes}
+    status = {n: ("exact" if base[n][0] is not None else "refused") for n in recipes}
+    why = {n: base[n][2] or "" for n in recipes}
+    gp = None
+    if "_gp" in recipes and val.get("_gp") is None:
+        gp, gwhy = decode_at(elf, recipes["_gp"], {}, None)
+        if gp is not None:
+            val["_gp"], status["_gp"], why["_gp"] = gp, "exact", ""
+    for _round in range(max_rounds):
+        anchors = {n: val[n] for n in recipes if val[n] is not None}
+        res_addr = {recipes[n]["addr"]: val[n] for n in recipes
+                    if recipes[n]["kind"] == "func" and val[n] is not None}
+        pending = [n for n, f in facts.items() if val.get(n) is None]
+        scored = []
+        for n in pending:
+            fact = facts[n]
+            cands = []
+            for b in sorted(fuzzy_candidate_bases(elf, con, fact)):
+                s = score_fuzzy(fact, elf, b, ranges_t, res_addr, callers_of, val)
+                if s is not None:
+                    cands.append((s[0], -s[1] - 100 * s[2], b, s))
+            if not cands:
+                continue
+            cands.sort(reverse=True)
+            scored.append((n, cands[0], cands[1] if len(cands) > 1 else None))
+        gained = 0
+        for n, best, second in scored:
+            score, _neg, b, (sc, smism, cmism, _nstr) = best
+            budget = 2 + min(len(facts[n]["words"]), FUZZY_CMP_WORDS) // 20
+            if cmism or sc < min_score or smism > budget:
+                why[n] = "no unique consistent candidate"
+                continue
+            if second is not None and second[0] >= score:
+                # Tie-break on the anchors that survive recompilation: shared
+                # strings first, then fewer structural mismatches.
+                if second[0] == score and best[3][3] > second[3][3] and best[3][1] <= second[3][1]:
+                    pass
+                else:
+                    why[n] = "ambiguous (%d vs %d)" % (score, second[0])
+                    continue
+            val[n], status[n] = b, "fuzzy"
+            why[n] = "score %d smism %d" % (sc, smism)
+            gained += 1
+        if not gained:
+            break
+        anchors = {n: val[n] for n in recipes if val[n] is not None}
+        red = _redecode_anchored(elf, recipes, anchors, gp)
+        loose = {n for n in recipes if status.get(n) == "fuzzy"}
+        relaxed = set()
+        if any(recipes[n].get("anchor") in loose for n in recipes
+               if recipes[n].get("kind") != "func"):
+            red2 = _redecode_anchored(elf, recipes, anchors, gp, no_context=True)
+            for n in red:
+                if red[n][0] is None and red2[n][0] is not None:
+                    red[n] = (red2[n][0], None)
+                    relaxed.add(n)
+        for n, (v, _rwhy) in red.items():
+            if v is not None and val.get(n) is None:
+                r = recipes[n]
+                val[n], status[n] = v, "fuzzy"
+                anc = r.get("anchor") or r.get("base") or "?"
+                why[n] = "context relaxed, anchor %s" % anc if n in relaxed \
+                    else "anchor %s" % anc
+    # Closing check (window-scoped, like _xcheck): inside the matched window a
+    # jal to a resolved CoN callee must land on that callee's resolution. A
+    # disagreement means the match is at the wrong function: refuse it.
+    by_con_addr = {rr["addr"]: m for m, rr in recipes.items() if rr["kind"] == "func"}
+    wrong = []
+    for n in recipes:
+        r = recipes[n]
+        if r["kind"] != "func" or val.get(n) is None or status[n] not in ("exact", "fuzzy"):
+            continue
+        fact = facts.get(n)
+        if not fact:
+            continue
+        nw = r["n"] if status[n] == "exact" and r.get("n") else \
+            max(1, min(fact["size"] // 4 if fact["size"] else 64, FUZZY_CMP_WORDS))
+        tw = elf.words(val[n], nw) or []
+        for off, t in fact["callees"].items():
+            g = by_con_addr.get(t)
+            if g is None or val.get(g) is None or off // 4 >= len(tw):
+                continue
+            w = tw[off // 4]
+            if (w >> 26) != 3:
+                continue
+            if jump_target(val[n] + off, w) != val[g]:
+                wrong.append(n)
+                break
+    for n in wrong:
+        status[n], why[n] = "wrong", "call-graph disagreement"
+        val[n] = None
+    return val, status, why

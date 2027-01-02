@@ -501,3 +501,46 @@ that caught it; doing that at load is an M3 item.
   instrumentation or CoN-specific by name; not native-layer hooks.
 - Game identity strings: the boot argv `cdrom0:\SLUS_205.65;1` and the card file prefix
   `BASLUS-20565_slot` in load_save.cpp.
+
+# Cross-build fuzzy layer (`sigdb.py xmatch`, item 39o, 2027-01-02)
+
+The exact layer above resolves 485/1016 (beta 8-20-03) and 796/1016 (demo) because a struct or
+stack offset that drifts by a few bytes breaks the whole window. `tools/sigdb.py xmatch ELF...`
+adds a fuzzy layer on top of the same recipes (`sigreg.cross_match`), Linux-only and offline; the
+CoN profile and the runtime loader stay exact.
+
+How a candidate is found and judged:
+
+- Candidates come from the target's weak-word index (op+rs+rt, immediates wildcarded) keyed by
+  the 4-word windows of the CoN body that are rarest in CoN itself, so stripped ELFs need no
+  symbol table. A body base is any alignment where such a window lands.
+- Scoring compares the first min(size, 160) words: equal word +2; an immediate op with the same
+  op/rs/rt whose immediates differ by <= 0x80 counts +1 (a re-derived stack/struct offset, e.g.
+  the 0x5db0 -> 0x5da8 player stride); `lui` immediates are neutral (absolute addresses move per
+  build); anything else is a structural mismatch. Anchors: a string the body materialises and
+  that the candidate also materialises is +4 (cap 5); a jal to a callee already resolved in this
+  build is +3 when it lands on that callee's resolution, and a mismatch when it lands anywhere
+  else - from both directions (callees of the func and resolved recipe callers of it).
+- Acceptance: strict-best candidate, zero call mismatches, structural mismatches within
+  2 + window/20, score >= 16. Rounds repeat (max 8) so a newly resolved func becomes an anchor:
+  anchored data/code/ret recipes re-decode from the enlarged anchor set, with the context-hash
+  gate relaxed only when the anchor itself resolved fuzzily.
+- Closing check: inside each resolved func's matched window, a jal to a resolved CoN callee must
+  land on that callee's resolution; a disagreement refuses the match (status `wrong`). This is
+  what catches the demo memFree false positive (g_279c60 at 0x2711e8: its word-7 jal points at
+  0x2ea4d8 while memFree resolves to 0x141fd0, and scoring the CoN memFree body confirms
+  0x141fd0 is the real one - score 102 vs 2).
+
+Results (`sigdb.py xmatch bin/CORE_DEMO.ELF bin/SLPS_251.39`, deterministic across runs):
+
+| ELF | exact layer | + fuzzy | total | wrong left |
+|---|---|---|---|---|
+| CoN (self) | 1016/1016 | 0 | 1016/1016 | 0 |
+| demo CORE_DEMO.ELF | 795 | +30 | 825/1016 | 0 (1 caught: g_279c60) |
+| beta SLPS_251.39 | 485 | +41 | 526/1016 | 0 |
+
+Fuzzy picks are mostly grind overrides and the anchored entries their anchors unblock; the exact
+layer's demo count drops by 1 because the caught false positive is refused instead of counted.
+What is still refused: ~116 funcs per build with no candidate window at all (recompiled bodies),
+~150 below the score floor, and the rest ambiguous or call-inconsistent. Demon Stone (a different
+engine fork) stays out of scope here; `sigdb.py fuzzy` remains that tool.

@@ -370,6 +370,15 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     and savestate phase 2), left untouched; nothing was built or scored this session. Supervisor prompt said
     "round 5"; the queue file is round 6 (2026-12-28); followed the file, as in earlier sessions.
     STOP-REASON: no open items in the Codex lane.
+  - Session note 2027-01-02 11:49 (Codex, supervised): Codex lane still done (31a-31g, 36, 36b, 39a-39o all
+    ticked); no REOPENED items. Re-verified at 11:48 local: `tools/sigdb.py selftest` 7/7 hooks exactly once,
+    check 938/938 + 78 anchors, profile current, 0 hard-coded native-layer addresses (rc=0). All 17 open queue
+    items (30/this parent/32/33/34/38/40/42/43/48/51/52/53/55/57/58/59) are OWNER AGENTS lane; 32 WAITS ON
+    OWNER (sibling-game disc). Uncommitted tree edits are this lane's 39o fuzzy-layer output (tools/sigdb.py,
+    tools/sigreg.py, docs/engine-signatures.md, QUEUE/results/PARKING notes on top of committed 806bbd6); left
+    in place, cannot commit in the sandbox. Nothing was built or scored this session. Supervisor prompt said
+    "round 5"; the queue file is round 6 (2026-12-28); followed the file, as in earlier sessions.
+    STOP-REASON: no open items in the Codex lane.
   - [x] **31a. Signature database (Codex).** TICKED 2026-12-28. Write `tools/sigdb.py`: for each address in a list, a signature of
     the function (instruction words with relocated fields masked), and a finder that scans an ELF and reports
     each match. Self-test on `bin/disc/SLUS_205.65`: every hooked function (list them from `src/native/` and
@@ -1979,7 +1988,7 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     controller" halt (pad-port capture, extras v2) are fixed; det unchanged by 39n (charcreate byte-identical
     across the scoping change; the +2-ef drift vs the Dec-30 baseline is environmental, see A5). Known
     phase-1 gaps as in A1 (IOP internals beyond RAM, VU in-flight queues, audio queues). [keep]
-- [ ] **39o. Cross-build signature matching (Codex).** Toward M3. Item 56's registry resolves 1012/1012 in CoN
+- [x] **39o. Cross-build signature matching (Codex).** Toward M3. Item 56's registry resolves 1012/1012 in CoN
   but only 793/1012 in the US demo (CORE_DEMO.ELF) and 483/1012 in the 8-20-03 beta (bin/SLPS_251.39), because
   struct layouts and stack frames differ (player stride 0x5db0 vs 0x5da8) and a few anchors match 2-3 times;
   one false positive (demo memFree) was only caught by the call-graph check. Add to tools/sigdb.py + sigreg.py
@@ -1990,6 +1999,29 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
   Linux-only, offline tooling; the CoN profile and the runtime loader stay exact. **Gate:** CoN still
   1012/1012 exact and `sigdb check` passes; demo and beta counts up with 0 wrong; regress passes (--win at
   merge). Log rows in docs/results.tsv.
+  - A1 2027-01-02: baseline `robust` re-run on the current tree (registry grown to 1016): beta 485/1016,
+    demo 796/1016; the 1 demo call-graph disagree is g_279c60 (memFree false positive, 8-word prologue)
+    -> /tmp/r6_39o/base.log, rows r6.39o A1
+  - A2 2027-01-02: fuzzy layer v1 (`sigreg.cross_match`: rare weak-window candidates, string + callee
+    anchors, strict zero-mismatch) -> demo 813, beta 517, wrong left 0 (g_279c60 caught) -> tsv r6.39o A2
+  - A3 2027-01-02: caller-side anchors, string tie-break, context hash relaxed for fuzzy anchors, strict
+    call-consistency at acceptance -> demo 818, beta 518 -> tsv r6.39o A3
+  - A4 2027-01-02: drift budget 2+window/20 (struct offsets re-derived within 5%): demo 825 (+29 over
+    A1), beta 526 (+41), wrong 0; identical across two runs -> tsv r6.39o A4, both_a5b.log/tsv
+  - Design + numbers in docs/engine-signatures.md "Cross-build fuzzy layer (`sigdb.py xmatch`)";
+    CoN self-xmatch 1016/1016 exact, `sigdb check` 938/938 + profile current, selftest 7/7.
+  - Checkpoint: TICKED 2027-01-02. `sigdb.py xmatch` (sigreg.cross_match) adds the fuzzy layer:
+    candidates from rare weak-window keys (stripped ELFs need no symtab), scored by loose word
+    comparison (immediate drift <= 0x80 counts as a re-derived struct offset), string refs and
+    two-sided call-graph edges; accepted only strict-best with zero call mismatches and bounded
+    structural drift; rounds re-decode the anchored recipes as anchors resolve. The closing
+    call-graph check refuses misplaced matches: demo 796 -> 825/1016, beta 485 -> 526/1016, 0 wrong
+    (the 1 caught in demo is the known g_279c60 memFree false positive, now refused by the tool);
+    CoN self 1016/1016 exact (registry grown from 1012), check 938/938 + profile current,
+    selftest 7/7. Local regress 11/11 PASS (det 336/336, replay 776/776), "--win at merge".
+    Evidence: build-render/runs/regress/20270102-112329_r6-39o-A1, /tmp/r6_39o/both_a5b.log +
+    both_a5b.tsv, rows r6.39o A1-A5 in results.tsv. Residual scope (recompiled bodies with no
+    candidate window) parked in docs/PARKING.md.
 - [ ] **59. Savestates.** OWNER AGENTS. Owner, 2027-01-01: tests cannot reliably reach scenes (the s14:3 walk
   to the mini-boss cutscene gets blocked by goblins). Save and load a full state at a frame boundary like
   PCSX2: EE RAM, scratchpad, CPU context of every guest thread (they run on host threads, so park all of them

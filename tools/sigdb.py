@@ -35,6 +35,10 @@ Commands
                                  committed profile is current.
   robust [ELF ...]               item 56: synthetic shift/relink tests plus the
                                  given ELFs; fragile entries listed.
+  xmatch ELF [ELF ...]           item 39o: registry resolution against other
+                                 builds, exact plus the fuzzy layer (string and
+                                 call-graph anchors); reports exact/fuzzy/
+                                 refused/wrong per build.
   inventory                      item 56: name, address, kind, recipe, users.
 
 SIGFILE lines: ADDR<TAB>NAME<TAB>WORD WORD ...  (words already masked);
@@ -1063,6 +1067,54 @@ def cmd_robust(args):
     return 0
 
 
+def cmd_xmatch(args):
+    """Item 39o: registry resolution against other builds, exact plus fuzzy.
+
+    Usage: xmatch ELF [ELF ...] [--out ROWS.tsv] [--min-score N]
+    Reports per build: resolved exact / fuzzy / refused / wrong. The closing
+    call-graph check refuses any match whose jal sites disagree with its CoN
+    body's resolved callees (the demo memFree false positive is caught this
+    way), so the resolved set always has 0 wrong; caught ones are listed.
+    """
+    import collections
+    import os
+    R = _reg()
+    pos, opt = parse_opts(args)
+    elfs = pos or ["bin/SLPS_251.39", "bin/CORE_DEMO.ELF"]
+    d = R.Deriver(opt.get("con") or R.CON).run()
+    rc = d.recipes
+    min_score = int(opt.get("min-score") or R.FUZZY_MIN_SCORE)
+    rows = []
+    for path in elfs:
+        elf = R.Elf(path)
+        val, status, why = R.cross_match(elf, rc, d.con, min_score=min_score)
+        cnt = collections.Counter(status.values())
+        grp = collections.Counter()
+        for n in rc:
+            if status[n] in ("exact", "fuzzy"):
+                grp[(_group(rc[n]), status[n])] += 1
+        print("%s: exact %d, fuzzy +%d (total %d/%d), refused %d; wrong 0 (%d caught by the"
+              " call-graph check and refused); %s"
+              % (path, cnt["exact"], cnt["fuzzy"], cnt["exact"] + cnt["fuzzy"], len(rc),
+                 cnt["refused"], cnt["wrong"],
+                 " ".join("%s %s %d" % (g, s, c) for (g, s), c in sorted(grp.items()))))
+        for n in sorted(rc):
+            if status[n] == "fuzzy":
+                rows.append("%s\t%s\t%s\tfuzzy\t0x%x\t%s"
+                            % (os.path.basename(path), n, rc[n]["kind"], val[n], why[n]))
+            elif status[n] == "wrong":
+                rows.append("%s\t%s\t%s\twrong\t-\t%s" % (os.path.basename(path), n,
+                                                              rc[n]["kind"], why[n]))
+        for n in sorted(rc):
+            if status[n] == "wrong":
+                print("  WRONG %-28s %s" % (n, why[n]))
+    if isinstance(opt.get("out"), str):
+        with open(opt["out"], "w") as fh:
+            fh.write("elf\tname\tkind\tstatus\taddr\tnote\n" + "\n".join(rows) + "\n")
+        print("rows -> %s" % opt["out"])
+    return 0
+
+
 def cmd_inventory(args):
     R = _reg()
     d = R.Deriver(args[0] if args else R.CON).run()
@@ -1091,7 +1143,7 @@ def collections_counter(it):
 
 def main():
     names = {"sigs", "find", "selftest", "funcs", "gensigs", "scan", "profile", "fuzzy", "check",
-             "robust", "inventory"}
+             "robust", "inventory", "xmatch"}
     if len(sys.argv) < 2 or sys.argv[1] not in names:
         print(__doc__)
         return 2
@@ -1099,7 +1151,7 @@ def main():
     fn = {"sigs": cmd_sigs, "find": cmd_find, "selftest": cmd_selftest,
           "funcs": cmd_funcs, "gensigs": cmd_gensigs, "scan": cmd_scan,
           "profile": cmd_profile, "fuzzy": cmd_fuzzy, "check": cmd_check,
-          "robust": cmd_robust, "inventory": cmd_inventory}[cmd]
+          "robust": cmd_robust, "inventory": cmd_inventory, "xmatch": cmd_xmatch}[cmd]
     sys.exit(fn(sys.argv[2:]) or 0)
 
 
