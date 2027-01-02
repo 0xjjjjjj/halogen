@@ -1144,6 +1144,111 @@ static void psoCacheSave(Device &device, const char *why)
                  ok ? "saved" : "save failed", why, size);
 }
 
+// halogen item 60: paraLLEl-GS primes only the ubershader variants this game used before (a list
+// in the cache dir, key stable across builds), not its ~10k set that the laptop never finished.
+static std::string g_pgsVariantPath; // empty: no list file
+static std::vector<UbershaderVariant> g_pgsVariantList; // loaded list plus the variants seen since
+static size_t g_pgsVariantSaved = 0;
+
+static bool pgsVariantParse(const char *line, UbershaderVariant &v)
+{
+    unsigned u[10];
+    if (std::sscanf(line, "%x %x %x %x %x %x %x %x %x %x", &u[0], &u[1], &u[2], &u[3], &u[4], &u[5],
+                    &u[6], &u[7], &u[8], &u[9]) != 10)
+        return false;
+    v.program = u[0];
+    v.subgroup = u[1];
+    for (int i = 0; i < 8; ++i)
+        v.spec[i] = u[2 + i];
+    return true;
+}
+
+static GSOptions pgsPrimeOptions()
+{
+    GSOptions o{};
+    const char *m = std::getenv("HALOGEN_PGS_PRIME"); // list (default), all (upstream), 0 (none)
+    const std::string mode = m && *m ? m : "list";
+    o.prime = mode == "all" ? GSOptions::Prime::All : mode == "0" || mode == "none" ? GSOptions::Prime::Off
+                                                                                     : GSOptions::Prime::List;
+    const char *off = std::getenv("HALOGEN_PIPELINE_CACHE");
+    const std::string dir = off && std::atoi(off) == 0 ? std::string() : psoCacheDir();
+    size_t fromFile = 0;
+    if (!dir.empty())
+    {
+        g_pgsVariantPath = dir + "/pgs_variants.txt";
+        if (FILE *f = std::fopen(g_pgsVariantPath.c_str(), "r"))
+        {
+            char line[256];
+            UbershaderVariant v;
+            while (std::fgets(line, sizeof(line), f))
+                if (line[0] != '#' && pgsVariantParse(line, v) &&
+                    std::find(g_pgsVariantList.begin(), g_pgsVariantList.end(), v) == g_pgsVariantList.end())
+                    g_pgsVariantList.push_back(v);
+            std::fclose(f);
+        }
+        fromFile = g_pgsVariantList.size();
+        g_pgsVariantSaved = fromFile;
+        o.record_variants = true;
+    }
+    // seed: the s14 fight and camera sweeps, both renderers and F9, on NVIDIA (laptop, 2027-01-01)
+    static const char *const seed[] = {
+        "0 c3 0 0 0 ffffffff 3fffff 0 0 0", "0 c3 0 0 2 32 3fffff 0 0 0", "0 c3 0 0 2 32 3fffff 4 0 0",
+        "0 c3 0 0 0 ffffffff 3fffff 4 0 0", "0 c3 0 0 2 ffffffff 3fffff 0 0 0", "0 c3 0 0 2 ffffffff 3fffff 4 0 0",
+    };
+    if (o.prime == GSOptions::Prime::List)
+    {
+        o.prime_list = g_pgsVariantList;
+        UbershaderVariant v;
+        for (const char *line : seed)
+            if (pgsVariantParse(line, v) &&
+                std::find(o.prime_list.begin(), o.prime_list.end(), v) == o.prime_list.end())
+                o.prime_list.push_back(v);
+    }
+    std::fprintf(stderr, "[windows-host] pgs prime: %s, list %zu variants (%zu from %s)\n",
+                 o.prime == GSOptions::Prime::All ? "all" : o.prime == GSOptions::Prime::Off ? "none" : "list",
+                 o.prime_list.size(), fromFile, g_pgsVariantPath.empty() ? "no file" : g_pgsVariantPath.c_str());
+    return o;
+}
+
+// Adds the variants paraLLEl used to the list; writes the file (temp + rename) when it grew.
+static void pgsVariantSave(GSInterface &iface, const char *why)
+{
+    if (g_pgsVariantPath.empty())
+        return;
+    for (const UbershaderVariant &v : iface.get_used_ubershader_variants())
+        if (std::find(g_pgsVariantList.begin(), g_pgsVariantList.end(), v) == g_pgsVariantList.end())
+            g_pgsVariantList.push_back(v);
+    if (g_pgsVariantList.size() == g_pgsVariantSaved)
+        return;
+    const std::string tmp = g_pgsVariantPath + ".tmp";
+    FILE *f = std::fopen(tmp.c_str(), "w");
+    bool ok = f != nullptr;
+    if (f)
+    {
+        std::fprintf(f, "# halogen paraLLEl-GS ubershader variants: program subgroup spec0-7 (hex)\n");
+        for (const UbershaderVariant &v : g_pgsVariantList)
+            std::fprintf(f, "%x %x %x %x %x %x %x %x %x %x\n", v.program, v.subgroup, v.spec[0], v.spec[1],
+                         v.spec[2], v.spec[3], v.spec[4], v.spec[5], v.spec[6], v.spec[7]);
+        ok = (std::fclose(f) == 0) && ok;
+    }
+    std::error_code ec;
+    if (ok)
+    {
+        std::filesystem::rename(tmp, g_pgsVariantPath, ec);
+        if (ec)
+        { // some runtimes refuse to rename over an existing file
+            std::filesystem::remove(g_pgsVariantPath, ec);
+            ec.clear();
+            std::filesystem::rename(tmp, g_pgsVariantPath, ec);
+        }
+    }
+    ok = ok && !ec;
+    if (ok)
+        g_pgsVariantSaved = g_pgsVariantList.size();
+    std::fprintf(stderr, "[windows-host] pgs variants %s (%s, %zu)\n", ok ? "saved" : "save failed", why,
+                 g_pgsVariantList.size());
+}
+
 // FPLOG mem line: process memory, device-local VRAM, and the sizes of the renderer's caches
 void logMem(Device &device, const gpudraw::MeshCache &c, double t)
 {
@@ -1508,7 +1613,7 @@ int main(int argc, char **argv)
     if (device)
     {
         psoCacheInit(*device); // halogen item 39m: warm VkPipelineCache from the last run
-        if (!iface.init(device, GSOptions{}))
+        if (!iface.init(device, pgsPrimeOptions()))
         {
             std::cerr << "[windows-host] GSInterface::init failed" << std::endl;
             return 1;
@@ -1821,8 +1926,9 @@ int main(int argc, char **argv)
                 logHostAudio("t");
                 { // halogen item 39m: driver pipeline creates and their wall time
                     const auto st = psoStats();
-                    std::fprintf(stderr, "[windows-host] pso creates=%llu ms=%.1f\n",
-                                 (unsigned long long)st.creates, st.ms);
+                    std::fprintf(stderr, "[windows-host] pso creates=%llu ms=%.1f pgsvar=%zu\n",
+                                 (unsigned long long)st.creates, st.ms,
+                                 host.iface ? host.iface->get_used_ubershader_variants().size() : size_t(0));
                 }
                 if (ftstat::on())
                 { // per engine frame (EE side) and per host loop pass; the run line covers t >= 90 s
@@ -2406,6 +2512,8 @@ int main(int argc, char **argv)
                 psoLastSave = clk::now();
             }
         }
+        if (host.iface && (steps % 512) == 0)
+            pgsVariantSave(*host.iface, "periodic"); // halogen item 60: a new variant seen
         // Hot-plug: rescan whenever the joystick count changes (events are pumped by WSI).
         if (windowed && (steps % 60) == 0 && SDL_NumJoysticks() != host.joystickCount)
             rescanControllers(host);
@@ -2503,6 +2611,8 @@ int main(int argc, char **argv)
         }
         device->wait_idle();
         psoCacheSave(*device, "exit"); // halogen item 39m: clean exit writes the cache
+        if (host.iface)
+            pgsVariantSave(*host.iface, "exit");
     }
     for (SDL_GameController *c : host.controllers)
         SDL_GameControllerClose(c);
