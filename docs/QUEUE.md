@@ -70,7 +70,7 @@ Non-goals: a readable decompilation of the whole game (item 13b is stopped), onl
 other projects. Why the games slow down (research 2026-12-28): on PS2 the engine drops to a 30/25 fps mode when a
 frame does not fit (big battles, particles); under PCSX2 it is far worse in caves, near fires and chasms because
 the game reads the render target back to the CPU (PCSX2 Q2 2016 report) and thrashes textures.
-Lanes: the owner's agents do items 28-33; Codex does items 31a-31g, 36, 36b, 39a-39n.
+Lanes: the owner's agents do items 28-33; Codex does items 31a-31g, 36, 36b, 39a-39o.
 Codex lane standing rule (owner, 2027-01-01): the owner runs `regress.sh --win` at merge. Do not wait on
   --win rows: finish the local gates (det, replay, sigdb, gclock, smoke), tick the item with "--win at merge",
   and move on.
@@ -1979,6 +1979,17 @@ assembly-shaped and does not serve the endgame; its rewrites stay installed and 
     controller" halt (pad-port capture, extras v2) are fixed; det unchanged by 39n (charcreate byte-identical
     across the scoping change; the +2-ef drift vs the Dec-30 baseline is environmental, see A5). Known
     phase-1 gaps as in A1 (IOP internals beyond RAM, VU in-flight queues, audio queues). [keep]
+- [ ] **39o. Cross-build signature matching (Codex).** Toward M3. Item 56's registry resolves 1012/1012 in CoN
+  but only 793/1012 in the US demo (CORE_DEMO.ELF) and 483/1012 in the 8-20-03 beta (bin/SLPS_251.39), because
+  struct layouts and stack frames differ (player stride 0x5db0 vs 0x5da8) and a few anchors match 2-3 times;
+  one false positive (demo memFree) was only caught by the call-graph check. Add to tools/sigdb.py + sigreg.py
+  a fuzzy layer: anchors by call-graph shape (callers/callees already resolved), string references, and
+  masked windows that also wildcard small stack/struct offsets, scored and accepted only when unique and
+  consistent with the call graph; struct offsets re-derived per build from the instructions that use them.
+  Report per build: resolved exact / fuzzy / refused / wrong (verify wrong = 0 with the call-graph check).
+  Linux-only, offline tooling; the CoN profile and the runtime loader stay exact. **Gate:** CoN still
+  1012/1012 exact and `sigdb check` passes; demo and beta counts up with 0 wrong; regress passes (--win at
+  merge). Log rows in docs/results.tsv.
 - [ ] **59. Savestates.** OWNER AGENTS. Owner, 2027-01-01: tests cannot reliably reach scenes (the s14:3 walk
   to the mini-boss cutscene gets blocked by goblins). Save and load a full state at a frame boundary like
   PCSX2: EE RAM, scratchpad, CPU context of every guest thread (they run on host threads, so park all of them
